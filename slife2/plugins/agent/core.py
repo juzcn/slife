@@ -2824,6 +2824,11 @@ class AgentCore:
         conversation opens with `[TURN:{"turn_id": …}]`, and a keep-list is
         those ids; kept and recalled turns are joined, so naming a turn on both
         sides is still one turn.
+
+        **A failure is a tool error that states its state.**  Every refusal
+        names the reason and that nothing was rebuilt and the context in hand is
+        kept; the harness's automatic call and the model's own call answer in the
+        same shape.
         """
         conversation_id = request_conversation(ctx)
         if not conversation_id:

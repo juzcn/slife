@@ -24,11 +24,16 @@ from slife2.libs.turn.tools import (
     CATALOGUE_MISSING,
     CATALOGUE_PRESENT,
     CATALOGUE_STARTING,
+    CHECK_NEW_INPUT,
+    CONTEXT_REBUILD,
+    FUNC_TOOL_UNLOAD,
+    TURN_COMPACT,
     CatalogueAnswer,
     Tool,
     ToolFailed,
     ToolRegistry,
     as_tool_text,
+    with_failure_state,
 )
 
 pytestmark = pytest.mark.unit
@@ -377,3 +382,97 @@ async def test_an_unrenderable_answer_reaches_the_model_as_an_error() -> None:
     text, ok = await registry().execute(ToolCall(id="c1", name="unrenderable"))
     assert ok is False
     assert text.startswith("Error: TypeError:"), text
+
+
+async def _harness_reports(_arguments: dict) -> str:
+    raise ToolFailed("the peer said no")
+
+
+async def _harness_raises(_arguments: dict) -> str:
+    raise ValueError("no")
+
+
+async def _harness_stateful(_arguments: dict) -> str:
+    raise ToolFailed(
+        "the keep-list named no turn in hand; nothing was rebuilt, and the "
+        "context in hand is kept"
+    )
+
+
+def harness_registry() -> ToolRegistry:
+    return ToolRegistry(
+        [
+            Tool(spec=spec(CONTEXT_REBUILD), run=_harness_reports),
+            Tool(spec=spec(TURN_COMPACT), run=_harness_raises),
+            Tool(spec=spec(CHECK_NEW_INPUT), run=_harness_stateful),
+            Tool(spec=spec(FUNC_TOOL_UNLOAD), run=_ok),
+        ]
+    )
+
+
+def test_the_failure_state_helper_is_idempotent_and_leaves_others_alone() -> None:
+    stated = with_failure_state(CONTEXT_REBUILD, "the reason", confirmed=True)
+    assert stated == (
+        "the reason; nothing was rebuilt, and the context in hand is kept"
+    )
+    assert with_failure_state(CONTEXT_REBUILD, stated, confirmed=False) == stated, (
+        "an existing state sentence is not appended twice"
+    )
+    assert with_failure_state("ordinary", "the reason", confirmed=True) == (
+        "the reason"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_failed_harness_tool_result_names_the_unknown_state() -> None:
+    """A transport/body failure from harness names the unconfirmed state."""
+    text, ok = await harness_registry().execute(
+        ToolCall(id="c1", name=CONTEXT_REBUILD, arguments={})
+    )
+    assert ok is False
+    assert text == (
+        "Error: the peer said no; the rebuild's result was not confirmed, so "
+        "whether the context changed is unknown"
+    ), text
+
+    text, ok = await harness_registry().execute(
+        ToolCall(id="c2", name=TURN_COMPACT, arguments={})
+    )
+    assert ok is False
+    assert "ValueError: no" in text
+    assert "the compact's result was not confirmed" in text
+
+
+@pytest.mark.asyncio
+async def test_a_harness_error_that_already_states_its_state_is_not_doubled() -> None:
+    text, ok = await harness_registry().execute(
+        ToolCall(id="c1", name=CHECK_NEW_INPUT, arguments={})
+    )
+    assert ok is False
+    assert text.count("nothing was rebuilt, and the context in hand is kept") == 1
+    assert "the keep-list named no turn in hand" in text
+
+
+@pytest.mark.asyncio
+async def test_a_harness_call_that_never_ran_states_the_unchanged_state() -> None:
+    text, ok = await harness_registry().execute(
+        ToolCall(id="c1", name=CHECK_NEW_INPUT, arguments={}, error="bad arguments")
+    )
+    assert ok is False
+    assert text == (
+        "Error: bad arguments; no message was taken, and the inbox is unchanged"
+    ), text
+
+
+async def _missing(_name: str) -> CatalogueAnswer:
+    return CATALOGUE_MISSING
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_harness_name_states_the_unchanged_state() -> None:
+    registry = ToolRegistry([], exists=_missing)
+    text, ok = await registry.execute(
+        ToolCall(id="c1", name=FUNC_TOOL_UNLOAD, arguments={})
+    )
+    assert ok is False
+    assert "nothing was unloaded, and the loaded tool list is unchanged" in text

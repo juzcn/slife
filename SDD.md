@@ -1002,12 +1002,13 @@ shape.
    the decision model never validates its own answer. A provider failure's reason
    is `failure_text`'s words — the spelling the turn's `turn_done` line and
    `[TURN-FAILED:…]` use — carried into the tool call as a `failure_selection`
-   that also says nothing was rebuilt and the context in hand was kept. The next
-   decision's input leaves the pair out, so a failed decision is not the example
-   it copies.
+   that also says nothing was rebuilt and the context in hand was kept. The
+   decision instruction tells the model that a call visible in the conversation
+   is not an example; the conversation itself is not filtered.
 6. **A failure keeps what is in hand.** A rebuild whose selection cannot be read
    keeps the context it had; a compaction whose selection cannot be read hides
-   nothing; the turn continues either way, and the failure is in the tool result.
+   nothing; the turn continues either way, and the failure is in the tool result,
+   which names the reason and what is true after the failure.
 
 Both instances are the same call, and **each has its own instruction template**
 (`context_rebuild.j2` / `turn_compact.j2`): the forced call's overlay — the
@@ -1161,8 +1162,9 @@ every turn in hand named in `keep.turn_ids` with `recall: {}` — rebuilds
 nothing and is right only when every turn in hand serves the current work.
 
 The automatic path is a forced `_context_rebuild` call under §5.3's contract.
-The conversation is the input as the turn runs it, **minus the harness failure
-pair**, whose non-selection arguments must not be copied (`_decision_messages`).
+The conversation is the input as the turn runs it; the internal decision call is
+a black box to the agent, and the instruction tells the decision model that a
+call visible in the conversation is not an example.
 A model whose `compat.thinking: omit` refuses the thinking field is not
 overridden; a forced choice the endpoint still refuses is an LLM failure carried
 as a failure selection. A model left free in a tool-heavy conversation continues
@@ -1173,9 +1175,9 @@ Rules:
 - **A decision that did not happen is a tool failure, not a hidden one.** The
   provider's failure or a reply that is not the forced call is carried into the
   tool call as a failure selection, and the tool's error result names it; the
-  log carries `failure_text`. **The pair is not an example**: the next decision's
-  input drops every pair whose arguments are not a selection. A recall nobody
-  asked for is not a recall that found nothing.
+  log carries `failure_text`. The instruction tells the decision model that a
+  visible call is not an example. A recall nobody asked for is not a recall that
+  found nothing.
 - **The reports are counts; the ids are the pair's arguments.** The rebuild
   answers `keep in hand K/M, recalled R/O, final keep F, estimated message
   tokens ~N (P%)`: what the first keep kept of the turns in hand, what the recall

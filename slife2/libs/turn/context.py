@@ -391,6 +391,16 @@ class Decision:
 DECISION_FAILED = "the decision did not happen: "
 
 
+class Refusal(ValueError):
+    """A rebuild that cannot be applied, in the tool's own words.
+
+    A `ValueError` so both servers' existing refusal handling catches it, and a
+    distinct name so the runtime and the tool body agree on what a rebuild
+    refusal is.  The message carries the failure reason and what is true after
+    it: the context in hand was kept.
+    """
+
+
 def failure_selection(reason: str) -> str:
     """The failure the harness carries into `_context_rebuild`.
 
@@ -398,9 +408,7 @@ def failure_selection(reason: str) -> str:
     the tool a string it refuses instead of an empty selection.  The string is a
     sentence the agent reads: it names the failure **and** the fallback, because
     "`keep` is not a selection" alone reads like a malformed model answer rather
-    than a provider failure whose context was kept — and the next decision model
-    would otherwise see a wrong-shaped `_context_rebuild` call in the
-    conversation.
+    than a provider failure whose context was kept.
     """
     return (
         f"{DECISION_FAILED}{reason}; nothing was rebuilt, and the context in "

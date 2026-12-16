@@ -2884,6 +2884,7 @@ async def test_a_trim_answer_naming_no_names_is_refused_rather_than_read_as_none
     """
     import logging
 
+    from slife2.libs.host.paths import agent_dir
     from slife2.libs.turn import runtime as runtime_module
 
     async def no_names(_client: Any) -> dict[str, Any]:
@@ -2901,6 +2902,25 @@ async def test_a_trim_answer_naming_no_names_is_refused_rather_than_read_as_none
 
     assert result.data["text"] == "done", "bookkeeping did not fail the turn"
     assert "names it unloaded" in caplog.text
+    stored = json.loads(
+        sqlite3.connect(agent_dir("jack") / "turns.db")
+        .execute("SELECT messages FROM turn ORDER BY rowid DESC LIMIT 1")
+        .fetchone()[0]
+    )
+    trims = [
+        (message["tool_calls"][0], stored[index + 1])
+        for index, message in enumerate(stored)
+        if message.get("tool_calls")
+        and message["tool_calls"][0]["function"]["name"] == "_func_tool_unload"
+    ]
+    assert len(trims) == 1, "the failed trim is a visible pair in the turn"
+    _call, answer = trims[0]
+    assert answer["content"].startswith("Error: ")
+    assert "names it unloaded" in answer["content"]
+    assert (
+        "the trim's result was not confirmed, so the loaded tool list may have "
+        "changed" in answer["content"]
+    )
 
 
 @pytest.mark.asyncio
@@ -4012,6 +4032,24 @@ async def test_a_rebuild_hop_that_fails_is_not_asked_again(context) -> None:
 
     assert result.data["text"] == "done"
     assert reached == [CONTEXT_REBUILD], f"one attempt for the turn (reached={reached})"
+    first_call = backend.calls[0][0]
+    call = next(
+        call
+        for message in first_call
+        if message.role == "assistant"
+        for call in (message.tool_calls or ())
+        if call.name == CONTEXT_REBUILD
+    )
+    answer = next(
+        message
+        for message in first_call
+        if message.role == "tool" and message.tool_call_id == call.id
+    )
+    assert "the context server is down" in str(answer.content)
+    assert (
+        "the rebuild's result was not confirmed, so whether the context changed "
+        "is unknown" in str(answer.content)
+    )
 
 
 @pytest.mark.asyncio

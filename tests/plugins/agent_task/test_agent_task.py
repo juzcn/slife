@@ -2182,6 +2182,11 @@ async def test_a_task_stops_asking_a_failed_selector(hub, window) -> None:
         if call.name == TURN_COMPACT
     ]
     assert len(pairs) == 1, "one pair, carrying the failure"
+    assert any(
+        message.role == "tool"
+        and "nothing was hidden, and the view is unchanged" in str(message.content)
+        for message in built.messages()
+    ), "the failure result says what is true after it"
 
 
 async def test_a_tasks_attach_image_lands_on_its_own_next_call(

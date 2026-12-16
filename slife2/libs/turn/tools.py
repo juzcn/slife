@@ -359,6 +359,52 @@ LIVE_CONVERSATION_TOOLS = frozenset(
     {CHECK_NEW_INPUT, ATTACH_IMAGE, TURN_COMPACT, CONTEXT_REBUILD, CONTEXT_USAGE}
 )
 
+#: The post-failure state each LLM-facing harness tool's error result carries,
+#: as `(confirmed, unconfirmed)`: what is true when the tool itself refused a
+#: call (nothing moved), and the honest fallback when a transport or response
+#: failure leaves the outcome unknown.
+HARNESS_FAILURE_STATES: dict[str, tuple[str, str]] = {
+    CONTEXT_REBUILD: (
+        "nothing was rebuilt, and the context in hand is kept",
+        "the rebuild's result was not confirmed, so whether the context changed "
+        "is unknown",
+    ),
+    TURN_COMPACT: (
+        "nothing was hidden, and the view is unchanged",
+        "the compact's result was not confirmed, so whether the view changed "
+        "is unknown",
+    ),
+    CHECK_NEW_INPUT: (
+        "no message was taken, and the inbox is unchanged",
+        "the call's result was not confirmed, so whether a waiting message was "
+        "taken is unknown",
+    ),
+    FUNC_TOOL_UNLOAD: (
+        "nothing was unloaded, and the loaded tool list is unchanged",
+        "the trim's result was not confirmed, so the loaded tool list may have changed",
+    ),
+}
+
+
+def with_failure_state(name: str, reason: str, *, confirmed: bool) -> str:
+    """One harness tool failure: its reason followed by the post-failure state.
+
+    Idempotent: a reason that already carries either state sentence (a tool
+    body's refusal, or the harness's own `failure_selection`) is returned as
+    it stands.  A name that is not one of the four harness tools is returned
+    unchanged, so an ordinary tool's error text is never touched.
+    """
+    states = HARNESS_FAILURE_STATES.get(name)
+    if states is None:
+        return reason
+    confirmed_state, unconfirmed = states
+    if confirmed_state in reason or unconfirmed in reason:
+        return reason
+    state = confirmed_state if confirmed else unconfirmed
+    stripped = reason.strip().rstrip(".; ")
+    return f"{stripped}; {state}" if stripped else f"the call failed; {state}"
+
+
 #: What a tool call that never produced an answer is recorded as.  **One
 #: spelling, two producers**: the loop completes a batch an interruption cut
 #: short with it (`AgentLoop.run_turn`), and a rebuilt list repairs an orphaned
@@ -959,11 +1005,14 @@ class ToolRegistry:
         tool = self._tools.get(call.name)
         if tool is None:
             text, ok = await self._unknown(call)
+            if not ok:
+                text = with_failure_state(call.name, text, confirmed=True)
             return ToolAnswer(text, ok)
 
         if call.error is not None:
             logger.info("tool call %s was not dispatched: %s", call.name, call.error)
-            return ToolAnswer(f"Error: {call.error}", False)
+            reason = with_failure_state(call.name, str(call.error), confirmed=True)
+            return ToolAnswer(f"Error: {reason}", False)
 
         try:
             result = await tool.run(call.arguments)
@@ -979,7 +1028,8 @@ class ToolRegistry:
             # discount them by hand.  The failure still reaches the model as
             # text, and this line is the trace of it.
             logger.info("tool %s failed: %s", call.name, exc)
-            return ToolAnswer(f"Error: {exc}", False)
+            reason = with_failure_state(call.name, str(exc), confirmed=False)
+            return ToolAnswer(f"Error: {reason}", False)
         except Exception as exc:  # noqa: BLE001 - a tool failure is a message, never an exception
             # **A harness failure is not a tool failure.**  `unreadable` is the
             # distinct type a hub from another build raises; handing it to the
@@ -998,7 +1048,10 @@ class ToolRegistry:
             # name, and the log is the only place the frame it came from is
             # written down.
             logger.warning("tool %s raised: %s", call.name, exc, exc_info=exc)
-            return ToolAnswer(f"Error: {type(exc).__name__}: {exc}", False)
+            reason = with_failure_state(
+                call.name, f"{type(exc).__name__}: {exc}", confirmed=False
+            )
+            return ToolAnswer(f"Error: {reason}", False)
 
     async def _unknown(self, call: ToolCall) -> tuple[str, bool]:
         """The sentence for a call outside the request's list, and `ok=False`.

@@ -22,7 +22,7 @@ from slife2.libs.host.config import (
     default_config,
 )
 from slife2.libs.plugin.protocol import UnreadableAnswer, unreadable
-from slife2.libs.turn.compact import report
+from slife2.libs.turn.compact import Refusal, report
 from slife2.libs.turn.compact import view as compact_view
 from slife2.libs.turn.context import context_usage
 from slife2.libs.turn.messages import Message, ToolCall, Usage
@@ -934,20 +934,17 @@ async def test_a_decision_that_cannot_be_called_is_a_failure_selection() -> None
     ) == {"compact": "the selector call failed: RuntimeError: the provider is down"}
 
 
-async def test_the_decision_does_not_read_a_harness_failure_pair() -> None:
-    """The pair stays in the conversation, but not in the next decision's input.
+async def test_the_decision_reads_the_whole_conversation_as_it_runs() -> None:
+    """The decision model is an implementation detail to the agent.
 
-    A failed rebuild writes `_context_rebuild` with the failure sentence under
-    `keep`; the agent must read it, but the next decision model must not see it
-    as an example of the tool it is about to fill.  A valid past pair stays: it
-    is a real selection and a useful example.
+    The conversation is handed over as the turn runs it, including a failed
+    call pair: nothing is filtered from the input.  The instruction's reminder
+    that a visible call is not an example is the only guard.
     """
     failed_call = ToolCall(
         id="_harness_context_rebuild_failed",
         name="_context_rebuild",
         arguments={
-            # The shape the failed turn stored: an older failure sentence has
-            # no `DECISION_FAILED` prefix, and the filter must drop it too.
             "keep": "the decision model did not answer: ToolError: Request timed out",
             "recall": {},
         },
@@ -978,13 +975,20 @@ async def test_the_decision_does_not_read_a_harness_failure_pair() -> None:
     await wired(store).decide_context(IDENTITY, messages, REF.reference)
 
     sent = store.calls[0][1]["messages"]
-    assert [message["role"] for message in sent] == ["user", "assistant", "tool"]
-    assert sent[1]["tool_calls"][0]["id"] == valid_call.id
-    assert sent[2]["tool_call_id"] == valid_call.id
+    assert [message["role"] for message in sent] == [
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+        "tool",
+    ]
+    assert sent[1]["tool_calls"][0]["id"] == failed_call.id
+    assert sent[2]["tool_call_id"] == failed_call.id
+    assert sent[3]["tool_calls"][0]["id"] == valid_call.id
 
 
-async def test_the_selector_does_not_read_a_harness_failure_pair() -> None:
-    """The same rule for `_turn_compact`: the failed pair is not an example."""
+async def test_the_selector_reads_the_whole_view_as_it_runs() -> None:
+    """The selector's input is the view as it runs, failed pair included."""
     failed_call = ToolCall(
         id="_harness_turn_compact_failed",
         name="_turn_compact",
@@ -1004,7 +1008,93 @@ async def test_the_selector_does_not_read_a_harness_failure_pair() -> None:
     await wired(store).select_live(IDENTITY, messages, ["cur.0"], REF.reference, 1024)
 
     sent = store.calls[0][1]["messages"]
-    assert [message["role"] for message in sent] == ["user"]
+    assert [message["role"] for message in sent] == ["user", "assistant", "tool"]
+    assert sent[1]["tool_calls"][0]["id"] == failed_call.id
+    assert sent[2]["tool_call_id"] == failed_call.id
+
+
+async def test_a_failed_rebuild_states_the_reason_and_the_kept_context() -> None:
+    """A rebuild refusal names why and what is true: the context is kept."""
+    state = View(a_view())
+
+    with pytest.raises(ValueError) as raised:
+        await wired(Store()).apply_rebuild(
+            IDENTITY,
+            state,
+            REF.reference,
+            publish=True,
+            context_tokens=0,
+            prompt_window=1024,
+            keep={"turn_ids": "1"},
+            recall={},
+        )
+
+    assert "keep.turn_ids" in str(raised.value)
+    assert "nothing was rebuilt, and the context in hand is kept" in str(raised.value)
+    assert state.messages == a_view(), "a refused rebuild leaves the view untouched"
+
+    runtime = TurnRuntime(
+        default_config(),
+        context_client=Down(RuntimeError("the context server is down")),
+    )
+    with pytest.raises(ValueError) as raised:
+        await runtime.apply_rebuild(
+            IDENTITY,
+            state,
+            REF.reference,
+            publish=True,
+            context_tokens=0,
+            prompt_window=1024,
+            keep={"turn_ids": []},
+            recall={},
+        )
+    assert "the context server is down" in str(raised.value)
+    assert "nothing was rebuilt, and the context in hand is kept" in str(raised.value)
+
+
+async def test_compaction_refusals_state_the_reason_and_the_unchanged_view() -> None:
+    """Every `_turn_compact` refusal says nothing was hidden and the view stands."""
+    state = View(a_view())
+    with pytest.raises(Refusal) as raised:
+        await wired(Store()).apply_compaction(
+            IDENTITY,
+            state,
+            REF.reference,
+            selection=None,
+            context_tokens=0,
+            prompt_window=1024,
+        )
+    assert "a compaction needs a selection" in str(raised.value)
+    assert "nothing was hidden, and the view is unchanged" in str(raised.value)
+    assert not state.compact_hold, "no selection does not newly hold the pass"
+
+    with pytest.raises(Refusal) as raised:
+        await wired(Store()).apply_compaction(
+            IDENTITY,
+            state,
+            REF.reference,
+            selection="the selector did not answer: RuntimeError: down",
+            context_tokens=0,
+            prompt_window=1024,
+        )
+    assert "the selector did not answer: RuntimeError: down" in str(raised.value)
+    assert "nothing was hidden, and the view is unchanged" in str(raised.value)
+    assert state.compact_hold, "an unreadable selection stops the automatic pass"
+
+    state = View(a_view())
+    with pytest.raises(Refusal) as raised:
+        await wired(Store()).apply_compaction(
+            IDENTITY,
+            state,
+            REF.reference,
+            selection=["9.9"],
+            context_tokens=0,
+            prompt_window=1024,
+        )
+    assert "does not offer" in str(raised.value)
+    assert "nothing was hidden, and the view is unchanged" in str(raised.value)
+    assert state.hidden == set()
+    assert state.compact_hold
 
 
 async def test_an_unreadable_answer_fails_the_turn_rather_than_becoming_arguments() -> (
@@ -1065,8 +1155,8 @@ async def test_nothing_is_written_when_nothing_left() -> None:
     assert messages == []
 
 
-async def test_a_trim_that_cannot_be_read_raises_and_writes_nothing() -> None:
-    """The caller decides how to report it; the pair is never half-written."""
+async def test_a_trim_that_cannot_be_read_raises_and_writes_its_error_pair() -> None:
+    """The failure is written as the pair's error, with its state, then raised."""
     runtime = TurnRuntime(
         default_config(),
         hub_client=Hub({"refused": [], "not_loaded": [], "text": "the list is fine"}),
@@ -1076,7 +1166,35 @@ async def test_a_trim_that_cannot_be_read_raises_and_writes_nothing() -> None:
     with pytest.raises(UnreadableAnswer, match="names it unloaded"):
         await runtime.trim(messages)
 
-    assert messages == []
+    assert [message.role for message in messages] == ["assistant", "tool"]
+    call = messages[0].tool_calls[0]
+    assert call.name == "_func_tool_unload"
+    assert call.id.startswith("_harness_")
+    assert messages[1].tool_call_id == call.id
+    assert messages[1].content.startswith("Error: ")
+    assert "names it unloaded" in messages[1].content
+    assert (
+        "the trim's result was not confirmed, so the loaded tool list may have "
+        "changed" in messages[1].content
+    )
+
+
+async def test_a_trim_that_cannot_reach_the_hub_writes_its_error_pair() -> None:
+    """A hub failure is also a visible pair whose result names the unknown state."""
+
+    class Broken:
+        async def call_tool(self, *_args: Any, **_kwargs: Any) -> Any:
+            raise RuntimeError("the hub is down")
+
+    runtime = TurnRuntime(default_config(), hub_client=Broken())
+    messages: list[Message] = []
+
+    with pytest.raises(RuntimeError, match="the hub is down"):
+        await runtime.trim(messages)
+
+    assert [message.role for message in messages] == ["assistant", "tool"]
+    assert "Error: the hub is down" in messages[1].content
+    assert "the loaded tool list may have changed" in messages[1].content
 
 
 # ── the model ────────────────────────────────────────────────────────────────

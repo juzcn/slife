@@ -43,6 +43,7 @@ from typing import Any
 from slife2.libs.turn.context import context_usage, with_note
 from slife2.libs.turn.messages import Message
 from slife2.libs.turn.tokens import estimate_turn_tokens
+from slife2.libs.turn.tools import TURN_COMPACT, with_failure_state
 
 
 class Refusal(Exception):
@@ -73,6 +74,11 @@ def unreadable_selection(value: object) -> str:
     parser's "not an array", which loses the reason.
     """
     return f"the compaction selection could not be read: {value}"
+
+
+def failure(reason: str) -> str:
+    """A compaction failure, with what is true after it: nothing was hidden."""
+    return with_failure_state(TURN_COMPACT, reason, confirmed=True)
 
 
 @dataclass(frozen=True)
@@ -383,14 +389,11 @@ def report(result: Compacted, *, recorded: bool = True) -> str:
     subject = "turn" if recorded else "task"
     usage = f" Estimated message tokens ~{result.tokens}." if result.tokens else ""
     if result.refused:
-        return (
-            f"No compaction: {result.refused}. The {subject} continues on its "
-            f"full view.{usage}"
-        )
+        return f"No compaction: {failure(result.refused)}.{usage}"
     if result.decision:
         return (
-            f"No compaction: the selector did not answer ({result.decision}). "
-            f"The {subject} continues on the full context.{usage}"
+            f"No compaction: "
+            f"{failure(f'the selector did not answer ({result.decision})')}.{usage}"
         )
     held = _held_note(result.held)
     if not result.dropped:

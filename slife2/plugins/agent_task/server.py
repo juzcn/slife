@@ -817,7 +817,10 @@ def build_server(
             stands in for; the restored list is the snapshot and the rebuild
             replaces its historical prefix only.  The turn running is carried
             verbatim, exactly as on the agent server, and the decision is made
-            from the live context — the task's own opening is in it.
+            from the live context — the task's own opening is in it.  A failure
+            is a tool error naming the reason and that nothing was rebuilt and
+            the context in hand is kept, in the same shape the agent server
+            returns.
             """
             try:
                 applied = await runtime.apply_rebuild(

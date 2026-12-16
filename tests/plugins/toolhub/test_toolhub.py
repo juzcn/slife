@@ -2507,6 +2507,10 @@ async def test_a_trim_answer_without_unloaded_is_not_a_trim_that_took_nothing(
     assert answer["ok"] is False, "an unreadable answer is a failure"
     assert "within its budget" not in answer["text"], "not a verdict"
     assert "could not be read" in answer["text"], "and it names what was wrong"
+    assert (
+        "the trim's result was not confirmed, so the loaded tool list may have "
+        "changed" in answer["text"]
+    ), "the failure also names what may be true after it"
 
 
 @pytest.mark.asyncio

@@ -88,7 +88,7 @@ from slife2.libs.turn.tools import (
     ApprovalRequest,
     ApprovalVerdict,
     ToolRegistry,
-    is_harness_call,
+    with_failure_state,
 )
 
 logger = logging.getLogger(__name__)
@@ -281,67 +281,6 @@ def _context_message(message: Message) -> dict[str, Any]:
     if message.mid:
         payload["_mid"] = message.mid
     return payload
-
-
-def _readable_selection(call: ToolCall) -> bool:
-    """Whether a harness call's arguments are the current selection shape.
-
-    **Only the schema decides what an example is.**  A valid past
-    `_context_rebuild` / `_turn_compact` pair is a real selection the model
-    made and may be kept; a failure pair carries a string under the selection
-    field and is not one.  The check is the tool's own (`rebuild_selection` for
-    the rebuild, the list shape for the compaction), so the filter and the tool
-    agree about what "readable" means.
-    """
-    if call.name == CONTEXT_REBUILD:
-        try:
-            decisions.rebuild_selection(
-                call.arguments.get("keep"), call.arguments.get("recall")
-            )
-        except ValueError:
-            return False
-        return True
-    if call.name == TURN_COMPACT:
-        return isinstance(call.arguments.get("compact"), list)
-    return True
-
-
-def _decision_messages(messages: list[Message]) -> list[Message]:
-    """The live context a decision model reads, without harness failure pairs.
-
-    **A failed decision's pair is not an example.**  The harness writes
-    `_context_rebuild` / `_turn_compact` with a failure sentence under the
-    selection field, and the tool answers with its refusal.  The agent must
-    read that pair, so it stays in the conversation — but the next decision
-    model is about to fill the same tool, and a model that copies the pair's
-    shape reproduces the failure.  The filter is for the decision call only:
-    the turn's own list, the record and its `[MESSAGE:…]` ids are untouched.
-    A valid past pair is kept; it is a real selection and a useful example.
-
-    A tool result whose call was dropped goes with it; leaving it behind would
-    show the decision model a result with no call, which is not a conversation
-    any provider accepts.
-    """
-    failed: set[str] = set()
-    kept: list[Message] = []
-    for message in messages:
-        if message.role == "assistant" and message.tool_calls:
-            bad = {
-                call.id
-                for call in message.tool_calls
-                if is_harness_call(call.id)
-                and call.name in (CONTEXT_REBUILD, TURN_COMPACT)
-                and not _readable_selection(call)
-            }
-            if bad:
-                # The assistant message goes whole: dropping only the failed
-                # call would leave a call whose result no longer follows it.
-                failed.update(bad)
-                continue
-        if message.role == "tool" and message.tool_call_id in failed:
-            continue
-        kept.append(message)
-    return kept
 
 
 def _turn_id_list(payload: dict[str, Any]) -> list[int]:
@@ -863,9 +802,8 @@ class TurnRuntime:
         prints — the same one the status bar shows.  An answer this build cannot
         read is the context store's refusal (`unreadable`), not a decision.
 
-        **A harness failure pair is not handed on.**  The conversation keeps the
-        pair the failed rebuild wrote; the decision model must not see it as an
-        example of the tool it is about to fill (`_decision_messages`).
+        The conversation is handed over as it runs — the decision model reads
+        the same conversation the agent does.
         """
         payload = tool_payload(
             await (await self.memory()).call_tool(
@@ -873,10 +811,7 @@ class TurnRuntime:
                 {
                     "agent": identity[0],
                     "subagent": identity[1],
-                    "messages": [
-                        _context_message(message)
-                        for message in _decision_messages(messages)
-                    ],
+                    "messages": [_context_message(message) for message in messages],
                     "model": model,
                     "context_tokens": context_tokens,
                     "prompt_window": prompt_window,
@@ -912,9 +847,7 @@ class TurnRuntime:
         words (`failure_text`), so the tool refuses them and the agent reads a
         tool error naming what went wrong rather than an empty call.  The
         sentence is `failure_selection`: it also says the context in hand was
-        kept, so the pair cannot be read as a malformed model answer — and the
-        next decision's input filters it out (`_decision_messages`) rather than
-        offering it as an example.
+        kept, so the pair cannot be read as a malformed model answer.
 
         **The pair the loop writes carries the tool's own argument names.**  A
         decision answer in another shape — a historical `context`/`mode` call the
@@ -1113,10 +1046,8 @@ class TurnRuntime:
         turn.  `context_tokens` and `prompt_window` are the figure the status
         bar shows, carried so the selector's instruction can print the same one.
 
-        **A harness failure pair is not handed on**, for `decide_context`'s
-        reason: the view still holds the failed `_turn_compact` pair, and a
-        selector that copied its string shape would write the same failure.  The
-        view the tool itself applies a selection to is untouched.
+        The view is handed over as it runs — the selector reads the same
+        conversation the agent does.
         """
         payload = tool_payload(
             await (await self.memory()).call_tool(
@@ -1124,9 +1055,7 @@ class TurnRuntime:
                 {
                     "agent": identity[0],
                     "subagent": identity[1],
-                    "messages": [
-                        message.to_wire() for message in _decision_messages(messages)
-                    ],
+                    "messages": [message.to_wire() for message in messages],
                     "selectable": list(selectable),
                     "model": model,
                     "context_tokens": context_tokens,
@@ -1390,22 +1319,31 @@ class TurnRuntime:
         marks the figure `~` (`compact.view_usage`).
         """
         if selection is None:
-            raise compact.Refusal(compact.NO_SELECTION)
+            raise compact.Refusal(compact.failure(compact.NO_SELECTION))
         if isinstance(selection, str):
             view.compact_hold = True
-            raise compact.Refusal(compact.unreadable_selection(selection))
-        result = await self.compact_turn(
-            identity,
-            view.messages,
-            view.hidden,
-            model,
-            context_tokens=context_tokens,
-            prompt_window=prompt_window,
-            selection=selection,
-        )
+            raise compact.Refusal(
+                compact.failure(compact.unreadable_selection(selection))
+            )
+        try:
+            result = await self.compact_turn(
+                identity,
+                view.messages,
+                view.hidden,
+                model,
+                context_tokens=context_tokens,
+                prompt_window=prompt_window,
+                selection=selection,
+            )
+        except UnreadableAnswer:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a failed compaction keeps the view
+            raise compact.Refusal(
+                compact.failure(str(exc) or type(exc).__name__)
+            ) from None
         if result.refused:
             view.compact_hold = True
-            raise compact.Refusal(result.refused)
+            raise compact.Refusal(compact.failure(result.refused))
         view.compact_hold = result.dropped == 0 or bool(result.decision)
         return replace(
             result,
@@ -1435,18 +1373,26 @@ class TurnRuntime:
         at = compact.opening(view.messages)
         if at is None:
             return None
-        selection = decisions.rebuild_selection(keep, recall)
-        rebuilt = await self.rebuild(
-            identity,
-            view.messages,
-            view.turn_ids,
-            view.covered,
-            model,
-            publish=publish,
-            context_tokens=context_tokens,
-            prompt_window=prompt_window,
-            selection=selection,
-        )
+        try:
+            selection = decisions.rebuild_selection(keep, recall)
+            rebuilt = await self.rebuild(
+                identity,
+                view.messages,
+                view.turn_ids,
+                view.covered,
+                model,
+                publish=publish,
+                context_tokens=context_tokens,
+                prompt_window=prompt_window,
+                selection=selection,
+            )
+        except UnreadableAnswer:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a failed rebuild keeps the context
+            reason = str(exc) or type(exc).__name__
+            raise decisions.Refusal(
+                with_failure_state(CONTEXT_REBUILD, reason, confirmed=True)
+            ) from None
         # **The prefix moves; the suffix does not.**  `carried` is everything
         # from the opening on, and its length is what the new index preserves.
         carried = len(view.messages) - at
@@ -1496,13 +1442,37 @@ class TurnRuntime:
         that knows the pair; a caller with nobody watching passes the default
         observer, which drops them.
 
-        **A failure is raised, not swallowed.**  The turn is over and has been
-        answered, and how to report bookkeeping is each caller's: the agent
-        server warns and trusts its next tool-list read to surface a dead hub;
-        a task says it at error because it has no next turn to surface it on.
+        **A failure is raised, not swallowed — and it is written down first.**
+        A trim whose call fails before an answer arrives still writes its
+        `_func_tool_unload` pair with the error text (reason + what is true
+        after it) and emits its events, so the agent's next turn reads what
+        happened; the error is then re-raised, and the caller reports
+        bookkeeping in its own way (the agent server warns and trusts its next
+        tool-list read to surface a dead hub; a task says it at error because
+        it has no next turn to surface it on).
         """
-        found = await unload_tools(await self.hub())
-        unloaded, text = trim_answer(found)
+        try:
+            found = await unload_tools(await self.hub())
+            unloaded, text = trim_answer(found)
+        except Exception as exc:  # noqa: BLE001 - recorded as the pair's error, then raised
+            reason = str(exc) or type(exc).__name__
+            failed = f"Error: {with_failure_state(FUNC_TOOL_UNLOAD, reason, confirmed=False)}"
+            call = harness_call(FUNC_TOOL_UNLOAD)
+            messages.append(Message(role="assistant", content=None, tool_calls=[call]))
+            messages.append(Message(role="tool", content=failed, tool_call_id=call.id))
+            await emit(observer, ToolCallStarted(call.id, call.name, call.arguments))
+            await emit(
+                observer,
+                ToolCallFinished(
+                    call_id=call.id,
+                    name=call.name,
+                    ok=False,
+                    result_preview=preview(failed),
+                    result_chars=len(failed),
+                    elapsed_ms=0,
+                ),
+            )
+            raise
         if not unloaded:
             return []
         call = harness_call(FUNC_TOOL_UNLOAD)

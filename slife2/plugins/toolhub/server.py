@@ -250,7 +250,7 @@ from slife2.libs.store.index import Embedder
 from slife2.libs.store.textindex import terms
 from slife2.libs.turn import attachments
 from slife2.libs.turn.tools import FUNC_TOOL_UNLOAD as _FUNC_TOOL_UNLOAD
-from slife2.libs.turn.tools import as_tool_text
+from slife2.libs.turn.tools import as_tool_text, with_failure_state
 
 logger = logging.getLogger(__name__)
 
@@ -2097,7 +2097,16 @@ def local_tools(
         depend on this list, this catalogue or this routing being in any
         particular state, and `_func_tool_unload` is where that is argued.
         """
-        found = await unload_tools(catalogue, live_sources(), _names_of(arguments))
+        try:
+            names = _names_of(arguments)
+        except ToolError as exc:
+            raise ToolError(
+                with_failure_state(FUNC_TOOL_UNLOAD, str(exc), confirmed=True)
+            ) from None
+        try:
+            found = await unload_tools(catalogue, live_sources(), names)
+        except Exception as exc:  # noqa: BLE001 - a refused trim names its state
+            raise ToolError(_unload_failure(exc)) from None
         # **Every one of the five lists is a verdict about a name, and all five
         # are the answer.**  Nothing here is a failure: the model asked about its
         # own list and this is what is true of it — `tool_search` cannot go
@@ -2105,7 +2114,10 @@ def local_tools(
         # and a name already out of the list is the state the model asked for.
         # The one caller that must not read it as a judgement is the harness,
         # which asks with no names and reads `unloaded` (`trim_answer`).
-        return _unload_answer(found)
+        try:
+            return _unload_answer(found)
+        except Exception as exc:  # noqa: BLE001 - a refused trim names its state
+            raise ToolError(_unload_failure(exc)) from None
 
     return [
         LocalTool(
@@ -2185,6 +2197,16 @@ async def load_tools(catalogue: Catalogue, names: Sequence[str]) -> dict[str, An
         else:
             loaded.append(name)
     return {"loaded": loaded, "refused": refused}
+
+
+def _unload_failure(exc: BaseException) -> str:
+    """One failed unload, with the honest post-failure state.
+
+    The unload may have executed before a transport or response failure, so
+    the state is the unconfirmed one: the loaded list may have changed.
+    """
+    reason = str(exc) if isinstance(exc, ToolError) else f"{type(exc).__name__}: {exc}"
+    return with_failure_state(FUNC_TOOL_UNLOAD, reason, confirmed=False)
 
 
 async def unload_tools(
@@ -3877,15 +3899,19 @@ def build_server(
             already out of the list), and `text`, the same thing said in a
             sentence.
         """
-        found = await unload_tools(
-            catalogue,
-            live_sources(),
-            list(names or []),
-        )
+        try:
+            found = await unload_tools(
+                catalogue,
+                live_sources(),
+                list(names or []),
+            )
+            answer = _unload_answer(found)
+        except Exception as exc:  # noqa: BLE001 - a refused trim names its state
+            raise ToolError(_unload_failure(exc)) from None
         # `text` is the same answer said as the model reads it — the harness
         # writes the trim into the conversation as a tool pair, and the pair's
         # result is text on every wire (`slife2.clients.toolclient.trim_answer`).
-        return {**found, "text": as_tool_text(_unload_answer(found))}
+        return {**found, "text": as_tool_text(answer)}
 
     @mcp.tool
     async def servers(fresh: bool = True) -> dict[str, Any]:

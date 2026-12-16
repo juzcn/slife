@@ -49,6 +49,7 @@ from slife2.libs.turn.tools import (
     CatalogueAnswer,
     Tool,
     ToolAnswer,
+    ToolFailed,
     ToolRegistry,
 )
 
@@ -321,6 +322,47 @@ async def test_a_harness_tool_is_called_through_the_registry() -> None:
     assert [
         event.call_id for event in observer.events if isinstance(event, ToolCallStarted)
     ] == ["c1"]
+
+
+async def test_a_failed_harness_auto_call_matches_a_model_call() -> None:
+    """Harness auto and model calls see the same failure result, state included."""
+
+    async def broken(_arguments: dict[str, Any]) -> str:
+        raise ToolFailed("the hub is down")
+
+    harness_tools = [*tools(), a_tool("_check_new_input", broken)]
+
+    asked = 0
+
+    async def auto() -> AutoCall | None:
+        nonlocal asked
+        asked += 1
+        return AutoCall("_check_new_input") if asked == 1 else None
+
+    auto_messages: list[Message] = []
+    await AgentLoop(
+        FakeBackend(text_turn("done")), ToolRegistry(harness_tools)
+    ).run_turn(auto_messages, "one", auto=auto)
+    auto_result = next(m.content for m in auto_messages if m.role == "tool")
+
+    model_messages: list[Message] = []
+    model_backend = FakeBackend(
+        tool_turn(ToolCall(id="c1", name="_check_new_input", arguments={})),
+        text_turn("done"),
+    )
+    await AgentLoop(model_backend, ToolRegistry(harness_tools)).run_turn(
+        model_messages, "one"
+    )
+    model_result = next(
+        m.content for m in model_messages if m.role == "tool" and m.tool_call_id == "c1"
+    )
+
+    expected = (
+        "Error: the hub is down; the call's result was not confirmed, so "
+        "whether a waiting message was taken is unknown"
+    )
+    assert auto_result == expected
+    assert model_result == expected
 
 
 async def test_a_large_cut_in_is_fitted_like_any_other_result() -> None:

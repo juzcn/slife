@@ -883,6 +883,12 @@ async def test_a_selection_naming_an_id_the_view_does_not_offer_is_refused(
         and "does not offer" in str(message.get("content"))
         for message in rows
     ), "the tool error names the id the view never showed"
+    assert any(
+        message.get("role") == "tool"
+        and "nothing was hidden, and the view is unchanged"
+        in str(message.get("content"))
+        for message in rows
+    ), "the error also says what is true after the refusal"
 
 
 @pytest.mark.asyncio
@@ -915,6 +921,12 @@ async def test_a_malformed_selection_is_a_tool_error_not_a_silent_no_op(
     assert any(
         message.get("role") == "tool"
         and "could not be read" in str(message.get("content"))
+        for message in rows
+    )
+    assert any(
+        message.get("role") == "tool"
+        and "nothing was hidden, and the view is unchanged"
+        in str(message.get("content"))
         for message in rows
     )
 
@@ -952,6 +964,9 @@ async def test_a_selector_failure_does_not_fail_the_turn(tmp_path, monkeypatch) 
     assert report, "the pair names the failure rather than swallowing it"
     assert "RuntimeError: the provider is down" in str(report[0]), (
         "the provider's own words are in the report, as on a failed turn's line"
+    )
+    assert "nothing was hidden, and the view is unchanged" in str(report[0]), (
+        "the failure names what is true after it"
     )
     # One selector call, and no repair: the failure is the tool's result.
     final = backend.calls[-1][0]
@@ -1003,3 +1018,76 @@ async def test_a_failed_selector_is_not_asked_again_this_turn(
         if call["function"]["name"] == TURN_COMPACT
     ]
     assert len(pairs) == 1, "one pair, carrying the failure"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_automatic_rebuild_states_reason_and_kept_context(
+    tmp_path, monkeypatch
+) -> None:
+    """The harness-called rebuild's failure names why and what was kept."""
+    monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
+    cfg = config_over()
+
+    async def broken(
+        agent: str,
+        subagent: str,
+        model: str,
+        messages: list[dict],
+        *,
+        usage: str = "",
+        **_kwargs: Any,
+    ) -> str:
+        raise RuntimeError("the provider is down")
+
+    answer = await run_turn(cfg, FakeBackend(answered("done")), no_drop, ask=broken)
+
+    assert answer.data["text"] == "done"
+    rows = stored_messages()
+    calls = [
+        call
+        for message in rows
+        if message.get("role") == "assistant"
+        for call in (message.get("tool_calls") or [])
+        if call["function"]["name"] == CONTEXT_REBUILD
+    ]
+    assert calls and calls[0]["id"].startswith("_harness_context_rebuild_")
+    results = [
+        message.get("content")
+        for message in rows
+        if message.get("role") == "tool"
+        and message.get("tool_call_id") == calls[0]["id"]
+    ]
+    assert results, "the harness pair is in the turn"
+    assert "the decision did not happen" in str(results[0])
+    assert "RuntimeError: the provider is down" in str(results[0])
+    assert "nothing was rebuilt, and the context in hand is kept" in str(results[0])
+
+
+@pytest.mark.asyncio
+async def test_a_model_called_rebuild_failure_states_reason_and_kept_context(
+    tmp_path, monkeypatch
+) -> None:
+    """The agent's own failed rebuild answers with the same reason and state."""
+    monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
+    cfg = config_over()
+    backend = FakeBackend(
+        calling(
+            CONTEXT_REBUILD,
+            {"keep": {"turn_ids": [999]}, "recall": {}},
+            "c1",
+        ),
+        answered("done"),
+    )
+
+    answer = await run_turn(cfg, backend, no_drop)
+
+    assert answer.data["text"] == "done"
+    rows = stored_messages()
+    results = [
+        message.get("content")
+        for message in rows
+        if message.get("role") == "tool" and message.get("tool_call_id") == "c1"
+    ]
+    assert results
+    assert "the keep-list named no turn in hand" in str(results[0])
+    assert "nothing was rebuilt, and the context in hand is kept" in str(results[0])
