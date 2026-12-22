@@ -29,13 +29,13 @@ that varies about it, which is who calls it:
   machinery calls it on the model's behalf, at a moment the machinery decides,
   and it would be called whether or not the model ever chose it.  *LLM-visible*
   is why there are so few: the call is written into the conversation as a pair,
-  and a pair has to name a tool the request declares.  **There are four**,
-  `_func_tool_unload`, `_check_new_input`, `_turn_compact` and
-  `_context_rebuild`, and that is the whole class.  The last two are the ones
-  whose model call is *wanted* as well as harmless: a turn that sees its own
-  context filling may ask for the same compaction the harness would have asked
-  for at the next threshold, and a turn that sees an unrelated message arrive
-  may ask for the history to be rebuilt around it.
+  and a pair has to name a tool the request declares.  **There are three**,
+  `_check_new_input`, `_turn_compact` and `_context_rebuild`, and that is the
+  whole class.  The last two are the ones whose model call is *wanted* as well
+  as harmless: a turn that sees its own context filling may ask for the same
+  compaction the harness would have asked for at the next threshold, and a turn
+  that sees an unrelated message arrive may ask for the history to be rebuilt
+  around it.
 
 **And the guard has to be there, because there is nowhere else for it to be.**  A
 pair has to name a declared tool, so a harness tool is in the model's list, where
@@ -45,25 +45,24 @@ class is not protected by forbidding the call, and cannot be.
 **A harness tool has to be harmless when the model calls it, or it cannot be
 one.**
 
-That is a condition, not an invitation.  Each of the first two is the
+That is a condition, not an invitation.  `_check_new_input` is the
 *machinery's* move, made at a moment the machinery knows is the right one, and a
 call from the model is not wanted — the boundary is how a message is meant to
 arrive.  What the design guarantees is only that the unwanted call is not a
 damaging one:
-`_func_tool_unload` refuses the names in `tool_load.autoload` and can otherwise
-only shorten the model's own list, and `_check_new_input` hands over a message
-the next boundary would have handed over anyway, so a call from the model is
-the same thing sooner rather than something new.  `_turn_compact` and
-`_context_rebuild` are the cases where the model's call is the point: there is
-no boundary the harness alone knows better, and each edits a view the record
-keeps.  The compaction hides messages from the rest of the turn; the rebuild
+`_check_new_input` hands over a message the next boundary would have handed over
+anyway, so a call from the model is the same thing sooner rather than something
+new.  `_turn_compact` and `_context_rebuild` are the cases where the model's
+call is the point: there is no boundary the harness alone knows better, and each
+edits a view the record keeps.  The compaction hides messages from the rest of the turn; the rebuild
 changes only the historical selection, never the turn running (it has no id
 yet), and a dropped turn is still in the log for a later rebuild to recall.
-The decision model makes the selection when the call carries none, and a model
-that writes its own selection is filling the same schema — which is what keeps
-either call an edit rather than a deletion.  A tool that *would* do damage
-there is not protected from being one; it is simply not one — it stays
-undeclared, which is what the audience gate is for.
+When the harness invokes one of them, a helper named `__<tool>_helper` asks the
+decision model for the call's arguments — the helper is the harness's, and the
+agent never sees it; a model that writes its own selection is filling the same
+schema, which is what keeps either call an edit rather than a deletion.  A tool
+that *would* do damage there is not protected from being one; it is simply not
+one — it stays undeclared, which is what the audience gate is for.
 
 A leading `_` is the mark on those two names (:data:`HARNESS_PREFIX`) and, more
 widely, on any name that is the machinery's rather than the model's — it is a
@@ -232,15 +231,12 @@ def as_tool_text(answer: Any) -> str:
 #: module docstring is where the four questions it does *not* answer are listed.
 HARNESS_PREFIX = "_"
 
-#: The trim, by name.  The one `_`-prefixed tool the *model* also sees, because
-#: the trim is written into the conversation as a tool pair and a pair has to
-#: name a tool the request declares (the module docstring's exception).
-#:
-#: **Spelled once, because the two ends are a hop apart.**  The agent server
-#: calls it (`slife2.clients.toolclient`) and the hub serves it (`slife2.plugins.toolhub.server`), and
-#: each used to carry its own copy of the string: a rename on one side would
-#: have been a trim that stopped working with a log line and nothing else.
-FUNC_TOOL_UNLOAD = "_func_tool_unload"
+#: The unload tool, by name.  A normal model tool beside `func_tool_load`: it
+#: takes tools out of the model's list by name, and with no names trims the
+#: list to its cap.  The hub serves it (`slife2.plugins.toolhub.server`), and
+#: the name is spelled here because the hub's tools and the catalogue's
+#: row share it.
+FUNC_TOOL_UNLOAD = "func_tool_unload"
 
 #: The cut-in's tool, by name.
 #:
@@ -267,12 +263,32 @@ ATTACH_IMAGE = "attach_image"
 #: pair under it.
 #:
 #: **And one of the two tools a decision call is made for.**  The harness asks
-#: the context plugin's `select_live` for the selection — the same tool, forced,
+#: its helper (`TURN_COMPACT_HELPER`) for the selection — the same tool, forced,
 #: over the live view — and calls `_turn_compact` with it; the tool body asks
 #: nothing.  The decision call costs a second model call, logged by the model
 #: server under `kind=compactor` and not added to the turn's own bill;
 #: `_context_rebuild`'s decision is the same arrangement under `kind=decision`.
 TURN_COMPACT = "_turn_compact"
+
+#: The two argument-assembly helpers: the harness's way of asking the decision
+#: model for a parameterized harness tool's arguments.
+#:
+#: **`__` marks a helper as agent-invisible.**  A helper is not a harness tool:
+#: the agent never sees it in its tool list (the audience gate keeps an
+#: unmarked tool off the model's side — see `slife2.libs.plugin.audience`), no
+#: pair is written under its name, and its instruction never enters the
+#: conversation.  The harness calls it before the automatic call to assemble
+#: `_context_rebuild`'s `keep`/`recall` or `_turn_compact`'s `compact`, and
+#: writes the tool's own pair with what it returned.
+#:
+#: **A helper's only failure is its own LLM call failing.**  When that happens
+#: the harness still writes the tool's pair — the failure counts against the
+#: tool the agent knows — and its result is `argument assembly failed:
+#: <reason>`; the tool is not executed.  Arguments the model did return are
+#: passed to the tool as they are: a selection the tool cannot read is the
+#: tool's error, where the model's own call is checked too.
+CONTEXT_REBUILD_HELPER = "__context_rebuild_helper"
+TURN_COMPACT_HELPER = "__turn_compact_helper"
 
 #: The model-facing description of `_turn_compact`, and the decision call's
 #: tool description — **one text for both callers**, for `CONTEXT_REBUILD_TEXT`'s
@@ -555,10 +571,11 @@ def advertised(
     `META_PROPERTIES_ORG`, whose `_approve` also names a post and a class.
     """
     # **A harness tool takes none of the three.**  The machinery calls these
-    # (`_check_new_input`, `_func_tool_unload`) and the design says a harness
-    # tool's meta-parameters do nothing; advertising them invited a model to
-    # background `_check_new_input`, which took a message outside any foreground
-    # call and let whichever call happened to be running wear its cut-in.
+    # (`_check_new_input`, `_turn_compact`, `_context_rebuild`) and the design
+    # says a harness tool's meta-parameters do nothing; advertising them invited
+    # a model to background `_check_new_input`, which took a message outside any
+    # foreground call and let whichever call happened to be running wear its
+    # cut-in.
     if is_harness(spec.name):
         return spec
     parameters = dict(spec.parameters)

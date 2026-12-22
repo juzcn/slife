@@ -1,6 +1,6 @@
 # slife2
 
-[中文](README.zh-CN.md)
+[中文](README.zh-CN.md) · [Changelog](CHANGELOG.md)
 
 **slife2 is a terminal-based AI agent.** It runs a conversation with a language
 model, exposes tools to that model over the Model Context Protocol (MCP), and
@@ -299,7 +299,9 @@ a server or the broker did not stop, or the command was refused because another
 client is live. `run` returns 2 when a server cannot start.
 
 `--headless` is the same window with no display, not a different kind of agent.
-The system prompt is told that nobody is watching.
+The system prompt is told that nobody is watching, and because nobody can answer
+there, its turns are unattended: `_approve` follows the no-person rule and a
+blocking surface is refused at once.
 
 `slife2 probe --agent NAME --prompt '…'` asks a running agent — headless or an
 open window — one task. `--channel a2a` (the default) is a mock peer: it sends a
@@ -369,6 +371,7 @@ default 100, `0` disables it, and it is ignored outside mirrored mode.
 | `Ctrl+C` | Copy when something is selected; otherwise interrupt; otherwise quit. |
 | `Ctrl+S` | Open the model picker. `↑`/`↓` move, `Enter` selects, `Esc` closes. |
 | `Ctrl+O` | Open the picker for subagents and running agent tasks; choosing one opens a read-only view. `Esc` closes it. |
+| `Ctrl+L` | Toggle the display mode between `classic` and `live`; the status bar names the mode and the choice is written to `tui.display:`. |
 | `Ctrl+Q` | Quit (Textual's binding; not shown because terminals with flow control may consume it). |
 | `PageUp` / `PageDown` | Page the transcript. |
 | `Home` / `End` | Jump to the start or end of the transcript. |
@@ -376,6 +379,26 @@ default 100, `0` disables it, and it is ignored outside mirrored mode.
 
 The mouse wheel scrolls the transcript. Scrolling up holds the view while new
 tokens arrive; sending a message returns it to the end.
+
+### Display modes
+
+The terminal has two display modes, chosen by `tui.display:` (`classic` by
+default) and toggled with `Ctrl+L`. The agent runs identically in both; only
+the view differs.
+
+- **`classic`** is the existing transcript: events are drawn as they arrive,
+  and a context rebuild or a compaction edits the model's view without
+  redrawing the window.
+- **`live`** follows the model's live view: a context rebuild that changes the
+  context redraws the history from the conversation the turn now runs on, and a
+  turn compaction hides the messages it removed from the view (a rebuild or the
+  next turn shows them again).
+
+Both modes draw the restored conversation when the window opens. Switching back
+to classic shows the classic transcript again — a turn a rebuild dropped and a
+message a compaction hid come back. The status bar shows the current mode, and
+`Ctrl+L` writes the chosen mode back to `tui.display:` so the next start
+restores it.
 
 ### Sending messages
 
@@ -477,8 +500,8 @@ the model as the tool result.
   document. The supported components are Text, Row, Column, Card, Divider,
   Button, TextField, CheckBox, ChoicePicker, and Slider.
 - **Who can see it**: only the terminal window showing the conversation
-  (`watched` turn). A WeChat, peer, scheduled, or subagent turn has no window to
-  draw on and the call is refused.
+  (`watched` turn). A WeChat, peer, scheduled, headless, or subagent turn has no
+  person to draw for and the call is refused.
 - **Lifetime**: the tool call waits for the user's submission and returns their
   `action`; `Esc` returns `The user cancelled the surface.` The surface is
   drawn above the prompt, like the model picker, and is ephemeral — a restart
@@ -536,6 +559,7 @@ is a `${VAR}` reference resolved at runtime.
 | `skills:` | Environment for playbooks under `skills/`. |
 | `agent:` | The iteration cap and the system-prompt template. |
 | `context:` | Limits for the context decision. |
+| `tui:` | The window's display mode (`display: classic` or `live`). |
 | `agent-task:` | `max_running`, the number of background tasks per agent. |
 | `subagent:` | `max_running` and the `org` for the local subagent network; its broker and provider are the machine config's. |
 | `peer_agent:` | The remote peer-agent network; its broker is its own and may be global (absent, it defaults to the machine's local broker). |
@@ -547,8 +571,8 @@ is a `${VAR}` reference resolved at runtime.
 sections of this file: they are the machine config's (see
 [Location](#location)).
 
-There is no `wechat:`, `cabinet:`, `schedule:`, or `tui:` section. A WeChat login
-is created by scanning a QR code and stored under the agent's directory. The
+There is no `wechat:`, `cabinet:`, or `schedule:` section. A WeChat login is
+created by scanning a QR code and stored under the agent's directory. The
 cabinet, scheduler, and terminal inbox are enabled by their servers and by the
 data they hold.
 
@@ -577,6 +601,9 @@ policy decides: some servers run keyless, others refuse in their own words.
 agent:
   max_iterations: 0          # 0 or absent means no cap
   compact_at: 0.9            # of the prompt budget (window - max_tokens); 0 disables
+
+tui:
+  display: classic           # classic | live (Ctrl+L toggles and saves)
 
 context:
   ceiling: 0.8               # of the same budget
@@ -641,9 +668,10 @@ A conversation does not accumulate an unbounded context. At the first boundary
 of each turn the harness asks the decision model which historical turns to keep
 and which to recall from the log (`keep`/`recall`), then runs the turn on those
 selections plus the turn itself. The model can call `_context_rebuild` itself.
-The budget is the prompt budget (the window minus `max_tokens`); a selection over
-`context.ceiling` is cut from its oldest end, and `fitted` says how many turns
-went.
+The budget is the prompt budget (the window minus `max_tokens`); the kept turns
+are the conversation's in-hand context and run as chosen, and the recall may
+spend what they leave below `context.ceiling` — when they already use it, no
+recall runs and the report says so.
 
 A turn over `agent.compact_at` (default 0.9) of that budget hides what it no
 longer needs from its own view with `_turn_compact`; the answer reports the
@@ -673,8 +701,10 @@ The hub serves four set-level tools:
 - `tool_search` searches the whole catalogue by keyword and meaning;
   `unloaded_only` leaves out tools already in the list.
 - `tool_list` pages the catalogue with `category`/`source` filters.
-- `func_tool_load` puts tools into the list shown to the model.
-- `_func_tool_unload` removes them; a name in `tool_load.autoload` is refused.
+- `func_tool_load` puts tools into the list shown to the model; loading past
+  the cap evicts the least recently used tool(s) and names them in `unloaded`.
+- `func_tool_unload` removes the named tools; `names` is required and a name in
+  `tool_load.autoload` is refused.
 
 A model can call any catalogued name without loading it: the harness loads it
 and runs the call in the same turn, so a name it knows from its history still
@@ -914,7 +944,7 @@ another task, because a result arriving later has nowhere to go.
 |---|---|
 | `agent_task_start` | Start a task and return its id immediately. |
 | `agent_task_status` | Report what a task is doing. Never returns its result. |
-| `agent_task_list` | List this agent's tasks, running first. |
+| `agent_task_list` | List this conversation's tasks, running first. |
 | `agent_task_cancel` | Stop a task and report its state after the call. |
 
 A task runs as the conversation that started it: an agent's task uses the agent's
@@ -924,10 +954,13 @@ reads the conversation's context and chooses what its turn runs on, and the
 conversation's stored context is unchanged when the task ends. It does not have
 the turn that started it, so the description must restate the relevant context.
 Its answer arrives with an `[AgentTaskResult:{…}]` marker on the
-`agent-task:<name>` channel and is drawn as `AsyncTask(<name>)>`. A subagent has
-no window, so a subagent's task answer is delivered to its agent's conversation.
-If no window is showing the agent when it stops, the task ends `failed` — the
-answer is the product and is not kept — and the log says why.
+`agent-task:<name>` channel and is drawn as `AsyncTask(<name>)>`. Whoever calls
+gets the result back: the handle (`agent_task_list`, `status`, `cancel`) and the
+answer belong to the conversation that started the task. An agent task's answer
+goes to its window; a subagent has no window, so a subagent's task answer
+becomes a turn of the subagent's own conversation. If no window is showing the
+agent when its task stops, the task ends `failed` — the answer is the product
+and is not kept — and the log says why.
 
 ```yaml
 agent-task:
@@ -1090,12 +1123,12 @@ in its own `peer_agent_task_list` and can cancel or re-send it.
 
 ### Subagents
 
-A subagent is an agent that belongs to another agent. It has the maker's tool
-set, its own role-specific system prompt, and its own conversation, but no
-process, no window, no claim on an agent name, and no external identity. It runs
-on the local subagent network when something sends it a message. A subagent is a
-persistent agent with a memory of its own; for one piece of work beside the
-conversation, use an agent task.
+A subagent is a headless agent attached to its maker: it has the maker's tool
+set, its own role-specific system prompt, and its own conversation and memory,
+but no process, no window, no claim on an agent name, and no external identity
+of its own. Its turns are unattended (it is not a post and keeps the classic
+`_approve` branch). It runs on the local subagent network when something sends
+it a message. For one piece of work beside the conversation, use an agent task.
 
 A subagent is created with `subagent_create` and removed with `subagent_remove`.
 Once created, it is addressed over the local network under `subagent_*` names:
@@ -1110,8 +1143,14 @@ Once created, it is addressed over the local network under `subagent_*` names:
 | `role` | A word included in the subagent's prompt. |
 
 A subagent lives in `agents/<maker>/subagents/<name>/` with its own `turns.db`,
-`subagent.yaml`, cabinet, and media directory. Scheduling stays with the agent.
-A subagent cannot create or remove a subagent.
+`subagent.yaml`, cabinet, and media directory. It has no identity outside that
+conversation: `peer_agent_*` and `wechat_*` calls act on the maker's session and
+login, and its schedule tools write the maker's ledger (a fire is the maker's
+agent task). Whoever calls gets the result back: a task the subagent starts —
+its prompt, model, context and plan — and a background-call result both come
+back to the subagent's own conversation, and the subagent's `agent_task_list`,
+`status`, and `cancel` address its own tasks. A subagent cannot create or
+remove a subagent, or take or leave a post.
 
 Removing a subagent first tells the local network to release its place, then
 stops its loop, then deletes its directory. If the network notification cannot be
@@ -1234,4 +1273,5 @@ The test lanes, CI matrix, project structure, and the plugin registry are in
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT + NO CLAUDE License (MITNC-1.0): MIT-style terms for everyone except
+Anthropic, PBC, who are granted no rights. See [LICENSE](LICENSE).

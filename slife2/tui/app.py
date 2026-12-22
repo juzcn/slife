@@ -39,14 +39,16 @@ along, so the line wears the right bubble and the turn is recorded with where it
 came from.
 
 **And the window can be run with no terminal** (`slife2 --headless`), which is
-the one thing this module deliberately does nothing about: there is no `headless`
-field here and no branch, because a run with nobody in front of it is not a
-different kind of window.  It is the same three connections, the same queue, the
-same turns, the same prompts; the driver writes nothing and reads nothing, and
-that is the whole of the difference.  What tells a *model* that nobody is there
+the same window: there is no `headless` field here and no branch, because a run
+with nobody in front of it is not a different kind of window.  It is the same
+three connections, the same queue, the same turns, the same prompts; the driver
+writes nothing and reads nothing.  What it is told is the one fact a prompt
+cannot answer for the server: nobody can press an approval row or fill a surface
+here, so its turns are constructed with `watched=False` (`slife2.tui.client`)
+and follow the no-person rule of SDD §7.7 — `_approve` runs unasked and a
+blocking surface is refused at once.  What tells a *model* that nobody is there
 is its system prompt (`AgentClaim.headless`, rendered into the template by
-`slife2.plugins.agent`), because that is the lever for how an agent behaves — a branch
-in here would be a second rule for a question the prompt already answers.
+`slife2.plugins.agent`).
 """
 
 from __future__ import annotations
@@ -59,6 +61,7 @@ import sys
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, TypeVar
 
 from fastmcp.exceptions import ToolError
@@ -79,6 +82,7 @@ from slife2.libs.host.runtime import DamagedRecord, read_claim
 from slife2.libs.plugin.vocabulary import NOTE, RUNNING, SIGN, Handover
 from slife2.libs.turn.events import (
     ApprovalDelegated,
+    ContextRebuilt,
     MessageCutIn,
     SurfaceRequested,
     ToolApprovalRequested,
@@ -86,6 +90,7 @@ from slife2.libs.turn.events import (
     TurnEvent,
     TurnFinished,
     UsageReported,
+    ViewCompacted,
 )
 from slife2.tui.client import (
     AgentClient,
@@ -102,7 +107,7 @@ from slife2.tui.client import (
     WindowClient,
 )
 from slife2.tui.draw import draw
-from slife2.tui.restore import restore
+from slife2.tui.restore import redraw, restore
 from slife2.tui.screen import SlifeScreen
 from slife2.tui.surface.panel import FallbackRenderer, SurfacePanel
 from slife2.tui.surface.registry import factory_for
@@ -145,6 +150,23 @@ class EventsFlushed(TextualMessage):
 
     def __init__(self, done: asyncio.Future[None]) -> None:
         self.done = done
+        super().__init__()
+
+
+class HistorySnapshot(TextualMessage):
+    """The history read for a live-mode redraw, carried into the pump.
+
+    `generation` supersedes an older read; `epoch` names the live turn it was
+    requested under, so a read that crossed a turn boundary is fetched again
+    rather than drawn over a turn it did not include.
+    """
+
+    def __init__(
+        self, generation: int, epoch: int, turns: list[dict[str, Any]]
+    ) -> None:
+        self.generation = generation
+        self.epoch = epoch
+        self.turns = turns
         super().__init__()
 
 
@@ -335,6 +357,11 @@ class SlifeApp(App[None]):
         # model switching a model are one behaviour with one implementation
         # rather than two that can drift apart.
         Binding("ctrl+s", "switch_model", "Switch model", show=False),
+        # The display mode: `classic` is the event transcript this window has
+        # always drawn; `live` follows the model's view, redrawing the history
+        # after a rebuild and hiding what a compaction hides.  The toggle is
+        # also written back to `tui.display:` so the next start restores it.
+        Binding("ctrl+l", "toggle_display_mode", "Toggle display mode", show=False),
         # The conversation switcher: `Ctrl+O` opens the list of this agent's
         # subagents and its running agent tasks, and choosing one pushes a
         # read-only screen that watches it (`slife2.tui.watch`).  `o` for open;
@@ -386,10 +413,32 @@ class SlifeApp(App[None]):
         task_client_factory: Callable[[], AgentTaskClient] | None = None,
         task_watch_client_factory: Callable[[str], WatchClient] | None = None,
         servers_client_factory: Callable[[], ServersClient] | None = None,
+        display_mode: str = "classic",
+        config_path: str | Path | None = None,
+        watched: bool = True,
     ) -> None:
+        if display_mode not in ("classic", "live"):
+            raise ValueError(
+                f"display_mode must be `classic` or `live`, not {display_mode!r}"
+            )
         # `App.__init__` takes no title, so it is assigned after the fact; the
         # attribute is reactive and the header picks it up.
         super().__init__(driver_class=_windows_driver_class())
+        #: The display mode: `classic` (the existing event transcript) or
+        #: `live` (the model's live view, redrawn after rebuilds/compactions).
+        #: `Ctrl+L` toggles it and writes it to `config_path` when one was
+        #: passed, so the next start restores the last mode.
+        self._display_mode = display_mode
+        self._config_path = str(config_path) if config_path else ""
+        #: The latest projection a compaction hid from the model's view, tracked
+        #: even in classic mode so switching to live applies the current view.
+        self._live_hidden: set[str] = set()
+        #: Bumped for every live-mode history read; a snapshot with an older
+        #: generation is dropped.
+        self._history_generation = 0
+        #: Bumped when a live turn opens or ends, so a history read that
+        #: crossed a turn boundary is re-read instead of drawn stale.
+        self._live_epoch = 0
         # **The stock widgets wear the window's palette.**  A surface's Inputs,
         # Selects and Buttons are Textual's own widgets, and their default CSS
         # reads the theme rather than `app.tcss`; registering the palette as a
@@ -489,9 +538,12 @@ class SlifeApp(App[None]):
         #: line is drawn, which is the whole of what the absence means.
         self._mesh_url = mesh_url
         #: Injectable so the TUI can be driven by a scripted client, with no
-        #: server and no network.
+        #: server and no network.  `watched` is the window's own answer to "can
+        #: a person answer a question here": True on a terminal, False for
+        #: `--headless`, whose turns then run unattended (§7.7) instead of
+        #: parking on an approval row nobody can press.
         self._client_factory = client_factory or (
-            lambda: MCPAgentClient(url, agent=agent, model=model)
+            lambda: MCPAgentClient(url, agent=agent, model=model, watched=watched)
         )
         #: The other half, and injectable for the same reason: the connection
         #: this window *receives* on, held open for as long as it is up.
@@ -1125,11 +1177,21 @@ class SlifeApp(App[None]):
                 assert entry.task is not None
                 self._render_ticket = ticket
                 self._turn = entry.task
-                if not entry.drawn:
+                opened_turn = not entry.drawn
+                if opened_turn:
+                    # **A turn's projection is the previous turn's no longer.**
+                    # `hidden` is per-turn in the loop, so the live view is whole
+                    # again as this turn opens.
+                    if self._live_hidden:
+                        self._live_hidden = set()
+                        if self._display_mode == "live":
+                            self._transcript.set_hidden(set())
                     # Its own line.  The channel is the caller's, and `add_user`
                     # is what turns it into a bubble and unwraps a marker for a
                     # line that came in on somebody else's
                     # (`slife2.tui.widgets`).
+                    self._transcript.begin_live_turn()
+                    self._live_epoch += 1
                     self._transcript.add_user(entry.prompt, channel=entry.channel)
                     # The reader's own message owns the view: sending it goes to
                     # the end and re-arms following, however far up they had
@@ -1233,6 +1295,13 @@ class SlifeApp(App[None]):
                     self._interrupting = False
                     self._turn_over = False
                     self._turn = None
+                    if opened_turn:
+                        # The anchor goes with the turn, letting a later history
+                        # redraw replace the completed turn from the store; the
+                        # hidden set stays until the next turn opens, so the
+                        # model's last view is readable in the meantime.
+                        self._transcript.end_live_turn()
+                        self._live_epoch += 1
                     # **Whatever the turn was still waiting on has no ending
                     # coming.**  A tool call ends through `ToolCallFinished`, and
                     # the three ways out of here that skip it — cancelled, failed,
@@ -1402,6 +1471,28 @@ class SlifeApp(App[None]):
         # was not there to see; every turn after it reaches the strip through
         # this call, and a successful `plan_write` is what changes it.
         self.query_one(PlanView).observe(event)
+        if isinstance(event, ContextRebuilt):
+            # **The durable context moved (or a compaction's projection was
+            # reset).**  The hidden set is cleared first; live mode redraws the
+            # history from the conversation's stored rows, keeping the running
+            # turn's widgets below its anchor.
+            self._live_hidden = set()
+            if self._display_mode == "live":
+                self._transcript.set_hidden(set())
+                self._request_history_refresh()
+            return
+        if isinstance(event, ViewCompacted):
+            # **The turn's view shrank.**  The server sends the whole hidden set,
+            # so this display converges whichever events it saw; classic mode
+            # only remembers it for a later toggle to live.  Live mode hides
+            # the tagged widgets at once and redraws the history from the store,
+            # which is also what gives turns that ran live their historical ids
+            # (`{turn_id}.{index}`) for a later compaction to address.
+            self._live_hidden = set(event.hidden)
+            if self._display_mode == "live":
+                self._transcript.set_hidden(self._live_hidden)
+                self._request_history_refresh()
+            return
         if isinstance(event, ToolsCounted):
             # The hub's answer to the ask this model call was built from: the
             # pair the bar shows, both halves from the same ask
@@ -1632,6 +1723,82 @@ class SlifeApp(App[None]):
         token streamed inside that window would find it still off.
         """
         self._active_transcript().jump_to_tail()
+
+    def action_toggle_display_mode(self) -> None:
+        """Switch between the classic transcript and the model's live view.
+
+        **The choice is written to `tui.display:`** when the window was opened
+        with a config path, so the next start restores the mode last left.
+        Switching to live applies the projection already known (a compaction
+        seen while classic) and re-reads the history (a rebuild seen while
+        classic); switching back to classic only stops following the model's
+        view and shows what a compaction had hidden.
+        """
+        mode = "live" if self._display_mode == "classic" else "classic"
+        self._display_mode = mode
+        if mode == "live":
+            self._transcript.set_hidden(self._live_hidden)
+            self._request_history_refresh()
+        else:
+            self._transcript.show_classic()
+        self._refresh_status()
+        self._persist_display_mode(mode)
+
+    def _persist_display_mode(self, mode: str) -> None:
+        """Write the chosen mode to `tui.display:` when a config path is known."""
+        if not self._config_path:
+            return
+        from slife2.libs.host import configfile
+
+        try:
+            configfile.set_tui_display(mode, path=Path(self._config_path))
+        except Exception as exc:  # noqa: BLE001 - a key that raises takes the window down
+            logger.warning("the display mode was not written to config: %s", exc)
+            self._transcript.add_error(
+                t("display_mode_unsaved", err=exc), ends_turn=False
+            )
+
+    def _request_history_refresh(self) -> None:
+        """Read the stored history again for a live-mode redraw.
+
+        One worker per request; a newer request supersedes an older one by
+        generation, so a slow read can never overwrite a later one.  The read
+        goes through the message pump's `HistorySnapshot`, because widgets are
+        mutated there.
+        """
+        if self._client is None or not self._connected:
+            return
+        self._history_generation += 1
+        generation = self._history_generation
+        epoch = self._live_epoch
+        self.run_worker(
+            self._fetch_history(generation, epoch), group="history", exit_on_error=False
+        )
+
+    async def _fetch_history(self, generation: int, epoch: int) -> None:
+        assert self._client is not None
+        try:
+            conversation = await self._client.transcript()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a display read is not fatal
+            logger.warning("the live history could not be read: %s", exc)
+            return
+        self.post_message(HistorySnapshot(generation, epoch, conversation.turns))
+
+    async def on_history_snapshot(self, message: HistorySnapshot) -> None:
+        if (
+            self._display_mode != "live"
+            or message.generation != self._history_generation
+        ):
+            return
+        if message.epoch != self._live_epoch:
+            # The turn boundary moved while the read was in flight: the rows may
+            # be from before the turn was stored.  Ask again against the new
+            # epoch rather than drawing a stale history.
+            self._request_history_refresh()
+            return
+        await redraw(self._transcript, message.turns, self._live_hidden)
 
     def action_switch_model(self) -> None:
         """Open the model picker: the list, a cursor, and a future for the choice.
@@ -2337,4 +2504,5 @@ class SlifeApp(App[None]):
             vision=self._vision,
             tools=self._tool_counts,
             servers=self._server_counts,
+            display_mode=self._display_mode,
         )

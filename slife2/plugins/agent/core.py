@@ -39,7 +39,7 @@ from collections.abc import (
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
-from typing import Any
+from typing import Any, cast
 
 from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
@@ -55,7 +55,6 @@ from slife2.clients.toolclient import (
 )
 from slife2.helpers.clock import now
 from slife2.helpers.threads import off_loop
-from slife2.libs.harness import degrade
 from slife2.libs.harness.approvals import request_approval
 from slife2.libs.harness.async_tasks import (
     CANCEL_ASYNC,
@@ -103,11 +102,13 @@ from slife2.libs.turn.context import (
 )
 from slife2.libs.turn.events import (
     ApprovalDelegated,
+    ContextRebuilt,
     SurfaceRequested,
     ToolApprovalRequested,
     ToolsCounted,
     TurnEvent,
     TurnObserver,
+    ViewCompacted,
     emit,
     encode,
 )
@@ -227,6 +228,24 @@ class ProgressObserver:
         # client that does not want a stream simply does not get one, and still
         # gets a correct result at the end.
         await self._ctx.report_progress(self._count, None, encode(event))
+
+
+class _SilentProgress:
+    """The progress sink of a turn nobody is streaming.
+
+    A subagent's background-call result is delivered by running a turn of the
+    subagent's own conversation (`deliver`): no window exists to hand it to, and
+    nobody holds a progress token for a turn they did not call, so every report
+    is a no-op — the same state `ProgressObserver` already puts a caller with no
+    token in.  The object is only ever handed to `send_message`, where the
+    tool's own `ctx` is a FastMCP `Context`; this one answers the one method
+    the observer asks for.
+    """
+
+    async def report_progress(
+        self, progress: float, total: float | None = None, message: str | None = None
+    ) -> None:
+        return None
 
 
 def log_turn(
@@ -973,82 +992,13 @@ class AgentCore:
                 describe((loop.agent, loop.subagent)),
             )
 
-    async def trim_tools(self, loop: Loop, observer: TurnObserver) -> None:
-        """Bring the model's tool list back within its budget — and say so in the
-        turn, rather than doing it behind the model's back.
-
-        **A turn boundary, and the harness's own call.**  The tools a model has
-        loaded go out with every request, so a turn that loaded several has left
-        the list longer than the config allows — and it is trimmed here rather
-        than by the gate because this is the moment nothing is in flight: the
-        list is rebuilt before every *model call*, so dropping the excess
-        mid-turn would take away a tool the model had just loaded and was about
-        to use.  The count and the threshold are the catalogue's (`evict`); what
-        this side decides is *when* to ask, which is the half a provider cannot
-        do for us.
-
-        **What went is written into the conversation by the turn runtime**
-        (`slife2.libs.turn.runtime.trim`): the pair — `_func_tool_unload` called
-        with no names — is one mechanism for both servers, and its two appends
-        have no await between them.  The pair's own sentence is reported on this
-        turn's stream by the same call, so the person sees it as a note rather
-        than as a panel.  What is this server's is when to ask and
-        how to report a skip: a turn boundary, because the list goes out with
-        every model call, and a warning rather than a failed turn, because the
-        turn is over and its next tool-list read is what surfaces a dead hub.
-
-        Nothing is written when nothing moved: no tools unloaded, no pair.  An
-        empty pair every turn would be a record of something that did not
-        happen, and a model reading it would learn to distrust the mechanism.
-
-        Best-effort by construction, and registered as a fallback in SDD Appendix C.  It
-        *skips the trim* when the hub cannot be reached or answers with a shape
-        this build cannot read — the turn is over and has been answered, and
-        bookkeeping that runs after it must not turn a good turn into a failed
-        one.  It *gives up* the trim for that turn, so the loaded set stays over
-        budget.  It *does not cover* the next turn, whose tool list is asked for
-        before the conversation is touched and fails loudly on a hub that is
-        really gone; and because both halves are read before either is appended,
-        it never leaves a half-written pair.  The *failure goes* to the log as a
-        warning naming the conversation.
-        """
-        try:
-            unloaded = await self.runtime.trim(loop.messages, observer)
-        except Exception as exc:  # noqa: BLE001 — bookkeeping does not fail a turn
-            logger.warning(
-                "%s: the tool list was not trimmed: %s",
-                describe((loop.agent, loop.subagent)),
-                exc,
-                exc_info=exc,
-            )
-            # **A skipped trim is a window line, not only a log line.**  The
-            # loaded set stays over budget for the next request; the person
-            # watching is told once, not once per turn.
-            await degrade.report(
-                self.current(),
-                loop.agent,
-                f"trim:{loop.subagent}",
-                "the tool list was not trimmed",
-                str(exc),
-            )
-            return
-        if not unloaded:
-            return
-        logger.info(
-            "%s: %d tool(s) unloaded to stay within the budget: %s",
-            describe((loop.agent, loop.subagent)),
-            len(unloaded),
-            ", ".join(unloaded),
-        )
-
     def take_waiting(self, conversation_id: ConversationId, turn: str = "") -> str:
         """The first message waiting for one conversation, taken for delivery.
 
         **The delivery itself, and the reason `_check_new_input` is a real tool
         rather than a stub beside a fabricated pair.**  What the harness writes
-        into the conversation is this call's answer, exactly as `trim_tools`
-        writes `_func_tool_unload`'s — so the tool does the work, and the pair
-        cannot say something the tool would not say.
+        into the conversation is this call's answer — so the tool does the work,
+        and the pair cannot say something the tool would not say.
 
         **The model can reach this too, and that is not the design's intent —
         only its constraint.**  The tool has to be declared (a pair names it),
@@ -1140,15 +1090,15 @@ class AgentCore:
         async def auto_invoke() -> AutoCall | None:
             """The tool to call at this iteration boundary, or `None`.
 
-            **The rebuild's decision is asked here, before the call.**  The
-            selection the decision model returns is the `_context_rebuild`
-            call's arguments, so the pair the loop writes carries them from the
-            start — there is no empty call executed and rewritten afterwards.
-            **Cheap when nothing is due**: the queue check and the window
-            fraction are read first, and only a due rebuild or compaction
-            reaches a model.  A failed decision skips the call (the turn keeps
-            the context it had) and is not re-asked; the model can still call
-            the tool itself with a selection of its own.
+            **The rebuild's arguments are assembled here, before the call.**
+            The helper is asked for them, so the pair the loop writes carries
+            them from the start — there is no empty call executed and rewritten
+            afterwards.  **Cheap when nothing is due**: the queue check and the
+            window fraction are read first, and only a due rebuild or compaction
+            reaches a model.  A helper whose model call failed still yields the
+            pair, with `argument assembly failed: <reason>` as its result and
+            the tool not run; the attempt is not repeated, and the model can
+            still call the tool itself with a selection of its own.
 
             **The head's channel and receipt go with the name** because the loop
             is what writes the pair and raises the event, and neither field is
@@ -1416,10 +1366,13 @@ class AgentCore:
             **An org profile adds two facts.**  A local request from an
             unattended post is refused at once — nobody is there, and the
             sentence names the delegation spelling — instead of parking the
-            turn for the approval deadline.  A post target is delegated; until
-            the peer approval path is wired, the sentence says so.  A subagent
-            is not a post and keeps the classic branch even in an org profile,
-            which is the user's rule.
+            turn for the approval deadline.  The staffing read comes first,
+            watched or not: the post is unattended rather than the channel, so
+            a headless window's turn (which declares `watched=false`) and a
+            channel's turn get the same refusal.  A post target is delegated;
+            until the peer approval path is wired, the sentence says so.  A
+            subagent is not a post and keeps the classic branch even in an org
+            profile, which is the user's rule.
             """
             org = not loop.subagent and loop.org_mode == "org"
             if not org:
@@ -1433,14 +1386,14 @@ class AgentCore:
                     return ApprovalVerdict(True)
                 return await ask_local(call)
             if request.local:
-                if not item.watched:
-                    return ApprovalVerdict(True)
                 if staffing_of(loop.agent) != STAFFING_ATTENDED:
                     return ApprovalVerdict(
                         False,
                         f"Error: {loop.agent!r} is unattended, so there is no "
                         f'one to ask; delegate with `_approve: "<post>"`.',
                     )
+                if not item.watched:
+                    return ApprovalVerdict(True)
                 return await ask_local(call)
             # **A post, not a name.**  The caller's own role is what its claim
             # records; an agent called `jill` may be holding a post called
@@ -1541,20 +1494,22 @@ class AgentCore:
             **A result nobody comes back for is a result lost**, which is the one
             thing backgrounding must not do: the call was made for this
             conversation, and a model remembering to poll is not a road back.
-            So it is handed to the window like every other piece of work
-            this system does in the background (`slife2.libs.harness.handover`).
+            For an agent it is handed to the window, like every other piece of
+            work this system does in the background
+            (`slife2.libs.harness.handover`).
+
+            **A subagent's result goes back to the subagent, not to its
+            maker.**  A headless agent's finished call becomes a turn of its own
+            conversation; a subagent has no window to hand it to, so the same
+            turn is run here through `send_message` on its own conversation
+            (§4.5).  The maker did not make the call and would not know what the
+            result answers.
 
             **A failure here is `False`, and `False` is not "lost"**: the call
-            keeps its result, `check_async` is what hands it over, and the model
-            that asks for it is the model that has a window.  What is *not* done
-            is running the delivery into a conversation nobody is watching:
-            that is the "carry on without the window" this system does not do.
-
-            It goes to the **agent's** conversation and not the subagent's,
-            because `send_message` addresses a conversation by `(agent,
-            subagent)` and hand-over names only the agent: a worker's background
-            call is reported where the person is, which is the only place a
-            result can be read by somebody.
+            keeps its result, and `check_async` — scoped to this conversation —
+            is what hands it over next.  What is *not* done is running the
+            window delivery into a conversation nobody is watching: that is the
+            "carry on without the window" this system does not do.
 
             **The channel is the caller's**, not this function's: which tool the
             call was is `Task.tool`'s fact and lives in the registry that ran it
@@ -1562,6 +1517,15 @@ class AgentCore:
             conversation the result is going into.
             """
             try:
+                if loop.subagent:
+                    await self.send_message(
+                        loop.agent,
+                        text,
+                        cast(Context, _SilentProgress()),
+                        subagent=loop.subagent,
+                        channel=channel,
+                    )
+                    return True
                 await hand_over(
                     self.current(),
                     loop.agent,
@@ -1574,6 +1538,13 @@ class AgentCore:
                     window_client=self.window_client,
                 )
             except DeliveryFailed as exc:
+                logger.warning(
+                    "a background call's result was not delivered to %s: %s",
+                    describe((loop.agent, loop.subagent)),
+                    exc,
+                )
+                return False
+            except Exception as exc:  # noqa: BLE001 — a failed turn in the subagent's conversation keeps the result for check_async
                 logger.warning(
                     "a background call's result was not delivered to %s: %s",
                     describe((loop.agent, loop.subagent)),
@@ -1620,7 +1591,6 @@ class AgentCore:
                     else:
                         loop.messages.insert(0, refreshed[0])
                         loop.covered += 1
-        cancelled = False
         try:
             # **The loop is opened inside the turn's own `try`.**  It is the
             # turn's first step and it asks the hub for the tool list
@@ -1668,21 +1638,6 @@ class AgentCore:
                 folded_commit=folded_commit,
                 injected=injected_count,
             )
-        except asyncio.CancelledError:
-            # **The interruption is repaired in the loop.**  A batch the
-            # cancellation landed in is completed before the exception leaves
-            # (`AgentLoop.run_turn`): the calls that returned keep their answers
-            # and the rest say they were interrupted.  So the list here is
-            # already the well-formed thing to keep — and keeping it is what
-            # makes a follow-up "continue" possible — where truncating back to
-            # the user's message would throw away work nothing else can
-            # reconstruct.
-            #
-            # `cancelled` still skips the trim below: a cancelled handler cannot
-            # await the hub, and a trim is bookkeeping for a turn that ran to
-            # its end.
-            cancelled = True
-            raise
         finally:
             # **The caller's message is this turn, and it stays in the list.**
             # `run_turn` appends it as its first act, so an unchanged list means
@@ -1695,124 +1650,93 @@ class AgentCore:
             # turn's own opening message.
             if len(loop.messages) == loop.turn_opening:
                 loop.messages.append(Message(role="user", content=user))
-            # **The trim is wrapped.**  It is a *post-turn* step, so it only runs
-            # when the turn answered — but it suspends on a real call to the hub
-            # (`unload_tools`), and a cancellation that lands in that suspension
-            # is a cancellation of something the caller is no longer waiting for;
-            # the turn is already done.  Left to unwind freely it would skip the
-            # commit below, and `send_message` would then record the caller's
-            # opening message and none of the work the turn did — a completed
-            # turn whose answer has no row, which is the "conversation the
-            # database has never heard of" SDD §5.6's rule exists to prevent.  So
-            # the commit is put in a `finally` of its own: it holds no `await`,
-            # so it completes even as a cancellation unwinds past it (the
-            # property `slife2.plugins.agent_task.server`'s cancelled path
-            # names), and the turn is settled however the trim ended.
+            # **What a folded message is owed, settled where the turn
+            # ends.**  A turn that produced a result has answered for
+            # everything it was handed, so each entry it took is given that
+            # answer and the caller waiting on it stops waiting.  A turn
+            # that produced *none* — a cancellation before its answer, or
+            # any failure — has answered nothing: the entries keep `result`
+            # as `None`, and their callers, who are already parked on the
+            # lock holding these same objects, run their own turns.
             #
-            # Skipped entirely on the cancelled path above, and not merely to
-            # save a call: that `finally` is running *during* a cancellation,
-            # where the next await is cancelled at its first checkpoint — so a
-            # pair could be started and never finished, which is the one history
-            # state that is a 400 from every provider.  `auto_invoke` refuses to
-            # start for the same reason.  The turn is over; the budget
-            # can wait a turn.  A loop that never opened is skipped for a
-            # different reason: this turn loaded nothing, and the hub that could
-            # not answer above is the one the trim would ask.
-            try:
-                if not cancelled and agent_loop is not None:
-                    await self.trim_tools(loop, observer)
-            finally:
-                # **What a folded message is owed, settled where the turn
-                # ends.**  A turn that produced a result has answered for
-                # everything it was handed, so each entry it took is given that
-                # answer and the caller waiting on it stops waiting.  A turn
-                # that produced *none* — a cancellation before its answer, or
-                # any failure — has answered nothing: the entries keep `result`
-                # as `None`, and their callers, who are already parked on the
-                # lock holding these same objects, run their own turns.
-                #
-                # The list is one turn's and is emptied either way.  A later
-                # turn answering for a message it never saw is the failure that
-                # would come of leaving it.
-                #
-                # **A copy is kept on the outcome** so a record that is refused
-                # can un-answer them: the turn's messages are rolled back, and
-                # a caller still parked on the lock must run its own turn rather
-                # than be handed an answer that is no longer in the conversation.
-                outcome.folded = list(loop.injected)
-                # **A cancelled turn with its final answer in hand has still
-                # answered for what it took.**  The cancellation may have landed
-                # in the turn's closing reports, after the answer was appended
-                # to the conversation; the loop holds that result
-                # (`AgentLoop.result`), and the folded callers are owed it even
-                # though the caller who cancelled gets no reply.  Without this
-                # they were told `injected` with empty text while the row held
-                # the answer.
-                answered = (
-                    outcome.result
-                    if outcome.result is not None
-                    else (agent_loop.result if agent_loop is not None else None)
+            # The list is one turn's and is emptied either way.  A later
+            # turn answering for a message it never saw is the failure that
+            # would come of leaving it.
+            #
+            # **A copy is kept on the outcome** so a record that is refused
+            # can un-answer them: the turn's messages are rolled back, and
+            # a caller still parked on the lock must run its own turn rather
+            # than be handed an answer that is no longer in the conversation.
+            outcome.folded = list(loop.injected)
+            # **A cancelled turn with its final answer in hand has still
+            # answered for what it took.**  The cancellation may have landed
+            # in the turn's closing reports, after the answer was appended
+            # to the conversation; the loop holds that result
+            # (`AgentLoop.result`), and the folded callers are owed it even
+            # though the caller who cancelled gets no reply.  Without this
+            # they were told `injected` with empty text while the row held
+            # the answer.
+            answered = (
+                outcome.result
+                if outcome.result is not None
+                else (agent_loop.result if agent_loop is not None else None)
+            )
+            if answered is not None:
+                for folded in loop.injected:
+                    # **Only a fold the record holds gets the answer.**  A
+                    # take whose pair was never written is not in this
+                    # turn's messages, so handing it this result would tell
+                    # its caller it was delivered and answered by a turn
+                    # that never read it.  `folded_commit` marks the ones
+                    # that were; the others run their own turn.
+                    if not folded.delivered:
+                        continue
+                    folded.result = answered
+                    # The absorbing turn's own record of what answered, and
+                    # the model its folded callers are told — taken here
+                    # because it is what `_reply` needs and because the loop
+                    # may be moved onto another model before they read it.
+                    folded.model = outcome.model
+            loop.injected.clear()
+            # The turn's snapshot, taken after the loop settled everything
+            # the turn wrote.
+            outcome.messages = list(loop.messages[loop.turn_opening :])
+            outcome.completed_at = now()
+            outcome.elapsed = time.monotonic() - started_mono
+            # **The bill is taken from the loop, not from the result.**
+            # `run_turn` returns its usage, but a cancellation has no
+            # return — and the tokens a cancelled turn spent are as real as
+            # any other's.  The loop updates these after each completed
+            # model call and resets them when a turn begins
+            # (`AgentLoop.usage`), so this reads *this* turn even on the
+            # path where no result exists.
+            # A loop that never opened spent nothing: the `Outcome` already
+            # holds the zero bill, and the conversation's context figure is
+            # the last call the conversation *did* make — resetting it to
+            # zero would make a failed turn look like an empty one.
+            if agent_loop is not None:
+                outcome.usage = agent_loop.usage
+                outcome.last_usage = agent_loop.last_usage
+            # **The marker leaves as the turn ends**, before the record and
+            # the footnote: it was prompt text for this turn only, and the
+            # message it rode is the one `annotate_turn` appends `[TURN:]`
+            # to after the save.  Leaving it would put the marker in the
+            # row (and so in search and recall), and would make the live
+            # message differ from the one a rebuild produces.
+            if outcome.messages and outcome.messages[0].role == "user":
+                outcome.messages[0].content = without_lead(
+                    outcome.messages[0].content, lead
                 )
-                if answered is not None:
-                    for folded in loop.injected:
-                        # **Only a fold the record holds gets the answer.**  A
-                        # take whose pair was never written is not in this
-                        # turn's messages, so handing it this result would tell
-                        # its caller it was delivered and answered by a turn
-                        # that never read it.  `folded_commit` marks the ones
-                        # that were; the others run their own turn.
-                        if not folded.delivered:
-                            continue
-                        folded.result = answered
-                        # The absorbing turn's own record of what answered, and
-                        # the model its folded callers are told — taken here
-                        # because it is what `_reply` needs and because the loop
-                        # may be moved onto another model before they read it.
-                        folded.model = outcome.model
-                loop.injected.clear()
-                # **After the trim**, so its pair — written into the turn it
-                # followed — rides this turn's record.  It is a cancelled trim
-                # that reaches here too, when it appended nothing (its two
-                # appends have no await between them, so neither can be split
-                # from the other); then this snapshot is the whole completed
-                # turn, which is exactly what the record needs.
-                outcome.messages = list(loop.messages[loop.turn_opening :])
-                outcome.completed_at = now()
-                outcome.elapsed = time.monotonic() - started_mono
-                # **The bill is taken from the loop, not from the result.**
-                # `run_turn` returns its usage, but a cancellation has no
-                # return — and the tokens a cancelled turn spent are as real as
-                # any other's.  The loop updates these after each completed
-                # model call and resets them when a turn begins
-                # (`AgentLoop.usage`), so this reads *this* turn even on the
-                # path where no result exists.
-                # A loop that never opened spent nothing: the `Outcome` already
-                # holds the zero bill, and the conversation's context figure is
-                # the last call the conversation *did* make — resetting it to
-                # zero would make a failed turn look like an empty one.
-                if agent_loop is not None:
-                    outcome.usage = agent_loop.usage
-                    outcome.last_usage = agent_loop.last_usage
-                # **The marker leaves as the turn ends**, before the record and
-                # the footnote: it was prompt text for this turn only, and the
-                # message it rode is the one `annotate_turn` appends `[TURN:]`
-                # to after the save.  Leaving it would put the marker in the
-                # row (and so in search and recall), and would make the live
-                # message differ from the one a rebuild produces.
-                if outcome.messages and outcome.messages[0].role == "user":
-                    outcome.messages[0].content = without_lead(
-                        outcome.messages[0].content, lead
-                    )
-                # The number the status bar will show, and the one the next
-                # turn's marker reports — the last call this turn made, not a
-                # sum over the turn (`TurnRecord.context_tokens`).  Only a loop
-                # whose call actually completed made one: a loop that opened and
-                # then failed or was cancelled before any call returned holds
-                # `Usage()` (all zero), and writing that would make a failed
-                # turn look like an empty conversation.  The last measured
-                # figure stands instead.
-                if agent_loop is not None and agent_loop.last_usage.total_tokens:
-                    loop.context_tokens = agent_loop.last_usage.total_tokens
+            # The number the status bar will show, and the one the next
+            # turn's marker reports — the last call this turn made, not a
+            # sum over the turn (`TurnRecord.context_tokens`).  Only a loop
+            # whose call actually completed made one: a loop that opened and
+            # then failed or was cancelled before any call returned holds
+            # `Usage()` (all zero), and writing that would make a failed
+            # turn look like an empty conversation.  The last measured
+            # figure stands instead.
+            if agent_loop is not None and agent_loop.last_usage.total_tokens:
+                loop.context_tokens = agent_loop.last_usage.total_tokens
 
     def keep_opening(
         self, loop: Loop, item: Pending, outcome: Outcome, elapsed: float
@@ -1994,10 +1918,13 @@ class AgentCore:
                 for the answer, which arrives as a call of its own
                 (`answer_approval`) — so a caller that will not make that call
                 must say so here, or the turn waits for an answer nobody will
-                send.  False means the request is granted and the call runs,
-                which is the right answer for a channel with nobody behind it
-                (WeChat, a scheduled task, another agent) and for every client
-                that has not been taught to draw a prompt.
+                send.  False follows the no-person rule: the classic branch
+                grants the request and the call runs — the right answer for a
+                channel with nobody behind it (WeChat, a scheduled task,
+                another agent, a subagent's turn, a headless window) — while an
+                unattended org post refuses a local request and names the
+                delegation spelling.  Every client that has not been taught to
+                draw a prompt leaves it False.
             receipt: The caller's own opaque id for this submission.  It is
                 echoed on the `MessageCutIn` event whenever a running turn takes
                 the message, so a caller that can draw one (the window) can tell
@@ -2798,11 +2725,11 @@ class AgentCore:
         forced decision call.  This docstring is the code reader's.
 
         **`keep` and `recall` are `Any` at the signature on purpose.**  The
-        automatic call carries the decision model's raw answer, and a failure is
-        carried as its own words under `keep`; a typed signature would reject
-        that at dispatch, before the body could turn it into the tool error the
-        agent reads.  `rebuild_selection` is the one check, and it names the
-        shape the fields take.
+        model's own call carries whatever the provider decoded, and the automatic
+        call carries the helper's answer as it came; a typed signature would
+        reject a wrong shape at dispatch, before the body could turn it into the
+        tool error the agent reads.  `rebuild_selection` is the one check, and
+        it names the shape the fields take.
 
         The tool edits the turns the conversation is made of: it may drop some
         of them and recall others from the turn log. **The turn running is never
@@ -2815,10 +2742,10 @@ class AgentCore:
         required.** `keep` is one object holding an explicit `turn_ids` list of
         whole-number turn ids (`[]` keeps none — no action word exists); `recall`
         is the query condition for the turn log, and `{}` is no recall.  The model's
-        own call passes both; the harness's automatic call carries the selection
-        its decision model returned.  A call missing either is refused — the
-        decision model is asked by the harness before the call, never by an
-        empty call's body.
+        own call passes both; the harness's automatic call carries the arguments
+        `__context_rebuild_helper` assembled.  A call missing either is refused
+        — argument assembly happens before the call, never inside an empty
+        call's body.
 
         **A turn is named by the id its footnote carries.**  Every turn in the
         conversation opens with `[TURN:{"turn_id": …}]`, and a keep-list is
@@ -2837,6 +2764,7 @@ class AgentCore:
         caller = turn_of(request_meta(ctx))
         if loop is None or (caller and caller != loop.turn_token):
             return "No live turn to rebuild."
+        had_hidden = bool(loop.hidden)
         try:
             applied = await self.runtime.apply_rebuild(
                 (loop.agent, loop.subagent),
@@ -2858,6 +2786,11 @@ class AgentCore:
             return "This turn has no opening message; nothing to rebuild."
         loop.turn_opening = applied.opening
         rebuilt = applied.rebuilt
+        if (rebuilt.changed or had_hidden) and loop.live is not None:
+            # **The view the turn now runs on**, for a display following the
+            # model's live context.  A no-op selection still resets a
+            # compaction's projection, so a cleared view is a change too.
+            loop.live.view_changed(ContextRebuilt(tuple(loop.turn_ids)))
         logger.info(
             "context_rebuilt %s changed=%s kept=%d in_hand=%d outside=%d "
             "recalled=%d rerank=%s screen=%s decision=%s",
@@ -2881,11 +2814,11 @@ class AgentCore:
         forced decision call.  This docstring is the code reader's.
 
         **The tool, not the decision.**  The selector is the context plugin's
-        (`select_live`), and what this side owns is the live loop: the state a
-        compaction hides (`Loop.hidden`), the list it must never touch, and the
-        answer's voice in the transcript.  The harness calls this when a turn's
-        measured context crosses `agent.compact_at`, and the model may call it
-        itself — the call does the same thing either way.
+        (`__turn_compact_helper`), and what this side owns is the live loop: the
+        state a compaction hides (`Loop.hidden`), the list it must never touch,
+        and the answer's voice in the transcript.  The harness calls this when a
+        turn's measured context crosses `agent.compact_at`, and the model may
+        call it itself — the call does the same thing either way.
 
         **The record is untouched, and the view is the whole list.**  A
         historical turn's messages are hidden the same transient way a spent
@@ -2936,6 +2869,10 @@ class AgentCore:
             )
         except compact_view.Refusal as exc:
             raise ToolError(str(exc)) from None
+        if result.dropped and loop.live is not None:
+            # **The whole hidden set**, for a display following the model's
+            # live view; a selection that dropped nothing changed nothing.
+            loop.live.view_changed(ViewCompacted(tuple(sorted(loop.hidden))))
         logger.info(
             "turn_compact %s seen=%d dropped=%d held=%d decision=%s hold=%s",
             describe((loop.agent, loop.subagent)),

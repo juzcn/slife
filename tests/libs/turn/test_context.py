@@ -19,12 +19,13 @@ from slife2.libs.turn.context import (
     RECALL_REPLY,
     SCREEN_REPLY,
     consistent,
+    conversation_text,
     decision_instruction,
-    fit_recent,
     parse_live,
     parse_screen,
     parse_with_reason,
     rebuild_report,
+    without_decision_pairs,
 )
 from slife2.libs.turn.messages import UnreadableMessage
 from slife2.libs.turn.tools import (
@@ -95,7 +96,7 @@ def test_the_recall_decision_keeps_its_rules_in_the_schema() -> None:
     assert "a mix" in schema
     assert "a new subject" in schema
     assert "a follow-up whose subject is no longer in hand" in schema
-    assert "the turn running has no turn id and is never named" in schema
+    assert "The turn running has no turn id and is never named" in schema
     assert "Name only turns shown" in schema
     assert "A JSON array of integers" in schema
     assert "a string containing one" in schema
@@ -166,27 +167,26 @@ def test_the_paired_rebuild_arguments_map_to_the_internal_selection() -> None:
         rebuild_selection({"turn_ids": [1]}, None)
     with pytest.raises(ValueError):
         rebuild_selection({"turn_ids": [1]}, "not one object")
-    # A failure the harness carried into the call is its own words, not a
-    # parser's paraphrase: the agent reads why the decision did not happen.
-    with pytest.raises(ValueError, match="the decision model did not answer"):
+    # A string under `keep` is a malformed selection, not a selection the
+    # harness carried — the tool body names it as a string.
+    with pytest.raises(ValueError, match="`keep` is not a selection"):
         rebuild_selection("the decision model did not answer: timeout", {})
 
 
-def test_a_failure_selection_is_raised_as_the_harnesss_own_sentence() -> None:
-    """A failed decision's sentence says what happened and what was kept.
+def test_an_assembly_failure_names_its_reason_and_the_outcome() -> None:
+    """A helper's LLM failure is the harness tool pair's result.
 
-    The pair is still a tool call, but `keep` holds a failure sentence rather
-    than a selection.  Raising it as it stands keeps the provider's reason and
-    the fallback in the agent's error; a model's own malformed string is still
-    named as a malformed selection.
+    The failure is attributed to the tool the agent knows — not to the
+    agent-invisible helper — and says what the fallback left the turn with.
     """
-    from slife2.libs.turn.context import failure_selection, rebuild_selection
+    from slife2.libs.turn.context import assembly_failure
 
-    failure = failure_selection("the decision model did not answer: timeout")
-    with pytest.raises(ValueError, match="nothing was rebuilt"):
-        rebuild_selection(failure, {})
-    with pytest.raises(ValueError, match="not a selection"):
-        rebuild_selection("a model's own string", {})
+    assert assembly_failure(
+        "RuntimeError: down", "nothing was rebuilt, and the context in hand is kept"
+    ) == (
+        "argument assembly failed: RuntimeError: down; nothing was rebuilt, and "
+        "the context in hand is kept"
+    )
 
 
 def test_a_stringified_array_is_refused_with_the_type_it_should_be() -> None:
@@ -440,23 +440,6 @@ def test_a_screen_reply_is_a_plain_keep_list() -> None:
     assert parse_screen('{"keep": {"turn_ids": [1]}, "extra": 1}')[0] is None
 
 
-def test_a_selection_over_the_budget_keeps_its_newest_turns() -> None:
-    """**The prompt budget is a hard bound, and recency decides what survives.**
-
-    A kept selection can exceed the budget before any recall runs.  The fit
-    walks from the newest end and stops at the first turn that does not fit, so
-    the result is the newest contiguous run — the same rule `fit_window` uses,
-    from the other end — and the count says what the window cut.
-    """
-    ids = [1, 2, 3, 4]
-    costs = {1: 100, 2: 150, 3: 200, 4: 25}
-
-    assert fit_recent(ids, costs, 300) == ([3, 4], 2)
-    assert fit_recent(ids, costs, 10_000) == (ids, 0), "the whole selection fits"
-    assert fit_recent(ids, costs, 10) == ([], 4), "a newest turn larger than all"
-    assert fit_recent(ids, costs, 0) == ([], 4)
-
-
 def test_a_rerank_status_rides_the_report() -> None:
     """A recall that ran and lost its cross-encoder still says so.
 
@@ -494,6 +477,53 @@ def test_a_screen_status_rides_the_report() -> None:
 
     assert report == (
         "keep in hand 2/2, recalled 0/10, final keep 2 (screen failed), "
+        "estimated message tokens ~1,000 (10.0%)."
+    )
+
+
+def test_a_recall_skipped_for_no_headroom_rides_the_report() -> None:
+    """The kept turns already use the budget, so no recall was run.
+
+    The note keeps `recalled 0/10` from reading as a recall that found nothing:
+    the agent learns that keeping less is what frees budget for a recall.
+    """
+    report = rebuild_report(
+        keep_in_hand=4,
+        in_hand=4,
+        recalled_pool=0,
+        outside=10,
+        final_keep=4,
+        rerank="",
+        headroom="none",
+        tokens="1,000 (10.0%)",
+    )
+
+    assert report == (
+        "keep in hand 4/4, recalled 0/10 (no recall: the kept turns already "
+        "use the budget), final keep 4, estimated message tokens ~1,000 (10.0%)."
+    )
+
+
+def test_turns_the_recall_budget_dropped_are_named_for_turn_read() -> None:
+    """The report names the candidates the budget could not add.
+
+    Otherwise the agent reads an empty recall and never learns the turn exists;
+    the ids let it `turn_read` them instead.
+    """
+    report = rebuild_report(
+        keep_in_hand=2,
+        in_hand=2,
+        recalled_pool=2,
+        outside=10,
+        final_keep=4,
+        rerank="",
+        over_budget=(389, 401),
+        tokens="1,000 (10.0%)",
+    )
+
+    assert report == (
+        "keep in hand 2/2, recalled 2/10 (2 over the budget, not recalled: "
+        "389, 401; read with turn_read), final keep 4, "
         "estimated message tokens ~1,000 (10.0%)."
     )
 
@@ -581,3 +611,109 @@ def test_one_result_does_not_answer_two_calls_with_one_id() -> None:
 
     assert repaired == [call("x"), repair("x"), call("x"), answer("x")]
     assert consistent(repaired) == repaired, "and the repair is idempotent"
+
+
+def test_the_decision_reads_the_conversation_text_not_its_tool_trajectory() -> None:
+    """One-shot decisions read what was said, not how it was produced.
+
+    A turn's tool calls, results and reasoning are the past run's trace — and
+    every turn carries a past `_context_rebuild` pair.  The text copy keeps the
+    system prompt, the person's messages and the model's answers (footnotes
+    included), drops the rest, and never touches the agent's own list.
+    """
+    rebuild = {
+        "id": "call_1",
+        "type": "function",
+        "function": {
+            "name": CONTEXT_REBUILD,
+            "arguments": '{"keep": {"turn_ids": []}, "recall": {}}',
+        },
+    }
+    search = {
+        "id": "call_2",
+        "type": "function",
+        "function": {"name": "turn_search", "arguments": "{}"},
+    }
+    messages = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": 'question [TURN:{"turn_id": 1}]'},
+        {
+            "role": "assistant",
+            "content": "reasoning text",
+            "thinking": "hidden",
+            "tool_calls": [rebuild, search],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": "keep in hand 0/1"},
+        {"role": "tool", "tool_call_id": "call_2", "content": "results"},
+        {"role": "assistant", "content": None, "tool_calls": [rebuild]},
+        {"role": "assistant", "content": "the answer"},
+        {"role": "user", "content": 'next [TURN:{"turn_id": 2}]'},
+    ]
+
+    text = conversation_text(messages)
+
+    assert text == [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": 'question [TURN:{"turn_id": 1}]'},
+        {"role": "assistant", "content": "reasoning text"},
+        {"role": "assistant", "content": "the answer"},
+        {"role": "user", "content": 'next [TURN:{"turn_id": 2}]'},
+    ]
+    assert messages[2]["tool_calls"] == [rebuild, search], (
+        "the agent's list is untouched"
+    )
+    assert messages[2]["thinking"] == "hidden"
+
+
+def test_the_selector_view_drops_past_decision_pairs_and_keeps_the_rest() -> None:
+    """A past decision pair is not an example; the rest of the view is its work."""
+    rebuild = {
+        "id": "r1",
+        "type": "function",
+        "function": {"name": CONTEXT_REBUILD, "arguments": "{}"},
+    }
+    compact = {
+        "id": "c1",
+        "type": "function",
+        "function": {"name": TURN_COMPACT, "arguments": "{}"},
+    }
+    search = {
+        "id": "s1",
+        "type": "function",
+        "function": {"name": "turn_search", "arguments": "{}"},
+    }
+    messages = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "question"},
+        {"role": "assistant", "content": None, "tool_calls": [rebuild]},
+        {"role": "tool", "tool_call_id": "r1", "content": "keep in hand 0/1"},
+        {"role": "assistant", "content": None, "tool_calls": [compact]},
+        {"role": "tool", "tool_call_id": "c1", "content": "hides nothing"},
+        {
+            "role": "assistant",
+            "content": "text beside",
+            "tool_calls": [dict(rebuild, id="r2"), search],
+        },
+        {"role": "tool", "tool_call_id": "r2", "content": "dropped"},
+        {"role": "tool", "tool_call_id": "s1", "content": "found"},
+        {
+            "role": "assistant",
+            "content": "a note",
+            "tool_calls": [dict(compact, id="c2")],
+        },
+    ]
+
+    kept = without_decision_pairs(messages)
+
+    assert [message["role"] for message in kept] == [
+        "system",
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+    ]
+    assert kept[2]["content"] == "text beside"
+    assert [call["id"] for call in kept[2]["tool_calls"]] == ["s1"]
+    assert kept[3] == {"role": "tool", "tool_call_id": "s1", "content": "found"}
+    assert kept[4] == {"role": "assistant", "content": "a note"}
+    assert messages[2]["tool_calls"] == [rebuild], "the agent's view is untouched"

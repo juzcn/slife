@@ -5,8 +5,10 @@ tool, say whether it is answering.  That is the whole of it, and the point of th
 module is what it *does not* know — no catalogue, no category, no config section,
 no naming rule, no idea that a model exists.  A plugin that fronts somebody
 else's servers needs exactly this and nothing more (`slife2.libs.plugin.family` is the
-rest of that plugin), and so does the toolhub for the plugins it talks to, which
-is why it is a module both import rather than a copy in each.
+rest of that plugin), and the toolhub imports it for the connection lifecycle it
+shares.  The client and transport for one of our own plugins come from
+`slife2.libs.plugin.protocol` (`plugin_client` / `plugin_transport`); this
+module's `make_client` / `transport_for` are for somebody else's server.
 
 **It returns; the caller records.**  This is the seam, and it is the reason the
 class is shaped the way it is.  What a tool list *means* — which of those tools
@@ -83,6 +85,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -92,50 +95,37 @@ from typing import Any
 from fastmcp import Client
 from fastmcp.client.messages import MessageHandler
 from fastmcp.client.transports import StdioTransport
-from mcp import MCPError
-from mcp.types import CONNECTION_CLOSED
+from mcp import ConnectionClosedError
 
 import slife2.helpers.timeouts as _T
 from slife2.clients.toolclient import SEPARATOR
 from slife2.libs.host.config import ToolServerSettings
 from slife2.libs.host.runtime import entry_log_path, truncate_if_huge
 from slife2.libs.plugin.audience import with_home
+from slife2.libs.plugin.protocol import identity_mismatch
 from slife2.libs.plugin.vocabulary import BLOCKING_META_KEY, SURFACE_META_KEY
 from slife2.libs.turn.attachments import media_item
 
 logger = logging.getLogger(__name__)
 
-#: The SDK's JSON-RPC code for a link that is gone, read from `mcp.types`
-#: where the SDK states it rather than spelled again here.
-#:
-#: **It says the link is gone.  It says nothing about how far a request got**,
-#: and reading it as "nothing was asked" is what would run a model's tool twice.
-#: The dispatcher raises it for a send onto a transport that is already torn down —
-#: nothing reached the far end — and, with the same code, to wake *every request
-#: already in flight* when the read stream ends
-#: (`mcp/shared/jsonrpc_dispatcher.py`'s `_fan_out_closed`), and the streamable
-#: HTTP transport synthesises it for a request whose SSE stream ended with no
-#: answer (`mcp/client/streamable_http.py`).  So it is a reason to drop the link
-#: and never a reason to run the call again.  `REQUEST_TIMEOUT` is outside the
-#: class for the same reason: a call that timed out went out, and may still be
-#: running.
-LINK_DOWN_CODE = CONNECTION_CLOSED
-
 
 def _link_is_down(exc: BaseException) -> bool:
     """Whether a failed call is the link's failure rather than the peer's answer.
 
-    True for the dispatcher's `CONNECTION_CLOSED` and for nothing else — see
-    :data:`LINK_DOWN_CODE`.  **It is not "nothing was asked"**, which is why the
-    call it came from is never run again: the same code wakes a request that was
-    in flight when the stream ended, so the only thing this licenses is letting
-    the link go.
+    True for the SDK's `ConnectionClosedError` and for nothing else: the
+    dispatcher raises it for a send onto a torn-down transport and to wake every
+    request in flight when the read stream ends, and the streamable HTTP
+    transport raises it for an SSE stream that ended with no answer.  **It is
+    not "nothing was asked"**, which is why the call it came from is never run
+    again; the only thing this licenses is letting the link go.
 
-    Everything else means the request went out and this is the far end's answer:
-    a peer that refused, or a tool whose body threw.  Neither is a reason to
-    rebuild, and neither is a reason to run the call again.
+    An error response from the peer is a plain `MCPError` even when it carries
+    the same code; a timeout (`RequestTimeoutError`) or a tool whose body threw
+    is the far end's answer too, and a call that timed out may still be running.
+    None of them is a reason to rebuild, and none is a reason to run the call
+    again.
     """
-    return isinstance(exc, MCPError) and getattr(exc, "code", None) == LINK_DOWN_CODE
+    return isinstance(exc, ConnectionClosedError)
 
 
 #: How a client is built from a transport.  A seam rather than a direct call,
@@ -187,9 +177,7 @@ def proxied_name(server: str, tool: str) -> str:
     return f"{sanitise(server)}{SEPARATOR}{sanitise(tool)}"
 
 
-def mcp_config(
-    settings: ToolServerSettings, *, cwd: str, ours: bool = False
-) -> dict[str, Any]:
+def mcp_config(settings: ToolServerSettings, *, cwd: str) -> dict[str, Any]:
     """One server, in the shape an MCP client takes.
 
     The standard `mcpServers` document, which is the ecosystem's own config
@@ -207,17 +195,11 @@ def mcp_config(
     a daemon's own working directory is its runtime folder, which is nobody's
     idea of where their files are.
 
-    **`ours` lifts the 1 MiB ceiling on one SSE event, for an HTTP entry.**  The
-    ceiling is the MCP SDK's default and the right guard for somebody else's
-    server — it stops a peer making this process buffer an unbounded message —
-    and no guard at all on loopback to a daemon this process started.  It is not
-    theoretical: a plugin answers `list_sources` with every row its section
-    holds, GitHub's spec is 1272 operations and a declaration of 1.07 MB, so the
-    hub refused it ("Server-sent event exceeded the 1048576 byte limit") and kept
-    the rows from the last refresh — the tools were never merged.  `None` is
-    FastMCP's `RemoteMCPServer.max_sse_event_size` spelling "no ceiling"; SDD
-    §3.2 states the split.  Only the hub's own upstreams pass this — the
-    gateway's entries under `mcp:` and `rest-api:` are peers and keep it.
+    **This is for somebody else's server**, so the MCP SDK's 1 MiB SSE ceiling
+    stays in place — it is the right guard against a peer making this process
+    buffer an unbounded message.  Our own servers are reached through
+    `slife2.libs.plugin.protocol.plugin_transport`, which lifts it because the
+    peer is a daemon this system started (SDD §3.2).
     """
     entry: dict[str, Any] = {}
     if settings.url:
@@ -225,8 +207,6 @@ def mcp_config(
         entry["transport"] = "http"
         if settings.headers:
             entry["headers"] = settings.resolved_headers()
-        if ours:
-            entry["max_sse_event_size"] = None
     else:
         entry["command"] = settings.command
         entry["args"] = list(settings.args)
@@ -315,10 +295,9 @@ def make_client(transport: Any, handler: MessageHandler) -> Client:
     the same `fetch` entry connected in 22.2 s with `"legacy"` and never with
     `"auto"`.  **A longer timeout does not help**: nothing in an old server will
     ever answer that probe.  `initialize` is the one handshake
-    every MCP server implements, and our own FastMCP servers answer it too, so
-    this hop speaks the handshake era.  The hop that dials *our* servers
-    (`slife2.libs.plugin.protocol.Peer`) keeps the modern probe, where both
-    ends of the wire are ours.
+    every MCP server implements.  The hop that dials *our* servers
+    (`slife2.libs.plugin.protocol.plugin_client`, which wraps `Peer`) keeps the
+    modern probe, where both ends of the wire are ours and answer it.
     """
     return Client(
         transport,
@@ -373,15 +352,40 @@ def _media_of(block: Any) -> dict[str, Any] | None:
     return None
 
 
-def split_content(content: Any) -> tuple[str, tuple[dict[str, Any], ...]]:
-    """A call result's blocks as `(text, media)`.
+def _carries_structured(text: str, structured: Any) -> bool:
+    """Whether the text already holds `structured` as JSON.
+
+    FastMCP writes the value into a text block beside the structured form, in
+    compact JSON whose spacing differs from `json.dumps`; comparing parsed
+    values rather than strings catches that.  A non-object return is wrapped by
+    FastMCP as `{"result": value}` in the structured form while the text block
+    holds the bare value — plain text for a string, JSON for anything else.
+    """
+    value = structured
+    if isinstance(structured, dict) and list(structured) == ["result"]:
+        value = structured["result"]
+    if isinstance(value, str) and text == value:
+        return True
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return False
+    return parsed == value
+
+
+def split_content(
+    content: Any, *, structured: Any = None
+) -> tuple[str, tuple[dict[str, Any], ...]]:
+    """A call result's blocks as `(text, media)`, including structured content.
 
     Text is joined; a media block is returned as the descriptor the hops carry
     *and* described in the text, so a caller that cannot attach it still sees
     that an image or recording came back — and a model that can read it sees
-    both the description and the part.  A result with no blocks at all comes
-    back as a note saying so, so that an empty string is never mistaken for
-    "the tool returned nothing".
+    both the description and the part.  Structured content is appended as JSON
+    unless the text blocks already carry it — a server may put the answer only
+    in `structuredContent` and leave a note in the text blocks pointing there.
+    A result with neither comes back as a note saying so, so that an empty
+    string is never mistaken for "the tool returned nothing".
     """
     blocks = content if isinstance(content, list) else [content]
     parts: list[str] = []
@@ -395,7 +399,11 @@ def split_content(content: Any) -> tuple[str, tuple[dict[str, Any], ...]]:
         if found is not None:
             media.append(found)
         parts.append(_described(block))
-    return "\n".join(parts) or "(the tool returned nothing)", tuple(media)
+    text = "\n".join(parts)
+    if structured is not None and not _carries_structured(text, structured):
+        rendered = json.dumps(structured, ensure_ascii=False)
+        text = f"{text}\n{rendered}" if text else rendered
+    return text or "(the tool returned nothing)", tuple(media)
 
 
 def flatten(content: Any) -> str:
@@ -472,7 +480,12 @@ def _surface_of(meta: Any) -> tuple[dict[str, Any] | None, bool]:
 
 
 class Connection:
-    """One server somebody else runs, and the link this process keeps to it.
+    """One server and the link this process keeps to it.
+
+    Somebody else's server uses `make_client` and `transport_for`; one of our
+    own plugins uses `protocol.plugin_client` and `protocol.plugin_transport`
+    and passes its expected identity, so a wrong server on that port is refused
+    here by the same check `open_server` makes.
 
     **The connection is kept, not opened per call.**  For an HTTP server that is
     a handshake saved; for a stdio one it is everything, because the process
@@ -499,10 +512,17 @@ class Connection:
         on_listed: Callable[[list[Any]], Awaitable[None]] | None = None,
         on_failed: Callable[[Exception], None] | None = None,
         retry: bool = True,
+        expected_name: str = "",
+        fallback_tool: str = "",
     ) -> None:
         self.settings = settings
         self._transport = transport
         self._make_client = client_factory or make_client
+        #: The MCP name and fallback tool a held upstream must identify as;
+        #: empty means "do not check" (a server somebody else runs, whose name
+        #: the operator may have pointed us at without knowing).
+        self._expected_name = expected_name
+        self._fallback_tool = fallback_tool
         #: Handed every listing, and the reason this class holds none: what a
         #: tool list becomes is the caller's business, and a copy here would be a
         #: second thing to keep in step.
@@ -713,6 +733,12 @@ class Connection:
                         Watching(self.invalidate),
                     )
                     await client.__aenter__()
+                    if self._expected_name:
+                        mismatch = await identity_mismatch(
+                            client, self._expected_name, self._fallback_tool
+                        )
+                        if mismatch:
+                            raise ConnectionError(mismatch)
                 except asyncio.CancelledError:
                     # Only a shutdown cancels an attempt, and a half-entered
                     # client would hold a connection nobody owns.
@@ -919,9 +945,9 @@ class Connection:
         would only repeat it.  A call that *did* go out and then failed is not
         retried either, and that is the more important half of the rule: it may
         be running at the far end, so a second attempt is a second render, a
-        second file write, a second message sent.  There is no exception whose
-        code can tell that case from a send onto a link that was already gone
-        (see :data:`LINK_DOWN_CODE`), so no failure is read as licence to retry.
+        second file write, a second message sent.  `ConnectionClosedError` covers
+        both a send onto a link that was already gone and a request that was in
+        flight when the link went, so no failure is read as licence to retry.
 
         **The one thing tried again is a call there was no client to make**, and
         it is safe precisely because it was never asked: `_call_once` returns
@@ -995,10 +1021,10 @@ class Connection:
         running the call after connecting is running it once — that is the whole
         of what makes the caller's reconnect safe, and it is decided *here*,
         before the call, rather than read out of an exception afterwards.  No
-        exception can carry that claim: the SDK raises `CONNECTION_CLOSED` both
-        for a send onto a torn-down link and for a request that was in flight
-        when the link went (:data:`LINK_DOWN_CODE`), and reading the second as
-        the first is what ran a model's file write twice.
+        exception can carry that claim: `ConnectionClosedError` covers both a
+        send onto a torn-down link and a request that was in flight when the
+        link went, and reading the second as the first is what ran a model's
+        file write twice.
 
         **A transport failure and a refusal are still told apart**, because they
         want different things: a refusal is the peer's answer, and the link is
@@ -1060,7 +1086,9 @@ class Connection:
                 False,
             )
         surface, blocking = _surface_of(getattr(result, "meta", None))
-        text, media = split_content(result.content)
+        text, media = split_content(
+            result.content, structured=getattr(result, "structured_content", None)
+        )
         return CallAnswer(text, not result.is_error, surface, blocking, media)
 
     async def close(self) -> None:

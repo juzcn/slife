@@ -26,7 +26,12 @@ from slife2.libs.host.config import (
 from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
 from slife2.libs.model.base import StreamChatResult
 from slife2.libs.turn.context import context_usage
-from slife2.libs.turn.events import ToolCallFinished, decode
+from slife2.libs.turn.events import (
+    ContextRebuilt,
+    ToolCallFinished,
+    ViewCompacted,
+    decode,
+)
 from slife2.libs.turn.messages import ToolCall, Usage
 from slife2.libs.turn.tools import CONTEXT_REBUILD, CONTEXT_USAGE, TURN_COMPACT
 from slife2.plugins.agent.server import build_server
@@ -348,6 +353,9 @@ async def test_a_turn_drops_from_its_view_and_keeps_its_record(
         if isinstance(event, ToolCallFinished) and event.name == TURN_COMPACT
     ]
     assert finished, "the tool's output reaches the turn's stream"
+    assert [event for event in events if isinstance(event, ViewCompacted)] == [
+        ViewCompacted(("cur.3", "cur.4"))
+    ], "the display is told the whole hidden set the compaction applied"
 
     final = backend.calls[-1][0]
     assert not any(
@@ -479,6 +487,98 @@ async def test_the_model_fills_the_rebuild_itself(tmp_path, monkeypatch) -> None
     assert {"keep": {"turn_ids": []}, "recall": {}} in calls, (
         "the pair carries the selection"
     )
+
+
+@pytest.mark.asyncio
+async def test_a_changed_rebuild_tells_the_display_its_context(
+    tmp_path, monkeypatch
+) -> None:
+    """**The rebuild's own event.**  A changed decision reports the live context
+    it left, so a live-mode window can redraw the history from the server; a
+    no-op decision changes nothing and emits none."""
+    monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
+    cfg = config_over()
+    first = await run_turn(cfg, FakeBackend(answered("first")), no_drop)
+    assert first.data["text"] == "first"
+
+    async def drop_everything(*args: Any, **kwargs: Any) -> str:
+        return json.dumps({"keep": {"turn_ids": []}, "recall": {}})
+
+    events: list[Any] = []
+
+    async def on_progress(progress: Any, total: Any, message: Any) -> None:
+        event = decode(message or "")
+        if event is not None:
+            events.append(event)
+
+    second = await run_turn(
+        cfg,
+        FakeBackend(answered("second")),
+        no_drop,
+        on_progress,
+        ask=drop_everything,
+    )
+
+    assert second.data["text"] == "second"
+    rebuilt = [event for event in events if isinstance(event, ContextRebuilt)]
+    assert rebuilt == [ContextRebuilt(())], "the context is empty and it says so"
+
+    # A rebuild that changes nothing (the ordinary automatic one) emits none.
+    quiet: list[Any] = []
+
+    async def on_quiet(progress: Any, total: Any, message: Any) -> None:
+        event = decode(message or "")
+        if event is not None:
+            quiet.append(event)
+
+    third = await run_turn(cfg, FakeBackend(answered("third")), no_drop, on_quiet)
+    assert third.data["text"] == "third"
+    assert not [event for event in quiet if isinstance(event, ContextRebuilt)]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_rebuild_assembly_writes_the_pair_and_keeps_the_context(
+    tmp_path, monkeypatch
+) -> None:
+    """The helper's LLM failure is `_context_rebuild`'s pair result; the turn
+    goes on with the context it had and the tool is not executed."""
+    monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
+    cfg = config_over()
+    first = await run_turn(cfg, FakeBackend(answered("first")), no_drop)
+    assert first.data["text"] == "first"
+
+    asked: list[Any] = []
+
+    async def broken(*args: Any, **kwargs: Any) -> str:
+        asked.append(1)
+        raise RuntimeError("the provider is down")
+
+    backend = FakeBackend(answered("second"))
+    answer = await run_turn(cfg, backend, no_drop, ask=broken)
+
+    assert answer.data["text"] == "second"
+    assert len(asked) == 1, "one assembly attempt for the turn"
+    rows = stored_messages()
+    report = [
+        message.get("content")
+        for message in rows
+        if message.get("role") == "tool"
+        and "argument assembly failed" in str(message.get("content"))
+    ]
+    assert report, "the pair names the failure rather than swallowing it"
+    assert "RuntimeError: the provider is down" in str(report[-1])
+    calls = [
+        json.loads(message["tool_calls"][0]["function"]["arguments"])
+        for message in rows
+        if message.get("tool_calls")
+        and message["tool_calls"][0]["function"]["name"] == CONTEXT_REBUILD
+    ]
+    assert {} in calls, "the pair carries no arguments — the tool did not execute"
+    final = backend.calls[-1][0]
+    assert any(
+        message.role == "assistant" and without_id(message.content) == "first"
+        for message in final
+    ), "the context in hand is kept"
 
 
 @pytest.mark.asyncio
@@ -959,7 +1059,7 @@ async def test_a_selector_failure_does_not_fail_the_turn(tmp_path, monkeypatch) 
         message.get("content")
         for message in rows
         if message.get("role") == "tool"
-        and "did not answer" in str(message.get("content"))
+        and "argument assembly failed" in str(message.get("content"))
     ]
     assert report, "the pair names the failure rather than swallowing it"
     assert "RuntimeError: the provider is down" in str(report[0]), (

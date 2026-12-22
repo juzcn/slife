@@ -76,12 +76,16 @@ than because it was left out:
   registry is **flat** — no parents, no depth — and `agent-task: max_running`
   bounds concurrency; SDD §14.2 holds the one it does not bound.
 
-The answer goes back through `slife2-tui`'s `submit`, which is this system's one
-path for "something outside the conversation became a turn in it" (SDD §5.4).  A
-window that is not showing that agent is a **failed delivery**: the work
-happened, the answer reached no conversation, and the log says so — a task is
-over either way, and running a turn for nobody to make the two agree is the
-"carry on without the window" this system refuses.
+The answer goes back to the conversation that asked for it.  The agent's own
+task hands it to the agent's window through `slife2-tui`'s `submit` (SDD §5.4);
+a window not showing that agent is a **failed delivery** — the work happened,
+the answer reached no conversation, and the log says so.  A subagent has no
+window (SDD §4.5), so its task's answer becomes a turn in the subagent's own
+conversation through `slife2.libs.harness.handover.to_subagent` — the same road
+the local network takes for every message to a member — and the task ends
+`finished` when that turn returns.  A task is over either way, and running a
+turn for nobody to make the two agree is the "carry on without the window" this
+system refuses.
 """
 
 from __future__ import annotations
@@ -103,9 +107,8 @@ import slife2.helpers.logcontext as logcontext
 import slife2.helpers.timeouts as _T
 from slife2.clients.toolclient import acquire_tool, remote_tools, tool_lookup
 from slife2.helpers.clock import now
-from slife2.libs.harness import degrade
 from slife2.libs.harness.approvals import request_approval
-from slife2.libs.harness.handover import DeliveryFailed, hand_over
+from slife2.libs.harness.handover import DeliveryFailed, hand_over, to_subagent
 from slife2.libs.host.config import (
     AGENT_TASK_SERVER_NAME,
     Config,
@@ -121,7 +124,6 @@ from slife2.libs.plugin.audience import (
     conversation_meta,
 )
 from slife2.libs.plugin.protocol import (
-    agent_reader,
     conversation_reader,
     house_server,
     serve_plugin,
@@ -152,7 +154,12 @@ from slife2.libs.turn.context import (
     turn_prompt_lead,
     with_lead,
 )
-from slife2.libs.turn.events import TurnEvent, TurnObserver
+from slife2.libs.turn.events import (
+    ContextRebuilt,
+    TurnEvent,
+    TurnObserver,
+    ViewCompacted,
+)
 from slife2.libs.turn.loop import AgentLoop, AutoCall, TurnResult
 from slife2.libs.turn.messages import Message, ToolCall
 from slife2.libs.turn.prompt import opening_messages, render_instruction
@@ -216,13 +223,13 @@ RETIRED = 32
 #: that a name it chose a while ago still means something.
 DESCRIPTION_CHARS = 120
 
-#: The registry's key: `(home, agent, name)` — and the watch hub's key too, so
-#: a watcher and the task it is reading cannot disagree about which task is
-#: meant.  **The maker's conversation is not in the key**: a task's name is the
-#: handle the agent's own conversation, its subagents and the window all address
-#: it by, so one agent has one task namespace however many conversations it runs
-#: (`AgentTask.key`).
-TaskKey = tuple[str, str, str]
+#: The registry's key: `(home, agent, subagent, name)` — and the watch hub's key
+#: too, so a watcher and the task it is reading cannot disagree about which task
+#: is meant.  **The conversation is in the key, because the caller is**: a task
+#: belongs to the conversation that started it, and that conversation is the one
+#: that lists it, asks about it and stops it — the agent's own task and a
+#: subagent's task may share a name without being one handle (`AgentTask.key`).
+TaskKey = tuple[str, str, str, str]
 
 
 class WatchPublisher:
@@ -249,8 +256,9 @@ class AgentTask:
     there is no message list here, no transcript and no result beyond the one
     being delivered, because none of those outlive the coroutine that produced
     them (SDD §9.3).  `status` is the delivery-gated fact: `finished` means the
-    answer reached a window; a task whose answer could not be delivered is
-    `failed`, however much work it did.
+    answer reached the conversation that asked for it — the agent's window, or
+    the subagent's own conversation; a task whose answer could not be delivered
+    is `failed`, however much work it did.
     """
 
     agent: str
@@ -262,7 +270,8 @@ class AgentTask:
     #: stands in for the conversation that asked for it, so this is the key every
     #: hop it makes carries: the context it restores and rebuilds, the plan it
     #: reads and writes, the model it runs on, and the store a `turn_read` reads.
-    #: It is not part of the registry's key, which is the agent's (`TaskKey`).
+    #: It is part of the registry's key (`TaskKey`), so a subagent's task is its
+    #: own handle and not the agent's.
     subagent: str = ""
     #: The home the task was started in, **kept rather than looked up**, and
     #: that is not a detail: this object outlives the call that made it.  Its loop
@@ -299,7 +308,7 @@ class AgentTask:
 
     @property
     def key(self) -> TaskKey:
-        """`(home, agent, name)` — what this process's registry is keyed by.
+        """`(home, agent, subagent, name)` — what this process's registry is keyed by.
 
         Keyed by the agent and not by the name, because this server is shared:
         two agents may each have a task called `research`, and neither may see
@@ -307,16 +316,15 @@ class AgentTask:
         same reason one level up: two homes may each be running an agent called
         `jack`, whose tasks are as separate as their conversations.
 
-        **A subagent's task shares its agent's namespace**, because the name is
-        the handle every reader addresses it by — the agent's own conversation,
-        any of its subagents, and the window — and a name that meant one task to
-        one reader and another to the next would be no handle at all.  The
-        conversation the task *runs on* is `identity`, which is not this key.
+        **Keyed by the conversation, because the caller gets the result.**  A
+        task belongs to the conversation that started it — its `identity` — so
+        the maker's task and a subagent's task may share a name without being
+        one handle: each conversation lists, asks about and stops its own.
 
         Read off the object rather than from the ambient home, because a task's
         loop outlives the call that started it — see the field.
         """
-        return (self.home, self.agent, self.name)
+        return (self.home, self.agent, self.subagent, self.name)
 
     @property
     def task_id(self) -> str:
@@ -535,6 +543,7 @@ def build_server(
     hub_client: Client | None = None,
     cabinet_client: Client | None = None,
     window_client: Client | None = None,
+    agent_client: Client | None = None,
     a2a_client: Client | None = None,
     source: Callable[[], Config] | None = None,
 ) -> FastMCP:
@@ -545,10 +554,13 @@ def build_server(
     restore, a rebuild and a hand-over — and every peer that would make those
     network calls can be handed in as a client over the in-memory transport
     instead.  `window_client` is the agent server's too, because the hand-over is
-    the one thing a task does that a turn does not; `cabinet_client` is the
-    harness's route to the cabinet — an oversized result's dump and the
-    `[Image:…]` key a task's own `attach_image` resolves — and it is opened
-    lazily so a turn with neither never reaches it.
+    the one thing a task does that a turn does not; `agent_client` is the seam
+    for the other destination — a subagent's answer becomes a turn of the
+    subagent's own conversation through the agent server's `send_message`
+    (`handover.to_subagent`) — and `cabinet_client` is the harness's route to the
+    cabinet — an oversized result's dump and the `[Image:…]` key a task's own
+    `attach_image` resolves — and it is opened lazily so a turn with neither
+    never reaches it.
 
     `source` is the config to read when a task actually runs.  In production it
     is `load_cached`, so a `model_switch` or an edited prompt reaches the next
@@ -782,6 +794,8 @@ def build_server(
                 )
             except compact.Refusal as exc:
                 raise ToolFailed(str(exc)) from None
+            if result.dropped and turn.live is not None:
+                turn.live.view_changed(ViewCompacted(tuple(sorted(turn.hidden))))
             logger.info(
                 "agent task %s: turn_compact seen=%d dropped=%d held=%d "
                 "decision=%s hold=%s",
@@ -822,6 +836,7 @@ def build_server(
             the context in hand is kept, in the same shape the agent server
             returns.
             """
+            had_hidden = bool(turn.hidden)
             try:
                 applied = await runtime.apply_rebuild(
                     task.identity,
@@ -840,6 +855,8 @@ def build_server(
             if applied is None:
                 return "This task has no opening message; nothing to rebuild."
             rebuilt = applied.rebuilt
+            if (rebuilt.changed or had_hidden) and turn.live is not None:
+                turn.live.view_changed(ContextRebuilt(tuple(turn.turn_ids)))
             logger.info(
                 "agent task %s: context_rebuild changed=%s kept=%d in_hand=%d "
                 "outside=%d recalled=%d rerank=%s screen=%s decision=%s",
@@ -1063,9 +1080,9 @@ def build_server(
             **The rebuild first, once** — the task's clone gets the same
             historical selection the agent server's turn gets, with
             `publish=False` and no record — then the compaction when due.  The
-            decision is asked here, before the call: the selection is the
-            call's arguments, so the pair never starts as an empty call.  The
-            threshold rule and the two failure sentences are the agent server's
+            helpers assemble the call's arguments here, before the call, so the
+            pair never starts as an empty call.  The threshold rule and the two
+            failure sentences are the agent server's
             (`slife2.libs.turn.compact.due`, `TurnRuntime.compact_arguments`):
             a task is one turn, so the same rule has to keep it alive.
             """
@@ -1110,63 +1127,7 @@ def build_server(
             observer,
             auto=auto_invoke,
         )
-        # After the turn and not during it: the tool list goes out with every
-        # model call, so dropping the excess mid-turn would take away a tool the
-        # model had just loaded and was about to use.
-        await trim_tools(task, turn.messages, observer)
         return result
-
-    async def trim_tools(
-        task: AgentTask, messages: list[Message], observer: TurnObserver
-    ) -> None:
-        """Bring the model's tool list back within its budget — and say so in the
-        turn, rather than doing it behind the model's back.
-
-        **The write is the turn runtime's** (`slife2.libs.turn.runtime.trim`):
-        the pair naming what left, with no await between its halves, is one
-        mechanism for both servers, and so is the note it reports on this
-        task's stream.  What is a task's own is how a skip is reported.
-
-        **A skip is a failure, and it is said at `error`.**  A task runs one
-        turn and has no next request for a dead hub to make itself heard on, so
-        the agent server's argument — "a hub that is really gone fails the next
-        turn's tool list" — is not true here.  What is kept is the *outcome*
-        (best-effort, so a task that has answered is not turned into a failed
-        one by bookkeeping) and what is added is visibility: the skip is logged
-        at `error`, naming the task, because the loaded set is one list for the
-        whole system and an untrimmed one leaves every other conversation's
-        request longer (SDD §9.3).  Registered as a fallback in SDD Appendix C:
-        it *skips the trim* when the hub cannot be reached or answers with a
-        shape this build cannot read; it *gives up* the trim for that turn; it
-        *does not cover* a hub that is gone for good — there is no next turn
-        here to surface it on, which is why the skip is said at `error`; the
-        *failure goes* to the log as an error naming the task.
-        """
-        try:
-            unloaded = await runtime.trim(messages, observer)
-        except Exception as exc:  # noqa: BLE001 - bookkeeping does not fail a turn
-            logger.error(
-                "agent task %s: the tool list was not trimmed (%s); the loaded "
-                "set stays over budget for every conversation's next request",
-                task.name,
-                exc,
-            )
-            await degrade.report(
-                current(),
-                task.agent,
-                f"trim:{task.name}",
-                "the tool list was not trimmed",
-                str(exc),
-            )
-            return
-        if not unloaded:
-            return
-        logger.info(
-            "agent task %s: %d tool(s) unloaded to stay within the budget: %s",
-            task.name,
-            len(unloaded),
-            ", ".join(unloaded),
-        )
 
     #: The steps here that are deliberately *not* taken, and why.
     #:
@@ -1188,12 +1149,12 @@ def build_server(
         arrive.  Cancellation is the one exception, and it is not one — a task
         that was called off has nothing to report, so it delivers nothing.
 
-        **A task is `finished` only when its answer reached a window.**  The
-        answer is the product and there is no result to keep (SDD §9.3), so a
-        delivery that cannot be made ends the task `failed`: the work may have
-        happened, but the task did not complete.  The loop's status stays
-        `running` while the hand-over runs, which is what keeps a reader from
-        seeing a completion that may still fail.
+        **A task is `finished` only when its answer reached the conversation
+        that asked for it.**  The answer is the product and there is no result
+        to keep (SDD §9.3), so a delivery that cannot be made ends the task
+        `failed`: the work may have happened, but the task did not complete.
+        The loop's status stays `running` while the hand-over runs, which is
+        what keeps a reader from seeing a completion that may still fail.
 
         **And the two things a task holds are dropped on every way out.**  The
         outer `try` is the whole life rather than the delivery alone, because a
@@ -1246,12 +1207,12 @@ def build_server(
                     task.finished_at = now()
                     outcome = FAILED
             # **The answer is the product, so a task is not `finished` until it
-            # has reached a window.**  The loop's status stays `running` while
-            # the hand-over runs, so a reader that asks in that moment is not
-            # told a completion that may still fail — and `report` withholds the
-            # finish time for the same reason: a `running` status beside a
-            # finish time is two contradictory facts.  The marker carries the
-            # outcome the answer will have if it lands.
+            # has reached the conversation that asked for it.**  The loop's
+            # status stays `running` while the hand-over runs, so a reader that
+            # asks in that moment is not told a completion that may still fail
+            # — and `report` withholds the finish time for the same reason: a
+            # `running` status beside a finish time is two contradictory facts.
+            # The marker carries the outcome the answer will have if it lands.
             try:
                 delivered = await deliver(task, status=outcome)
             except asyncio.CancelledError:
@@ -1328,11 +1289,12 @@ def build_server(
     async def deliver(task: AgentTask, *, status: str) -> bool:
         """Hand a task's answer to the conversation that asked for it.
 
-        **The hand-over itself is `slife2.libs.harness.handover`** — one road,
-        the window, and one failure when it cannot be made.  Every channel that
-        puts a message into a conversation it does not own takes it, so what is
-        left here is only the part that *is* an agent task's: what an answer
-        wears, and what an undelivered answer *means*.
+        **The two roads are `slife2.libs.harness.handover`'s** — the window for
+        the agent's own conversation, and `to_subagent` (the agent server's
+        `send_message` on the subagent's own conversation) for a subagent's,
+        which has no window (SDD §4.5).  What is left here is only the part that
+        *is* an agent task's: what an answer wears, which road it takes, and
+        what an undelivered answer *means*.
 
         **An undelivered answer is a failed task, not a stage.**  The answer is
         the product and there is no second copy of it (SDD §9.3), so a task whose
@@ -1343,25 +1305,39 @@ def build_server(
         because the object is still `running` while a successful answer is being
         handed over.
 
-        **The window is the agent's, even for a subagent's task.**  A subagent
-        has no window of its own (SDD §4.5), so the only conversation that can
-        take its task's answer is its maker's — the agent whose window is
-        showing, and the one that can act on it.  The channel and the marker
+        **A subagent's answer goes back to the subagent, not to its maker.**
+        The maker did not start the task and would not know what the answer
+        answers; the subagent started it and is the one to act on it.  It has no
+        window, so the delivery is a turn of its own conversation through
+        `to_subagent` — the road the local network takes for a member's
+        messages — and it waits for that turn to end: `finished` means the
+        subagent's conversation ran on the answer.  The channel and the marker
         name the task the answer came from, and the name is the handle back to
         it.
 
-        Returns whether the answer reached a window.
+        Returns whether the answer reached the conversation that asked.
         """
         maker = logcontext.describe(task.agent, task.subagent)
+        answer = f"{marker(task, status=status)} {task.text}"
         try:
-            await hand_over(
-                current(),
-                task.agent,
-                f"{marker(task, status=status)} {task.text}",
-                channel_for(task),
-                what=f"agent task {task.name}",
-                window_client=window_client,
-            )
+            if task.subagent:
+                await to_subagent(
+                    current(),
+                    task.agent,
+                    task.subagent,
+                    answer,
+                    channel_for(task),
+                    client=agent_client,
+                )
+            else:
+                await hand_over(
+                    current(),
+                    task.agent,
+                    answer,
+                    channel_for(task),
+                    what=f"agent task {task.name}",
+                    window_client=window_client,
+                )
         except DeliveryFailed as exc:
             logger.error(
                 "agent task %s for %s was not delivered: %s", task.name, maker, exc
@@ -1388,10 +1364,9 @@ def build_server(
     # ── whose task ───────────────────────────────────────────────────────
 
     #: The refusal this plugin says for a call that did not name a
-    #: conversation — its own two words in the one shared sentence.  The status,
-    #: the list and the cancel address a task by the agent's handle alone; the
-    #: start needs the whole pair, because the task runs on that conversation.
-    agent_of = agent_reader("agent whose task it could be", "a task")
+    #: conversation — its own two words in the one shared sentence.  Every one
+    #: of the four tools addresses a task through the caller's whole pair: the
+    #: task runs on that conversation and the result comes back to it.
     conversation_of = conversation_reader(
         "conversation whose task it could be", "a task"
     )
@@ -1400,12 +1375,16 @@ def build_server(
         """How many of **this home's** tasks for `agent` are still going.
 
         **Home-scoped as well as agent-scoped, because the registry is.**  A task
-        is keyed by `(home, agent, name)` and `find` looks it up by that whole
-        key — so a count that matched on the agent name alone would cap a start in
-        one home on tasks running in another, which is a refusal neither the
-        caller nor the operator could explain.  The home is read here, inside the
-        call, which is the one place it is the caller's (`AgentTask.home` says why
-        the objects keep their own).
+        is keyed by `(home, agent, subagent, name)` and `find` looks it up by
+        that whole key — so a count that matched on the agent name alone would
+        cap a start in one home on tasks running in another, which is a refusal
+        neither the caller nor the operator could explain.  The home is read
+        here, inside the call, which is the one place it is the caller's
+        (`AgentTask.home` says why the objects keep their own).
+
+        **The cap is the agent's, counting its own and its subagents' tasks**:
+        `agent-task.max_running` bounds how many background turns one agent
+        runs at once (§9.3), and a subagent is part of that agent.
         """
         return sum(
             1
@@ -1415,18 +1394,14 @@ def build_server(
             and task.status == RUNNING
         )
 
-    def find(agent: str, name: str) -> AgentTask | None:
-        """The task under this home's `(agent, name)` handle, or None.
+    def find(agent: str, subagent: str, name: str) -> AgentTask | None:
+        """The task under this home's `(agent, subagent, name)` handle, or None.
 
-        **A literal triple, not `conversation_key`.**  The two were the same
-        shape while a task's identity was always the agent's own, and the
-        overload read as if the name were a subagent's.  It is not: the key's
-        third slot is the task's name (`TaskKey`), and a task's maker is
-        `AgentTask.subagent`, which is not part of what this registry is keyed
-        by.
+        The caller's conversation is in the key (`TaskKey`), so a name is one
+        task inside the conversation that started it and nowhere else: the
+        maker's `research` and a subagent's `research` are two tasks.
         """
-        found = tasks.get((home_key(), agent, name))
-        return found
+        return tasks.get((home_key(), agent, subagent, name))
 
     # ── the tools ────────────────────────────────────────────────────────
 
@@ -1460,9 +1435,9 @@ def build_server(
 
         For work that would hold you — long, or waiting on the home. The call
         returns at once and the answer reaches this conversation on its own: do
-        not wait for it, and do not poll. **If no window is showing this
-        conversation when it stops, the task ends `failed`** — the answer is the
-        product and it is not kept, so there is nothing to fetch later.
+        not wait for it, and do not poll. **An agent's own task ends `failed` if
+        no window is showing its conversation when it stops** — the answer is
+        the product and it is not kept, so there is nothing to fetch later.
 
         A task is one turn: inside it, do not use `_async` or start another
         task, because there is no later turn to receive their result.
@@ -1474,8 +1449,9 @@ def build_server(
         your config names for you, and nobody can answer a question it raises:
         what it sends when it stops is the whole of what comes back.
 
-        A subagent's task runs as that subagent and its answer is delivered to
-        the agent's conversation, because a subagent has no window of its own.
+        A subagent's task runs as that subagent and its answer comes back to the
+        subagent's own conversation as a new turn, because it has no window of
+        its own.
 
         `name` is the handle — how the task is asked about and stopped. This is
         not a way to run a program in the background.
@@ -1498,7 +1474,7 @@ def build_server(
                 f"context, and nobody can answer a question it raises."
             )
 
-        existing = find(agent, name)
+        existing = find(agent, subagent, name)
         if existing is not None and existing.status == RUNNING:
             raise ToolError(
                 f"an agent task named {name!r} is already running; stop it with "
@@ -1528,9 +1504,9 @@ def build_server(
             name=name,
             description=description,
             started_at=now(),
-            # The maker's conversation — the other half of the identity every
-            # hop the task makes carries, and the one its prompt and model are
-            # read from.
+            # The calling conversation — the other half of the identity every
+            # hop the task makes carries, the one its prompt and model are read
+            # from, and the one its answer returns to.
             subagent=subagent,
             # The home this call came in on, read *here*, at the only moment it
             # is the caller's (`slife2.libs.plugin.audience.conversation_key` explains why
@@ -1577,32 +1553,34 @@ def build_server(
         Args:
             name: The task's name, as `agent_task_start` was given it.
         """
-        agent = agent_of(ctx)
-        task = find(agent, name.strip())
+        agent, subagent = conversation_of(ctx)
+        task = find(agent, subagent, name.strip())
         if task is None:
             return unknown_report(name.strip())
         return task.report()
 
     @mcp.tool(name=AGENT_TASK_LIST, meta=FOR_THE_MODEL)
     async def agent_task_list(ctx: Context) -> dict[str, Any]:
-        """Every agent task this agent has, the running ones first.
+        """Every agent task this conversation has, the running ones first.
 
         Each row is a task's id, name, state and times with a glance at its
         description, so that a name chosen a while ago still means something. It
         is bounded — the most recently ended tasks are kept and the tail is
         forgotten — so a row can go `unknown` like any other.
         """
-        agent = agent_of(ctx)
-        # **This home's tasks, and this home's only.**  The registry is keyed by
-        # `(home, agent, name)` and every other reader goes through that key
-        # (`find`), so a listing that matched on the agent name alone would name
-        # another home's tasks — names, descriptions, states and times — for a
-        # caller who could then neither inspect nor stop any of them, because
-        # `agent_task_status` and `agent_task_cancel` do go through the key and
-        # answer `unknown` for those very rows.
+        agent, subagent = conversation_of(ctx)
+        # **This conversation's tasks, in this home, and nobody else's.**  The
+        # registry is keyed by `(home, agent, subagent, name)` and every other
+        # reader goes through that key (`find`), so a listing that matched on
+        # the agent name alone would name another conversation's tasks — or
+        # another home's — for a caller who could then neither inspect nor stop
+        # them, because `agent_task_status` and `agent_task_cancel` do go
+        # through the key and answer `unknown` for those very rows.
         here = home_key()
         mine = [
-            task for task in tasks.values() if task.agent == agent and task.home == here
+            task
+            for task in tasks.values()
+            if task.agent == agent and task.subagent == subagent and task.home == here
         ]
         # Running first, then the most recently started — the order the question
         # "what is still going" wants, and a total order rather than a ranking.
@@ -1630,8 +1608,8 @@ def build_server(
         Args:
             name: The task's name, as `agent_task_start` was given it.
         """
-        agent = agent_of(ctx)
-        task = find(agent, name.strip())
+        agent, subagent = conversation_of(ctx)
+        task = find(agent, subagent, name.strip())
         if task is None:
             return unknown_report(name.strip())
         if task.status != RUNNING:
@@ -1670,8 +1648,8 @@ def build_server(
 
         **Watching is a read.**  It starts no turn, spends no model call, and
         does not make the task finished: the answer still reaches the
-        conversation by hand-over, and a task whose answer reaches no window is
-        `failed` whether or not somebody watched.
+        conversation that asked for it, and a task whose answer reaches no
+        conversation is `failed` whether or not somebody watched.
 
         Args:
             name: The task's name, as `agent_task_start` was given it.
@@ -1680,8 +1658,8 @@ def build_server(
             `closed`: true, after `Closed` has been sent.  A cancellation
                 returns nothing — it is a detach.
         """
-        agent = agent_of(ctx)
-        task = find(agent, name.strip())
+        agent, subagent = conversation_of(ctx)
+        task = find(agent, subagent, name.strip())
         if task is None:
             raise ToolError(
                 f"no agent task named {name.strip()!r} is held here; it may have "

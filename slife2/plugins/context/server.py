@@ -18,22 +18,33 @@ embedder hop, one startup pass over every file, for the half it owns.
 
 The two decision models, and where they sit in a turn
 -----------------------------------------------------
-`restore` runs when a conversation starts.  After it, both model decisions are
-made through this plugin: `rebuild` for `_context_rebuild` at the first
-boundary, and `select_live` for `_turn_compact` when the turn crosses
-`agent.compact_at`:
+`restore` runs when a conversation starts.  After it, the harness assembles the
+arguments of each decision tool through its `__<tool>_helper` before the
+automatic call, and the tool executes with them: `__context_rebuild_helper` for
+`_context_rebuild` at the first boundary, `__turn_compact_helper` for
+`_turn_compact` when the turn crosses `agent.compact_at`:
 
 ```
 send_message
   └─ the first message for a key → restore      ← the exit-time context, replayed
   └─ per turn, inside the lock:
        run the turn (the loop appends the message)
-       first boundary → _context_rebuild        ← keep ∪ recall, one decision call
-                                                   (a second keep when recall finds candidates)
-       each compact_at crossing → _turn_compact ← what the turn still needs,
-                                                  one decision call
-       save                                     the new id joins the live list
+       first boundary → __context_rebuild_helper → _context_rebuild
+                                                     ← keep ∪ recall, one decision call
+                                                       (a second keep when recall finds candidates)
+       each compact_at crossing → __turn_compact_helper → _turn_compact
+                                                     ← what the turn still needs,
+                                                       one decision call
+       save                                           the new id joins the live list
 ```
+
+**The helpers are agent-invisible.**  Each is a `__`-prefixed tool on this
+plugin with no model audience; the agent never sees it, no pair is written
+under its name, and the forced tool call advertises the real harness tool
+(`_context_rebuild` / `_turn_compact`) with its own schema.  Its only failure is
+its own model call failing: it returns `{"arguments": …, "failure": …}`, and the
+harness writes the tool's pair with `argument assembly failed: <reason>` as its
+result — the failure counts against the tool the agent knows — and runs nothing.
 
 **The decisions are one contract.**  `_ask_tool` builds the forced request,
 `_ask_model`, `_ask_selector` and `_ask_screen` keep only their schema,
@@ -44,17 +55,14 @@ arguments and is not parsed here**: the harness calls `_context_rebuild` /
 tool error when the arguments are wrong.  The agent reads that error and can
 correct the call itself.  There is no repair round and no second check.
 
-**A decision that could not answer is still a tool call.**  The harness wraps
-the provider's failure text into the selection it passes on, so the pair carries
-a failure the agent sees rather than an empty call; `rebuild` keeps the context
-in hand and `select_live` compacts nothing, as before.
-
 **`restore` is the harness's API and not the model's.**  `rebuild` is this
 plugin's API and not the model's either — but it is reached through
 `_context_rebuild`, a *harness tool*: LLM-visible, auto-invoked at the first
 boundary, and written into the conversation as a pair whose answer reports what
 was kept and recalled (`slife2.libs.turn.tools` tells the two words apart).  The
 model has `turn_list`, `turn_read`, `_context_rebuild` and `_turn_compact`; the
+helpers `__context_rebuild_helper` and `__turn_compact_helper` assemble those
+tools' arguments for the harness and are never shown to the model; the
 decision model still decides the selection, and the footnote it reads on each
 turn is how it says what it wants kept without calling anything
 (`slife2.libs.turn.context`).
@@ -124,10 +132,12 @@ from slife2.libs.turn.messages import StreamChatResult, ToolSpec, Usage
 from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.libs.turn.tools import (
     CONTEXT_REBUILD,
+    CONTEXT_REBUILD_HELPER,
     CONTEXT_REBUILD_TEXT,
     RECALL_SCREEN,
     RECALL_SCREEN_TEXT,
     TURN_COMPACT,
+    TURN_COMPACT_HELPER,
     TURN_COMPACT_TEXT,
 )
 
@@ -291,11 +301,25 @@ async def _ask_tool(
     only add variance to the same answer — 0 overrides the model's configured
     temperature for this call.
 
+    **The decision is one-shot and reads no past trajectory.**  The turn-keeping
+    decisions (`_context_rebuild`, `_recall_screen`) get the conversation's
+    text only (`decisions.conversation_text`): the system prompt, people's
+    messages and the model's own answers, never a tool call, result or
+    reasoning trace.  The live selector (`_turn_compact`) needs the numbered
+    view it elects from, so its tool exchanges stay — only past decision pairs
+    are dropped (`decisions.without_decision_pairs`).  The caller's list is
+    never changed.
+
     The transport's rules — the kept client, the silence, the absence of a
     timeout and the refusal of an unreadable answer — are `_stream_chat`'s.
     """
+    shaped = (
+        decisions.without_decision_pairs(messages)
+        if tool_name == TURN_COMPACT
+        else decisions.conversation_text(messages)
+    )
     tool = ToolSpec(name=tool_name, description=tool_text, parameters=parameters)
-    asked = [*messages, {"role": "system", "content": instruction}]
+    asked = [*shaped, {"role": "system", "content": instruction}]
     result = await _stream_chat(
         config,
         clients,
@@ -326,9 +350,9 @@ async def _ask_model(
     """The historical-turn decision, as `_context_rebuild`'s raw arguments.
 
     The forced tool is the one the model already knows — the same name, the
-    same description and the same schema it calls in a turn.  **The live
-    context is the input, as the turn runs it**: the decision is about turns,
-    and a turn's tool exchanges are part of what the model reads.  The
+    same description and the same schema it calls in a turn.  **The conversation
+    goes as its text** (`_ask_tool`): user messages with their turn footnotes and
+    the model's answers, without a past tool trajectory or reasoning trace.  The
     instruction follows as a system message; `usage` is the context figure it
     prints — the same one the status bar and the selector read.  The call rules
     are `_ask_tool`'s, and the answer is unchecked: the tool checks it.
@@ -405,16 +429,14 @@ async def _ask_screen(
     """The recall screen's forced tool call, over the complete context.
 
     **The keep question over the assembled context**: the conversation sent is
-    the turns kept in hand and the recalled turns together — full turns, in
-    time order, with their `[TURN:…]` footnotes — plus the current message, so
-    the model judges from the actual material and its sequence.  The forced
-    tool is the screen's own (`RECALL_SCREEN`), whose `SCREEN_REPLY` schema
-    asks for the explicit list `keep.turn_ids` — no action word (`clear`/`keep`)
-    and no `recall` half, so the complete context's historical
-    `_context_rebuild` `{"keep": {"action": "clear"}, …}` object is not a legal
-    reply and cannot be echoed back; `[]` keeps none.  Its call is consumed by
-    `_screen_into` and is never written into a conversation.  The call rules
-    are `_ask_tool`'s.
+    the turns kept in hand and the recalled turns together, in time order, with
+    their `[TURN:…]` footnotes, plus the current message — as text only
+    (`_ask_tool`), so the model judges the sequence without a past tool
+    trajectory.  The forced tool is the screen's own (`RECALL_SCREEN`), whose
+    `SCREEN_REPLY` schema asks for the explicit list `keep.turn_ids` — no action
+    word (`clear`/`keep`) and no `recall` half; `[]` keeps none.  Its call is
+    consumed by `_screen_into` and is never written into a conversation.  The
+    call rules are `_ask_tool`'s.
     """
     return await _ask_tool(
         config,
@@ -526,10 +548,11 @@ class Unanswered(RuntimeError):
     is the failure the forced choice exists to prevent.  Reading the other
     call's arguments as a decision would attribute a `{}` or an empty selection
     to the model, so the reason is reported and no arguments are handed on; the
-    harness passes the failure to the tool instead of an empty call.
+    harness writes the tool pair's result as `argument assembly failed: <reason>`
+    instead of running the tool on an empty call.
 
-    **The reason is the payload**, and it is the only one read: the two callers
-    (`_decide`, `_select_live`) log it and the tool reports it.  The model's own
+    **The reason is the payload**, and it is the only one read: the two helper
+    calls log it and the helper returns it as `failure`.  The model's own
     argument text and the tool it called instead were computed and carried
     here, and no reader ever took them.
     """
@@ -1190,6 +1213,8 @@ def build_server(
         outside: int,
         rerank: str = "",
         screen: str = "",
+        headroom: str = "",
+        over_budget: Sequence[int] = (),
         reason: str = "",
         keep_in_hand: int | None = None,
         recalled_pool: int = 0,
@@ -1208,10 +1233,10 @@ def build_server(
         `keep_in_hand` is what the first decision kept of them and
         `recalled_pool` what the recall funnel brought in before the screen;
         the same context stands, so `final_keep` is the caller's list.
-        `reason` is `"asked"` or `"recalled"` for the log.  `rerank` and
-        `screen` are the stages' reports when a recall ran and added nothing;
-        the exits that never asked for one leave them empty, because they never
-        needed those stages.
+        `reason` is `"asked"` or `"recalled"` for the log.  `rerank`,
+        `screen`, `headroom` and `over_budget` are the stages' reports when a
+        recall was asked for and added nothing; the exits that never asked for
+        one leave them empty, because they never needed those stages.
         """
         return {
             "messages": list(messages),
@@ -1225,10 +1250,9 @@ def build_server(
             "recalled_pool": recalled_pool,
             "rerank": rerank,
             "screen": screen,
+            "headroom": headroom,
+            "over_budget": list(over_budget),
             "decision": "",
-            # The no-op answers cut nothing: the fit is the changed path's, and
-            # its count there is the harness's edit.
-            "fitted": 0,
             "reason": reason,
         }
 
@@ -1337,34 +1361,6 @@ def build_server(
         """
         return int(current().resolve(model)[2].prompt_window)
 
-    async def _decide(
-        agent: str,
-        subagent: str,
-        model: str,
-        messages: list[dict[str, Any]],
-        usage: str = "",
-    ) -> tuple[str, str]:
-        """The decision model's raw arguments, and why there are none.
-
-        **One call, no parse, no repair.**  The arguments go to `_context_rebuild`
-        as they came; that tool checks them and answers with a tool error when
-        they are wrong.  This only reports a provider failure or a reply that is
-        not the forced call — the two cases in which there are no arguments to
-        hand on.
-        """
-        try:
-            text = await ask_model(agent, subagent, model, messages, usage=usage)
-            # The raw answer, for whoever is already looking at the protocol.
-            logger.debug("recall_decision_reply %r", text)
-            return text, ""
-        except Unanswered as exc:
-            logger.info("recall_decision_unanswered reason=%s", exc.reason)
-            return "", exc.reason
-        except Exception as exc:  # noqa: BLE001 — a fallback, not a failure mode
-            logger.info("recall_decision_failed reason=%s", decisions.failure_text(exc))
-            logger.debug("the decision call raised", exc_info=True)
-            return "", decisions.failure_text(exc)
-
     #: The decision-model call: a test's, or one client per model server kept for
     #: the process.
     model_clients: dict[str, Client] = {}
@@ -1414,35 +1410,32 @@ def build_server(
         )
     )
 
-    async def _select_live(
-        agent: str,
-        subagent: str,
-        model: str,
-        messages: list[dict[str, Any]],
-        selectable: list[str],
-        usage: str = "",
-    ) -> tuple[str, str]:
-        """The selector's raw arguments, and why there are none.
+    async def helper_answer(
+        subject: str, who: str, called: Callable[[], Awaitable[str]]
+    ) -> dict[str, Any]:
+        """One helper's forced call: its raw arguments, or its LLM call's failure.
 
-        One call, no parse, no repair: `_turn_compact` checks the arguments the
-        same way it checks the model's own call.
+        **One call, no parse, no repair.**  What the model returned is handed to
+        the harness tool as it came; the tool checks it and answers with a tool
+        error when it cannot be used.  The `failure` field is the one failure a
+        helper reports — the model call failed or did not answer with the forced
+        tool — and the harness writes the tool pair's result from it without
+        executing the tool.
         """
         try:
-            text = await select_model(
-                agent, subagent, model, messages, selectable, usage=usage
-            )
-            logger.debug("live_selector_reply %r", text)
-            return text, ""
+            arguments = await called()
+            logger.debug("%s_reply %r", subject, arguments)
+            return {"arguments": arguments, "failure": ""}
         except Unanswered as exc:
-            logger.info("live_selector_unanswered reason=%s", exc.reason)
-            return "", exc.reason
+            logger.info("%s_unanswered reason=%s", subject, exc.reason)
+            return {"arguments": "", "failure": exc.reason}
         except Exception as exc:  # noqa: BLE001 — a fallback, not a failure mode
-            logger.info("live_selector_failed reason=%s", decisions.failure_text(exc))
-            logger.debug("the selector call raised", exc_info=True)
-            return "", decisions.failure_text(exc)
+            logger.info("%s_failed reason=%s", subject, decisions.failure_text(exc))
+            logger.debug("the %s call raised", who, exc_info=True)
+            return {"arguments": "", "failure": decisions.failure_text(exc)}
 
-    @mcp.tool
-    async def decide(
+    @mcp.tool(name=CONTEXT_REBUILD_HELPER)
+    async def context_rebuild_helper(
         agent: str,
         messages: list[dict[str, Any]],
         subagent: str = "",
@@ -1450,18 +1443,20 @@ def build_server(
         context_tokens: int = 0,
         prompt_window: int = 0,
     ) -> dict[str, Any]:
-        """One decision-model call, as the raw arguments of `_context_rebuild`.
+        """Assemble `_context_rebuild`'s arguments for the harness's call.
 
-        Called by the agent server's automatic boundary, not by a model: the
-        harness asks here first, then calls `_context_rebuild` with these
-        arguments, so the tool pair carries a selection from the start.  **The
-        answer is not parsed here**: the tool checks it, and a wrong answer is
-        that tool's error result, which the agent reads and corrects.
+        **Agent-invisible**: a `__`-prefixed helper the harness calls before its
+        automatic `_context_rebuild` call, never a model tool.  One forced call
+        to `_context_rebuild` (the real tool's name, description and schema)
+        over the conversation; the answer is not parsed or checked here.
+        `arguments` is the forced call's raw argument text (`""` when `failure`
+        is set) and `failure` is `""` for an answer, otherwise why the LLM call
+        did not produce one — the only failure a helper has.  Arguments the
+        model did return go to `_context_rebuild` as they are, and a selection
+        that tool cannot read is that tool's error.
 
         The conversation is the input, exactly as the turn holds it.  No store
-        is read and nothing is written.  `arguments` is the forced call's raw
-        argument text (`""` when the provider failed or answered with no call);
-        `decision` is `""` for an answer, otherwise why there is none.
+        is read and nothing is written.
 
         Args:
             agent: Whose conversation.
@@ -1474,11 +1469,14 @@ def build_server(
         if prompt_window <= 0:
             prompt_window = _configured_prompt_window(model)
         usage, _used = decisions.context_usage(context_tokens, prompt_window)
-        arguments, status = await _decide(agent, subagent, model, messages, usage)
-        return {"arguments": arguments, "decision": status}
+        return await helper_answer(
+            "recall_decision",
+            "decision",
+            lambda: ask_model(agent, subagent, model, messages, usage=usage),
+        )
 
-    @mcp.tool
-    async def select_live(
+    @mcp.tool(name=TURN_COMPACT_HELPER)
+    async def turn_compact_helper(
         agent: str,
         messages: list[dict[str, Any]],
         selectable: list[str],
@@ -1487,25 +1485,25 @@ def build_server(
         subagent: str = "",
         context_tokens: int = 0,
     ) -> dict[str, Any]:
-        """Decide which of a running turn's live messages it no longer needs.
+        """Assemble `_turn_compact`'s arguments for the harness's call.
 
-        Called by the agent server's and an agent task's automatic boundary
-        **before `_turn_compact` is called**, not by a model: the ids are the
-        live view's, each message already carries its `[MESSAGE:{"id": …}]`, and
-        nothing is stored with them.  `messages` is the view — the list the
-        model will run on, not the turn's record — and `selectable` names the
-        ids that are candidates.
+        **Agent-invisible**, for `__context_rebuild_helper`'s reason: the
+        harness calls it before its automatic `_turn_compact` call, never a
+        model.  The ids are the live view's, each message already carries its
+        `[MESSAGE:{"id": …}]`, and nothing is stored with them.  `messages` is
+        the view — the list the model will run on, not the turn's record — and
+        `selectable` names the ids that are candidates.
 
         `context_tokens` is the conversation's last measured call and
         `prompt_window` the space its prompt has: the same pair the status bar
         shows, rendered by the same `context_usage`, so the selector and the
         person read one figure.
 
-        **The answer is not parsed here**: `arguments` is the forced call's raw
-        argument text and `decision` is `""` for an answer, otherwise why there
-        is none.  `_turn_compact` checks the arguments against the view; an
-        unknown id or a split tool exchange is that tool's error result, and the
-        agent corrects it.  The harness never applies a selection of its own.
+        `arguments` is the forced call's raw argument text and `failure` is
+        `""` for an answer, otherwise why the LLM call did not produce one.
+        `_turn_compact` checks the arguments against the view; an unknown id or
+        a split tool exchange is that tool's error result, and the agent
+        corrects it.
 
         Args:
             agent: Whose conversation.
@@ -1517,10 +1515,13 @@ def build_server(
             context_tokens: The last call's measured size.
         """
         usage, _used = decisions.context_usage(context_tokens, prompt_window)
-        arguments, status = await _select_live(
-            agent, subagent, model, messages, selectable, usage
+        return await helper_answer(
+            "live_selector",
+            "selector",
+            lambda: select_model(
+                agent, subagent, model, messages, selectable, usage=usage
+            ),
         )
-        return {"arguments": arguments, "decision": status}
 
     @mcp.tool
     async def rebuild(
@@ -1631,15 +1632,16 @@ def build_server(
             `screen`, `""` when the second keep ran or there was nothing to
             screen, otherwise `"failed"` or `"unreadable"` — the turns kept in
             hand plus the recalled candidates stand, as retrieval returned
-            them —
+            them; `headroom`, `"none"` when the kept turns already use the
+            recall's budget and no recall was run, otherwise `""` — the kept
+            turns are never cut to make room; `over_budget`, the ids the recall
+            found but the budget could not add (so the agent can `turn_read`
+            them);
             `decision`, always `""`: the key is present so every answer has one
             shape, and a decision that could not answer is a tool error rather
             than a field; `reason`, the no-op exit's word — `asked` (the
             context in hand was already the answer) or `recalled` (the same set
-            was reached through the recall), `""` when something moved; and
-            `fitted`, how many of the selection's oldest
-            turns the prompt budget cut to make it sendable — it is the
-            harness's edit and the report names it.
+            was reached through the recall), `""` when something moved.
         """
         store = await store_of(agent, subagent)
         # **The recall's domain is the whole log outside the context.**  Every
@@ -1661,23 +1663,6 @@ def build_server(
         # boundary, after the turn's message was appended (or mid-turn, after a
         # cut-in); there is no separate prompt to pass.
         usage, _used = decisions.context_usage(context_tokens, prompt_window)
-        # **The budget is the prompt's, and it binds the kept turns too.**  A
-        # selection heavier than the ceiling is cut from its oldest end before
-        # the recall spends anything; a recall alone cannot repair a base that
-        # is already too large.  `0` is "the caller did not say" (a direct RPC
-        # caller): nothing is fitted and nothing is recalled rather than a
-        # context emptied against an unknown budget.
-        budget = (
-            int(prompt_window * current().context.ceiling) if prompt_window > 0 else 0
-        )
-
-        async def fitted(ids: list[int]) -> tuple[list[int], int]:
-            """One selection cut to the prompt budget, oldest end first."""
-            if budget <= 0:
-                return list(ids), 0
-            costs = await off_loop(_cost_of, store, ids)
-            return await off_loop(decisions.fit_recent, ids, costs, budget)
-
         if selection is not None:
             # **The caller's selection** — the model's own call, or the harness
             # carrying the selection the decision model returned.  A refusal is
@@ -1689,16 +1674,23 @@ def build_server(
                 raise ToolError(f"the selection could not be read: {refusal}")
         else:
             # **A direct RPC caller that asked the decision model.**  The agent
-            # loop never uses this path: its harness calls the `decide` tool
-            # first and passes the selection, so the tool pair carries the
-            # arguments from the start.  Here the raw answer is mapped to the
-            # internal selection and read by the same parser as any other.  A
-            # failure is the tool's error, with the reason — the agent reads it
-            # where it reads every other tool's error and can call again.
-            raw, status = await _decide(agent, subagent, model, messages, usage)
-            if not raw:
+            # loop never uses this path: its harness calls the helper first and
+            # passes the selection, so the tool pair carries the arguments from
+            # the start.  Here the raw answer is mapped to the internal
+            # selection and read by the same parser as any other.  A failure is
+            # the tool's error, with the reason — the agent reads it where it
+            # reads every other tool's error and can call again.
+            answer = await helper_answer(
+                "recall_decision",
+                "decision",
+                lambda: ask_model(agent, subagent, model, messages, usage=usage),
+            )
+            raw = answer["arguments"]
+            if answer["failure"] or not raw:
                 logger.info("recall_not_needed reason=no_decision")
-                raise ToolError(f"the decision model did not answer: {status}")
+                raise ToolError(
+                    f"the decision model did not answer: {answer['failure']}"
+                )
             try:
                 try:
                     arguments = json.loads(raw)
@@ -1731,31 +1723,26 @@ def build_server(
         # about — there is no turn to refuse — so the id is dropped and the log
         # says so, which is where whoever has to explain a missing turn looks.
         in_hand = {int(turn_id) for turn_id in turn_ids}
-        fitted_out = 0
         recalled: list[int] = []
         rerank = ""
+        headroom = ""
+        over_budget: list[int] = []
         screened: list[int] | None = None
         screen = ""
         keep_in_hand = len(turn_ids)
         recalled_pool = 0
         if decision.asks_for_nothing:
-            # The ordinary case, and the one this fallback is for: the turns in
-            # hand are the answer.  The one exception is a selection heavier
-            # than the prompt budget — a restore of a list chosen under a wider
-            # window, or one turn that grew past it — and then the window's
-            # bound wins: the oldest turns are cut and the answer says how many.
-            base, fitted_out = await fitted(list(turn_ids))
-            if not fitted_out:
-                logger.info("recall_not_needed reason=context_sufficient")
-                return _in_hand(messages, turn_ids, outside, reason="asked")
-            logger.info("recall_fitted kept=%d dropped=%d", len(base), fitted_out)
+            # The ordinary case: the turns in hand are the answer, and they
+            # stand as the conversation already holds them.
+            logger.info("recall_not_needed reason=context_sufficient")
+            return _in_hand(messages, turn_ids, outside, reason="asked")
         else:
-            first_base = (
+            base = (
                 list(turn_ids)
                 if decision.keep is None
                 else sorted(turn_id for turn_id in decision.keep if turn_id in in_hand)
             )
-            keep_in_hand = len(first_base)
+            keep_in_hand = len(base)
             unknown = (
                 []
                 if decision.keep is None
@@ -1763,7 +1750,7 @@ def build_server(
             )
             if unknown:
                 logger.info("recall_kept_ids_unknown ids=%s", unknown)
-            if decision.keep is not None and decision.keep and not first_base:
+            if decision.keep is not None and decision.keep and not base:
                 # **A keep-list that named nothing in hand did not say "clear".**
                 # Every id was a turn this conversation no longer holds — a
                 # miscopied or hallucinated number — so the intersection is empty
@@ -1773,11 +1760,8 @@ def build_server(
                 # be acted on is the tool's error, named for the agent to correct.
                 logger.info("recall_kept_nothing_known ids=%s", decision.keep)
                 raise ToolError("the keep-list named no turn in hand")
-            base, fitted_out = await fitted(first_base)
-            if fitted_out:
-                logger.info("recall_fitted kept=%d dropped=%d", len(base), fitted_out)
             if decision.recall is not None:
-                recalled, rerank = await _recall_into(
+                recalled, rerank, headroom, over_budget = await _recall_into(
                     store, decision.recall, base, turn_ids, prompt_window
                 )
                 recalled_pool = len(recalled)
@@ -1794,7 +1778,7 @@ def build_server(
                     )
 
         target = screened if screened is not None else decisions.union(base, recalled)
-        if fitted_out == 0 and target == sorted(in_hand):
+        if target == sorted(in_hand):
             # The decision happens to equal what is in hand even though it was
             # asked for — same set, so the same context, and re-rendering it
             # would only cost a fetch and a write.
@@ -1805,6 +1789,8 @@ def build_server(
                 outside,
                 rerank=rerank,
                 screen=screen,
+                headroom=headroom,
+                over_budget=over_budget,
                 reason="recalled" if decision.recall is not None else "asked",
                 keep_in_hand=keep_in_hand,
                 recalled_pool=recalled_pool,
@@ -1874,10 +1860,9 @@ def build_server(
             # the next start.
             await off_loop(store.set_context_turns, target)
         logger.info(
-            "recall_rebuilt turns=%d recalled=%d fitted=%d published=%s",
+            "recall_rebuilt turns=%d recalled=%d published=%s",
             len(target),
             len(set(target) - in_hand),
-            fitted_out,
             publish,
         )
         return {
@@ -1911,13 +1896,15 @@ def build_server(
             # to screen; otherwise why it fell back to the turns kept in hand
             # plus the recalled candidates as retrieval returned them.
             "screen": screen,
+            # The recall's headroom status: `"none"` when the kept turns
+            # already use the recall's budget and no recall was run.
+            "headroom": headroom,
+            # The candidates the recall found but the budget could not add:
+            # named so the agent can `turn_read` them.
+            "over_budget": over_budget,
             # There *was* a decision — this path is only reached past the
             # `None` branch — so no failure is owed to the caller.
             "decision": "",
-            # How many turns the prompt budget cut from the selection's oldest
-            # end, or 0.  The harness's edit, named: it is the window's doing,
-            # not a selection the model made.
-            "fitted": fitted_out,
             # A changed answer has no no-op to name; the key is present so the
             # shape is one shape (`_in_hand` carries the exit's name).
             "reason": "",
@@ -1929,15 +1916,20 @@ def build_server(
         base: list[int],
         in_hand: Sequence[int],
         prompt_window: int,
-    ) -> tuple[list[int], str]:
+    ) -> tuple[list[int], str, str, list[int]]:
         """Run one recall condition, fit it, and report the rerank stage.
 
-        The second half of the answer is the stage's status — `""` when it ran
-        or no question was asked, `"unavailable"` when the provider serves no
-        cross-encoder, `"failed"` when the call raised or could not be mapped
-        back, and `"empty"` when it answered with no scores.  The caller shows
-        it: a recall that kept its fused order is a fact the person watching is
-        owed, not a fallback to swallow.
+        The second half of the answer is the rerank stage's status — `""` when
+        it ran or no question was asked, `"unavailable"` when the provider
+        serves no cross-encoder, `"failed"` when the call raised or could not
+        be mapped back, and `"empty"` when it answered with no scores.  The
+        caller shows it: a recall that kept its fused order is a fact the
+        person watching is owed, not a fallback to swallow.  The third is the
+        recall's headroom status — `"none"` when the kept turns already use the
+        budget, so no recall was run and the agent is told that rather than
+        reading an empty recall as one that found nothing.  The fourth names
+        the candidates the funnel found but the budget could not add, so the
+        report can point the agent at `turn_read` for them.
 
         **The recall is a funnel, and the floors and the budget decide
         membership.**  The store fuses the legs' pages into a pool that is
@@ -1962,13 +1954,14 @@ def build_server(
         which the store knows.
 
         **One budget, and it is the ceiling's.**  The kept turns are estimated
-        first, and the recall may spend what they leave below
-        `ceiling × prompt_window` — no second fraction of its own.  Keeping less
-        leaves the recall more; a kept context at the ceiling leaves it
-        nothing, so the two halves cannot overfill the prompt budget by
-        construction.  The window minus the completion request is what a
-        provider will accept: sizing against the full window is how a rebuild
-        once produced a request the next call could not send.
+        first — and are never cut: they are the conversation's in-hand context
+        — and the recall may spend what they leave below
+        `ceiling × prompt_window`, with no second fraction of its own.  Keeping
+        less leaves the recall more; a kept context at the ceiling leaves it
+        nothing (`headroom` is `"none"`), so the recall adds nothing rather
+        than overturning the keep.  The window minus the completion request is
+        what a provider will accept: sizing against the full window is how a
+        rebuild once produced a request the next call could not send.
 
         **Every turn in hand is excluded from what is recalled.**  The
         decision model read the whole conversation, so a turn it left out of the
@@ -2024,7 +2017,7 @@ def build_server(
         budget = int(prompt_window * policy.ceiling) - base_cost
         if budget <= 0:
             logger.info("recall_no_headroom base=%d", base_cost)
-            return [], ""
+            return [], "", "none", []
 
         # The pool is the ranker's, and it is a configured retrieval width: no
         # count cuts the selection afterwards.  The store applies its own page
@@ -2057,11 +2050,11 @@ def build_server(
             # is dropped and the keep-list runs alone — SDD §5.5's outcome when
             # a rebuild cannot do its job: keep the context it had.
             logger.info("recall_query_has_no_term")
-            return [], ""
+            return [], "", "", []
         gated = decisions.gate(ranked, policy.min_similarity)
         order = [turn_id for turn_id, _ in gated]
         if not order:
-            return [], ""
+            return [], "", "", []
         # The cross-encoder sees the question, not the whole decision: the
         # sentences are the subject the model wrote (and already carry the
         # person's input when it was read as one), and a keyword-only decision
@@ -2076,14 +2069,19 @@ def build_server(
         if ask:
             order, rerank = await _rerank_into(store, order, ask, policy)
             if not order:
-                return [], rerank
+                return [], rerank, "", []
         # **No count cut.**  What passed the floors is what the budget may buy;
         # a count here would make membership depend on a rank order the rebuilt
         # list then discards.  A time-ordered pool is bounded the same way, by
         # the budget, from the end its anchor named.
         costs = await off_loop(_cost_of, store, order)
         fit = decisions.fit_budget if (query or sentences) else decisions.fit_window
-        return fit(order, costs, budget), rerank
+        kept = fit(order, costs, budget)
+        kept_set = set(kept)
+        over_budget = [turn_id for turn_id in order if turn_id not in kept_set]
+        if over_budget:
+            logger.info("recall_over_budget ids=%s", over_budget)
+        return kept, rerank, "", over_budget
 
     async def _rerank_into(
         store: TurnStore, order: list[int], ask: str, policy: ContextSettings

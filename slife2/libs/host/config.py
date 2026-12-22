@@ -1517,6 +1517,24 @@ class SubagentSettings:
 
 
 @dataclass(frozen=True)
+class TuiSettings:
+    """The `tui:` section — how the window displays the conversation.
+
+    **`classic` is the existing display**, unchanged: events are drawn as they
+    arrive, and a context rebuild or a compaction edits the model's view without
+    redrawing what the window shows.  **`live` follows the model's live view**:
+    after a rebuild changes the context the history is redrawn from the
+    conversation the turn now runs on, and after a compaction changes the view
+    the hidden messages disappear (and come back when a rebuild or the next turn
+    clears the projection).  `Ctrl+L` toggles the mode and writes it back here,
+    so the next start restores the mode last left.
+    """
+
+    #: `classic` or `live`.
+    display: str = "classic"
+
+
+@dataclass(frozen=True)
 class ContextSettings:
     """How a conversation's context is decided.  Read by `slife2-context`.
 
@@ -1527,12 +1545,10 @@ class ContextSettings:
     """
 
     #: The fraction of the model's **prompt budget** (`prompt_window` — the
-    #: window minus the completion request) the live context is topped up to,
-    #: and therefore the **one total budget the keep and the recall share**: the
-    #: kept turns are estimated first, and a recall may spend what they leave
-    #: below it.  Keeping less leaves the recall more; a context at the ceiling
-    #: leaves it nothing.  There is no separate per-recall floor — one would give
-    #: the two halves two budgets for one window.
+    #: window minus the completion request) a recall may top the kept turns up
+    #: to.  The kept turns are the conversation's in-hand context and are never
+    #: cut; the recall spends what they leave below the ceiling, and nothing at
+    #: all when they already reach it.
     ceiling: float = 0.8
     #: How many candidates **each leg of the rebuild's recall** retrieves.  The
     #: fused pool is their union — twice this for one question, more for
@@ -1735,10 +1751,12 @@ DEFAULT_TOOL_LOAD = 100
 #:   pages, with no words needed.  A model that has lost it can reach only what
 #:   it can describe, so a tool whose name it does not know is a tool it cannot
 #:   ask for.
-#: * `_func_tool_unload` and `_check_new_input` are written into conversations as
-#:   tool pairs — the turn-boundary trim and a message delivered inside a running
-#:   turn.  A pair names a tool the request declares, so a request that omitted
-#:   one is a 400 the model could not have avoided.
+#: * `func_tool_unload` is the model's own way to take tools out of its list:
+#:   loading one past the cap evicts the least recently used, and this names the
+#:   ones it is done with.
+#: * `_check_new_input` is written into conversations as a tool pair — a message
+#:   delivered inside a running turn.  A pair names a tool the request declares,
+#:   so a request that omitted it is a 400 the model could not have avoided.
 #: * `skill_use` reads the playbooks every session is meant to reach for.
 #: * `check_async` and `cancel_async` are the only tools that can use the task id
 #:   an `_async` call returns.  A list without them leaves a background call
@@ -1758,7 +1776,7 @@ REQUIRED_AUTOLOAD: tuple[str, ...] = (
     "tool_search",
     "tool_list",
     "func_tool_load",
-    "_func_tool_unload",
+    "func_tool_unload",
     "_check_new_input",
     "_turn_compact",
     "_context_rebuild",
@@ -2475,6 +2493,9 @@ class Config:
     #: How a conversation's context is decided, from `context:`.  Read by
     #: `slife2-context`, which is the plugin that owns the turn log.
     context: ContextSettings = field(default_factory=ContextSettings)
+    #: How the window displays the conversation, from `tui:`.  Read by the
+    #: window itself; `Ctrl+L` toggles it and writes it back.
+    tui: TuiSettings = field(default_factory=TuiSettings)
     #: How many function tools the model's list may hold.  Read by the toolhub,
     #: which owns the catalogue and therefore the budget: the count it bounds is
     #: a `SELECT COUNT(*)` over its own rows.
@@ -3191,6 +3212,7 @@ _TOP_LEVEL_KEYS = (
     "subagent",
     "embeddings",
     "context",
+    "tui",
     "tool_load",
     "tool_result",
     "a2ui",
@@ -3732,6 +3754,7 @@ def _assemble(
         agent_task=_agent_task(raw.get("agent-task"), base.agent_task),
         subagent=subagent,
         context=_context(raw.get("context"), base.context),
+        tui=_tui(raw.get("tui"), base.tui),
         tool_load=_tool_load(raw.get("tool_load"), base.tool_load),
         tool_result=_tool_result(raw.get("tool_result"), base.tool_result),
         a2ui=_a2ui(raw.get("a2ui"), base.a2ui),
@@ -4388,6 +4411,23 @@ _MEDIA_MODEL_FIELDS: tuple[Field, ...] = (
 def _media_model(raw: Any, where: str) -> MediaModelSettings:
     """One entry of a provider's `models:` list."""
     return MediaModelSettings(**read_section(raw, where, _MEDIA_MODEL_FIELDS))
+
+
+def _tui(raw: Any, base: TuiSettings) -> TuiSettings:
+    """The `tui:` section, defaulted — the window's display mode."""
+    return parse_section(raw, "tui", base, _TUI_FIELDS)
+
+
+_TUI_FIELDS: tuple[Field, ...] = (
+    Field(
+        "display",
+        read_text,
+        check=bound(
+            lambda mode: mode in ("classic", "live"),
+            "{value!r} is not a display mode — write `classic` or `live`",
+        ),
+    ),
+)
 
 
 def _context(raw: Any, base: ContextSettings) -> ContextSettings:
@@ -5054,6 +5094,7 @@ __all__ = [
     "ToolLoadSettings",
     "ToolResultSettings",
     "ToolServerSettings",
+    "TuiSettings",
     "default_config",
     "find_config_path",
     "for_the_call",

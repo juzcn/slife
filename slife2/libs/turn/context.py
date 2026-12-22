@@ -13,11 +13,15 @@ one is load-bearing:
 **The context is chosen, not accumulated.**  At each turn's first boundary the
 agent says what to keep of the turns in hand and what to *recall* from the turn
 log, and the turn runs on the two together.  One model call produces the
-arguments of `_context_rebuild` — the *decision model* — and the harness
-executes that tool with them.  **The tool is the one check**: a selection it
-cannot read is a tool error, which the agent reads and can correct itself.
-There is no repair round in the decision call; its only failure is the model
-call itself, and a failure keeps the context in hand.
+arguments of `_context_rebuild` — the *decision model*, called through the
+helper `__context_rebuild_helper` — and the harness executes that tool with
+them.  **The tool is the one check**: a selection it cannot read is a tool
+error, which the agent reads and can correct itself.  There is no repair round
+in the decision call; its only failure is the model call itself, and a failure
+keeps the context in hand.  When the helper's model call fails, the harness
+writes the tool's pair with `argument assembly failed: <reason>` as its result
+and runs nothing; an answer whose arguments are wrong reaches the tool and is
+refused there, as the model's own call is.
 
 **The union is what makes "keep this and add that" expressible.**  Kept and
 recalled are joined by id and never reconciled: a turn both kept and recalled is
@@ -154,7 +158,7 @@ _KEEP: dict[str, Any] = {
                 "The turns to keep, from the turns shown in the conversation — "
                 'by the id each turn\'s `[TURN:{"turn_id": …}]` footnote '
                 "carries. Name every turn to keep; a turn not named is left "
-                "out. the turn running has no turn id and is never named. A "
+                "out. The turn running has no turn id and is never named. A "
                 "follow-up keeps the turn it continues, even when the input "
                 "brings a new word. An empty array keeps none of them. Name "
                 "only turns shown; an id not shown is ignored when another "
@@ -384,36 +388,23 @@ class Decision:
         return self.keep is None and self.recall is None
 
 
-#: The prefix of a failure selection: the harness's own sentence, not a model's
-#: answer.  `rebuild_selection` raises a string with this prefix as it stands,
-#: because the sentence already names the failure and the fallback; a model's
-#: own string is a malformed selection and is named as one.
-DECISION_FAILED = "the decision did not happen: "
+#: What the harness writes as a harness tool pair's result when the arguments
+#: could not be assembled.  **The failure is attributed to the tool**, not to
+#: the helper that was asking the model: the helper is agent-invisible, and the
+#: agent reads the pair the harness wrote under the tool's own name.
+ARGUMENT_ASSEMBLY_FAILED = "argument assembly failed: "
 
 
-class Refusal(ValueError):
-    """A rebuild that cannot be applied, in the tool's own words.
+def assembly_failure(reason: str, outcome: str) -> str:
+    """The harness tool pair's result when its arguments could not be assembled.
 
-    A `ValueError` so both servers' existing refusal handling catches it, and a
-    distinct name so the runtime and the tool body agree on what a rebuild
-    refusal is.  The message carries the failure reason and what is true after
-    it: the context in hand was kept.
+    A helper's only failure is its own LLM call failing; the harness then
+    writes the tool's pair with `argument assembly failed: <reason>` as its
+    result and runs nothing (there are no arguments to execute with).  The
+    sentence names the fallback outcome too, so the agent reads what the
+    failure left it with (SDD §5.3, Appendix C).
     """
-
-
-def failure_selection(reason: str) -> str:
-    """The failure the harness carries into `_context_rebuild`.
-
-    **A failed decision is still a tool call** (SDD §5.3), so the harness hands
-    the tool a string it refuses instead of an empty selection.  The string is a
-    sentence the agent reads: it names the failure **and** the fallback, because
-    "`keep` is not a selection" alone reads like a malformed model answer rather
-    than a provider failure whose context was kept.
-    """
-    return (
-        f"{DECISION_FAILED}{reason}; nothing was rebuilt, and the context in "
-        "hand is kept"
-    )
+    return f"{ARGUMENT_ASSEMBLY_FAILED}{reason}; {outcome}"
 
 
 def rebuild_selection(keep: Any, recall: Any = None) -> dict[str, Any]:
@@ -432,20 +423,15 @@ def rebuild_selection(keep: Any, recall: Any = None) -> dict[str, Any]:
     recalled turns together, so half an answer is refused rather than silently
     treated as no recall.
 
-    **A string under `keep` is a failure the harness carried into the call.**
-    `failure_selection` writes it, and it already says what happened and that
-    the context in hand was kept, so it is raised as it stands; the agent reads
-    the provider's own words rather than the mapper's paraphrase of them.  A
-    string without that prefix is a model's own malformed answer and is named
-    as one.
+    **A string under `keep` is a malformed selection** — the model's own
+    answer, or a non-object reply wrapped under the field by the transport —
+    and is named as one.
     """
     if keep is None:
         raise ValueError(
             "a rebuild needs `keep`: an object holding `turn_ids`, or [] for none"
         )
     if isinstance(keep, str):
-        if keep.startswith(DECISION_FAILED):
-            raise ValueError(keep)
         raise ValueError(f"`keep` is not a selection: {keep}")
     if not isinstance(keep, dict):
         raise ValueError("`keep` is one object holding `turn_ids`")
@@ -897,36 +883,6 @@ def fit_window(
     return sorted(kept)
 
 
-def fit_recent(
-    ids: Sequence[int], costs: Mapping[int, int], budget: int
-) -> tuple[list[int], int]:
-    """The newest run of a time-ordered selection that fits, and what fell out.
-
-    **The window is a hard bound, so recency decides what survives it.**  A
-    selection can exceed the prompt budget before any recall runs: a restore
-    of a list chosen under another model's window, or one turn that grew past
-    it.  The list is time-ordered and the newest turns are the ones the work
-    still depends on, so the fit walks from the end and stops at the first
-    turn that does not fit — the contiguous rule `fit_window` applies from the
-    other end, for the same reason.  A single newest turn larger than the whole
-    budget keeps nothing; the turn running is carried separately, and the turn
-    still runs.
-
-    The count is returned so the report can say the harness dropped those
-    turns: the fit is the window's doing, not a selection the model made.
-    """
-    kept: list[int] = []
-    spent = 0
-    for turn_id in reversed(ids):
-        cost = costs.get(turn_id, 0)
-        if spent + cost > budget:
-            break
-        kept.append(turn_id)
-        spent += cost
-    kept.reverse()
-    return kept, len(ids) - len(kept)
-
-
 def _format_moment(value: str) -> str:
     """An ISO timestamp as `YYYY-MM-DD HH:MM`; anything else, unchanged.
 
@@ -1069,8 +1025,9 @@ def rebuild_report(
     final_keep: int,
     rerank: str,
     tokens: str,
-    fitted: int = 0,
     screen: str = "",
+    headroom: str = "",
+    over_budget: Sequence[int] = (),
 ) -> str:
     """What `_context_rebuild` answers on success, in one line.
 
@@ -1097,20 +1054,32 @@ def rebuild_report(
     other tool's error and can call again.  The report is only what a rebuild
     that ran produced.
 
-    **`fitted` is the harness's, and named.**  A selection heavier than the
-    prompt budget is cut from its oldest end to fit, and the count says so:
-    otherwise a `keep in hand K/M` smaller than the decision's keep-list would
-    read as the model's own choice.  `rerank` non-empty means the recall ran
-    but lost its cross-encoder; the fused order stands, and the note says so.
-    `screen` non-empty means the second keep could not judge; the recalled
-    candidates stand as retrieval returned them, and the note says so.
+    `rerank` non-empty means the recall ran but lost its cross-encoder; the
+    fused order stands, and the note says so.  `screen` non-empty means the
+    second keep could not judge; the recalled candidates stand as retrieval
+    returned them, and the note says so.  **`headroom` non-empty means the kept
+    turns already use the recall's budget**: no recall was run, and the note
+    says so, so a recall the decision asked for is not read as one that found
+    nothing.  **`over_budget` names the candidates the recall found but the
+    budget could not add**: they are listed by id so the agent can `turn_read`
+    them instead of never learning they exist.
     """
-    fit = f" ({fitted} dropped to fit the window)" if fitted else ""
     rerank_note = f" (rerank {rerank})" if rerank else ""
     screen_note = f" (screen {screen})" if screen else ""
+    headroom_note = (
+        " (no recall: the kept turns already use the budget)" if headroom else ""
+    )
+    over_note = (
+        f" ({len(over_budget)} over the budget, not recalled: "
+        f"{', '.join(str(turn_id) for turn_id in over_budget)}; "
+        "read with turn_read)"
+        if over_budget
+        else ""
+    )
     return (
-        f"keep in hand {keep_in_hand}/{in_hand}{fit}, "
-        f"recalled {recalled_pool}/{outside}{rerank_note}, "
+        f"keep in hand {keep_in_hand}/{in_hand}, "
+        f"recalled {recalled_pool}/{outside}"
+        f"{headroom_note}{rerank_note}{over_note}, "
         f"final keep {final_keep}{screen_note}, "
         f"estimated message tokens ~{tokens}."
     )
@@ -1321,6 +1290,93 @@ def messages_from_turns(
             carried["_mid"] = f"{turn_id}.{index}"
             built.append(carried)
     return built
+
+
+#: The two decision tools whose calls stay in a turn's record as pairs.
+_DECISION_TOOLS = (CONTEXT_REBUILD, TURN_COMPACT)
+
+
+def conversation_text(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The conversation's text, without its tool trajectories or reasoning.
+
+    **A one-shot decision reads what was said, not how it was produced.**  The
+    system prompt, the person's messages and the model's own answers remain —
+    footnotes included, so a keep-list still names the ids it read — while a
+    tool call, its result and the assistant's reasoning are the past run's
+    trace.  A model that reads them can copy a call or an older argument shape
+    instead of deciding, and every past `_context_rebuild` pair leaves with
+    them.  The copy never touches the live list or the record.
+    """
+    kept: list[dict[str, Any]] = []
+    for message in messages:
+        role = message.get("role")
+        if role == "tool":
+            continue
+        if role == "assistant":
+            if message.get("tool_calls") and not message.get("content"):
+                continue
+            if (
+                message.get("tool_calls")
+                or message.get("thinking")
+                or message.get("reasoning")
+            ):
+                message = {
+                    key: value
+                    for key, value in message.items()
+                    if key not in ("tool_calls", "thinking", "reasoning")
+                }
+        kept.append(dict(message))
+    return kept
+
+
+def _decision_call(call: Any) -> bool:
+    """Whether one wire tool call names a decision tool."""
+    function = call.get("function") if isinstance(call, Mapping) else None
+    return isinstance(function, Mapping) and function.get("name") in _DECISION_TOOLS
+
+
+def without_decision_pairs(
+    messages: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """The messages a decision model reads, without past decision pairs.
+
+    **A past decision's pair is not an example.**  Every turn's first boundary
+    leaves a `_context_rebuild` call and its report in the conversation, and a
+    compaction leaves a `_turn_compact` pair; each is a selection in the exact
+    shape the one-shot decision model is about to fill, and a model that copies
+    one (an empty `keep.turn_ids: []` above all) restates an older decision
+    instead of making this one.  The pair stays in the agent's conversation,
+    the record and its `[MESSAGE:…]` ids; only the decision call's input drops
+    it, call and result together.  A mixed assistant message keeps its other
+    calls, and a tool result whose call was dropped goes with it.
+    """
+    dropped: set[str] = set()
+    kept: list[dict[str, Any]] = []
+    for message in messages:
+        if message.get("role") == "assistant" and message.get("tool_calls"):
+            calls = list(message.get("tool_calls") or ())
+            gone = {
+                call.get("id")
+                for call in calls
+                if _decision_call(call) and isinstance(call.get("id"), str)
+            }
+            if gone:
+                dropped.update(gone)
+                remaining = [call for call in calls if not _decision_call(call)]
+                if remaining:
+                    message = {**message, "tool_calls": remaining}
+                elif message.get("content"):
+                    message = {
+                        key: value
+                        for key, value in message.items()
+                        if key != "tool_calls"
+                    }
+                else:
+                    continue
+        if message.get("role") == "tool" and message.get("tool_call_id") in dropped:
+            continue
+        kept.append(dict(message))
+    return kept
 
 
 def consistent(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:

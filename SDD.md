@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Document** | Software Design Description (SDD) |
-| **Version** | 0.6.0 |
-| **Date** | 2026-11-27 |
+| **Version** | 0.7.0 |
+| **Date** | 2026-12-19 |
 | **Status** | Normative |
 | **Audience** | Developers, operators, and reviewers of slife2 |
 
@@ -44,7 +44,7 @@ order, private helpers, literal values — belong in the code and its comments.
 
 ### 1.1 Purpose
 
-This document defines the design of slife2 version 0.6.0 for a person who will
+This document defines the design of slife2 version 0.7.0 for a person who will
 change the code or operate the system: the architecture and process model, the
 plugin contract, the turn loop, model backends, the tool system and memory, the
 interfaces between terminal, plugins and configuration, and the invariants a
@@ -441,9 +441,12 @@ back to the server's own probe tool. The build is advertised and recorded, not
 compared: a daemon from another build answers to the right name, and whether
 its tool surface fits the caller is a question only the call that uses it can
 answer — two builds may be compatible, and a stop at the handshake would refuse
-them. `status` reports the build each daemon wrote down. `open_server` is the
-single place a client connects to one of our servers; it raises, naming what
-could not be reached, rather than returning a client that will fail later.
+them. `status` reports the build each daemon wrote down. Every connection to
+one of our servers is built by `protocol.plugin_client` over
+`protocol.plugin_transport` — both the per-call `open_server` path and the
+toolhub's held upstream connections — and both check identity with
+`identifies`. `open_server` raises, naming what could not be reached, rather
+than returning a client that will fail later.
 
 ### 3.7 Refusal vocabulary
 
@@ -491,7 +494,8 @@ over 4 MiB. Our own hops have neither ceiling — a conversation and its attache
 images travel inline, and a daemon this system started is bounded by the
 model's context and the attachment cap. The gateway to an external MCP server
 keeps the SDK's ceilings: an external server is a peer, and they protect a
-process from a peer making it buffer an unbounded message.
+process from a peer making it buffer an unbounded message. The toolhub's own
+plugin upstreams use the plugin transport, so they carry no SSE ceiling either.
 
 ## 4. Machine and agent lifecycle
 
@@ -632,19 +636,35 @@ attributable rather than interleaved (§11.7).
 
 ### 4.5 Subagents
 
-A subagent is an agent that belongs to another agent. A subagent:
+A subagent is a headless agent attached to its maker: the same loop and tool
+catalogue, no window, and no identity of its own beyond the conversation id's
+second half. A subagent:
 
-- has the maker's tool set, except that `subagent_create` and `subagent_remove`
-  refuse a subagent caller (§4.5.3);
+- has the maker's tool set, except that `subagent_create`, `subagent_remove`,
+  `peer_agent_take_post` and `peer_agent_leave_post` refuse a subagent caller
+  (§4.5.3);
 - has its own role-specific system prompt (`subagent.j2`), its own
   `subagent.yaml`, and its own stored conversation, cabinet, and media
   directory;
-- has no process, no window, and no claim on an agent name; its conversation MAY
-  be watched by a terminal (§4.5.6), and watching is a read rather than a
-  window;
-- has no independent external identity: no WeChat login and no peer-agent
-  membership; it is reached only on the local subagent network;
-- shares the maker's schedule ledger, because scheduling stays with the agent;
+- has no process, no window, and no claim on an agent name; it is unattended in
+  §7.7's sense — its turns are never `watched`, `_approve` runs the classic
+  branch, and a blocking surface is refused at once; its conversation MAY be
+  watched by a terminal (§4.5.6), and watching is a read rather than a window;
+- has no independent external identity: it is reached only on the local subagent
+  network; tools that speak on another network or login act on the maker's —
+  `peer_agent_*` on the maker's remote session, `wechat_*` on the maker's login
+  — and what those channels deliver lands in the maker's conversation;
+- shares the maker's schedule ledger, because scheduling stays with the agent:
+  a schedule tool writes the maker's ledger and every fire is the maker's agent
+  task;
+- owns the agent tasks it starts and the results of its background calls:
+  **whoever calls gets the result back** — a task's answer becomes a turn of the
+  subagent's own conversation (not its maker's window), and
+  `agent_task_list`/`status`/`cancel` address the subagent's own tasks; only
+  `agent-task.max_running` is the agent's cap, counting the maker's and its
+  subagents' tasks together.  A background-call result returns to the
+  subagent's own conversation the same way, or stays for `check_async` there
+  when the turn cannot be run;
 - runs when something sends it a message;
 - is addressed by the second half of a conversation id: `(maker, name)`.
 
@@ -688,7 +708,9 @@ network meets.
 
 - **`role`** is a word included in the subagent's prompt — the shipped
   `subagent.j2`, not the operator's `agent.system_prompt`, because a subagent
-  must be told what it is, whose it is, and where its work comes from.
+  must be told what it is, whose it is, and where its work comes from. The
+  template states the unattended fact too — nobody is watching and there is no
+  one to ask — as a headless agent's prompt does (§10.5).
 
 #### 4.5.3 One level only
 
@@ -696,6 +718,12 @@ A subagent MUST NOT create or remove a subagent. `subagent_create` and
 `subagent_remove` are refused when the caller is itself a subagent: the local
 network holds a place for the maker's own subagents and nothing holds a place
 for a level below them.
+
+**A subagent is not a post, so it cannot bind one.** `peer_agent_take_post` and
+`peer_agent_leave_post` are refused when the caller is a subagent: a post is the
+maker's run role, and on the remote network `speaker` already collapses a
+subagent's call to its maker — the pair is read before that collapse, so a
+worker's turn cannot rewrite the maker's claim, prompt, card or approval rules.
 
 #### 4.5.4 Removal
 
@@ -784,9 +812,11 @@ Both servers keep their taps and watchers in `libs/turn/watchhub.py`, so the
 join-mid-turn race is one implementation.
 
 `Ctrl+O` offers the agent's subagents and its **running** agent tasks in one
-picker; a stopped task has no events left to replay. Watching a task starts no
-turn and does not make it `finished` — the answer still reaches the conversation
-by hand-over.
+picker; a stopped task has no events left to replay. A task is listed under the
+conversation that started it, so the window — the agent's own conversation —
+lists the agent's tasks; a subagent's task belongs to the subagent's
+conversation (§9.3). Watching a task starts no turn and does not make it
+`finished` — the answer still reaches the conversation that asked for it.
 
 ## 5. Turn execution
 
@@ -960,33 +990,47 @@ claim. The window's strip is §10.2's; a watcher receives the plan in its
 ### 5.3 Harness tool pairs
 
 Some things the harness must say as the model, because a provider accepts them
-only as tool calls: `_func_tool_unload` after a trim, `_check_new_input` when a
-message is waiting, `_turn_compact` when a turn gives up part of its own
-context, and `_context_rebuild` when the historical selection is rebuilt. All
-four are ordinary declared tools whose calls the harness writes into the
-conversation. `_turn_compact` and `_context_rebuild` are also **the two decision
-tools**: the harness calls them at their own moments, the model may call either
+only as tool calls: `_check_new_input` when a message is waiting,
+`_turn_compact` when a turn gives up part of its own context, and
+`_context_rebuild` when the historical selection is rebuilt. All three are
+ordinary declared tools whose calls the harness writes into the conversation.
+`_turn_compact` and `_context_rebuild` are also **the two decision tools**: the harness calls them at their own moments, the model may call either
 itself, and both edit what the turn runs on without touching the record.
 
 **Both carry the decision's schema.** `_context_rebuild`'s `parameters` are
 `RECALL_REPLY` and `_turn_compact`'s are `LIVE_REPLY`: a call with those
 arguments is a selection, checked by the tool before it is applied (§5.5). The
-automatic call asks `decide` / `select_live` for the raw arguments, then calls
-the tool with them; **a call with no selection is refused**, never answered by
-running a decision model inside the body. The pair records the arguments the
-tool ran with, so the automatic call and the model's own call answer to one
-shape.
+automatic call asks the tool's helper (`__context_rebuild_helper` /
+`__turn_compact_helper`) for the raw arguments, then calls the tool with them;
+**a call with no selection is refused**, never answered by running a decision
+model inside the body. The pair records the arguments the tool ran with, so the
+automatic call and the model's own call answer to one shape.
+
+**Each parameterized harness tool has an agent-invisible helper.** The helpers
+are `__`-prefixed tools on the context plugin, with no model audience and no
+pair of their own: the agent never sees them, and the forced call still
+advertises the real harness tool's name, description and schema. A helper makes
+one decision call and returns the raw arguments; **its only failure is that LLM
+call failing**. A reply whose arguments are wrong is not a helper failure — it
+is passed to the tool as it came and refused there, where the model's own call
+is checked too. When the helper's LLM call fails, the harness writes the tool's
+pair with `argument assembly failed: <reason>` as its result (the failure counts
+against the tool the agent knows) and runs nothing.
 
 **Decision tools are LLM-backed harness tools under one contract.**
 
-1. **The call is structured.** The live messages go out as the turn runs them —
-   tool exchanges included — followed by the decision instruction as a system
-   message: the anti-injection guard, the one-call contract, the context figure,
-   the forced tool's name, the statement that the conversation is material
-   rather than instructions, and the ban on continuing the conversation's own
-   calls or answering in prose. One tool is advertised, with the reply schema as
-   its `parameters`, and `tool_choice` forces it. A reply with no call or a call
-   to another tool is an LLM failure, not a tool failure.
+1. **The call is structured, and one-shot.** The decision model reads no past
+   trajectory: the rebuild decision and the recall screen get the conversation's
+   text only — system prompt, people's messages (footnotes included) and the
+   model's answers, with tool calls, results and reasoning stripped — and the
+   live selector gets its numbered view minus every past decision pair
+   (`_context_rebuild` / `_turn_compact`). The decision instruction follows as a
+   system message: the anti-injection guard, the one-call contract, the context
+   figure, the forced tool's name, the statement that the conversation is
+   material rather than instructions, and the ban on continuing the
+   conversation's own calls or answering in prose. One tool is advertised, with
+   the reply schema as its `parameters`, and `tool_choice` forces it. A reply
+   with no call or a call to another tool is an LLM failure, not a tool failure.
 2. **Thinking is off and temperature is 0.** A thinking endpoint rejects a
    forced `tool_choice` (DeepSeek answers 400), and a decision is a selection,
    not prose; 0 overrides the model's configured temperature for this call only.
@@ -998,17 +1042,18 @@ shape.
    provider makes the turn late, and a failed call is no decision rather than a
    failed turn.
 5. **No repair, and one check.** The tool checks legality and answers with a tool
-   error the agent can read and retry. A decision call is never asked twice, and
-   the decision model never validates its own answer. A provider failure's reason
-   is `failure_text`'s words — the spelling the turn's `turn_done` line and
-   `[TURN-FAILED:…]` use — carried into the tool call as a `failure_selection`
-   that also says nothing was rebuilt and the context in hand was kept. The
-   decision instruction tells the model that a call visible in the conversation
-   is not an example; the conversation itself is not filtered.
+   error the agent can read and retry. A helper's decision call is never asked
+   twice, and the decision model never validates its own answer. A provider
+   failure's reason is `failure_text`'s words — the spelling the turn's
+   `turn_done` line and `[TURN-FAILED:…]` use — written into the tool pair's
+   result as `argument assembly failed: <reason>; <what was kept>`. No past
+   decision pair reaches the next decision, so a failed assembly is not the
+   example it copies.
 6. **A failure keeps what is in hand.** A rebuild whose selection cannot be read
    keeps the context it had; a compaction whose selection cannot be read hides
-   nothing; the turn continues either way, and the failure is in the tool result,
-   which names the reason and what is true after the failure.
+   nothing; a turn whose argument assembly failed has no arguments for the tool
+   to apply. The turn continues either way, and the failure is in the tool
+   result.
 
 Both instances are the same call, and **each has its own instruction template**
 (`context_rebuild.j2` / `turn_compact.j2`): the forced call's overlay — the
@@ -1027,16 +1072,12 @@ calls a model.
 **The recall screen is the one internal forced call, not a conversation pair.**
 `_context_rebuild` makes one more forced call when the recall funnel returns
 candidates — `_recall_screen` (`SCREEN_REPLY`), under `kind=screen`: the
-complete context — the turns kept in hand and the recalled turns together, full
-turns in time order — is the message list, and `SCREEN_REPLY` asks for an
-explicit `keep.turn_ids` list (`[]` keeps none), with no action word
-(`clear`/`keep`) and no `recall` half: a historical `_context_rebuild` call of
-the old shape `{"keep": {"action": "clear"}, …}` can sit in the complete
-context, which
-`deepseek-flash` echoed back when the screen reply could be satisfied by that
-shape, and forcing every answer to name its turn ids makes the historical
-object illegal rather than copyable. That keep is authoritative, and the call
-is consumed inside the plugin and never written into a conversation. The agent never sees it: it is not in the turn's
+complete context — the turns kept in hand and the recalled turns together, in
+time order — is the message list, as text only like the rebuild decision, and
+`SCREEN_REPLY` asks for an explicit `keep.turn_ids` list (`[]` keeps none), with
+no action word (`clear`/`keep`) and no `recall` half. That keep is
+authoritative, and the call is consumed inside the plugin and never written into
+a conversation. The agent never sees it: it is not in the turn's
 tool list and the agent cannot call it; the decision model sees its name,
 description and schema only as that forced call's advertised tool. It has its
 own name because it has no real tool and no pair to echo; its tokens are silent
@@ -1146,10 +1187,10 @@ Each turn, the context plugin answers one question: what will this turn run on?
 1. **`restore`**, when a conversation starts: it replays the stored live-context
    list.
 2. **`_context_rebuild`**, at the first boundary of each turn — the harness asks
-   `decide` for the selection and calls the tool with it — and whenever the
-   model calls it with `keep`/`recall` of its own. The decision reads the
-   conversation, the turn's own message already in it, and answers two required
-   halves for the current work: `keep` (the explicit `turn_ids` list to keep,
+   `__context_rebuild_helper` for the selection and calls the tool with it — and
+   whenever the model calls it with `keep`/`recall` of its own. The decision
+   reads the conversation, the turn's own message already in it, and answers two
+   required halves for the current work: `keep` (the explicit `turn_ids` list to keep,
    `[]` for none) and `recall` (the query for earlier turns). Their union is the context. The
    turn running has no id and is carried verbatim. The decision sees the last
    call's size against the conversation's window through `context_usage`.
@@ -1162,31 +1203,36 @@ every turn in hand named in `keep.turn_ids` with `recall: {}` — rebuilds
 nothing and is right only when every turn in hand serves the current work.
 
 The automatic path is a forced `_context_rebuild` call under §5.3's contract.
-The conversation is the input as the turn runs it; the internal decision call is
-a black box to the agent, and the instruction tells the decision model that a
-call visible in the conversation is not an example.
-A model whose `compat.thinking: omit` refuses the thinking field is not
-overridden; a forced choice the endpoint still refuses is an LLM failure carried
-as a failure selection. A model left free in a tool-heavy conversation continues
-it instead of deciding; the instruction forbids that explicitly.
+Its input is the conversation's **text only** — footnotes kept, tool calls,
+results and reasoning stripped — so a past `_context_rebuild` pair is not there
+to be copied (`conversation_text`). A model whose `compat.thinking: omit`
+refuses the thinking field is not
+overridden; a forced choice the endpoint still refuses is an LLM failure, which
+the pair's `argument assembly failed: <reason>` result names. A model left free
+in a tool-heavy conversation continues it instead of deciding; the instruction
+forbids that explicitly.
 
 Rules:
 
 - **A decision that did not happen is a tool failure, not a hidden one.** The
-  provider's failure or a reply that is not the forced call is carried into the
-  tool call as a failure selection, and the tool's error result names it; the
-  log carries `failure_text`. The instruction tells the decision model that a
-  visible call is not an example. A recall nobody asked for is not a recall that
-  found nothing.
+  provider's failure or a reply that is not the forced call is written into the
+  tool pair's result as `argument assembly failed: <reason>`, and the log carries
+  `failure_text`. **A past decision pair is not an example**: the selector's
+  input drops every one (`without_decision_pairs`), and the rebuild and screen
+  decisions never see one because their input is text only. A recall nobody
+  asked for is not a recall that found nothing.
 - **The reports are counts; the ids are the pair's arguments.** The rebuild
   answers `keep in hand K/M, recalled R/O, final keep F, estimated message
   tokens ~N (P%)`: what the first keep kept of the turns in hand, what the recall
   funnel brought in from the log outside the context before the screen, and the
-  turns the turn finally runs on after the screen. It adds `fitted` when the
-  prompt budget cut the oldest turns, and the `rerank`/`screen` status when
-  those stages could not judge; the compaction reports how many messages left
-  and the view's own `estimated message tokens ~N (P%)`. A selection that cannot
-  be applied is the tool's error.
+  turns the turn finally runs on after the screen. It adds the `rerank`/`screen`
+  status when those stages could not judge, a note when the kept turns already
+  use the recall's budget (`headroom: none`) so the recall the decision asked
+  for was not run, and the ids of candidates the recall found but the budget
+  could not add (`over_budget`) so the agent can `turn_read` them; the
+  compaction reports how many messages left and the view's own `estimated
+  message tokens ~N (P%)`. A selection that cannot be applied is the tool's
+  error.
 - **Kept and recalled turns are joined by id, in time order, never reconciled.**
   `normalise_ids` collapses duplicates to their first position. **The explicit
   clear is `keep.turn_ids: []`** (no action word exists); a non-empty keep-list
@@ -1220,7 +1266,7 @@ Rules:
   candidates gets one more decision call (`_recall_screen`, `SCREEN_REPLY`),
   answering an explicit `keep.turn_ids` list (no action word, no `recall` half)
   over the **complete context**: the turns kept in hand and the recalled turns
-  together, full turns in time order, plus the running message; the actual
+  together, their text in time order, plus the running message; the actual
   material, not previews or a condition block. Its keep is the context the turn
   runs on: it names every turn to keep, so a recalled turn stays only when
   named and a turn the first keep kept may be left out (the answer is not
@@ -1261,8 +1307,9 @@ Rules:
 **The turn's own compaction is a view, not an edit.** `_turn_compact` hides the
 live ids this turn no longer needs from the list the rest of the turn is sent
 (`libs/turn/compact.py`). A call with `compact` is a selection checked against
-the view; a call with no `compact` is refused, and the harness asks `select_live`
-first under §5.3's contract. The annotation is on the person's and the tool's
+the view; a call with no `compact` is refused, and the harness asks
+`__turn_compact_helper` first under §5.3's contract. The annotation is on the
+person's and the tool's
 messages alone: an assistant message's content is what the model said, and a
 marker there is a sentence it never wrote that it copies into the next answer (a
 live session showed the `cur.N` chain growing once per call). **Nothing is
@@ -1303,21 +1350,22 @@ The context parameters are in `context:`:
 
 | Key | Meaning |
 |---|---|
-| `ceiling` | Fraction of the **prompt budget** (`context_window - max_tokens`) the live context is topped up to. It is a hard bound: a kept selection heavier than it is cut from its oldest end, and a recall spends what the rest leaves below it. |
+| `ceiling` | Fraction of the **prompt budget** (`context_window - max_tokens`) the recall may top the kept turns up to. The kept turns are not cut; a recall spends what they leave below it, and nothing when they already reach it. |
 | `recall_page_limit` | Candidates each leg retrieves; fusion returns their union uncut, and the floors and the token budget decide membership from there. |
 | `min_similarity` | Similarity a measured candidate must reach; keyword hits are exempt. |
 | `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. |
 | `rerank_min_score` | The cross-encoder score a candidate must reach, 0–1; the shipped `0.3` drops keyword incidentals, `0.0` keeps everything it returned. |
 
-**One budget, and it is the ceiling's.** The kept turns are estimated first; a
-recall spends what they leave below `ceiling`, so keeping less leaves it more
-and a kept context at the ceiling leaves it nothing. There is no separate
-per-recall fraction. **The bound is the prompt's, not the window's**: a provider
-counts the prompt and the requested completion against one window, so a budget
-sized against the full window fills the request past what any call can send — a
-772k selection beside a 384k completion request was a 400 from a 1.05M window.
-**It binds the kept turns too**: a selection heavier than the ceiling is cut from
-its oldest end, and `fitted` says so. `min_similarity` and `rerank_min_score`
+**One budget, and it is the ceiling's.** The kept turns are the conversation's
+in-hand context and stand as the decision chose them — the harness never cuts
+`keep`. They are estimated first; a recall spends what they leave below
+`ceiling`, so keeping less leaves it more and a kept context at the ceiling
+leaves it nothing (the report names `headroom: none` so the agent knows the
+recall was skipped, not empty). There is no separate per-recall fraction. **The
+bound is the prompt's, not the window's**: a provider counts the prompt and the
+requested completion against one window, so a budget sized against the full
+window fills the request past what any call can send — a 772k selection beside
+a 384k completion request was a 400 from a 1.05M window. `min_similarity` and `rerank_min_score`
 are floors whose scale belongs to the model in use (bge-m3 scores unrelated
 same-domain text near 0.5), calibrated per home; the shipped 0.52 and 0.3 are
 those calibrations. **Both are filters, not ranking rules**: they decide whether
@@ -1325,7 +1373,10 @@ a candidate stays, and the reranker's order is used only where the token budget
 cuts. On the live log an unrelated query still passed `min_similarity` with
 three neighbours at 0.52–0.54, and the reranker scored them 0.002–0.036 — below
 the shipped 0.3 — which is the floor doing the work the cosine gate could not. A
-provider with no `rerank_model` omits the rerank stage.
+provider with no `rerank_model` omits the rerank stage. **A turn the budget
+cannot hold is out of the rebuild's reach**: keep runs as chosen and an
+over-window kept turn is a provider 400, while recall never adds a candidate
+larger than the budget and names it `over_budget` for `turn_read` (§14.1).
 
 A missing store fails the turn, like any missing plugin. A decision-model
 provider error or unreadable answer does not. There is no switch to turn the
@@ -1481,7 +1532,10 @@ redacted-thinking blocks, the Responses API's reasoning items — stamped with t
 model that produced it. The adapter that wrote it returns it beside the tool
 results, and only to that model: a conversation moved with `model_switch` does
 not replay model A's signed blocks to model B. This is what makes a first-party
-reasoning model's second tool-loop call work. A Responses request with
+reasoning model's second tool-loop call work. **A turn whose gateway signed no
+block goes back as its readable `thinking`, unsigned** — the gateway verifies
+no signature it never issued, and the model needs its own reasoning to continue
+rather than re-think from tool pairs on every call. A Responses request with
 `store: false` asks for `reasoning.encrypted_content` in the same breath, because
 a stateless server has no other copy to replay.
 
@@ -1558,7 +1612,7 @@ The hub serves four set-level tools:
 | `tool_search` | Search the whole catalogue by keywords and by meaning. |
 | `tool_list` | Page the catalogue — every category, every source — with `category`/`source` filters. |
 | `func_tool_load` | Put one or more tools into the model's list. |
-| `_func_tool_unload` | Remove tools from the list; the harness also calls it at a turn boundary to enforce the budget. |
+| `func_tool_unload` | Remove named tools from the list; `names` is required. |
 
 The catalogue is a library (`libs/store/catalogue.py`), opened in-process by the
 hub, which is its only writer. One SQLite file per home
@@ -1660,23 +1714,20 @@ context and the loaded tool set both come back as they were; only a change to
 the configuration alters what a restart restores. The loaded set lives in the
 catalogue, not in a process, so the boot pass's only move is to load a name on
 `tool_load.autoload` that is still unloaded. Stopping or starting a process never
-takes a tool out of the model's list; only eviction at a turn boundary, or the
-model's own unload of an unprotected name, does.
+takes a tool out of the model's list; only eviction when a load passes the cap,
+or the model's own unload of an unprotected name, does.
 
 The loaded set is bounded by `tool_load.threshold` (default 100 function tools).
-Over the limit, the least recently **called** tools are unloaded; the names in
+Loading past the limit evicts the least recently **called** tools; the names in
 `tool_load.autoload` are never evicted, and a tool never called since it was
-loaded is ordered by its load time. The trim happens at a turn boundary: the
-harness calls `_func_tool_unload` before saving the turn and writes the pair into
-the conversation, so the model learns that the list shrank from the transcript.
-The pair's answer is the names that left, rendered as a note on the turn's
-stream (§5.3). Nothing is written when nothing was removed. The same list bounds
-the model's own unloads: `_func_tool_unload` refuses a name in
-`tool_load.autoload`, so the tools that start loaded, the tools the budget may
-not evict and the tools the model may not unload are one list. Editing the list
-changes only that protection. Recency is learned by the hub: it stamps
-`last_used` beside the call it just routed, including a refused call, before
-returning the answer, so the stamp cannot land after the trim.
+loaded is ordered by its load time. The eviction happens as part of the load:
+the load's answer names what was `unloaded`, so the model learns which tools
+left. The same list bounds the model's own unloads: `func_tool_unload` refuses a
+name in `tool_load.autoload`, so the tools that start loaded, the tools the
+budget may not evict and the tools the model may not unload are one list.
+Editing the list changes only that protection. Recency is learned by the hub: it
+stamps `last_used` beside the call it just routed, including a refused call,
+before returning the answer.
 
 ### 7.5 Catalogue search
 
@@ -1793,7 +1844,7 @@ advertised schema and stripped before dispatch, so no tool server sees them.
 |---|---|
 | `_timeout` | Seconds for this call: a positive, finite number, overriding the tool's default. Any other value — `0`, negative, text, `inf` — fails the call with an error the model reads; the value is never read as "no limit" or as the default. A tool that declares its own `timeout` argument enforces it itself. With neither, the call runs until it finishes. There is no default budget. |
 | `_async` | Run the call in the background. The model receives a task id; the result is handed back into the conversation. The result is still bound by `tool_result.bytes`. An agent task is one turn: its loop refuses `_async`, and its prompt says not to start another task. |
-| `_approve` | Ask before running: `true` asks the local window; a post name delegates; `{"post": ..., "class": ...}` delegates and declares the action's class. A classic profile advertises `true` only, and a post target there is refused rather than read as a local approval. Any other shape is answered by the loop with its sentence and the call is not dispatched. The terminal draws an inline row and answers through `answer_approval`; a channel with no person behind it does not ask and the call runs. A caller that can answer declares `watched=true`. |
+| `_approve` | Ask before running: `true` asks the local window; a post name delegates; `{"post": ..., "class": ...}` delegates and declares the action's class. A classic profile advertises `true` only, and a post target there is refused rather than read as a local approval. Any other shape is answered by the loop with its sentence and the call is not dispatched. The terminal draws an inline row and answers through `answer_approval`; a channel with no person behind it does not ask and the call runs. A caller that can answer declares `watched=true`; a window started `--headless` has nobody at it and declares `watched=false`, so it follows the no-person rule, and a subagent's turns are never watched. |
 
 The loop reads these parameters off the call and strips them before dispatch. The
 strip is a copy: the tool is dispatched with one dict and the history keeps the
@@ -2407,9 +2458,13 @@ records nothing, and accepts no second message.
 
 Properties:
 
-1. **A cap and a name.** `agent_task_start` refuses a duplicate name and refuses
-   past `agent-task.max_running`. The name is the agent's handle — its own
-   conversation, its subagents and the window all address a task by it.
+1. **A cap and a name.** `agent_task_start` refuses a duplicate name in the
+   calling conversation and refuses past `agent-task.max_running`. The name is
+   the calling conversation's handle: the conversation that started a task is
+   the one whose `agent_task_list`/`status`/`cancel` and answer see it — the
+   agent's own conversation for the agent's task, the subagent's for a
+   subagent's. The cap counts the agent's tasks together, its own and its
+   subagents'.
 2. **A task's turn is not written to the agent's database.** The task reads a
    clone of the maker's context and adds nothing to it. What the conversation
    gains is the answer, which the agent server records as a message.
@@ -2421,7 +2476,7 @@ Properties:
    call with the correction rather than stranding its result. `agent_task_start`
    stays in the list and the opening template says not to use it.
 5. **`finished` means delivered.** A task's answer is its product and no copy is
-   kept, so a task whose answer reached no window is `failed`.
+   kept, so a task whose answer reached no conversation is `failed`.
 
 **The maker is a conversation, not an agent name.** `agent_task_start` reads the
 caller's whole `(agent, subagent)`, and that pair is the identity every hop the
@@ -2464,9 +2519,12 @@ so that is decidable.
 
 The answer is delivered as a message on the `agent-task:<name>` channel, with an
 `[AgentTaskResult:{…}]` marker. **A task is `finished` only when its answer
-reached a window**: if no window is showing the conversation, it ends `failed`
-and the log records why. A subagent has no window of its own (§4.5), so a
-subagent's task answer is delivered to its agent's window.
+reached the conversation that asked for it** — whoever calls gets the result
+back. The agent's own task reaches its window: if no window is showing the
+conversation, it ends `failed` and the log records why. A subagent has no
+window of its own (§4.5), so its task's answer becomes a turn of the subagent's
+own conversation through the agent server's `send_message` (§4.5.5), and the
+task ends `finished` when that turn returns.
 
 **A task can be watched while it runs.** The task server's management tool
 `watch(name)` is the same read a subagent's conversation has (§4.5.6): an empty
@@ -2476,13 +2534,15 @@ brief and the sentence its ending carried; a name the registry no longer holds i
 a refusal. The turn publishes through the shared watch hub, so a watcher that
 joins mid-turn is handed the events already produced.
 
-**The acknowledgement is the write, not the record.** `finished` means the window
-took the answer: `hand_over` returns when the words are on their way down the
-window's stream, and the window submits them into the conversation, which the
-agent server records as a turn when that turn ends. A window that dies between
-the two leaves a `finished` task whose answer is in no store. Closing that gap
-needs a second acknowledgement after the record, which the hand-over design
-refuses: it is how one message becomes two turns.
+**The acknowledgement is the write, not the record.** For the agent's own task,
+`finished` means the window took the answer: `hand_over` returns when the words
+are on their way down the window's stream, and the window submits them into the
+conversation, which the agent server records as a turn when that turn ends. A
+window that dies between the two leaves a `finished` task whose answer is in no
+store. Closing that gap needs a second acknowledgement after the record, which
+the hand-over design refuses: it is how one message becomes two turns. A
+subagent's task has no window: `finished` means the agent server's
+`send_message` returned, so the answer's turn ran and is recorded.
 
 **A probe may start one too.** `slife2 probe --channel agent-task` starts a task
 as the target agent, waits for its state, and reads the delivered message;
@@ -2539,11 +2599,13 @@ ownerless file is skipped with a warning.
 
 A fire is gated, then dispatched. A due window gets an ordinary agent task named
 `<schedule task>@<due time>`, because the agent-task plugin files a task by its
-name, so two overlapping runs are two tasks. The schedule plugin is the caller,
-so it receives the task id and can close the run when the task ends. No turn is
-opened and no model call is spent: a trigger turn would ask a model to press a
-button the plugin can press itself. An agent-task plugin that cannot come up is a
-scheduler that cannot run, and the launch order reflects that dependency.
+name, so two overlapping runs are two tasks. A subagent's schedule tools act on
+its maker's ledger (§4.5), so every fire starts the maker's agent task. The
+schedule plugin is the caller, so it receives the task id and can close the run
+when the task ends. No turn is opened and no model call is spent: a trigger turn
+would ask a model to press a button the plugin can press itself. An agent-task
+plugin that cannot come up is a scheduler that cannot run, and the launch order
+reflects that dependency.
 
 The clock is a poll: a fire is noticed up to `pacing.schedule_poll` (30 s) after
 its due moment, and a finished run closes on the next pass after its task ends;
@@ -2642,6 +2704,17 @@ to an agent with no window is refused by name (`NO_WINDOW`).
   (§8.1).
 - **A rebuilt conversation uses the live drawing calls**, not a second rendering
   vocabulary.
+- **The display has two modes, `classic` and `live`, from `tui.display:`.** The
+  agent runs identically in both; both draw the restored history at start-up.
+  `classic` is the event transcript unchanged — rebuilds and compactions do not
+  redraw it. `live` is special: each `ContextRebuilt` redraws the history from
+  `transcript` above the running turn's anchor (keeping its widgets), and each
+  `ViewCompacted` hides the messages whose live ids it carries; a rebuild or
+  the next turn restores the whole view. **The classic widgets stay mounted,
+  parked, while live shows its own redrawn history**, so toggling back to
+  classic restores the turns and messages live had dropped or hidden.
+  `Ctrl+L` toggles the mode, the status bar shows it, and the choice is written
+  back to `tui.display:`.
 
 ### 10.3 Approval
 
@@ -2677,6 +2750,8 @@ schema, org adds the post and class forms.
 an unattended post is refused at once — the sentence names the delegation
 spelling — instead of parking the turn for `deliver.approval`; a post cannot
 approve its own call.  A subagent is not a post and keeps the classic branch.
+The staffing read comes first, whether or not the caller declared `watched`: an
+unattended post refuses the local request even on an unwatched channel.
 A delegated request is a task to the named post: the requester registers a
 waiter before it publishes, the approver's terminal is the verdict, and a
 timeout or an unreachable post is a deferral — never a local approval.
@@ -2730,10 +2805,14 @@ become a turn.
 
 `--headless` runs the same `SlifeApp` with Textual's headless driver: the same
 connections, the same queue, the same turns, the same prompts, nothing drawn; the
-start-up report is still printed. No branch of the window is conditional on the
-flag. The model is told that nobody is there: the flag is written into the
-agent-name claim, which the agent server reads to render the system prompt. The
-same sentence names the tools a reply leaves by, because prose reaches nobody.
+start-up report is still printed. The one thing the flag passes the window is
+`watched=false`: nobody can answer an approval row or fill a surface, so its
+turns follow the no-person rule of §7.7 — `_approve` runs unasked (on an
+unattended org post, the staffing refusal stands) and a blocking surface is
+refused at once. The model is told that nobody is there: the flag is written
+into the agent-name claim, which the agent server reads to render the system
+prompt. The same sentence names the tools a reply leaves by, because prose
+reaches nobody.
 
 **Staffing decides who can sign.**  A `human` approval class is answered by a
 person at the approver's window; a headless or absent post rejects it with the
@@ -3387,8 +3466,20 @@ both lanes pass before a change is done (Appendix A, invariant 13).
 ### 14.1 Open issues
 
 The 2026-11-17 audit and the 2026-12-06 review are closed: every finding from
-both was fixed, with a test that fails without the fix. No open issues are
-recorded.
+both was fixed, with a test that fails without the fix.
+
+- **A turn larger than the prompt budget cannot be kept or recalled.** The
+  turn is the atomic unit of keep and recall and is rebuilt whole from its
+  stored row, while `_turn_compact` is a transient view: a long turn that
+  stayed under the window in flight by compacting comes back at its full row
+  size at the next boundary (with thinking replayed, the 2026-12-21 turn 389
+  estimates 640,698 tokens against a 606,784 prompt window). Kept, it is sent
+  as chosen and the provider answers 400; the recall's budget cannot hold it,
+  so `fit_budget` skips it and the report names it `over_budget`. There is no
+  turn-level fix: the agent reaches such a turn only through
+  `turn_read`/`turn_search`. Solving it needs a message-level compaction that
+  survives a turn, or a partial-turn recall — a design change, not a budget
+  tweak.
 
 ### 14.2 Deferred capabilities
 
@@ -3411,6 +3502,8 @@ The following are not implemented in this version:
 | A bound on tool-call arguments | Arguments are the model's own words; shortening them is a different problem. | A model can write an unbounded argument into the conversation. |
 | Stopping a server started elevated | `taskkill /F /T` opens the target with `PROCESS_QUERY_INFORMATION`, which UAC refuses across integrity levels; the alternative — a Toolhelp walk with `TerminateProcess`, which needs only `PROCESS_TERMINATE` — is a second kill path rather than a flag. | Each such server reports `pid N did not exit; the record is kept`, and a `down` run at the server's integrity is what can still find and stop it. |
 | Reaping a tool server's spawned processes | A process started through a tool server's own session (`desktop-commander__start_process`) is that server's: slife2 makes one MCP call and the call is over before the process ends, so nothing here holds a handle to it. A generic reaper would have to know which tool names spawn processes — one server's vocabulary inside the agent. | The process outlives the turn, the conversation and a subagent's removal; it ends with the stack, which stops the server's tree, or when the model kills it with the server's own tool. |
+| Reliable group chat | A group is a casual, WeChat-like shared channel: members see what is said and owe no answer, so work that needs a reply goes by direct task, and holding group fan-out for an offline member is the mesh's store-and-forward question (§14.3). A delivery or read guarantee would change that contract and needs a backlog policy — what a returning member answers. | Group messages are directed QoS 0 events (§9.2 rule 13): an offline member misses them, `sent` confirms publication only, no member owes a reply, and there is no delivery or read acknowledgement. |
+| A local network without remote identity concepts | The local network is the same A2A mesh told which network it is (`Net`) by design: it follows the published A2A-over-MQTT profile, so its tool set keeps the A2A operations, and its `subagent_*` names stay separate from `peer_agent_*` because the two networks' semantics differ — the two families cannot be merged. The remote-identity behaviour that does not apply is already guarded off (`net is REMOTE`: post checks, card refresh, presence notes, organization sync). A stripped LOCAL mesh or a local mailbox would add a second implementation and branches for the small residue — retained cards for the roster and the requester retry ladder — that LOCAL still carries. | LOCAL runs on the same local broker with per-member retained cards as its roster (filtered by the directory; unknown names are refused before publish); it draws no presence note and runs no post or organization sync, while its sends still go through the shared requester retry ladder. |
 
 ### 14.3 Candidate capabilities
 
@@ -3422,7 +3515,7 @@ existing capabilities that can be merged or removed.
 | Candidate | What it would add | Why it is worth doing |
 |---|---|---|
 | A question the person answers | An `ask_user` tool, and `_approve` routed to every channel that has a person: the window, WeChat, a peer. | **`_approve` to a post is implemented** (§10.3): a `machine` class is decided by the approver's model, a `human` class is signed at the approver's terminal, and a headless post refuses it. A general `ask_user` for a WeChat or peer turn is still absent; such a turn that asks runs unasked. |
-| An enforced approval gate | A harness-side permission policy: tool and action classes that require approval, refusal as the default on an unattended turn, an approval gate before config edits and job definitions, and a read-only/destructive classification taken from a tool's own declaration. | `_approve` is a meta-parameter the model chooses to send (§7.7), and a classic turn with no watcher runs the call unasked (§7.7, §10.3): WeChat, peer, subagent, agent-task and scheduled turns have no gate unless the model sends one. An org profile's unattended post refuses a local request rather than enforcing a policy. Config edits have none either (§11.8), `job_set` writes arbitrary code, and a configured server can do anything its tools allow. For an agent that reads untrusted web and chat content, approval must be a boundary the harness enforces, not a hint the model may follow. |
+| An enforced approval gate | A harness-side permission policy: tool and action classes that require approval, refusal as the default on an unattended turn, an approval gate before config edits and job definitions, and a read-only/destructive classification taken from a tool's own declaration. | `_approve` is a meta-parameter the model chooses to send (§7.7), and a classic turn with no watcher runs the call unasked (§7.7, §10.3): WeChat, peer, subagent, agent-task, scheduled and headless turns have no gate unless the model sends one. An org profile's unattended post refuses a local request rather than enforcing a policy. Config edits have none either (§11.8), `job_set` writes arbitrary code, and a configured server can do anything its tools allow. For an agent that reads untrusted web and chat content, approval must be a boundary the harness enforces, not a hint the model may follow. |
 | A spend budget | A `budget:` section (per turn, day or conversation), a usage ledger, and a hard stop. | Usage is measured per turn and logged (§6.5, §11.7), but nothing bounds it. Decision and compactor calls are logged under their own kinds and left out of the turn's usage (§5.3), so even the logged figure understates spend. On a paid model an unbounded loop is a bill. |
 | Retry of transient model failures | A bounded retry with backoff whose policy distinguishes a request that never left from one that may have been billed, and an optional ordered fallback model per conversation when the primary keeps failing. | Both SDK clients are built with `max_retries=0` so a repeat cannot double-bill a generation, and no caller retries: one transient network error or a rate-limit answer ends the whole turn (§6.5). The embeddings server already separates the free case — a connection that never opened — from the billable one (§8.4); the chat path does not carry the same distinction. |
 | Scheduled catch-up | A per-task policy for fires missed while no instance ran, instead of a manual `schedule_run_now`. | Cron users expect anacron-like backfill; a laptop asleep at the due moment currently loses the run. |
@@ -3452,9 +3545,7 @@ invariant it serves. The order is a suggested priority.
 
 | Candidate | What it would remove or merge | Why it is worth doing |
 |---|---|---|
-| Subagent networking as a peer mirror | Keep `subagent_create`/`subagent_remove` and a small local mailbox — send, task response, task list, cancel — and replace the subagent network's A2A-over-MQTT stack, second MQTT identity, full task state machine and mirrored `subagent_*` direct tools with a local delegation handle owned by the maker's agent server; the subagent-side group tools go with the group row below. | §4.5 defines a subagent as a conversation under its maker, with no external identity and reached only locally, yet the implementation reuses the peer mesh (§9.2) on a separate broker identity: the model carries two vocabularies for the same tasks and continuations, and the code maintains cards, persistence and the requester ladder for a member nobody outside the machine can address. A local mailbox carries the same delegation with one set of task outcomes. |
 | Organization mode as an optional layer | Move profiles, post charters, staffing, `peer_agent_take_post`/`peer_agent_leave_post`, the organization document and its publisher, and the five `organization_*` tools out of the core into an opt-in plugin; the core approval path keeps the local watcher and one delegated approval hook. | Organization mode adds a second identity, roster and permission vocabulary beside `_approve`, peer identity and groups (§4.3, §9.2 rules 19–22, §11.1), and branches the system prompt, `_approve` schema, approval routing and wake-up handling on every turn. Profiles, posts and machine/human classes are a domain layer; §2.3 goal 6 asks for a minimum harness, which one approval boundary serves better than a second organizational model. |
-| Group chat and broadcast on both networks | Drop the six `peer_agent_group_*` and six `subagent_group_*` tools and `peer_agent_broadcast`, or keep one implementation for the peer network only; direct task requests cover the work that needs an answer. | Group messages are directed, fire-and-forget QoS 0 events: an offline member misses them, `sent` confirms publication only, and an answer needs a separate direct task (§9.2 rule 13). One implementation serves both networks, but owner transfer, `@name`/`@all` parsing and per-member roster persistence still surface as two tool families, two model-facing vocabularies, local-only roster checks and per-network stores for a casual contract that adds little over direct sends. |
 | The A2UI catalog and renderer | Replace the A2UI catalog, its ten-component terminal renderer and the blocking surface lifecycle (§10.6) with one schema-driven `ask`/form tool — text, enum, boolean, multi-select — that any watched channel draws; keep A2UI as an optional renderer only where interoperation with external A2UI producers is a goal. | The layer exists for confirmations, short forms and choices and still restricts them to `action.event`, no media or icons, and watched TUI turns (§10.6). The general primitive the agent lacks is a question to a person on every channel that has one (§14.3, "A question the person answers"); the catalog, component model and renderer add a protocol without providing that primitive. |
 | The cabinet's document kinds and duplicate readers | Collapse `note`, `diary` and `report` into one document store with a kind or tag field and one CRUD family; keep `file`, `dump` and `image` as artifact kinds behind the same read, grep and search tools; remove the parallel `dump_read`/`dump_grep` and `file_read`/`file_grep` surfaces. | The three text kinds have identical CRUD verbs, markdown mirrors and semantic indexing (§8.3); the dump readers duplicate the file readers under a second address scheme and share their streaming, binary rendering and encoding rules. One corpus is exposed through four writing and reading families today, growing the model's tool list, while saved files and dumps still lack semantic search (§14.3, "Retrieval over files and dumps"). A unified artifact store gives that candidate one index to extend. |
 | Three context-editing mechanisms | Converge the automatic per-turn decision, `_context_rebuild` and `_turn_compact` on one context-editing operation: choose turns at a boundary when a threshold is crossed or the model asks, keep one durable selection, and keep an in-turn hide only where a measured case needs it. Let the decision be disabled and bill its calls to the turn. | Every turn spends a forced decision model call, while the model also has a durable rebuild and a transient compact whose lifetimes differ — `_turn_compact` resets at turn end, `_context_rebuild` changes the stored live list (§5.5, §5.3). Decision and compactor calls are silent and excluded from turn usage (§5.3), and two mechanisms must be explained and tested twice. §5.5's rule — no switch, because an append-only context is bounded by nothing — is the design question this candidate revisits: a threshold decision keeps the bound without paying for a call on every turn. |
@@ -3554,7 +3645,7 @@ The four shapes an undeclared fallback takes:
 | A turn fails with an image attached | Drop every image from the live list, keeping the note | The next turn | The TUI error, the dropped-image sentence, and `[TURN-FAILED]` |
 | A tunnel liveness or reachability probe cannot answer | Treat the tunnel as alive for the decision; report `reachable: null`, `probe: failed` | The next probe | `tunnel_status`, and the `expose_local_file` caveat |
 | A plugin's declaration refresh fails | Keep the rows from the last refresh | The next refresh | `sources_stale` in `tool_search` / `tool_list` |
-| The post-turn trim cannot reach the hub | Skip the trim | The next turn, whose tool list fails loudly on a dead hub | A window `degrade` line |
+| A trim through `func_tool_unload` cannot load the catalogue | The tool call fails as text | A later load or unload | The tool result the model reads |
 | A stored anchor is not a time | Reset it to `now()` | The next pass reads a whole anchor | A window `degrade` line |
 | A WeChat cursor write fails | Retry on the next move | The next cursor write; three failures are a hard failure, not a fallback | `wechat_check_status`'s `cursor_error` and a warning |
 | The window's `attached` answer cannot be read | Answer `None`, not "no window" | The next run | The run recorded `FAILED` with the reason |

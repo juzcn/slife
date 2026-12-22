@@ -49,7 +49,6 @@ from slife2.libs.turn.tools import (
     CatalogueAnswer,
     Tool,
     ToolAnswer,
-    ToolFailed,
     ToolRegistry,
 )
 
@@ -243,7 +242,7 @@ async def test_a_harness_tool_is_called_through_the_registry() -> None:
     the loop runs it out of `self._tools` — the registry whose `specs` went out
     with the last request — so the text is the tool's own answer rather than
     something written beside it, exactly as `trim_tools` gets the trim's text
-    from `_func_tool_unload`.  A pair that could say something the tool would not
+    from `func_tool_unload`.  A pair that could say something the tool would not
     say is the second source of truth this arrangement exists to avoid.
     """
     calls: list[dict[str, Any]] = []
@@ -305,7 +304,12 @@ async def test_a_harness_tool_is_called_through_the_registry() -> None:
     # display's whole account of a message that arrived mid-turn.
     assert answered.channel == "tui"
     assert [e for e in observer.events if isinstance(e, MessageCutIn)] == [
-        MessageCutIn(text="the second message", channel="tui", receipt="submission-1")
+        MessageCutIn(
+            text="the second message",
+            channel="tui",
+            receipt="submission-1",
+            mids=("cur.3", "cur.4"),
+        )
     ]
 
     # The model's next request carries it — which is the only reason the pair is
@@ -324,45 +328,54 @@ async def test_a_harness_tool_is_called_through_the_registry() -> None:
     ] == ["c1"]
 
 
-async def test_a_failed_harness_auto_call_matches_a_model_call() -> None:
-    """Harness auto and model calls see the same failure result, state included."""
+async def test_a_failed_argument_assembly_writes_the_pair_without_running_the_tool() -> (
+    None
+):
+    """**A helper's LLM failure is the harness tool's result, and the tool does
+    not run.**  The pair is still written under the tool's own name, so the
+    agent reads the failure where it reads the tool's answers; no call with
+    empty arguments is dispatched to the tool.
+    """
+    called: list[dict[str, Any]] = []
 
-    async def broken(_arguments: dict[str, Any]) -> str:
-        raise ToolFailed("the hub is down")
+    async def rebuild(arguments: dict[str, Any]) -> str:
+        called.append(arguments)
+        return "rebuilt"
 
-    harness_tools = [*tools(), a_tool("_check_new_input", broken)]
-
+    failure = (
+        "argument assembly failed: TimeoutError: slow; nothing was rebuilt, and "
+        "the context in hand is kept"
+    )
+    backend = FakeBackend(text_turn("done"))
+    harness_tools = [*tools(), a_tool("_context_rebuild", rebuild)]
+    observer = ListObserver()
+    messages: list[Message] = []
     asked = 0
 
     async def auto() -> AutoCall | None:
         nonlocal asked
         asked += 1
-        return AutoCall("_check_new_input") if asked == 1 else None
+        if asked == 1:
+            return AutoCall("_context_rebuild", failure=failure)
+        return None
 
-    auto_messages: list[Message] = []
-    await AgentLoop(
-        FakeBackend(text_turn("done")), ToolRegistry(harness_tools)
-    ).run_turn(auto_messages, "one", auto=auto)
-    auto_result = next(m.content for m in auto_messages if m.role == "tool")
-
-    model_messages: list[Message] = []
-    model_backend = FakeBackend(
-        tool_turn(ToolCall(id="c1", name="_check_new_input", arguments={})),
-        text_turn("done"),
-    )
-    await AgentLoop(model_backend, ToolRegistry(harness_tools)).run_turn(
-        model_messages, "one"
-    )
-    model_result = next(
-        m.content for m in model_messages if m.role == "tool" and m.tool_call_id == "c1"
+    result = await AgentLoop(backend, ToolRegistry(harness_tools)).run_turn(
+        messages, "one", observer, auto=auto
     )
 
-    expected = (
-        "Error: the hub is down; the call's result was not confirmed, so "
-        "whether a waiting message was taken is unknown"
+    assert result.text == "done"
+    assert called == [], "the tool did not run on an empty call"
+    assert [m.role for m in messages] == ["user", "assistant", "tool", "assistant"]
+    call = messages[1].tool_calls[0]
+    assert (call.name, call.arguments) == ("_context_rebuild", {})
+    assert call.id.startswith("_harness_context_rebuild_")
+    assert (messages[2].tool_call_id, messages[2].content) == (call.id, failure)
+    assert [e for e in observer.events if isinstance(e, MessageCutIn)] == [
+        MessageCutIn(text=failure, mids=("cur.1", "cur.2"))
+    ]
+    assert not [e for e in observer.events if isinstance(e, ToolCallStarted)], (
+        "a helper failure is not a tool panel"
     )
-    assert auto_result == expected
-    assert model_result == expected
 
 
 async def test_a_large_cut_in_is_fitted_like_any_other_result() -> None:
@@ -403,7 +416,7 @@ async def test_a_large_cut_in_is_fitted_like_any_other_result() -> None:
     answered = [m for m in messages if m.role == "tool" and m.channel == "tui"]
     assert [m.content for m in answered] == ["the fitted head"]
     assert [e for e in observer.events if isinstance(e, MessageCutIn)] == [
-        MessageCutIn(text=big, channel="tui", receipt="s-1")
+        MessageCutIn(text=big, channel="tui", receipt="s-1", mids=("cur.1", "cur.2"))
     ]
 
 
@@ -488,6 +501,7 @@ async def test_a_message_the_model_takes_early_is_the_same_cut_in() -> None:
             text="the message the model took",
             channel="wechat",
             receipt="submission-9",
+            mids=("cur.1", "cur.2"),
         )
     ]
 

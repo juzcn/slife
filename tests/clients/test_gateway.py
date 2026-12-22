@@ -20,8 +20,9 @@ import pytest
 from fastmcp import FastMCP
 from fastmcp.client.transports import StdioTransport
 from fastmcp.tools import ToolResult
-from mcp import MCPError
+from mcp import ConnectionClosedError, MCPError
 from mcp.types import (
+    CONNECTION_CLOSED,
     AudioContent,
     BlobResourceContents,
     EmbeddedResource,
@@ -32,7 +33,6 @@ from mcp.types import (
 import slife2.helpers.timeouts as _T
 from slife2.clients import gateway
 from slife2.clients.gateway import (
-    LINK_DOWN_CODE,
     Connection,
     mcp_config,
     proxied_name,
@@ -412,6 +412,64 @@ async def test_a_listing_that_is_fresh_is_not_read_again() -> None:
 
 
 @pytest.mark.asyncio
+async def test_structured_content_reaches_the_model_beside_the_text() -> None:
+    """An answer kept only in `structuredContent` still reaches the model.
+
+    A server may put a note in the text blocks pointing at `structuredContent`
+    and the data itself only in the structured form; joining the text blocks
+    alone answered the model with a sentence saying where the data was.  The
+    structured value is appended as JSON, and not repeated when the text blocks
+    already hold it — FastMCP writes both forms for an ordinary return.
+    """
+    mcp = FastMCP("structured")
+
+    @mcp.tool
+    def catalog() -> ToolResult:
+        """Look up a catalog."""
+        return ToolResult(
+            content=[
+                TextContent(
+                    type="text",
+                    text="Catalog candidates are available in structuredContent.",
+                )
+            ],
+            structured_content={"candidates": [{"cube_id": "C1"}]},
+        )
+
+    @mcp.tool
+    def bare() -> ToolResult:
+        """Answer only in structured content."""
+        return ToolResult(content=[], structured_content={"ok": True})
+
+    @mcp.tool
+    def plain() -> dict[str, int]:
+        """Return a dict."""
+        return {"a": 1}
+
+    @mcp.tool
+    def nums() -> list[int]:
+        """Return a list."""
+        return [1, 2]
+
+    link = Connection(settings(), transport=lambda _settings: mcp)
+    assert await link.ready() is True
+    try:
+        answer = await link.call_result("catalog", {})
+        assert answer.text == (
+            "Catalog candidates are available in structuredContent.\n"
+            '{"candidates": [{"cube_id": "C1"}]}'
+        )
+
+        assert (await link.call_result("bare", {})).text == '{"ok": true}'
+        assert (await link.call_result("plain", {})).text == '{"a":1}'
+        # FastMCP wraps a non-object return as `{"result": ...}` in the
+        # structured form while the text block holds the bare value.
+        assert (await link.call_result("nums", {})).text == "[1,2]"
+    finally:
+        await link.close()
+
+
+@pytest.mark.asyncio
 async def test_non_text_blocks_ride_beside_the_text() -> None:
     """A picture or a recording is media, not only a sentence about it.
 
@@ -683,7 +741,7 @@ class DeadClient:
     Nothing about a real transport can be made to fail on demand, so the client
     is what is faked and the transport is a placeholder nothing looks at.
 
-    `dies` raises `CONNECTION_CLOSED`, **which is the SDK's code for two
+    `dies` raises `ConnectionClosedError`, **which the SDK uses for two
     different situations**: a send onto a transport that is already torn down,
     and a request that was in flight when the read stream ended (`mcp/shared/
     jsonrpc_dispatcher.py`'s `_fan_out_closed` wakes every pending waiter with
@@ -715,12 +773,14 @@ class DeadClient:
     async def call_tool(self, name: str, arguments: Any = None, **_: Any) -> Any:
         self.calls += 1
         if self.dies:
-            # The code a dead link really reports (`slife2.clients.gateway.
-            # LINK_DOWN_CODE`) — and the code a request that was in flight when
-            # the link went reports too, which is what the connection may not
-            # treat as "nothing was asked".  A generic exception is a third case
-            # and must not drop the link at all — see the test below.
-            raise MCPError(code=LINK_DOWN_CODE, message="Connection closed")
+            # The class a dead link really reports — and a request that was in
+            # flight when the link went reports too, which is what the
+            # connection may not treat as "nothing was asked".  A generic
+            # exception is a third case and must not drop the link at all —
+            # see the test below.
+            raise ConnectionClosedError(
+                code=CONNECTION_CLOSED, message="Connection closed"
+            )
         if self.times_out:
             raise TimeoutError("the call did not answer")
         return types.SimpleNamespace(
@@ -744,11 +804,11 @@ async def test_a_call_whose_answer_was_lost_is_not_run_again() -> None:
     """**The code does not say nothing was asked**, and reading it as if it did
     ran a model's tool twice.
 
-    `CONNECTION_CLOSED` is raised for a send onto a transport that is already
-    torn down *and* — with the same code — to wake every request that was in
-    flight when the read stream ended (`mcp/shared/jsonrpc_dispatcher.py`'s
-    `_fan_out_closed`), and the streamable HTTP transport synthesises it for an
-    SSE stream that ended with no answer.  Both are reachable through a real
+    `ConnectionClosedError` is raised for a send onto a transport that is
+    already torn down *and* — with the same class — to wake every request that
+    was in flight when the read stream ended (`mcp/shared/
+    jsonrpc_dispatcher.py`'s `_fan_out_closed`), and the streamable HTTP
+    transport raises it for an SSE stream that ended with no answer.  Both are reachable through a real
     call: an `mcp:` HTTP upstream whose response stream is cut mid-call, and a
     stdio child that dies mid-tool after its output file was written.
 
@@ -861,6 +921,29 @@ async def test_a_refusal_does_not_rebuild_the_link() -> None:
     assert ok is False
     assert len(made) == 1, "a peer-reported error is not a transport failure"
     assert made[0].calls == 1
+    await link.close()
+
+
+@pytest.mark.asyncio
+async def test_a_peer_error_with_the_closed_code_does_not_drop_the_link() -> None:
+    """The code is not the verdict: only `ConnectionClosedError` is a death."""
+
+    class PeerClosed(DeadClient):
+        async def call_tool(self, name: str, arguments: Any = None, **_: Any) -> Any:
+            self.calls += 1
+            raise MCPError(code=CONNECTION_CLOSED, message="the peer said closed")
+
+    link = connection(
+        client_factory=lambda _transport, _handler: PeerClosed(
+            dies=False, refuses=False
+        )
+    )
+
+    text, ok = await link.call("echo", {})
+
+    assert ok is False
+    assert "the peer said closed" in text
+    assert link.usable is True, "a peer's answer leaves the link standing"
     await link.close()
 
 

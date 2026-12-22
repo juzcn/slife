@@ -53,6 +53,7 @@ from ruamel.yaml import YAML
 import slife2.helpers.timeouts as _T
 from slife2.libs.harness.markers import strip as strip_marker
 from slife2.libs.host.config import (
+    AGENT_SERVER_NAME,
     DEFAULT_AGENT,
     LOCAL_AGENT,
     A2ASettings,
@@ -1515,7 +1516,12 @@ async def test_a_cut_in_says_where_it_came_from_and_which_submission_it_drew(
         event for event in seen if isinstance(event, MessageCutIn) and event.channel
     ]
     assert cut_ins == [
-        MessageCutIn(text="two", channel="wechat", receipt="window-7"),
+        MessageCutIn(
+            text="two",
+            channel="wechat",
+            receipt="window-7",
+            mids=("cur.5", "cur.6"),
+        ),
     ]
 
 
@@ -2394,100 +2400,6 @@ async def test_a_failed_turn_is_annotated_when_the_next_turn_settles_its_id(
     )
 
 
-@pytest.mark.asyncio
-async def test_a_cancelled_trim_keeps_the_completed_turn_it_follows(
-    hub, tmp_path, monkeypatch
-) -> None:
-    """A cancellation *after the answer* is not a reason to lose the answer.
-
-    The trim runs once a turn has already answered — it is post-turn bookkeeping,
-    and it suspends on a real call to the hub (`unload_tools`) — so a client
-    whose stream closes during it cancels a turn that has *succeeded*.  Obeying
-    that cancellation abandons `run_turn_into`'s `finally` before the outcome is
-    assigned, and `send_message`'s handler then finds an empty `outcome.messages`:
-    it records nothing and re-raises, while the loop still holds the completed
-    turn's messages.  That is the row SDD §5.6's rule ("every turn of a loop that
-    records is written") exists to guarantee, gone, and the loop's `covered`/
-    `turn_ids` left out of step with the list — a completed turn the model will
-    be sent again but the log has never heard of.
-
-    Asserted through the record, because that is the half that vanished: the
-    completed turn must have its row, and the row must be the turn the model
-    gave.  The trim is held open so the cancellation provably lands *after* the
-    turn and *inside* the trim rather than during the turn (a different path,
-    with tests of its own).  And the loop must come out of it whole — the very
-    next turn runs, and is sent the completed turn exactly once — since the other
-    face of the same bug is `covered`/`turn_ids` left out of step with the list.
-    """
-    from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
-    from slife2.libs.turn import runtime as runtime_module
-    from slife2.plugins.context.server import build_server as build_context
-
-    monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
-    backend = FakeBackend(text_turn("the answer"), text_turn("second answer"))
-
-    entered = asyncio.Event()
-    release = asyncio.Event()
-    held = 0
-
-    async def slow_unload(_client):
-        """The suspension window the cancellation needs, and nothing unloaded.
-
-        Only the *first* trim is held: the follow-up turn's trim must run to
-        completion, or the test would hang on the very thing it is not about.
-        """
-        nonlocal held
-        held += 1
-        if held == 1:
-            entered.set()
-            await release.wait()
-        return {"unloaded": [], "text": ""}
-
-    monkeypatch.setattr(runtime_module, "unload_tools", slow_unload)
-
-    async with Client(
-        build_context(config(), embedder=StubEmbedder(), ask=keep_the_context)
-    ) as context_client:
-        server = build_server(
-            config(), backend=backend, context_client=context_client, hub_client=hub
-        )
-        interrupted = asyncio.create_task(send(server, "one"))
-        await wait_for_streams(backend)
-        # The model has answered and the turn is now in the trim.  Bounded by a
-        # real budget rather than a bare `wait`, so a trim that never started
-        # fails the test instead of hanging it.
-        await asyncio.wait_for(entered.wait(), timeout=_T.timeouts.work.hub)
-        interrupted.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await interrupted
-        # No sleep to race: the fix settles the turn *before* the cancellation
-        # is re-raised, so the row is written by the time `await` above returns.
-
-        # **The loop is still whole.**  The completed turn is in the record *and*
-        # still in the conversation, so the next turn is sent it exactly once —
-        # the two halves SDD §5.6 requires to agree, and the half a stale `covered`
-        # would have broken.
-        assert (await send(server, "two")).data["text"] == "second answer"
-        assert prompts_seen(backend, 1) == [
-            "user:one",
-            "assistant:the answer",
-            "user:two",
-        ]
-
-    rows = (
-        sqlite3.connect(agent_dir(DEFAULT_AGENT) / "turns.db")
-        .execute("SELECT messages FROM turn ORDER BY rowid")
-        .fetchall()
-    )
-    # The interrupted-trim turn first, then the follow-up — and the first one is
-    # the whole completed turn rather than the user's message alone.
-    assert len(rows) == 2, "the completed turn was not recorded"
-    stored = json.loads(rows[0][0])
-    assert [m["role"] for m in stored] == ["user", "assistant"]
-    assert stored[0]["content"] == "one"
-    assert stored[1]["content"] == "the answer"
-
-
 def test_two_identical_prompts_are_two_places_in_the_queue() -> None:
     """The inbox holds submissions, not values.
 
@@ -2759,168 +2671,6 @@ async def test_a_turn_summarize_call_annotates_the_turn_being_saved(
         .fetchone()
     )
     assert row == ("the quarterly forecast", "planning")
-
-
-@pytest.mark.asyncio
-async def test_a_trim_is_recorded_in_the_turn_rather_than_done_silently(
-    tmp_path, monkeypatch
-) -> None:
-    """Over the budget, the harness takes tools away **and says so in the turn**.
-
-    The failure this exists for is a model whose next request carries fewer
-    tools than it believes it has: it reaches for one that is gone, and nothing
-    in the conversation explains why.  So the trim is written as a tool pair —
-    `_func_tool_unload`, called with no names — and the model reads which tools
-    left, in the turn that took them.
-
-    **Only when something actually moved.**  The pair is written from the
-    *answer*, not from the attempt: a turn under the budget gets no pair at all,
-    because an empty one every turn is a record of something that did not happen
-    and a model reading those learns to distrust the mechanism.
-
-    The evictable tools have to be outside `tool_load.autoload`: the names on
-    that list are what the budget may not take, so the only way to be over the
-    cap is to have loaded something else — which is the case the budget was
-    built for.
-    """
-    from slife2.libs.host.config import ToolLoadSettings, ToolServerSettings
-    from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
-    from slife2.plugins.context.server import build_server as build_context
-    from slife2.plugins.toolhub.server import build_server as build_hub
-    from tests.fakes import plugin_transports, upstream_server
-
-    monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
-    # A cap of three, so the five the config starts loaded are already over it
-    # and the two the model loads are the only unprotected tools there are.
-    base = default_config()
-    cfg = replace(
-        base,
-        tool_load=ToolLoadSettings(threshold=3),
-        mcp={
-            "fake": ToolServerSettings(name="fake", command="in-memory"),
-        },
-        agent=base.agent,
-    )
-
-    # The model loads a tool server's two tools, then answers.
-    backend = FakeBackend(
-        ScriptedTurn(
-            result=StreamChatResult(
-                text="loading",
-                tool_calls=(
-                    ToolCall(
-                        id="c1",
-                        name="func_tool_load",
-                        arguments={"names": ["fake__echo", "fake__boom"]},
-                    ),
-                ),
-                stop_reason="tool_calls",
-            ),
-        ),
-        ScriptedTurn(result=StreamChatResult(text="done", stop_reason="stop")),
-    )
-
-    async with (
-        Client(
-            build_hub(
-                cfg,
-                transports=plugin_transports(
-                    cfg, {"fake": lambda settings: upstream_server()}
-                ),
-                embedder=StubEmbedder(),
-            )
-        ) as hub_client,
-        Client(
-            build_context(cfg, embedder=StubEmbedder(), ask=keep_the_context)
-        ) as context_client,
-    ):
-        server = build_server(
-            cfg, backend=backend, context_client=context_client, hub_client=hub_client
-        )
-        await send(server, "look something up", agent="jack", channel="tui")
-
-    stored = json.loads(
-        sqlite3.connect(agent_dir("jack") / "turns.db")
-        .execute("SELECT messages FROM turn")
-        .fetchone()[0]
-    )
-
-    # On the wire a call is `{id, type, function: {name, arguments}}`, and the
-    # arguments are a JSON *string* there — the one place the format's
-    # awkwardness is dealt with.
-    trims = [
-        (message["tool_calls"][0], stored[index + 1])
-        for index, message in enumerate(stored)
-        if message.get("tool_calls")
-        and message["tool_calls"][0]["function"]["name"] == "_func_tool_unload"
-    ]
-    assert len(trims) == 1, "one trim, one pair — and it is in the saved turn"
-    call, result = trims[0]
-    assert call["function"]["arguments"] == "{}", "no names: the budget, not a choice"
-    assert call["id"] == result["tool_call_id"], "answered, as the wire requires"
-    assert result["role"] == "tool"
-    answer = json.loads(result["content"])
-    # Sorted, because the order is the budget's (least recently used first) and
-    # what this pins is *what went*, said to the model in the pair.
-    assert sorted(answer["unloaded"]) == ["fake__boom", "fake__echo"], (
-        "the pair says what went"
-    )
-
-
-@pytest.mark.asyncio
-async def test_a_trim_answer_naming_no_names_is_refused_rather_than_read_as_none(
-    context, hub, monkeypatch, caplog
-) -> None:
-    """`found.get("unloaded") or []` read a missing key as "nothing was unloaded".
-
-    So an answer from the hub that this build cannot read — the shape a daemon
-    from another build returns — was taken as an honest no-op: no pair was
-    written, and the model went on believing it still held the tools that had
-    gone.  Absent is not empty: both halves of the answer are read as strictly
-    as `_adopt` reads the store's, so an answer without the key is a failure and
-    only a *readable* empty answer is a verdict (SDD Appendix C: a failure is
-    not a verdict).  The trim is post-turn, so the refusal is caught and logged
-    rather than failing a turn that has already answered.
-    """
-    import logging
-
-    from slife2.libs.host.paths import agent_dir
-    from slife2.libs.turn import runtime as runtime_module
-
-    async def no_names(_client: Any) -> dict[str, Any]:
-        # Every key but the one the trim acts on: the same silence an empty list
-        # makes, from an answer that says nothing at all.
-        return {"refused": [], "not_loaded": [], "text": "the list is fine"}
-
-    monkeypatch.setattr(runtime_module, "unload_tools", no_names)
-    caplog.set_level(logging.WARNING, logger="slife2.plugins.agent.core")
-    server = build_server(
-        config(), context_client=context, hub_client=hub, backend=answering("done")
-    )
-
-    result = await send(server, "hi", agent="jack")
-
-    assert result.data["text"] == "done", "bookkeeping did not fail the turn"
-    assert "names it unloaded" in caplog.text
-    stored = json.loads(
-        sqlite3.connect(agent_dir("jack") / "turns.db")
-        .execute("SELECT messages FROM turn ORDER BY rowid DESC LIMIT 1")
-        .fetchone()[0]
-    )
-    trims = [
-        (message["tool_calls"][0], stored[index + 1])
-        for index, message in enumerate(stored)
-        if message.get("tool_calls")
-        and message["tool_calls"][0]["function"]["name"] == "_func_tool_unload"
-    ]
-    assert len(trims) == 1, "the failed trim is a visible pair in the turn"
-    _call, answer = trims[0]
-    assert answer["content"].startswith("Error: ")
-    assert "names it unloaded" in answer["content"]
-    assert (
-        "the trim's result was not confirmed, so the loaded tool list may have "
-        "changed" in answer["content"]
-    )
 
 
 @pytest.mark.asyncio
@@ -3433,7 +3183,6 @@ def refusing_store() -> tuple[FastMCP, dict[str, Any]]:
             "recalled": 0,
             "keep_in_hand": len(turn_ids),
             "recalled_pool": 0,
-            "fitted": 0,
             "rerank": "",
             "decision": "",
         }
@@ -3974,7 +3723,7 @@ def failing_rebuild_agent(reached: list[str]) -> FastMCP:
     The hub's declaration is what makes the auto call; the body is never
     reached, which is the transport failure the test below is about.
     """
-    mcp = FastMCP("agent")
+    mcp = FastMCP(AGENT_SERVER_NAME)
 
     @mcp.tool(name=CONTEXT_REBUILD, meta=FOR_THE_MODEL)
     async def context_rebuild(
@@ -4032,24 +3781,6 @@ async def test_a_rebuild_hop_that_fails_is_not_asked_again(context) -> None:
 
     assert result.data["text"] == "done"
     assert reached == [CONTEXT_REBUILD], f"one attempt for the turn (reached={reached})"
-    first_call = backend.calls[0][0]
-    call = next(
-        call
-        for message in first_call
-        if message.role == "assistant"
-        for call in (message.tool_calls or ())
-        if call.name == CONTEXT_REBUILD
-    )
-    answer = next(
-        message
-        for message in first_call
-        if message.role == "tool" and message.tool_call_id == call.id
-    )
-    assert "the context server is down" in str(answer.content)
-    assert (
-        "the rebuild's result was not confirmed, so whether the context changed "
-        "is unknown" in str(answer.content)
-    )
 
 
 @pytest.mark.asyncio
@@ -4400,6 +4131,10 @@ async def test_an_org_headless_local_approval_is_refused_at_once(context, hub) -
 
     The org profile reads the staffing fact at the approval: a headless claim
     refuses the local request immediately and names the delegation spelling.
+    The staffing read comes before the unwatched grant, because a headless
+    window cannot answer — it declares its turns `watched=false` (§7.7) — and
+    an unattended post refuses a local request whether or not anybody could
+    have been asked.
     """
     from slife2.libs.host.runtime import AgentClaim, clear_claim, write_claim
 
@@ -4416,7 +4151,7 @@ async def test_an_org_headless_local_approval_is_refused_at_once(context, hub) -
         )
     )
     try:
-        turn = await asyncio.wait_for(send(server, "one", watched=True), timeout=5)
+        turn = await asyncio.wait_for(send(server, "one"), timeout=5)
     finally:
         clear_claim(DEFAULT_AGENT)
 
@@ -4424,6 +4159,132 @@ async def test_an_org_headless_local_approval_is_refused_at_once(context, hub) -
     seen = "\n".join(prompts_seen(backend, 1))
     assert "unattended" in seen
     assert 'delegate with `_approve: "<post>"`' in seen
+
+
+@pytest.mark.asyncio
+async def test_a_classic_unwatched_approval_runs_without_asking(context, hub) -> None:
+    """**A channel with no person behind it does not ask and the call runs.**
+
+    A headless window declares its turns unwatched (§7.7) and a subagent's
+    turns are never watched, so both take this branch: `_approve: true` runs
+    the call rather than parking on a prompt nobody can answer.
+    """
+    backend = _one_tool_call({"_approve": True})
+    server = build_server(
+        config(), context_client=context, hub_client=hub, backend=backend
+    )
+
+    turn = await asyncio.wait_for(send(server, "one"), timeout=5)
+
+    assert turn.data["text"] == "done"
+    seen = "\n".join(prompts_seen(backend, 1))
+    assert DENIED not in seen
+
+
+@pytest.mark.asyncio
+async def test_a_subagents_background_result_returns_to_its_own_conversation(
+    context, hub
+) -> None:
+    """**A subagent's background call answers the subagent, not its maker.**
+
+    A headless agent's finished `_async` call becomes a turn of its own
+    conversation; a subagent has no window to hand it to, so the agent server
+    runs the same turn on the subagent's own conversation — the maker did not
+    make the call, and a result about a tool it never ran would be a puzzle,
+    not news.
+    """
+    backend = FakeBackend(
+        ScriptedTurn(
+            result=StreamChatResult(
+                text="checking",
+                tool_calls=(
+                    ToolCall(
+                        id="c1",
+                        name="skill_list",
+                        arguments={"_async": True},
+                    ),
+                ),
+                stop_reason="tool_calls",
+            )
+        ),
+        text_turn("noted"),
+        text_turn("saw the result"),
+    )
+    server = build_server(
+        default_config(), context_client=context, hub_client=hub, backend=backend
+    )
+    await create_subagent(server, "researcher")
+
+    turn = await send(server, "one", subagent="researcher")
+    assert turn.data["text"] == "noted"
+
+    async def landed() -> bool:
+        async with Client(server) as client:
+            answer = await client.call_tool(
+                "transcript",
+                {"agent": DEFAULT_AGENT, "subagent": "researcher"},
+            )
+            maker = await client.call_tool("transcript", {"agent": DEFAULT_AGENT})
+        return (
+            "[AgentToolResult:" in json.dumps(answer.data["turns"])
+            and maker.data["turns"] == []
+        )
+
+    for _ in range(400):  # timeouts: a test's patience, in short polls
+        if await landed():
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError(
+        "the background result never reached the subagent's own conversation"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_subagent_keeps_the_classic_approval_branch_in_an_org_home(
+    context, hub
+) -> None:
+    """**A subagent is not a post** (SDD §4.5), so an org home does not change
+    its `_approve`: the local request runs (its turn is never watched) and a
+    post target is refused as a classic profile refuses it, never delegated."""
+    backend = FakeBackend(
+        ScriptedTurn(
+            result=StreamChatResult(
+                text="checking",
+                tool_calls=(
+                    ToolCall(id="c1", name="skill_list", arguments={"_approve": True}),
+                ),
+                stop_reason="tool_calls",
+            )
+        ),
+        text_turn("done"),
+        ScriptedTurn(
+            result=StreamChatResult(
+                text="checking",
+                tool_calls=(
+                    ToolCall(
+                        id="c2", name="skill_list", arguments={"_approve": "approver"}
+                    ),
+                ),
+                stop_reason="tool_calls",
+            )
+        ),
+        text_turn("done"),
+    )
+    server = build_server(
+        _org_config(), context_client=context, hub_client=hub, backend=backend
+    )
+    await create_subagent(server, "researcher")
+
+    first = await asyncio.wait_for(
+        send(server, "one", subagent="researcher"), timeout=5
+    )
+    second = await asyncio.wait_for(
+        send(server, "two", subagent="researcher"), timeout=5
+    )
+
+    assert first.data["text"] == "done" and second.data["text"] == "done"
+    assert DENIED not in "\n".join(prompts_seen(backend, 1))
+    assert "has no posts" in "\n".join(prompts_seen(backend, 3))
 
 
 @pytest.mark.asyncio
@@ -5166,6 +5027,9 @@ async def test_a_subagent_is_told_its_own_name_whose_it_is_and_where_work_comes_
     assert f"one of {DEFAULT_AGENT}'s subagents" in subagent_prompt, (
         "it is told whose it is, which is also the member it answers"
     )
+    assert "Nobody is watching this conversation" in subagent_prompt, (
+        "it is told it is unattended, as a headless agent's prompt says"
+    )
     assert f"from {DEFAULT_AGENT} or another subagent" in subagent_prompt
     assert maker_prompt.startswith(f"You are {DEFAULT_AGENT},")
     assert f"You are {DEFAULT_AGENT}," not in subagent_prompt, (
@@ -5817,10 +5681,10 @@ async def test_a_tools_image_result_reaches_the_model_as_an_attachment(
     the loop hands it to this server's handler, the handler injects the picture
     on the last user message and the tool result keeps the note saying so.
     """
-    from slife2.libs.host.config import ToolLoadSettings
+    from slife2.libs.host.config import CLI_SERVER_NAME, ToolLoadSettings
     from slife2.plugins.toolhub.server import build_server as build_hub
 
-    media_server = FastMCP("media-server")
+    media_server = FastMCP(CLI_SERVER_NAME)
 
     @media_server.tool(meta=FOR_THE_MODEL)
     def shot() -> ToolResult:

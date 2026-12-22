@@ -41,10 +41,12 @@ from slife2.libs.turn.context import (
 from slife2.libs.turn.messages import StreamChatResult, ToolCall, Usage
 from slife2.libs.turn.tools import (
     CONTEXT_REBUILD,
+    CONTEXT_REBUILD_HELPER,
     CONTEXT_REBUILD_TEXT,
     RECALL_SCREEN,
     RECALL_SCREEN_TEXT,
     TURN_COMPACT,
+    TURN_COMPACT_HELPER,
     TURN_COMPACT_TEXT,
 )
 from slife2.plugins.context.server import _ask_model, _ask_screen, build_server
@@ -337,7 +339,13 @@ async def test_none_of_the_harness_tools_is_the_models() -> None:
 
     for name in ("turn_list", "turn_search", "turn_summarize", "turn_read"):
         assert listed[name].meta.get("slife2/audience") == "assistant"
-    for name in ("remember", "restore", "rebuild"):
+    for name in (
+        "remember",
+        "restore",
+        "rebuild",
+        "__context_rebuild_helper",
+        "__turn_compact_helper",
+    ):
         assert "slife2/audience" not in (listed[name].meta or {})
 
 
@@ -1228,14 +1236,46 @@ async def test_the_recall_budget_is_the_headroom_below_the_ceiling() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_context_over_the_ceiling_is_fitted_and_the_recall_spends_it() -> None:
-    """**The ceiling is a hard bound, and it binds the kept turns too.**
+async def test_a_candidate_the_budget_cannot_fit_is_named_for_turn_read() -> None:
+    """**The budget's cut is reported, not silent.**
 
-    A kept turn larger than the whole budget cannot be sent, so it is cut from
-    the selection's oldest end (`fitted`) and the freed budget is what the
-    recall may spend.  The old per-recall fraction could not guarantee this:
-    it only refused to *add* to an over-full context, so the over-full base
-    stayed and the next call was a provider 400.
+    The recall finds a candidate that passes the floors, but the kept turn
+    leaves less headroom than it costs.  It is not added — the keep is never
+    cut for it — and the answer names it in `over_budget` so the report can
+    point the agent at `turn_read`.
+    """
+    config = _config_with_window(1000)
+    kept = "trump " + "word " * 480
+    candidate = "trump " + "word " * 250
+
+    async with Client(
+        build_server(
+            config,
+            embedder=EMBEDDER,
+            ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {"query": "trump"}}'),
+            screen=Screen(),
+        )
+    ) as client:
+        await _seed(client, "jack", (kept, "1"), (candidate, "2"))
+        answer = await _rebuild(client, "")
+
+    assert answer.data["turn_ids"] == [1], "the keep is not cut to fit the recall"
+    assert answer.data["recalled"] == 0
+    assert answer.data["recalled_pool"] == 0
+    assert answer.data["headroom"] == ""
+    assert answer.data["over_budget"] == [2]
+
+
+@pytest.mark.asyncio
+async def test_kept_turns_over_the_budget_stand_and_the_recall_is_skipped(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """**The ceiling bounds the recall, not the kept turns.**
+
+    The kept turn is the conversation's in-hand context and is heavier than the
+    whole recall budget; it stands as chosen, and the recall the decision asked
+    for is not run — the answer carries `headroom: "none"` so the agent reads a
+    skipped recall, not one that found nothing.
     """
     config = _config_with_window(1000)
     kept = "trump " + "word " * 1200
@@ -1250,24 +1290,28 @@ async def test_a_context_over_the_ceiling_is_fitted_and_the_recall_spends_it() -
         )
     ) as client:
         await _seed(client, "jack", (kept, "1"), (candidate, "2"))
+        caplog.set_level(logging.INFO, logger=CONTEXT_LOGGER)
         answer = await _rebuild(client, "")
 
-    assert answer.data["changed"] is True
-    assert answer.data["fitted"] == 1, "the kept turn could not fit the budget"
-    assert answer.data["recalled"] == 1, "the recall spent what the fit freed"
-    assert answer.data["turn_ids"] == [2]
+    assert answer.data["turn_ids"] == [1], "the kept turn is not cut"
+    assert answer.data["changed"] is False, "the same context, never rebuilt"
+    assert answer.data["recalled"] == 0
+    assert answer.data["recalled_pool"] == 0
+    assert answer.data["keep_in_hand"] == 1
+    assert answer.data["headroom"] == "none"
+    assert "fitted" not in answer.data
+    assert any(
+        record.getMessage().startswith("recall_no_headroom")
+        for record in caplog.records
+    )
 
 
 @pytest.mark.asyncio
-async def test_a_kept_context_over_the_budget_is_fitted_and_published() -> None:
-    """**A no-op decision still fits a selection that cannot be sent.**
+async def test_a_keep_list_is_never_cut_by_the_budget_and_is_published() -> None:
+    """A kept turn heavier than the ceiling is still kept and still persisted.
 
-    The live failure this rule exists for: a rebuild published a ~772k-token
-    selection beside a 384k completion request, and the turn's first call was a
-    provider 400.  A decision that keeps everything is no longer a no-op when
-    the list is over the prompt budget — the oldest turns are cut, the answer
-    says how many, and the live-context list is the fitted one so the next
-    start replays something a request can carry.
+    The harness does not trim the decision's keep: the in-hand context runs as
+    chosen, and the live-context list keeps it for the next start.
     """
     config = _config_with_window(1000)
 
@@ -1275,7 +1319,7 @@ async def test_a_kept_context_over_the_budget_is_fitted_and_published() -> None:
         build_server(
             config,
             embedder=EMBEDDER,
-            ask=Replies('{"keep": {"turn_ids": [1, 2]}, "recall": {}}'),
+            ask=Replies('{"keep": {"turn_ids": [1]}, "recall": {}}'),
         )
     ) as client:
         ids = await _seed(client, "jack", ("word " * 1200, "1"), ("trump " * 10, "2"))
@@ -1285,22 +1329,22 @@ async def test_a_kept_context_over_the_budget_is_fitted_and_published() -> None:
         )
 
     assert answer.data["changed"] is True
-    assert answer.data["fitted"] == 1, "the older turn cannot fit the budget"
-    assert answer.data["turn_ids"] == [ids[1]]
+    assert answer.data["turn_ids"] == [ids[0]], "the heavy kept turn stays"
     assert (answer.data["kept"], answer.data["in_hand"]) == (1, 2)
+    assert answer.data["keep_in_hand"] == 1
     assert answer.data["recalled"] == 0
-    assert restored.data["turn_ids"] == [ids[1]], "the fitted list is what persists"
+    assert "fitted" not in answer.data
+    assert restored.data["turn_ids"] == [ids[0]], "the kept list is what persists"
 
 
 @pytest.mark.asyncio
-async def test_a_keep_list_is_fitted_in_time_order_not_the_models_array_order() -> None:
-    """**The fit's axis is time, whatever order the JSON array came in.**  A
-    keep-list preserved the model's order and `fit_recent` walks from the end
-    assuming time order, so a list written newest-first cut the newest turn and
-    kept the oldest — the opposite of what the ceiling is for."""
+async def test_keeping_every_turn_over_the_budget_is_a_no_op() -> None:
+    """A keep-all over the budget changes nothing; the turns are already held.
+
+    The decision's order in the JSON array does not matter, and no turn falls
+    out to make the selection lighter.
+    """
     config = _config_with_window(1000)
-    # The store is fresh for this test, so the two seeds are turns 1 and 2; the
-    # decision names them newest-first.
     reply = '{"keep": {"turn_ids": [2, 1]}, "recall": {}}'
 
     async with Client(
@@ -1309,9 +1353,13 @@ async def test_a_keep_list_is_fitted_in_time_order_not_the_models_array_order() 
         ids = await _seed(client, "jack", ("word " * 1200, "1"), ("trump " * 10, "2"))
         answer = await _rebuild(client, "", turn_ids=ids, messages=[SYSTEM])
 
-    assert ids == [1, 2]
-    assert answer.data["fitted"] == 1
-    assert answer.data["turn_ids"] == [ids[1]], "the newest turn survives the cut"
+    assert answer.data["changed"] is False
+    assert answer.data["turn_ids"] == ids, "every kept turn stands"
+    assert (answer.data["kept"], answer.data["in_hand"]) == (2, 2)
+    assert answer.data["keep_in_hand"] == 2
+    assert answer.data["recalled"] == 0
+    assert answer.data["headroom"] == ""
+    assert "fitted" not in answer.data
 
 
 @pytest.mark.asyncio
@@ -2534,6 +2582,102 @@ async def test_a_failed_call_is_not_asked_again(
 
 
 @pytest.mark.asyncio
+async def test_the_context_rebuild_helper_returns_arguments_or_its_llm_failure() -> (
+    None
+):
+    """The helper's whole contract: raw arguments, or only its LLM failure.
+
+    Nothing is parsed or checked here; a wrong answer is the tool's error when
+    it executes.  The failure carries the provider's own words.
+    """
+    raw = '{"keep": {"turn_ids": [1]}, "recall": {}}'
+    messages = [SYSTEM, {"role": "user", "content": "one"}]
+    async with Client(
+        build_server(default_config(), embedder=EMBEDDER, ask=Replies(raw))
+    ) as client:
+        answer = await client.call_tool(
+            CONTEXT_REBUILD_HELPER,
+            {"agent": "jack", "messages": messages, "prompt_window": 1024},
+        )
+    assert answer.data == {"arguments": raw, "failure": ""}
+
+    async def down(
+        agent: str, subagent: str, model: str, messages: list, **_: Any
+    ) -> str:
+        raise RuntimeError("the provider is down")
+
+    async with Client(
+        build_server(default_config(), embedder=EMBEDDER, ask=down)
+    ) as client:
+        answer = await client.call_tool(
+            CONTEXT_REBUILD_HELPER,
+            {"agent": "jack", "messages": messages, "prompt_window": 1024},
+        )
+    assert answer.data == {
+        "arguments": "",
+        "failure": "RuntimeError: the provider is down",
+    }
+
+
+@pytest.mark.asyncio
+async def test_the_turn_compact_helper_returns_arguments_or_its_llm_failure() -> None:
+    """The same contract for `_turn_compact`'s helper."""
+
+    async def keep(
+        agent: str,
+        subagent: str,
+        model: str,
+        messages: list,
+        selectable: list[str],
+        *,
+        usage: str = "",
+    ) -> str:
+        return '{"compact": []}'
+
+    messages = [SYSTEM, {"role": "user", "content": "hi"}]
+    async with Client(
+        build_server(default_config(), embedder=EMBEDDER, select=keep)
+    ) as client:
+        answer = await client.call_tool(
+            TURN_COMPACT_HELPER,
+            {
+                "agent": "jack",
+                "messages": messages,
+                "selectable": ["cur.0"],
+                "prompt_window": 1024,
+            },
+        )
+    assert answer.data == {"arguments": '{"compact": []}', "failure": ""}
+
+    async def down(
+        agent: str,
+        subagent: str,
+        model: str,
+        messages: list,
+        selectable: list[str],
+        **_: Any,
+    ) -> str:
+        raise RuntimeError("the selector is down")
+
+    async with Client(
+        build_server(default_config(), embedder=EMBEDDER, select=down)
+    ) as client:
+        answer = await client.call_tool(
+            TURN_COMPACT_HELPER,
+            {
+                "agent": "jack",
+                "messages": messages,
+                "selectable": ["cur.0"],
+                "prompt_window": 1024,
+            },
+        )
+    assert answer.data == {
+        "arguments": "",
+        "failure": "RuntimeError: the selector is down",
+    }
+
+
+@pytest.mark.asyncio
 async def test_the_decision_is_a_forced_tool_call(monkeypatch) -> None:
     """The conversation plus one system instruction, answered by the one tool.
 
@@ -2601,13 +2745,16 @@ async def test_the_decision_is_a_forced_tool_call(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_decision_reads_the_conversation_as_it_runs(monkeypatch) -> None:
-    """**The live context is the input, tool exchanges included.**
+async def test_the_decision_reads_the_conversation_text_not_its_tool_trajectory(
+    monkeypatch,
+) -> None:
+    """**One-shot: the rebuild decision reads what was said, not the trajectory.**
 
-    `_context_rebuild` is a turn-level decision, and a turn's tool exchanges are
-    part of the conversation it reads.  Nothing is removed before the call: the
-    messages go out as the turn holds them, and the decision instruction is the
-    one message appended.
+    Tool calls, results and reasoning are the past run's trace, and a past
+    `_context_rebuild` pair is a selection in the shape this call is about to
+    fill.  The conversation's text — the system prompt, the person's messages
+    and the model's answers — is the input; the instruction is the one message
+    appended; the caller's messages are never changed.
     """
     seen: list[list[dict[str, Any]]] = []
 
@@ -2652,7 +2799,8 @@ async def test_the_decision_reads_the_conversation_as_it_runs(monkeypatch) -> No
         {"role": "user", "content": "one"},
         {
             "role": "assistant",
-            "content": "thinking",
+            "content": "the answer",
+            "thinking": "hidden reasoning",
             "tool_calls": [old_call, search_call],
         },
         {"role": "tool", "tool_call_id": "old", "content": "the old report"},
@@ -2666,9 +2814,15 @@ async def test_the_decision_reads_the_conversation_as_it_runs(monkeypatch) -> No
         object(), {}, asyncio.Lock(), "jack", "", "m", hold, usage="12,345 (1.2%)"
     )
 
-    assert seen[0][:-1] == hold, "the conversation goes out as it runs"
+    assert seen[0][:-1] == [
+        SYSTEM,
+        {"role": "user", "content": "one"},
+        {"role": "assistant", "content": "the answer"},
+        {"role": "user", "content": "two"},
+    ], "the one-shot decision reads the conversation's text, not its trajectory"
     assert seen[0][-1]["role"] == "system"
     assert "Decision call" in seen[0][-1]["content"]
+    assert len(hold) == 8 and hold[2]["tool_calls"] == [old_call, search_call]
 
 
 @pytest.mark.asyncio
@@ -2759,6 +2913,124 @@ async def test_the_selection_is_a_forced_tool_call(monkeypatch) -> None:
     assert tool["parameters"] == LIVE_REPLY
     assert call["tool_choice"] == TURN_COMPACT
     assert call["thinking"] == "disabled"
+
+
+@pytest.mark.asyncio
+async def test_the_selector_drops_past_decision_pairs_from_its_view(
+    monkeypatch,
+) -> None:
+    """The selector needs the view it elects from, not past decision traces.
+
+    Every tool exchange in the view stays — tool results are what it hides —
+    but a past `_context_rebuild` / `_turn_compact` pair is a selection the
+    one-shot call must not copy, so call and result go together.
+    """
+    seen: list[list[dict[str, Any]]] = []
+
+    async def capture(
+        _config: Any,
+        _clients: Any,
+        _opening: Any,
+        _agent: str,
+        _subagent: str,
+        _model: str,
+        asked: list[dict[str, Any]],
+        **_options: Any,
+    ) -> StreamChatResult:
+        seen.append(asked)
+        return StreamChatResult(
+            tool_calls=(
+                ToolCall(id="call_2", name=TURN_COMPACT, arguments={"compact": []}),
+            ),
+            stop_reason="tool_calls",
+        )
+
+    monkeypatch.setattr(context_server, "_stream_chat", capture)
+    rebuild = {
+        "id": "r1",
+        "type": "function",
+        "function": {
+            "name": CONTEXT_REBUILD,
+            "arguments": '{"keep": {"turn_ids": []}, "recall": {}}',
+        },
+    }
+    search = {
+        "id": "s1",
+        "type": "function",
+        "function": {"name": "turn_search", "arguments": "{}"},
+    }
+    hold = [
+        SYSTEM,
+        {"role": "user", "content": 'question [MESSAGE:{"id": "1.0"}]'},
+        {"role": "assistant", "content": None, "tool_calls": [rebuild]},
+        {"role": "tool", "tool_call_id": "r1", "content": "keep in hand 0/1"},
+        {"role": "assistant", "content": None, "tool_calls": [search]},
+        {
+            "role": "tool",
+            "tool_call_id": "s1",
+            "content": 'found [MESSAGE:{"id": "1.3"}]',
+        },
+    ]
+
+    await context_server._ask_selector(
+        object(), {}, asyncio.Lock(), "jack", "", "m", hold, ["1.3"]
+    )
+
+    assert seen[0][:-1] == [SYSTEM, hold[1], hold[4], hold[5]]
+
+
+@pytest.mark.asyncio
+async def test_the_screen_reads_the_conversation_text_not_its_tool_trajectory(
+    monkeypatch,
+) -> None:
+    """The second keep is one-shot too: its complete context is text only."""
+    seen: list[list[dict[str, Any]]] = []
+
+    async def capture(
+        _config: Any,
+        _clients: Any,
+        _opening: Any,
+        _agent: str,
+        _subagent: str,
+        _model: str,
+        asked: list[dict[str, Any]],
+        **_options: Any,
+    ) -> StreamChatResult:
+        seen.append(asked)
+        return StreamChatResult(
+            tool_calls=(
+                ToolCall(
+                    id="call_3",
+                    name=RECALL_SCREEN,
+                    arguments={"keep": {"turn_ids": [1]}},
+                ),
+            ),
+            stop_reason="tool_calls",
+        )
+
+    monkeypatch.setattr(context_server, "_stream_chat", capture)
+    rebuild = {
+        "id": "r1",
+        "type": "function",
+        "function": {"name": CONTEXT_REBUILD, "arguments": "{}"},
+    }
+    hold = [
+        SYSTEM,
+        {"role": "user", "content": 'one [TURN:{"turn_id": 1}]'},
+        {"role": "assistant", "content": None, "tool_calls": [rebuild]},
+        {"role": "tool", "tool_call_id": "r1", "content": "keep in hand 1/1"},
+        {"role": "assistant", "content": "1"},
+        {"role": "user", "content": "the current question"},
+    ]
+
+    await _ask_screen(object(), {}, asyncio.Lock(), "jack", "", "m", hold)
+
+    assert seen[0][:-1] == [
+        SYSTEM,
+        {"role": "user", "content": 'one [TURN:{"turn_id": 1}]'},
+        {"role": "assistant", "content": "1"},
+        {"role": "user", "content": "the current question"},
+    ]
 
 
 @pytest.mark.asyncio

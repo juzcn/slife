@@ -18,10 +18,11 @@ here rather than in whichever server was written first: how a server is
 started, how it records that it is here, and the two options that are pinned
 because flipping either is *silent*.
 
-It also holds the client half of the same question — :func:`identifies` and
-:func:`open_server` — because "is this server the one I think it is", "is it
-there at all", and "what does it mean to be one of our servers" are the same
-piece of protocol knowledge, and splitting them is how the halves drift.
+It also holds the client half of the same question — :func:`identifies`,
+:func:`plugin_transport`, :func:`plugin_client` and :func:`open_server` —
+because "is this server the one I think it is", "is it there at all", and
+"what does it mean to be one of our servers" are the same piece of protocol
+knowledge, and splitting them is how the halves drift.
 
 Nothing here is LLM-specific.  That is the point of the module: the serving
 scaffold every plugin shares does not belong inside the LLM package.
@@ -71,21 +72,22 @@ import json
 import logging
 import os
 import sys
-from collections.abc import AsyncGenerator, Callable, Iterable, Sequence
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from collections.abc import Callable, Iterable, Sequence
+from contextlib import AbstractAsyncContextManager
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx2
 from fastmcp import Client, FastMCP
-from fastmcp.client.transports.base import ClientTransport, TransportOptions
-from fastmcp.exceptions import ToolError
+from fastmcp.client.messages import MessageHandler
+from fastmcp.client.transports import StreamableHttpTransport
+from fastmcp.exceptions import DisabledError, NotFoundError, ToolError, ValidationError
 from fastmcp.server import http as _fastmcp_http
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
-from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
+from fastmcp.utilities.json_schema import dereference_refs
+from mcp import MCPError
 from mcp.server.transport_security import RequestBodyLimitMiddleware
-from mcp.shared._httpx_utils import create_mcp_http_client
+from mcp.types import INVALID_PARAMS
 
 import slife2.helpers.logcontext as logcontext
 import slife2.helpers.loglevel as loglevel
@@ -387,6 +389,14 @@ class MaskingMiddleware(Middleware):
     clear, so the rule is applied here — once, to every server `house_server`
     builds — rather than left to each tool remembering.  The log formatter
     applies the same mask to every line.
+
+    **The exception keeps its kind, so the protocol can tell them apart.**
+    An `MCPError` (notably `-32021` MissingRequiredClientCapability) is a
+    JSON-RPC error with a code, and FastMCP's `ValidationError` is a tool
+    result with `isError`; flattening either into `ToolError` would change
+    what the client receives.  An unknown or disabled tool is the spec's
+    protocol error `-32602`.  Only an unexpected exception becomes a
+    `ToolError`.
     """
 
     async def on_call_tool(self, context, call_next):
@@ -394,6 +404,20 @@ class MaskingMiddleware(Middleware):
             result = await call_next(context)
         except ToolError as exc:
             raise ToolError(masked(str(exc))) from exc
+        except MCPError as exc:
+            # A protocol error is a JSON-RPC error with a code the client acts
+            # on; keep the code and mask only the text and data.
+            raise MCPError(
+                code=exc.code,
+                message=masked(exc.message),
+                data=masked_obj(exc.data),
+            ) from exc
+        except (NotFoundError, DisabledError) as exc:
+            # An unknown tool is a protocol error (MCP 2026-07-28 tools:
+            # unknown tool -> -32602), not a tool result with `isError`.
+            raise MCPError(code=INVALID_PARAMS, message=masked(str(exc))) from exc
+        except ValidationError as exc:
+            raise ValidationError(masked(str(exc)), log_level=exc.log_level) from exc
         except Exception as exc:  # noqa: BLE001 — the text is leaving the process
             # FastMCP would fold this into a ToolError carrying the exception's
             # own words; the traceback is logged here so it is not lost, and the
@@ -470,6 +494,44 @@ def _masked_tool(tool: Any) -> Any:
     return tool.model_copy(update=updates) if updates else tool
 
 
+def _has_ref(value: Any) -> bool:
+    if isinstance(value, dict):
+        return "$ref" in value or any(_has_ref(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_has_ref(item) for item in value)
+    return False
+
+
+class _DereferenceGenerated(Middleware):
+    """Inline `$ref` in generated schemas, preserving authored schemas as written.
+
+    FastMCP's own ``dereference_schemas`` middleware rewrites every schema with
+    `$defs`/`$ref`, which strips `$defs` and `$anchor` from an authored JSON
+    Schema 2020-12 schema — vocabulary MCP 2026-07-28 (SEP-2106) requires to
+    survive `tools/list`.  Pydantic-generated schemas (our tools) carry no
+    explicit `$schema` and are inlined so model providers that do not resolve
+    `$ref` still see every constraint; an authored schema declaring its dialect
+    is passed through untouched.
+    """
+
+    async def on_list_tools(self, context, call_next):
+        tools = await call_next(context)
+        return [_dereference_generated(tool) for tool in tools]
+
+
+def _dereference_generated(tool: Any) -> Any:
+    updates: dict[str, Any] = {}
+    for field in ("parameters", "output_schema"):
+        schema = getattr(tool, field, None)
+        if (
+            isinstance(schema, dict)
+            and "$schema" not in schema
+            and ("$defs" in schema or _has_ref(schema))
+        ):
+            updates[field] = dereference_refs(schema)
+    return tool.model_copy(update=updates) if updates else tool
+
+
 def house_server(
     name: str,
     *,
@@ -479,7 +541,7 @@ def house_server(
 ) -> FastMCP:
     """A FastMCP server with this project's conventions applied.
 
-    Two conventions are constructor options, and they are worth stating rather
+    Three conventions are constructor options, and they are worth stating rather
     than defaulting:
 
     * ``mask_error_details=False`` — FastMCP's default replaces an exception's
@@ -492,6 +554,13 @@ def house_server(
       before a client believes a server is one of ours, and FastMCP's own
       default is *its* version, which is the same for every build of this
       system and says nothing about the tool signatures behind the name.
+    * ``dereference_schemas=False`` plus ``_DereferenceGenerated`` — FastMCP's
+      own dereferencing inlines `$ref` in every schema and drops `$defs`, which
+      strips an authored JSON Schema 2020-12 schema of `$defs`/`$anchor`
+      (SEP-2106 requires them to survive `tools/list`).  Here only generated
+      schemas — those with no explicit ``$schema`` — are inlined, so their
+      constraints stay visible to model providers that do not resolve `$ref`;
+      an authored schema is sent as written.
 
     ``stateless_http`` and ``json_response`` are *not* here: they are
     ``mcp.run(...)`` options rather than constructor options, and :func:`serve`
@@ -516,6 +585,7 @@ def house_server(
         version=__version__,
         lifespan=lifespan,
         mask_error_details=False,
+        dereference_schemas=False,
     )
     # **Order is the masking rule, because FastMCP wraps `reversed(middleware)`
     # and the first added is therefore the outermost.**  `TraceMiddleware` is
@@ -528,6 +598,7 @@ def house_server(
     mcp.add_middleware(TraceMiddleware())
     mcp.add_middleware(MaskingMiddleware())
     mcp.add_middleware(ServeTheCallersHome())
+    mcp.add_middleware(_DereferenceGenerated())
     return mcp
 
 
@@ -574,7 +645,7 @@ async def identifies(client: Client, expected_name: str, *, fallback_tool: str) 
     return fallback_tool in names
 
 
-class _Ours(ClientTransport):
+def plugin_transport(url: str) -> StreamableHttpTransport:
     """One connection to one of *our* servers, with no bound on a single event.
 
     **The 1 MiB ceiling on an SSE event is not ours to apply.**  It is the MCP
@@ -583,8 +654,9 @@ class _Ours(ClientTransport):
     process buffer an unbounded message — which is exactly the right guard for a
     server nobody here started, and no guard at all on loopback to a daemon we
     did.  So `slife2.clients.gateway`, which dials the entries under `mcp:` and
-    `rest-api:`, keeps it; every hop that goes through `open_server` does not.
-    That split is the point of this class rather than a global setting: the
+    `rest-api:`, keeps it; every hop through this transport — `open_server`'s
+    per-call client and the hub's held plugin upstreams — does not.
+    That split is the point of this setting rather than a global one: the
     question is *who is on the other end*, and the two paths are the two answers.
 
     **And this system needs it off.**  Whole conversations travel in single
@@ -599,57 +671,49 @@ class _Ours(ClientTransport):
     What is given up is the *reporting*: an overrun is now the machine's memory
     instead of a named `SSEError`.  That is the trade, and it is only acceptable
     because the peer is a process this system started.
-
-    **Why this is a transport of its own rather than an argument**: FastMCP
-    4.0.11 does not pass `max_sse_event_size` to `streamable_http_client`
-    (`fastmcp/client/transports/http.py`), and its own `StreamableHttpTransport`
-    takes no such parameter — so `Client(url)` cannot reach the knob at all.
-    Everything else here is what that transport does: the same http client from
-    the same helper, the same timeout, and the caller's session class.
     """
+    return StreamableHttpTransport(
+        url,
+        max_sse_event_size=None,
+        httpx_client_factory=_ours_http_client,
+    )
 
-    def __init__(self, url: str) -> None:
-        self.url = url
 
-    @asynccontextmanager
-    async def connect_session(
-        self,
-        *,
-        transport_options: TransportOptions | None = None,
-        **session_kwargs: Any,
-    ) -> AsyncGenerator[ClientSession]:
-        options = transport_options or TransportOptions()
-        # The request deadline arrives as a *session* argument rather than as a
-        # transport one — `Client(url, timeout=…)` turns it into
-        # `read_timeout_seconds` and carries it in `session_kwargs` — so it is
-        # read from there and turned into the http client's own clocks, exactly
-        # as FastMCP's transport does it.
-        #
-        # **Read and write are None, and that is the whole of this hop's own
-        # opinion.**  A bound here applies to *every* message that crosses this
-        # socket, so a number meant for one layer becomes the deadline for
-        # whatever the far end is doing — and a tool that takes twenty minutes
-        # (a render) is a tool doing its job, not a link to give up on.  A
-        # request that stated a deadline keeps it (`read_timeout_seconds`); one
-        # that did not has none.
-        #
-        # Connect is not a duration anybody waits *through*: it is the bound that
-        # keeps a port that hangs instead of refusing from holding a turn open.
-        read_timeout_seconds = session_kwargs.get("read_timeout_seconds")
-        timeout = httpx2.Timeout(
+def _ours_http_client(
+    headers: dict[str, str] | None = None,
+    timeout: httpx2.Timeout | None = None,
+    auth: httpx2.Auth | None = None,
+    **_: Any,
+) -> httpx2.AsyncClient:
+    """The HTTP client behind :func:`plugin_transport`: this hop's own clocks.
+
+    **No HTTP read timeout.**  A read timeout on a POST closes the whole
+    session, while the session enforces the request deadline itself
+    (`Client(timeout=…)` becomes the session's `read_timeout_seconds`, and a
+    per-call timeout overrides it).  `timeout` is accepted for the factory
+    signature and deliberately ignored: it carries httpx's 30 s connect, not
+    this system's bound.  FastMCP 4.2.10's transport leaves `read` unset for
+    the same reason.
+
+    Write and pool are unbounded as well: a bound here applies to *every*
+    message that crosses this socket, so a tool that takes twenty minutes (a
+    render) is a tool doing its job, not a link to give up on.  Connect is not
+    a duration anybody waits *through*: it is the bound that keeps a port that
+    hangs instead of refusing from holding a turn open.
+    """
+    options: dict[str, Any] = {
+        "timeout": httpx2.Timeout(
             connect=_T.timeouts.ready.connect_ours,
-            read=read_timeout_seconds,
+            read=None,
             write=None,
             pool=None,
-        )
-        async with create_mcp_http_client(timeout=timeout) as http_client:
-            async with streamable_http_client(
-                self.url, http_client=http_client, max_sse_event_size=None
-            ) as (read_stream, write_stream):
-                async with options.session_class(
-                    read_stream, write_stream, **session_kwargs
-                ) as session:
-                    yield session
+        ),
+    }
+    if headers is not None:
+        options["headers"] = headers
+    if auth is not None:
+        options["auth"] = auth
+    return httpx2.AsyncClient(**options)
 
 
 class Peer(Client):
@@ -687,6 +751,46 @@ class Peer(Client):
             meta=with_turn(with_home(meta), logcontext.current_turn()),
             **kwargs,
         )
+
+
+def plugin_client(
+    transport: Any,
+    handler: MessageHandler | None = None,
+    *,
+    timeout: float | None = None,
+) -> Client:
+    """The one client every connection to one of *our* servers is built from.
+
+    Both the per-call `open_server` client and the toolhub's held
+    `gateway.Connection` for an upstream plugin come through here: the same
+    `Peer` (meta injection), the same modern-capable `mode="auto"` protocol
+    negotiation, the same `connect_ours` handshake bound, and — when the
+    transport is the real one — the same `plugin_transport` HTTP clocks and
+    no SSE ceiling.  `handler` is the message handler a held connection needs
+    (`gateway.Watching`); `timeout` is `open_server`'s optional default
+    per-request deadline, while a held connection leaves the bound to the
+    caller that awaits each call.
+    """
+    return Peer(
+        transport,
+        message_handler=handler,
+        init_timeout=_T.timeouts.ready.connect_ours,
+        timeout=timeout,
+    )
+
+
+async def identity_mismatch(
+    client: Client, expected_name: str, fallback_tool: str
+) -> str:
+    """`""` when *client* reached *expected_name*, else what it reached.
+
+    The one identity test for both connection paths, so a hub upstream and a
+    per-call peer refuse the same wrong server with the same sentence.
+    """
+    if await identifies(client, expected_name, fallback_tool=fallback_tool):
+        return ""
+    names = sorted(tool.name for tool in await client.list_tools())
+    return f"not {expected_name} (tools: {names or 'none'})"
 
 
 async def open_server(
@@ -746,12 +850,11 @@ async def open_server(
                 f"{parts.hostname}:{parts.port} — the address did not resolve"
             )
 
-    client: Client = Peer(_Ours(str(url)), timeout=timeout)
+    client: Client = plugin_client(plugin_transport(str(url)), timeout=timeout)
     try:
         await client.__aenter__()
-        if name and not await identifies(client, name, fallback_tool=fallback_tool):
-            names = sorted(tool.name for tool in await client.list_tools())
-            raise ConnectionError(f"not {name} (tools: {names or 'none'})")
+        if name and (mismatch := await identity_mismatch(client, name, fallback_tool)):
+            raise ConnectionError(mismatch)
     except asyncio.CancelledError:
         # **A cancellation is a `BaseException`, so it walks straight past the
         # `except Exception` below.**  This function is awaited inside tasks that
@@ -963,7 +1066,13 @@ class ServeTheCallersHome(Middleware):
         # That is how a Windows instance reusing a WSL server's ports ended up
         # with its catalogue under `runtime/D:\Dev\Workspace\slife2`.
         if foreign := foreign_home(named):
-            raise ToolError(FOREIGN_HOME.format(home=foreign))
+            # A caller-supplied `_meta` value this machine cannot resolve is a
+            # bad parameter (JSON-RPC -32602), not an internal failure: an
+            # internal error would hide which field was wrong.
+            raise MCPError(
+                code=INVALID_PARAMS,
+                message=FOREIGN_HOME.format(home=foreign),
+            )
         with in_home(named):
             return await call_next(context)
 
@@ -1009,8 +1118,8 @@ def _live_owner(url: str) -> ServerRecord | None:
 #:
 #: **The MCP SDK's 4 MiB default is not this system's ceiling to apply.**  It
 #: exists to keep a peer nobody here started from making this process buffer an
-#: unbounded message — the argument `_Ours` makes for the 1 MiB SSE default on
-#: the client side — and our own clients send a whole conversation per call,
+#: unbounded message — the argument `plugin_transport` makes for the 1 MiB SSE
+#: default on the client side — and our own clients send a whole conversation per call,
 #: with attached images carried inline (`slife2.libs.turn.attachments.MAX_BYTES`
 #: allows 20 MB for one file before base64 inflates it by a third).  4 MiB
 #: therefore refused an attachment the system itself says is valid: `attach_image`

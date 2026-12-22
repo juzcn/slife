@@ -25,6 +25,7 @@ from slife2.libs.harness.async_tasks import Deliver, schedule, started
 from slife2.libs.harness.dumps import Compress
 from slife2.libs.model.base import Chunk, LLMBackend
 from slife2.libs.plugin.audience import ConversationKey
+from slife2.libs.turn import compact
 from slife2.libs.turn.events import (
     NULL_OBSERVER,
     MessageCutIn,
@@ -32,6 +33,7 @@ from slife2.libs.turn.events import (
     ThinkingDelta,
     ToolCallFinished,
     ToolCallStarted,
+    TurnEvent,
     TurnFinished,
     TurnObserver,
     UsageReported,
@@ -78,12 +80,28 @@ def timed_out(name: str, bound: float) -> str:
     return f"Error: Tool '{name}' timed out ({bound}s)."
 
 
+def live_id(messages: Sequence[Message], index: int) -> str:
+    """The live view id of the message at *index*, including one not appended yet.
+
+    **One spelling with `compact.view`**: a message carrying a historical id
+    keeps it, and a message of the turn running is `cur.{index - opening}`.
+    Future indices — an assistant answer and its tool results are appended as
+    one batch after the calls return — count the same way, so the event can
+    name the message a compaction will later hide.
+    """
+    at = compact.opening(messages)
+    if at is None or index < at:
+        return ""
+    if index < len(messages) and messages[index].mid:
+        return messages[index].mid
+    return f"cur.{index - at}"
+
+
 def harness_call(name: str, arguments: dict[str, Any] | None = None) -> ToolCall:
     """A call the harness makes on the model's behalf, marked as one.
 
     **One builder, because there are two writers of these pairs and an id is a
-    detail they would otherwise each invent.**  `trim_tools` writes the trim's
-    pair at a turn boundary and the loop writes the cut-in's at an iteration
+    detail they would otherwise each invent.**  the harness writes the cut-in's pair at an iteration
     boundary; two id formats would be two conventions for one thing, and two
     `time_ns`-suffixed ids built in two places are two chances to collide.
 
@@ -150,21 +168,27 @@ class AutoCall:
     how it is written down.  `name` is the tool; the loop runs it out of the
     registry the last request advertised, so the answer in the pair is the
     tool's own.  **`arguments` is the call's arguments, filled before it runs**:
-    a tool whose body decides (`_context_rebuild`, `_turn_compact`) asks its
-    decision model here, and the tool is executed with the selection the model
-    returned — never with an empty call that is rewritten afterwards.
+    a parameterized tool (`_context_rebuild`, `_turn_compact`) has its
+    arguments assembled by its helper here, and the tool is executed with what
+    the helper returned — never with an empty call that is rewritten afterwards.
 
     `channel` and `receipt` describe the *message* the call delivers rather than
     the tool: the loop writes the channel onto the pair's tool message (display
     metadata a rebuild reads, never a wire field) and echoes both on the
     `MessageCutIn` event.  They are empty for a call that delivers no message,
     which today is no call at all — `auto` is the cut-in's way into the loop.
+
+    **`failure` is the result of a helper whose LLM call failed**, when the
+    harness could not assemble the tool's arguments at all.  The loop still
+    writes the tool's pair, so the agent reads the failure as that tool's own
+    result, but it does not execute the tool: `arguments` is then `{}`.
     """
 
     name: str
     arguments: dict[str, Any] = field(default_factory=dict)
     channel: str = ""
     receipt: str = ""
+    failure: str = ""
 
 
 @dataclass(frozen=True)
@@ -320,6 +344,26 @@ class AgentLoop:
         #: the callers folded into it are owed the words the conversation now
         #: holds (`slife2.plugins.agent.core` settles them from here).
         self.result: TurnResult | None = None
+        #: Live-view changes tool bodies queued for this turn's observer.  A tool
+        #: runs in the server's own request task, not the caller's progress
+        #: task, so its event rides this list and the loop emits it in the task
+        #: that holds the observer (`view_changed`).
+        self._view_events: list[TurnEvent] = []
+
+    def view_changed(self, event: TurnEvent) -> None:
+        """Queue a live-view change for this turn's observer.
+
+        **The loop emits it, not the tool body.**  A tool call crosses the hub
+        into this server's request task, whose FastMCP context is not the
+        caller's progress stream; the loop is the one task holding the
+        observer, and it drains this queue right after the call returns.
+        """
+        self._view_events.append(event)
+
+    async def _emit_view_changes(self, observer: TurnObserver) -> None:
+        """Deliver the view changes tool bodies queued since the last call."""
+        while self._view_events:
+            await emit(observer, self._view_events.pop(0))
 
     async def _retool(self) -> None:
         """Ask where the tools come from, before a model call.
@@ -375,17 +419,18 @@ class AgentLoop:
         went out with the last request.  So the name
         routes the same way, the caller's identity rides the same way, and the
         text written into the pair is **the tool's own answer** rather than
-        something written beside it.  `trim_tools` is the other half of this and
-        does the same thing at a turn boundary; the two are the same mechanism
-        and differ only in when the boundary is.
+        something written beside it.  the cut-in's `_check_new_input` is the same
+        mechanism at an iteration boundary.
 
         **The arguments are built before the call, and the pair is that call.**
-        A tool whose body would otherwise decide — `_context_rebuild`,
-        `_turn_compact` — asks its decision model inside `auto`, and the
-        `AutoCall` carries the selection.  The tool executes on those arguments,
-        and the pair carries the same arguments; there is no empty call to
-        rewrite after the fact.  A model's own call to the same tool is the
-        other parameter provider and writes the same shape.
+        A parameterized tool — `_context_rebuild`, `_turn_compact` — has its
+        arguments assembled by its helper inside `auto`, and the `AutoCall`
+        carries them.  The tool executes on those arguments, and the pair
+        carries the same arguments; there is no empty call to rewrite after the
+        fact.  A model's own call to the same tool is the other parameter
+        provider and writes the same shape.  When the helper's model call failed,
+        the `AutoCall` carries that failure as the pair's result instead:
+        `argument assembly failed: <reason>`, with the tool not executed.
 
         What lands in the list is a **harness tool pair**, not a user message,
         and that is the whole of why it is safe: the model reads it as something
@@ -395,8 +440,8 @@ class AgentLoop:
 
         `auto` answers an `AutoCall` or `None`, and the split is deliberate: the
         caller decides *whether* something is due and assembles the call's
-        arguments — the decision model's selection for a deciding tool — while
-        this decides nothing about tools at all.  The registry is what knows a
+        arguments — through the tool's helper — while this decides nothing
+        about tools at all.  The registry is what knows a
         name.  The call's channel is written onto the pair as display metadata
         and both halves are echoed on `MessageCutIn`, so there is one answer to
         "what arrived, and for whom" whether a reader looks at the live stream
@@ -453,6 +498,7 @@ class AgentLoop:
         self.usage = Usage()
         self.last_usage = Usage()
         self.result = None
+        self._view_events.clear()
         messages.append(Message(role="user", content=user))
 
         total_usage = Usage()
@@ -485,16 +531,28 @@ class AgentLoop:
                 # deciding tool, the decision model's selection.  It is made
                 # with them, not with an empty call rewritten afterwards.
                 call = harness_call(wanted.name, wanted.arguments)
-                # **`auto()` says a message was waiting; the tool decides whether
-                # one was taken.**  A failed call answers with an error, and a
-                # queue that emptied between the two calls (or refused an image)
-                # answers `NOTHING_WAITING`; `injected` is what the tool appends
-                # to when it really takes one, so the count across the call is
-                # the delivery verdict.  A loop with no inbox behind it has no
-                # counter and keeps the caller's word, as it always did.
-                before = injected() if injected is not None else 0
-                text, _ok = await self._tools.execute(call)
-                took = injected is None or injected() > before
+                if wanted.failure:
+                    # **A failed argument assembly is the tool's result, and the
+                    # tool does not run.**  The pair is still written under the
+                    # tool's own name, so the agent reads the failure where it
+                    # reads the tool's answers — `argument assembly failed:
+                    # <reason>` — and no call with empty arguments is dispatched.
+                    text, took = wanted.failure, False
+                else:
+                    # **`auto()` says a message was waiting; the tool decides
+                    # whether one was taken.**  A failed call answers with an
+                    # error, and a queue that emptied between the two calls (or
+                    # refused an image) answers `NOTHING_WAITING`; `injected` is
+                    # what the tool appends to when it really takes one, so the
+                    # count across the call is the delivery verdict.  A loop with
+                    # no inbox behind it has no counter and keeps the caller's
+                    # word, as it always did.
+                    before = injected() if injected is not None else 0
+                    text, _ok = await self._tools.execute(call)
+                    took = injected is None or injected() > before
+                # A live-context edit the auto call made is announced before
+                # the pair's report line, in the caller's own task.
+                await self._emit_view_changes(observer)
                 # **The cut-in's result is fitted like every other tool
                 # result.**  This is the road a message typed mid-turn travels,
                 # and without the fit a large paste entered the conversation,
@@ -531,6 +589,10 @@ class AgentLoop:
                         channel=channel if took else "",
                     )
                 )
+                pair_mids = (
+                    live_id(messages, len(messages) - 2),
+                    live_id(messages, len(messages) - 1),
+                )
                 if took and folded_commit is not None:
                     folded_commit(injected() if injected is not None else 0)
                 # **Said after the pair is written**, so a screen is told about
@@ -548,6 +610,7 @@ class AgentLoop:
                             text=text,
                             channel=channel,
                             receipt=receipt,
+                            mids=pair_mids,
                         ),
                     )
                 elif wanted.name != CHECK_NEW_INPUT:
@@ -557,7 +620,7 @@ class AgentLoop:
                     # note is the same line a cut-in's answer wears, with no
                     # channel and no receipt.  A cut-in that took nothing sends
                     # none: the window marks the submission drawn on that event.
-                    await emit(observer, MessageCutIn(text=text))
+                    await emit(observer, MessageCutIn(text=text, mids=pair_mids))
             # The tool list goes with the call, so it is asked for with the
             # call.  `specs` is read after this and never cached across
             # iterations.
@@ -604,9 +667,10 @@ class AgentLoop:
                 # log is where a conversation is read back from.  Whether it
                 # goes to the model again is the provider adapter's decision
                 # and not this one: `Message.to_wire` carries it, the openai
-                # server re-sends it as DeepSeek's `reasoning_content`, and
-                # the anthropic and responses servers drop it because they
-                # have nowhere to put it (`Message.thinking`).
+                # server re-sends it as DeepSeek's `reasoning_content`, the
+                # anthropic server as a `thinking` block, and the responses
+                # server drops it because that shape has nowhere to put it
+                # (`Message.thinking`).
                 thinking=result.thinking,
                 reasoning=result.reasoning or None,
                 tool_calls=list(result.tool_calls),
@@ -694,7 +758,7 @@ class AgentLoop:
             # agent server keeps it (`send_message`'s cancellation repair).
             #
             answers: list[Message] = []
-            cutins: list[tuple[str, str, str]] = []
+            cutins: list[tuple[str, str, str, tuple[str, ...]]] = []
             took_any = False
             for index, call in enumerate(result.tool_calls):
                 text: str | None = None
@@ -703,9 +767,20 @@ class AgentLoop:
                 #: then, and the batch must keep its answer.
                 answered: list[tuple[str, bool]] = []
                 before = injected() if injected is not None else 0
+                # **The live ids the exchange will carry once the batch is
+                # appended.**  The suffix is preserved across a rebuild, so the
+                # offset from the opening stays the same while the calls run.
+                assistant_mid = live_id(messages, len(messages))
+                result_mid = live_id(messages, len(messages) + 1 + index)
                 try:
                     text, _ok = await self._one(
-                        call, observer, iteration, answered, messages
+                        call,
+                        observer,
+                        iteration,
+                        answered,
+                        messages,
+                        mid=assistant_mid,
+                        result_mid=result_mid,
                     )
                     fitted = await self._fit(call, text)
                 except asyncio.CancelledError:
@@ -774,7 +849,14 @@ class AgentLoop:
                 )
                 if took:
                     took_any = True
-                    cutins.append((text or "", channel, receipt))
+                    cutins.append(
+                        (
+                            text or "",
+                            channel,
+                            receipt,
+                            (assistant_mid, result_mid),
+                        )
+                    )
             messages.append(answer)
             messages.extend(answers)
             # **The commit follows the pair, and the whole batch is the pair.**
@@ -788,13 +870,14 @@ class AgentLoop:
             # is after its pair: a screen is told about a message the
             # conversation already holds, and a rebuilt transcript can draw the
             # same line from the channel on the tool message.
-            for cutin_text, cutin_channel, cutin_receipt in cutins:
+            for cutin_text, cutin_channel, cutin_receipt, cutin_mids in cutins:
                 await emit(
                     observer,
                     MessageCutIn(
                         text=cutin_text,
                         channel=cutin_channel,
                         receipt=cutin_receipt,
+                        mids=cutin_mids,
                     ),
                 )
 
@@ -829,6 +912,9 @@ class AgentLoop:
         iteration: int,
         answered: list[tuple[str, bool]],
         messages: list[Message],
+        *,
+        mid: str = "",
+        result_mid: str = "",
     ) -> tuple[str, bool]:
         """Run one call the way its own meta-parameters asked, and report it.
 
@@ -938,6 +1024,7 @@ class AgentLoop:
                 # does not — the panel's two spellings of the counter come from
                 # this, so it is sent rather than left for the reader to guess.
                 max_iterations=self._max_iterations,
+                mid=mid,
             ),
         )
         # Timed here because this is the only place that knows when the call ran:
@@ -953,6 +1040,7 @@ class AgentLoop:
         # the person's time, not the tool's; the panel says how long the call
         # took, and a form somebody read for a minute is not a slow tool.
         elapsed_ms = int((time.monotonic() - started) * 1000)
+        await self._emit_view_changes(observer)
         if answer.surface is not None and answer.blocking:
             if self._surface is None:
                 # **No window is not a silent drop.**  An unattended channel
@@ -993,6 +1081,7 @@ class AgentLoop:
                 result_preview=preview(text),
                 result_chars=len(text),
                 elapsed_ms=elapsed_ms,
+                mid=result_mid,
             ),
         )
         # **One line per *foreground* tool call.**  A background call has not run

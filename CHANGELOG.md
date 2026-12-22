@@ -1,0 +1,107 @@
+# Changelog
+
+All notable changes to slife2 are recorded here from 2026-12-17 onward.
+Earlier history is in the git log and release tags.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Changed
+
+- Tool list trimming moved into loading: `func_tool_load` enforces
+  `tool_load.threshold` when a load passes the cap, evicting the least recently
+  used tool(s) and naming them in the answer's `unloaded` list. The harness no
+  longer calls an unload tool after a turn, so a completed turn is not left
+  ending with a tool pair. `_func_tool_unload` is renamed `func_tool_unload` and
+  is an ordinary model tool that requires one or more names to remove; the
+  budget is enforced only by loading.
+- The context rebuild no longer cuts the decision's kept turns to fit the token
+  budget: `keep` is the conversation's in-hand context and runs as chosen. The
+  ceiling bounds only what recall may add — its budget is `ceiling × prompt
+  window` minus the kept turns' estimate — and when the kept turns already use
+  it, no recall runs and the report says so (`no recall: the kept turns already
+  use the budget`). Recall candidates the remaining budget could not fit are
+  named in the report by turn id (`over budget, not recalled`), so the agent
+  knows they exist and can `turn_read` them.
+- A subagent behaves as a headless agent attached to its maker. Its turns are
+  unattended like a `--headless` window's, its prompt states that nobody is
+  watching, and the result of a task it starts or a background call it makes
+  comes back to its own conversation — the agent-task handle
+  (`agent_task_list`/`status`/`cancel` and the name) is the calling
+  conversation's. `peer_agent_take_post` and `peer_agent_leave_post` refuse a
+  subagent caller; a `--headless` window declares its turns `watched=false`, so
+  `_approve` and blocking surfaces follow the no-person rule (an unattended org
+  post still refuses a local request).
+- License changed from MIT to the MIT + NO CLAUDE License (MITNC-1.0):
+  MIT-style terms for everyone except Anthropic, PBC and its affiliates,
+  who are granted no rights. pyproject.toml declares
+  LicenseRef-MITNC-1.0 and drops the OSI MIT classifier.
+- Upgraded to mcp 2.4.0 and fastmcp 4.2.10 (declared floors raised to
+  match). A lost link is now the SDK's `ConnectionClosedError` rather than a
+  code match, so a peer error carrying the same code is treated as an answer;
+  the loopback client uses FastMCP's `StreamableHttpTransport` with no HTTP
+  read timeout, so a request deadline no longer closes the whole session.
+- One client path for our own plugins: the toolhub's held upstream links now
+  use the shared `protocol.plugin_client` and `protocol.plugin_transport`
+  (modern handshake, shared HTTP clocks, no SSE ceiling) and verify the
+  plugin's advertised identity, instead of the external gateway's legacy
+  `mcp_config` path. External MCP servers keep the gateway client, transport
+  and SSE ceiling.
+
+### Fixed
+
+- MCP protocol compliance in the shared plugin layer: tool errors keep their
+  kind through masking — `-32021` MissingRequiredClientCapability stays a
+  JSON-RPC error with HTTP 400, an unknown tool returns `-32602`, invalid
+  arguments stay tool results with `isError`, and a foreign home in `_meta` is
+  `-32602` instead of `-32603`. `house_server` preserves authored JSON Schema
+  2020-12 schemas as written (`$defs`, `$anchor` and `$ref` survive
+  `tools/list`); generated schemas are still dereferenced so model providers
+  see their constraints inline. The A2A `join` keepalive increments its
+  progress value on every notification instead of repeating 0.
+- Decision calls are one-shot over the conversation's text: the rebuild
+  decision and the recall screen no longer read past tool calls, results or
+  reasoning (so a past `_context_rebuild` pair such as an empty
+  `keep.turn_ids: []` is not an example to copy), and the live selector's view
+  drops past decision pairs. The agent's own conversation and record keep their
+  tool pairs unchanged.
+- The anthropic-messages adapter replays the model's own thinking back to it
+  when the gateway signs no thinking block (bailian's Anthropic-compatible
+  endpoint): a message with readable `thinking` and no opaque reasoning payload
+  goes back as an unsigned `thinking` block while thinking is asked for, so a
+  tool loop's next call sees the reasoning it already produced instead of
+  re-thinking from content and tool pairs. Signed blocks stay bound to the
+  model that produced them.
+
+## [0.7.0] - 2026-12-19
+
+### Added
+
+- TUI display modes `classic` and `live` (`tui.display:`), toggled with `Ctrl+L`
+  and shown in the status bar. Live mode redraws the history after a context
+  rebuild and hides messages a turn compaction hides; switching back to classic
+  restores the classic transcript. The toggle writes the choice back to the
+  config so the next start restores it.
+- The `eps-data` remote MCP server (`https://mcp.sozdata.com/mcp`, Streamable
+  HTTP, Bearer auth via `SOZDATA_API_KEY`).
+
+### Changed
+
+- Context decision argument assembly moved into the agent-invisible helper
+  tools `__context_rebuild_helper` and `__turn_compact_helper`. A helper's
+  only failure is its own LLM call; that failure is written as the harness
+  tool pair's result (`argument assembly failed: <reason>`), and the harness
+  tool itself validates every argument it receives.
+- The bundled `arxiv` MCP server installs its package from the Tsinghua PyPI
+  mirror (`UV_DEFAULT_INDEX`).
+
+### Fixed
+
+- MCP tool results include `structuredContent` as JSON in the text unless the
+  text blocks already carry it, so a server that points at the structured form
+  in its text and keeps the answer only there no longer hides the data.
+
+[Unreleased]: https://github.com/juzcn/slife2/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/juzcn/slife2/compare/v0.6.0...v0.7.0
