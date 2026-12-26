@@ -86,7 +86,6 @@ class MessagesSettings(Protocol):
     def compact_at(self) -> float: ...
 
 
-
 class MessagesPolicy(Protocol):
     """What a `messages.live_context` policy decides: the turn-granularity rebuild and the message-granularity compaction.
 
@@ -448,9 +447,7 @@ class ContextTransport(Protocol):
         """One context-plugin RPC, as its structured answer payload."""
         ...
 
-    async def helper_reply(
-        self, helper: str, arguments: dict[str, Any]
-    ) -> HelperReply:
+    async def helper_reply(self, helper: str, arguments: dict[str, Any]) -> HelperReply:
         """One `__<tool>_helper` call: its raw answer, or its LLM failure."""
         ...
 
@@ -564,9 +561,7 @@ class MessagesRuntime(Protocol):
         """Reset the turn-scoped fields (the hidden set, the hold, the rebuild flag)."""
         ...
 
-    def on_turn_saved(
-        self, state: Any, turn_id: int, messages: Sequence[Any]
-    ) -> None:
+    def on_turn_saved(self, state: Any, turn_id: int, messages: Sequence[Any]) -> None:
         """After a turn's save: the new turn joins the live context's state.
 
         `messages` is the saved turn's messages — `Message` objects on the agent

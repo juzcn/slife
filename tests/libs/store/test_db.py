@@ -393,7 +393,9 @@ async def test_a_refused_live_append_rolls_the_save_back(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_save_without_a_live_hook_leaves_the_context_untouched(tmp_path) -> None:
+async def test_a_save_without_a_live_hook_leaves_the_context_untouched(
+    tmp_path,
+) -> None:
     """A direct store write with no kind hook records no live context."""
     store = TurnStore(tmp_path / "jack.turn.db")
     await store.save_turn(

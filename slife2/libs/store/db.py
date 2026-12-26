@@ -529,7 +529,6 @@ _TURN_COLUMNS = frozenset(
 )
 
 
-
 class StaleSchema(RuntimeError):
     """A store file whose table is missing a column this build declares.
 
@@ -2052,8 +2051,7 @@ def read_context(connection: sqlite3.Connection) -> Any | None:
     parsed = _structural(row["turn_ids"], what="context.turn_ids")
     if parsed is None:
         raise ValueError(
-            "a stored value did not read as a live context: context.turn_ids "
-            "(None)"
+            "a stored value did not read as a live context: context.turn_ids (None)"
         )
     return parsed
 

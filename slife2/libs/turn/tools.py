@@ -259,6 +259,7 @@ ATTACH_IMAGE = "attach_image"
 #: automatic pass, and its answer writes nothing.
 CONTEXT_USAGE = "context_usage"
 
+
 #: **The tools that act on a live turn's own message list.**  They are the ones
 #: the agent server serves against its loop: the cut-in takes a queued message,
 #: the attachment injects a part into the turn's last user message, the usage
@@ -270,6 +271,7 @@ CONTEXT_USAGE = "context_usage"
 def live_conversation_tools(policy_tools: Iterable[str] = ()) -> frozenset[str]:
     """The names served against a live turn: the fixed three plus the policy's."""
     return frozenset({CHECK_NEW_INPUT, ATTACH_IMAGE, CONTEXT_USAGE, *policy_tools})
+
 
 #: What a tool call that never produced an answer is recorded as.  **One
 #: spelling, one writer**: the loop completes a batch an interruption cut

@@ -1221,9 +1221,7 @@ class AgentCore:
             iteration, and the message may be what makes the turn grow anyway.
             """
             runtime = kind_runtime(loop.policy)
-            if call := await runtime.boundary_call(
-                self._context_ctx(loop, agent_loop)
-            ):
+            if call := await runtime.boundary_call(self._context_ctx(loop, agent_loop)):
                 return call
             if loop.inbox:
                 waiting = loop.inbox[0]
@@ -1740,9 +1738,7 @@ class AgentCore:
             # (`Recorder.remember_turn`).  Put in before the snapshot below, so the
             # record, the `[TURN:]` footnote and `roll_back` all see it as the
             # turn's own opening message.
-            if len(loop.messages) == kind_runtime(loop.policy).opening(
-                loop.live_state
-            ):
+            if len(loop.messages) == kind_runtime(loop.policy).opening(loop.live_state):
                 loop.messages.append(Message(role="user", content=user))
             # **What a folded message is owed, settled where the turn
             # ends.**  A turn that produced a result has answered for

@@ -1536,9 +1536,7 @@ class ToolStore:
             ).fetchall()
         return {"tools": [_tool_dict(row) for row in rows]}
 
-    def evict(
-        self, sources: Sequence[str], visible: Iterable[str] = ()
-    ) -> list[str]:
+    def evict(self, sources: Sequence[str], visible: Iterable[str] = ()) -> list[str]:
         """Trim the loaded set to `threshold`, least recently *used* first.
 
         **Use, with the load as the fallback, and not the load alone.**  The

@@ -174,7 +174,9 @@ def test_the_dual_granularity_policy_compacts_with_the_shipped_view_rules() -> N
 
 def test_a_definition_carries_a_name_kind_and_settings() -> None:
     tight = build_messages_policy(
-        "dual_granularity_tight", "dual_granularity", DualGranularitySettings(ceiling=0.6)
+        "dual_granularity_tight",
+        "dual_granularity",
+        DualGranularitySettings(ceiling=0.6),
     )
     assert tight.name == "dual_granularity_tight"
     assert tight.kind == "dual_granularity"

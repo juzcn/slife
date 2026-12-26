@@ -998,9 +998,7 @@ async def test_forget_clears_the_context_and_keeps_every_turn() -> None:
         still_readable = await client.call_tool(
             "turn_read", {"turn_id": 1}, meta=conversation_meta("jack")
         )
-        listed = await client.call_tool(
-            "turn_list", {}, meta=conversation_meta("jack")
-        )
+        listed = await client.call_tool("turn_list", {}, meta=conversation_meta("jack"))
 
     assert forgotten.data == {"forgotten": True}
     assert restored.data == {
@@ -1098,7 +1096,9 @@ async def test_a_restore_keeps_the_lists_order_and_not_the_rowids() -> None:
 
     async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
         ids = await _seed(client, "jack", ("first", "1"), ("second", "2"))
-        _set_context_turns(TurnStore(agent_dir("jack") / "turns.db"), list(reversed(ids)))
+        _set_context_turns(
+            TurnStore(agent_dir("jack") / "turns.db"), list(reversed(ids))
+        )
         answer = await client.call_tool(
             "restore", {"agent": "jack", "messages": [SYSTEM]}
         )
@@ -1888,7 +1888,9 @@ async def test_the_screen_is_a_forced_tool_call(monkeypatch) -> None:
         {"role": "user", "content": "the current question"},
     ]
 
-    answer = await _ask_screen(default_config(), {}, asyncio.Lock(), "jack", "", "m", context)
+    answer = await _ask_screen(
+        default_config(), {}, asyncio.Lock(), "jack", "", "m", context
+    )
 
     assert answer == '{"keep": {"turn_ids": [7]}}'
     call = seen[0]
@@ -2781,7 +2783,14 @@ async def test_the_decision_is_a_forced_tool_call(monkeypatch) -> None:
     hold = [SYSTEM, {"role": "user", "content": "test the tools yourself"}]
 
     answer = await _ask_model(
-        default_config(), {}, asyncio.Lock(), "jack", "", "m", hold, usage="12,345 (1.2%)"
+        default_config(),
+        {},
+        asyncio.Lock(),
+        "jack",
+        "",
+        "m",
+        hold,
+        usage="12,345 (1.2%)",
     )
     assert answer == '{"context": "clear"}', "the tool arguments are the decision"
     call = seen[0]
@@ -2867,7 +2876,14 @@ async def test_the_decision_reads_the_conversation_text_not_its_tool_trajectory(
     ]
 
     await _ask_model(
-        default_config(), {}, asyncio.Lock(), "jack", "", "m", hold, usage="12,345 (1.2%)"
+        default_config(),
+        {},
+        asyncio.Lock(),
+        "jack",
+        "",
+        "m",
+        hold,
+        usage="12,345 (1.2%)",
     )
 
     assert seen[0][:-1] == [
@@ -2901,7 +2917,9 @@ async def test_a_call_to_another_tool_is_not_a_decision(monkeypatch) -> None:
     monkeypatch.setattr(context_server, "_stream_chat", capture)
 
     with pytest.raises(RuntimeError, match="not '_context_rebuild'"):
-        await _ask_model(default_config(), {}, asyncio.Lock(), "jack", "", "m", [SYSTEM])
+        await _ask_model(
+            default_config(), {}, asyncio.Lock(), "jack", "", "m", [SYSTEM]
+        )
 
 
 @pytest.mark.asyncio

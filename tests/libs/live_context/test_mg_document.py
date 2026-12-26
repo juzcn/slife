@@ -125,7 +125,12 @@ def _with_cur() -> list[Row]:
                 }
             ],
         },
-        {"_mid": "2.2", "role": "tool", "tool_call_id": "c0", "content": "saved result"},
+        {
+            "_mid": "2.2",
+            "role": "tool",
+            "tool_call_id": "c0",
+            "content": "saved result",
+        },
         {"_mid": "2.3", "role": "assistant", "content": "saved answer"},
         {"role": "user", "content": "now"},
         {
@@ -166,7 +171,13 @@ def test_a_row_carries_the_full_message_text_and_metadata() -> None:
     ]
     rows = rows_of_view(messages)
     assert [row.id for row in rows] == ["7.0", "7.1", "7.2", "7.3", "cur.0"]
-    assert [row.kind for row in rows] == ["user", "thinking", "result", "assistant", "user"]
+    assert [row.kind for row in rows] == [
+        "user",
+        "thinking",
+        "result",
+        "assistant",
+        "user",
+    ]
     assert all(row.tokens > 0 for row in rows)
     assert rows[-1].fixed is True, "the running opening is fixed"
 
@@ -281,9 +292,7 @@ def test_a_turn_over_the_page_budget_splits_at_message_boundaries() -> None:
     assert len(pages) >= 2, "the turn split at message boundaries"
     seen = [row.id for page in pages for row in page.rows]
     assert seen == ["1.0", "1.1", "1.2", "1.3"], "every message once, in order"
-    assert all(
-        estimate_text_tokens(page.document) <= one_row + 60 for page in pages
-    )
+    assert all(estimate_text_tokens(page.document) <= one_row + 60 for page in pages)
 
 
 def test_a_single_message_over_the_page_budget_splits_into_numbered_parts() -> None:
@@ -312,9 +321,7 @@ def test_a_single_message_over_the_page_budget_splits_into_numbered_parts() -> N
     assert [row["part"] for row in long_parts] == [
         f"{number}/{len(long_parts)}" for number in range(1, len(long_parts) + 1)
     ]
-    assert all(
-        estimate_text_tokens(page.document) <= 120 + 20 for page in pages
-    )
+    assert all(estimate_text_tokens(page.document) <= 120 + 20 for page in pages)
 
 
 # ── closure ──────────────────────────────────────────────────────────────────
@@ -444,9 +451,15 @@ def test_the_kind_owns_its_parameterless_tools_and_kind() -> None:
     assert tools["trim"].name == "_context_trim"
     assert tools["usage"].name == "context_usage"
     for role in ("select", "trim"):
-        assert tools[role].helper == "", "parameterless: the decision is inside the body"
+        assert tools[role].helper == "", (
+            "parameterless: the decision is inside the body"
+        )
         assert tools[role].schema["properties"] == {}
-    assert policy.required_tools() == ("_context_select", "_context_trim", "context_usage")
+    assert policy.required_tools() == (
+        "_context_select",
+        "_context_trim",
+        "context_usage",
+    )
     assert policy.model_visible_tools() == ("_context_select", "_context_trim")
 
 

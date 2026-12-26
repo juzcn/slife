@@ -274,7 +274,6 @@ KEEP_HEAD_TAIL_DUMP = KeepHeadTailDumpPolicy()
 #: Every policy kind a `messages.live_context` definition may name, by its `kind:`.
 
 
-
 #: Every policy kind a `tool_load` definition may name.
 TOOL_LOAD_POLICY_KINDS: dict[str, Callable[[str, ToolLoadSettings], ToolLoadPolicy]] = {
     AUTOLOAD_UNLOAD.kind: AutoloadUnloadPolicy,
@@ -306,10 +305,6 @@ def _build(
     return builder(name, settings)
 
 
-
-
-
-
 def tool_load_policy_kinds() -> tuple[str, ...]:
     """The registered `tool_load` kinds, sorted."""
     return tuple(sorted(TOOL_LOAD_POLICY_KINDS))
@@ -318,10 +313,6 @@ def tool_load_policy_kinds() -> tuple[str, ...]:
 def tool_result_policy_kinds() -> tuple[str, ...]:
     """The registered `tool_result` kinds, sorted."""
     return tuple(sorted(TOOL_RESULT_POLICY_KINDS))
-
-
-
-
 
 
 def build_tool_load_policy(

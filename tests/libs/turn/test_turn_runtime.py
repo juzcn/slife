@@ -760,7 +760,9 @@ async def test_a_half_named_exchange_stays_while_the_rest_is_applied() -> None:
     state = DualLiveState()
 
     result = await dual().compact_context(
-        context(wired(Store()), messages=an_exchange_view(), state=state, prompt_window=8192),
+        context(
+            wired(Store()), messages=an_exchange_view(), state=state, prompt_window=8192
+        ),
         selection=["cur.1", "cur.2", "cur.3"],
     )
 
@@ -774,7 +776,9 @@ async def test_a_half_named_exchange_alone_drops_nothing() -> None:
     state = DualLiveState()
 
     result = await dual().compact_context(
-        context(wired(Store()), messages=an_exchange_view(), state=state, prompt_window=8192),
+        context(
+            wired(Store()), messages=an_exchange_view(), state=state, prompt_window=8192
+        ),
         selection=["cur.3"],
     )
 
@@ -980,7 +984,9 @@ async def test_a_helper_that_cannot_be_called_is_not_a_helper_failure() -> None:
     with pytest.raises(RuntimeError, match="the provider is down"):
         await dual().rebuild_arguments(runtime, IDENTITY, a_view(), REF.reference)
     with pytest.raises(RuntimeError, match="the provider is down"):
-        await dual().compact_arguments(runtime, IDENTITY, a_view(), ["6.0"], REF.reference)
+        await dual().compact_arguments(
+            runtime, IDENTITY, a_view(), ["6.0"], REF.reference
+        )
 
 
 async def test_the_helper_carries_the_conversation_as_the_agent_holds_it() -> None:
@@ -1030,7 +1036,9 @@ async def test_an_unreadable_answer_fails_the_turn_rather_than_becoming_argument
     with pytest.raises(UnreadableAnswer):
         await dual().rebuild_arguments(runtime, IDENTITY, a_view(), REF.reference)
     with pytest.raises(UnreadableAnswer):
-        await dual().compact_arguments(runtime, IDENTITY, a_view(), ["6.0"], REF.reference)
+        await dual().compact_arguments(
+            runtime, IDENTITY, a_view(), ["6.0"], REF.reference
+        )
 
 
 async def test_the_context_figure_falls_back_to_the_saved_measurement() -> None:

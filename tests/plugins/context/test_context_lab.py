@@ -302,7 +302,9 @@ async def test_a_policy_definition_carries_its_own_parameters(
     isolated_runtime: Path,
 ) -> None:
     """A named definition with the whole-turn kind and a tight ceiling."""
-    tight = DualGranularityPolicy(name="tight", settings=DualGranularitySettings(ceiling=0.01))
+    tight = DualGranularityPolicy(
+        name="tight", settings=DualGranularitySettings(ceiling=0.01)
+    )
     server = build_server(
         _config(policies={"tight": tight}, selected="tight", trace=TRACE),
         embedder=EMBEDDER,

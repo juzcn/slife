@@ -198,9 +198,7 @@ class MessageGranularityRuntime:
         """
         if payload is None:
             return MGState()
-        if isinstance(payload, Mapping) and (
-            "kind" in payload or "state" in payload
-        ):
+        if isinstance(payload, Mapping) and ("kind" in payload or "state" in payload):
             if set(payload) != {"kind", "state"}:
                 raise ValueError(
                     f"a stored live state envelope holds kind and state, not "
@@ -243,8 +241,7 @@ class MessageGranularityRuntime:
             not isinstance(mid, str) or not _saved_address(mid) for mid in raw
         ):
             raise ValueError(
-                f"a stored value did not read as message ids: live state kept "
-                f"({raw!r})"
+                f"a stored value did not read as message ids: live state kept ({raw!r})"
             )
         return MGState(kept=normalise_mids(raw))
 
@@ -261,9 +258,7 @@ class MessageGranularityRuntime:
         if state.whole_turns is not None and not state.kept:
             state.whole_turns.append(int(turn_id))
             return
-        state.kept.extend(
-            f"{int(turn_id)}.{index}" for index in range(len(messages))
-        )
+        state.kept.extend(f"{int(turn_id)}.{index}" for index in range(len(messages)))
 
     def opening(self, state: MGState) -> int:
         """Where the running turn's opening sits in the host's list."""
@@ -319,14 +314,18 @@ class MessageGranularityRuntime:
         try:
             state = self.decode_state(state_payload)
         except ValueError as exc:
-            raise unreadable("the context store", "return the live state", payload) from exc
+            raise unreadable(
+                "the context store", "return the live state", payload
+            ) from exc
         turns = payload.get("turns")
         if not isinstance(turns, list):
             raise unreadable("the context store", "return the stored turns", payload)
         missing = payload.get("missing") or []
         unreadable_rows = payload.get("unreadable") or []
         if not isinstance(missing, list) or not isinstance(unreadable_rows, list):
-            raise unreadable("the context store", "report the restore's damage", payload)
+            raise unreadable(
+                "the context store", "report the restore's damage", payload
+            )
         if missing or unreadable_rows:
             raise RuntimeError(
                 "the stored conversation cannot be restored: "
@@ -402,7 +401,9 @@ class MessageGranularityRuntime:
             return await self._apply_trim(ctx)
         if tool.role == "usage":
             return self._apply_usage(ctx)
-        raise KeyError(f"the {ctx.policy.kind!r} policy's {tool.role!r} tool has no body")
+        raise KeyError(
+            f"the {ctx.policy.kind!r} policy's {tool.role!r} tool has no body"
+        )
 
     async def _apply_select(self, ctx: AgentContext) -> str:
         """`_context_select`: ask the store-side decision and adopt its keep-list."""
@@ -433,7 +434,9 @@ class MessageGranularityRuntime:
         try:
             state = self.decode_state(state_payload)
         except ValueError as exc:
-            raise unreadable("the context store", "return the live state", payload) from exc
+            raise unreadable(
+                "the context store", "return the live state", payload
+            ) from exc
         changed = payload.get("changed")
         if not isinstance(changed, bool):
             raise unreadable(
@@ -569,7 +572,9 @@ class MessageGranularityRuntime:
         """
         template = DECISION_TEMPLATES.get(role)
         if template is None:
-            raise KeyError(f"the message_granularity policy has no {role!r} decision call")
+            raise KeyError(
+                f"the message_granularity policy has no {role!r} decision call"
+            )
         instruction = render_instruction(TEMPLATES / template, usage=material.usage)
         if role == "select":
             tool = DecisionTool(
@@ -691,7 +696,9 @@ class MessageGranularityRuntime:
             )
         settings = self.policy.settings
         store = services.store
-        usage_text, _pct = context_usage(services.context_tokens, services.prompt_window)
+        usage_text, _pct = context_usage(
+            services.context_tokens, services.prompt_window
+        )
         try:
             in_state = self.decode_state(state)
         except ValueError as exc:
@@ -765,9 +772,7 @@ class MessageGranularityRuntime:
         stage = MGRecallStage()
         recalled_rows: list[Row] = []
         if recall_condition is not None:
-            stage = await self._recall_into(
-                services, recall_condition, in_hand_turns
-            )
+            stage = await self._recall_into(services, recall_condition, in_hand_turns)
             if stage.kept:
                 records = await off_loop(_strict_records, store, stage.kept)
                 recalled_rows = [
@@ -923,9 +928,7 @@ class MessageGranularityRuntime:
             services.logger.info("message_%s_unanswered reason=%s", role, exc.reason)
             decisions.append(exc.reason)
         except Exception as exc:  # noqa: BLE001 — a failed decision keeps the rows
-            services.logger.info(
-                "message_%s_failed reason=%s", role, failure_text(exc)
-            )
+            services.logger.info("message_%s_failed reason=%s", role, failure_text(exc))
             decisions.append(failure_text(exc))
         return None
 
@@ -1085,9 +1088,7 @@ class MessageGranularityRuntime:
             return [], "", every
         return kept, "", every
 
-    def _page_budget(
-        self, services: StoreServices, role: str, header: str
-    ) -> int:
+    def _page_budget(self, services: StoreServices, role: str, header: str) -> int:
         """The tokens one page's rows may take: window − instruction − output − header."""
         template = DECISION_TEMPLATES[role]
         instruction = render_instruction(TEMPLATES / template, usage="")
@@ -1128,7 +1129,9 @@ class MessageGranularityRuntime:
             for row in rows_from_wire(messages, carried=carried or None)
             if row.id not in hidden_set
         ]
-        usage_text, _pct = context_usage(services.context_tokens, services.prompt_window)
+        usage_text, _pct = context_usage(
+            services.context_tokens, services.prompt_window
+        )
         head = _head(messages)
         head_tokens = estimate_message_tokens(head) if head is not None else 0
         budget = int(services.prompt_window * settings.ceiling) - head_tokens
@@ -1255,9 +1258,7 @@ class MessageGranularityRuntime:
         an offline replay for this kind is not built yet, so the lane reports
         the event as unreplayable rather than inventing a selection.
         """
-        raise ValueError(
-            "message_granularity has no offline rebuild replay yet"
-        )
+        raise ValueError("message_granularity has no offline rebuild replay yet")
 
 
 _CUR_TURN = CURRENT_PREFIX.rstrip(".")

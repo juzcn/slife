@@ -56,7 +56,9 @@ def test_the_shipped_kind_is_the_one_the_registry_builds() -> None:
 
 def test_a_named_definition_keeps_its_name_over_the_kind() -> None:
     policy = build_messages_policy(
-        "dual_granularity_tight", "dual_granularity", DualGranularitySettings(ceiling=0.6)
+        "dual_granularity_tight",
+        "dual_granularity",
+        DualGranularitySettings(ceiling=0.6),
     )
     assert policy.name == "dual_granularity_tight"
     assert policy.kind == "dual_granularity"
@@ -142,7 +144,13 @@ def test_the_message_granularity_kind_owns_its_parameterless_tools_and_fields() 
     )
     assert isinstance(policy, MessageGranularityPolicy)
     runtime = kind_runtime(policy)
-    for name in ("restore", "boundary_call", "trim_call", "apply_tool", "store_rebuild"):
+    for name in (
+        "restore",
+        "boundary_call",
+        "trim_call",
+        "apply_tool",
+        "store_rebuild",
+    ):
         assert callable(getattr(runtime, name)), name
     select, trim, usage = (
         tool_for(policy, "select"),

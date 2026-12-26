@@ -360,9 +360,7 @@ async def _ask_selector(
         subagent,
         model,
         "trim",
-        DecisionMaterial(
-            messages=messages, selectable=list(selectable), usage=usage
-        ),
+        DecisionMaterial(messages=messages, selectable=list(selectable), usage=usage),
         usage=usage,
     )
 
@@ -583,9 +581,7 @@ def build_server(
                 event,
             )
         except Exception as exc:  # noqa: BLE001 — instrumentation, not the work
-            logger.warning(
-                "context_trace_failed reason=%s", failure_text(exc)
-            )
+            logger.warning("context_trace_failed reason=%s", failure_text(exc))
 
     #: Files whose indexes have been brought up to date, once per process.  A
     #: file created after the startup pass is not re-synced: its own save writes
@@ -745,9 +741,7 @@ def build_server(
     ) -> str:
         """The recall screen: an injected screener or the real call."""
         if injected_screen is not None:
-            return await injected_screen(
-                agent, subagent, model, material.messages
-            )
+            return await injected_screen(agent, subagent, model, material.messages)
         return await _ask_screen(
             current(),
             model_clients,

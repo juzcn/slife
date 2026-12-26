@@ -937,9 +937,7 @@ def test_a_policy_tool_is_injected_only_for_the_kind_that_names_it(tmp_path) -> 
     assert plain == ["_check_new_input"]
 
     visible = ("_context_rebuild",)
-    injected = [
-        row["name"] for row in store.injectable(["agent"], visible)["tools"]
-    ]
+    injected = [row["name"] for row in store.injectable(["agent"], visible)["tools"]]
     assert injected == ["_check_new_input", "_context_rebuild"]
 
 

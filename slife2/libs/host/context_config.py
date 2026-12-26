@@ -375,9 +375,7 @@ _LEAF_SURFACES: dict[
 }
 
 
-def _one_policy(
-    path: str, name: str, raw: Any, required: tuple[str, ...] = ()
-) -> Any:
+def _one_policy(path: str, name: str, raw: Any, required: tuple[str, ...] = ()) -> Any:
     """One named definition on leaf surface *path*: `kind` plus its settings.
 
     *required* is the full required autoload set for the selected
@@ -558,9 +556,7 @@ def builtin_context_config() -> ContextConfig:
     shipped = shipped_messages_policy()
     load = replace(
         AUTOLOAD_UNLOAD,
-        settings=replace(
-            AUTOLOAD_UNLOAD.settings, autoload=required_autoload(shipped)
-        ),
+        settings=replace(AUTOLOAD_UNLOAD.settings, autoload=required_autoload(shipped)),
     )
     return ContextConfig(
         path=None,

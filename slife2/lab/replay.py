@@ -212,7 +212,9 @@ def replay_event(
             rendered list has an unexpected shape, or the kind has no replay.
     """
     runtime = kind_runtime(policy)
-    return Replayed(**runtime.replay_event(event, store, ceiling=ceiling, relevant=relevant))
+    return Replayed(
+        **runtime.replay_event(event, store, ceiling=ceiling, relevant=relevant)
+    )
 
 
 def aggregate(

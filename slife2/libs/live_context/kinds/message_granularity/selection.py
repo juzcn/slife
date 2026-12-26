@@ -199,9 +199,7 @@ def _recall(raw: Any) -> dict[str, str | list[str] | None] | None | str:
     return condition if any(value for value in condition.values()) else None
 
 
-def parse_decision(
-    text: str, *, allow_recall: bool
-) -> tuple[Kept | None, str]:
+def parse_decision(text: str, *, allow_recall: bool) -> tuple[Kept | None, str]:
     """One decision reply as a `Kept`, or why it cannot be read."""
     raw, reason = _one_object(text)
     if raw is None:
@@ -209,13 +207,18 @@ def parse_decision(
     allowed = {"keep", "recall"} if allow_recall else {"keep"}
     unknown = set(raw) - allowed
     if unknown:
-        names = ", ".join(sorted(json.dumps(name, ensure_ascii=False) for name in unknown))
+        names = ", ".join(
+            sorted(json.dumps(name, ensure_ascii=False) for name in unknown)
+        )
         return None, f"only {sorted(allowed)} are read, and the reply also held {names}"
     raw_keep = raw.get("keep")
     if not isinstance(raw_keep, list) or any(
         not isinstance(value, str) or not value.strip() for value in raw_keep
     ):
-        return None, '"keep" is a JSON array of message id strings — never a string containing one'
+        return (
+            None,
+            '"keep" is a JSON array of message id strings — never a string containing one',
+        )
     ids = normalise_mids(value.strip() for value in raw_keep)
     recall: dict[str, str | list[str] | None] | None = None
     if allow_recall:

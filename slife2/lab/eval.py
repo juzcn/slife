@@ -218,7 +218,9 @@ async def _run_case(
         wanted = [history_ids[index - 1] for index in case.initial_context()]
         records, _missing = store.fetch_turns(wanted)
         counts = {
-            record.turn_id: record.messages for record in records if not record.body_unreadable
+            record.turn_id: record.messages
+            for record in records
+            if not record.body_unreadable
         }
         state = runtime.initial_state(wanted, counts)
         store.set_context(runtime.encode_state(state))

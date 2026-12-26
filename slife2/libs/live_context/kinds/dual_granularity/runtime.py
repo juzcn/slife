@@ -155,7 +155,6 @@ class DualLiveState:
     turn_opening: int = 0
 
 
-
 def _turns_from_kept(raw: Any) -> list[int] | None:
     """The unique saved turn ids a list of `T.N` message addresses belongs to."""
     if not isinstance(raw, list):
@@ -171,6 +170,7 @@ def _turns_from_kept(raw: Any) -> list[int] | None:
         if turn_id not in turns:
             turns.append(turn_id)
     return turns
+
 
 class DualRuntime:
     """The `dual_granularity` flow — the kind's agent-side and store-side halves.
@@ -223,9 +223,7 @@ class DualRuntime:
         """
         if payload is None:
             return DualLiveState()
-        if isinstance(payload, Mapping) and (
-            "kind" in payload or "state" in payload
-        ):
+        if isinstance(payload, Mapping) and ("kind" in payload or "state" in payload):
             if set(payload) != {"kind", "state"}:
                 raise ValueError(
                     f"a stored live state envelope holds kind and state, not "
@@ -263,8 +261,7 @@ class DualRuntime:
             raw = payload.get("turn_ids")
         else:
             raise ValueError(
-                f"a stored live state is one object holding turn_ids, not "
-                f"{payload!r}"
+                f"a stored live state is one object holding turn_ids, not {payload!r}"
             )
         if not isinstance(raw, list) or any(
             isinstance(value, bool) or not isinstance(value, int) for value in raw
@@ -637,7 +634,9 @@ class DualRuntime:
             return await self._apply_trim(ctx, arguments)
         if tool.role == "usage":
             return self._apply_usage(ctx)
-        raise KeyError(f"the {ctx.policy.kind!r} policy's {tool.role!r} tool has no body")
+        raise KeyError(
+            f"the {ctx.policy.kind!r} policy's {tool.role!r} tool has no body"
+        )
 
     async def _apply_select(
         self, ctx: AgentContext, arguments: Mapping[str, Any]
@@ -1134,9 +1133,7 @@ class DualRuntime:
         policy = self.policy
         base = [int(turn_id) for turn_id in event.get("base") or []]
         recall = event.get("recall")
-        recorded_order = [
-            int(turn_id) for turn_id in (recall or {}).get("order") or []
-        ]
+        recorded_order = [int(turn_id) for turn_id in (recall or {}).get("order") or []]
         question = bool((recall or {}).get("question"))
         funnel = _funnel_ids(recall) if recall is not None else []
         wanted = list(dict.fromkeys([*base, *recorded_order, *funnel]))
@@ -1548,9 +1545,7 @@ class DualRuntime:
                         carried,
                     )
 
-        target = (
-            screened if screened is not None else union_turns(base, recalled)
-        )
+        target = screened if screened is not None else union_turns(base, recalled)
         if target == sorted(in_hand):
             # The decision happens to equal what is in hand even though it was
             # asked for — same set, so the same context, and re-rendering it
@@ -1804,7 +1799,9 @@ class DualRuntime:
         ask = " ".join(sentences).strip() or query.strip()
         rerank = ""
         if ask:
-            order, rerank, scored = await self._rerank_into(services, order, ask, settings)
+            order, rerank, scored = await self._rerank_into(
+                services, order, ask, settings
+            )
             stage = replace(stage, ask=ask, rerank=rerank, scored=scored)
             if not order:
                 return replace(stage, status="no_candidates")
@@ -1898,7 +1895,9 @@ class DualRuntime:
             return shown, "failed"
         chosen, reason = decisions.parse_screen(text)
         if chosen is None:
-            logger_now.info("recall_screen_unreadable reason=%s fallback=recall", reason)
+            logger_now.info(
+                "recall_screen_unreadable reason=%s fallback=recall", reason
+            )
             return shown, "unreadable"
         offered = set(shown)
         unknown = [turn_id for turn_id in chosen if turn_id not in offered]
@@ -2032,9 +2031,7 @@ def _strict_records(store: TurnStore, turn_ids: list[int]) -> list[Any]:
         raise ToolError(str(exc)) from None
 
 
-def _cost_of(
-    store: TurnStore, turn_ids: list[int], policy: Any
-) -> dict[int, int]:
+def _cost_of(store: TurnStore, turn_ids: list[int], policy: Any) -> dict[int, int]:
     """What each of those turns costs, by the selected policy's estimate."""
     return {
         record.turn_id: policy.turn_cost(record.messages)
@@ -2189,12 +2186,9 @@ def _replayed_order(recall: Mapping[str, Any], policy: Any) -> list[int]:
         for pair in recall.get("ranked") or []
     ]
     gated = [
-        turn_id
-        for turn_id, _ in gate_ranked(ranked, policy.settings.min_similarity)
+        turn_id for turn_id, _ in gate_ranked(ranked, policy.settings.min_similarity)
     ]
-    reranked = [
-        (int(pair[0]), float(pair[1])) for pair in recall.get("reranked") or []
-    ]
+    reranked = [(int(pair[0]), float(pair[1])) for pair in recall.get("reranked") or []]
     if not reranked:
         return gated
     order: list[int] = []

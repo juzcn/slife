@@ -163,11 +163,7 @@ class RankedEmbedder(StubEmbedder):
         scored = [
             (
                 index,
-                1.0
-                if "top" in document
-                else 0.7
-                if "second" in document
-                else 0.1,
+                1.0 if "top" in document else 0.7 if "second" in document else 0.1,
             )
             for index, document in enumerate(documents)
         ]
@@ -261,9 +257,7 @@ async def test_forget_clears_the_message_keep_list_and_keeps_every_turn() -> Non
         restored = await client.call_tool(
             "restore", {"agent": "jack", "messages": [SYSTEM]}
         )
-        listed = await client.call_tool(
-            "turn_list", {}, meta=conversation_meta("jack")
-        )
+        listed = await client.call_tool("turn_list", {}, meta=conversation_meta("jack"))
 
     assert forgotten.data == {"forgotten": True}
     stored = TurnStore(agent_dir("jack") / "turns.db").context()
@@ -341,7 +335,9 @@ async def test_rebuild_keeps_the_message_keep_list_and_drops_the_rest() -> None:
                     _mid("2.1", "assistant", "2"),
                     {"role": "user", "content": "now"},
                 ],
-                "state": {"kept": [f"{ids[0]}.0", f"{ids[0]}.1", f"{ids[1]}.0", f"{ids[1]}.1"]},
+                "state": {
+                    "kept": [f"{ids[0]}.0", f"{ids[0]}.1", f"{ids[1]}.0", f"{ids[1]}.1"]
+                },
                 "carried": 1,
                 "prompt_window": 4000,
             },
@@ -392,7 +388,9 @@ async def test_an_unknown_keep_id_is_dropped_and_closure_keeps_the_opening() -> 
                     _mid("2.1", "assistant", "2"),
                     {"role": "user", "content": "now"},
                 ],
-                "state": {"kept": [f"{ids[0]}.0", f"{ids[0]}.1", f"{ids[1]}.0", f"{ids[1]}.1"]},
+                "state": {
+                    "kept": [f"{ids[0]}.0", f"{ids[0]}.1", f"{ids[1]}.0", f"{ids[1]}.1"]
+                },
                 "carried": 1,
                 "prompt_window": 4000,
             },
@@ -448,9 +446,7 @@ async def test_recall_adds_turns_and_the_screen_keeps_messages() -> None:
         )
     )
     async with Client(
-        build_context(
-            _config(), embedder=EMBEDDER, ask=first, screen=screened
-        )
+        build_context(_config(), embedder=EMBEDDER, ask=first, screen=screened)
     ) as client:
         ids = await _seed(
             client, "jack", ("about trump", "1"), ("other", "2"), ("trump again", "3")
@@ -497,7 +493,12 @@ async def test_over_budget_whole_turns_are_trimmed_earliest_first() -> None:
     async with Client(
         build_context(config, embedder=EMBEDDER, ask=keep_all, screen=Screen())
     ) as client:
-        ids = await _seed(client, "jack", ("first " * 20, "answer " * 20), ("second " * 20, "again " * 20))
+        ids = await _seed(
+            client,
+            "jack",
+            ("first " * 20, "answer " * 20),
+            ("second " * 20, "again " * 20),
+        )
         answer = await client.call_tool(
             "rebuild",
             {
@@ -510,7 +511,9 @@ async def test_over_budget_whole_turns_are_trimmed_earliest_first() -> None:
                     _mid(f"{ids[1]}.1", "assistant", "again " * 20),
                     {"role": "user", "content": "now"},
                 ],
-                "state": {"kept": [f"{ids[0]}.0", f"{ids[0]}.1", f"{ids[1]}.0", f"{ids[1]}.1"]},
+                "state": {
+                    "kept": [f"{ids[0]}.0", f"{ids[0]}.1", f"{ids[1]}.0", f"{ids[1]}.1"]
+                },
                 "carried": 1,
                 "prompt_window": 2000,
             },
@@ -552,7 +555,9 @@ async def test_pages_union_their_keeps_across_the_in_hand_turns() -> None:
                     _mid(f"{ids[1]}.1", "assistant", "2 " * 100),
                     {"role": "user", "content": "now"},
                 ],
-                "state": {"kept": [f"{ids[0]}.0", f"{ids[0]}.1", f"{ids[1]}.0", f"{ids[1]}.1"]},
+                "state": {
+                    "kept": [f"{ids[0]}.0", f"{ids[0]}.1", f"{ids[1]}.0", f"{ids[1]}.1"]
+                },
                 "carried": 1,
                 "prompt_window": 1200,
             },
@@ -567,7 +572,9 @@ async def test_pages_union_their_keeps_across_the_in_hand_turns() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_first_keep_pages_every_row_even_when_kept_rows_exceed_budget() -> None:
+async def test_the_first_keep_pages_every_row_even_when_kept_rows_exceed_budget() -> (
+    None
+):
     """Both keeps page all rows under the decision input limit; the trim is the bound."""
     ask = Replies(
         json.dumps({"keep": ["1.0", "1.1"], "recall": {}}),
@@ -619,9 +626,7 @@ async def test_the_first_keep_pages_every_row_even_when_kept_rows_exceed_budget(
 @pytest.mark.asyncio
 async def test_the_screen_pages_keep_first_then_hit_rank_and_pages_all() -> None:
     """Screen pages: first-keep rows first, then recalled turns by hit rank."""
-    ask = Replies(
-        json.dumps({"keep": ["1.0", "1.1"], "recall": {"query": "trump"}})
-    )
+    ask = Replies(json.dumps({"keep": ["1.0", "1.1"], "recall": {"query": "trump"}}))
     screen = ScreenKeeper()
     config = _config(
         window=1200,
@@ -689,7 +694,9 @@ async def test_the_decision_document_fits_the_decision_budget() -> None:
 
     seen: list[int] = []
 
-    async def ask(agent: str, subagent: str, model: str, messages: list[Any], *, usage: str = "") -> str:
+    async def ask(
+        agent: str, subagent: str, model: str, messages: list[Any], *, usage: str = ""
+    ) -> str:
         # What the production decision_call sends: the rendered system contract
         # plus the page's user document.
         doc = messages[-1]["content"]
@@ -922,11 +929,7 @@ async def test_the_dead_end_regression_a_turn_larger_than_the_window_is_reduced(
         document = messages[-1]["content"]
         # Keep only each turn's opening message: drop the huge exchange and the
         # closing answer of the stored turn.
-        keep = [
-            row["id"]
-            for row in rows_of(document)
-            if row["id"].endswith(".0")
-        ]
+        keep = [row["id"] for row in rows_of(document) if row["id"].endswith(".0")]
         return json.dumps({"keep": keep, "recall": {}})
 
     backend = FakeBackend(
@@ -1041,7 +1044,7 @@ async def test_the_parameterless_trim_tool_triggers_the_decision_in_its_body(
     assert any(mid.startswith(CURRENT_PREFIX) for mid in compacted[-1].hidden)
     # The model's last call no longer carries the dropped result.
     final = backend.calls[-1][0]
-    assert not any(
-        m.role == "tool" and "old" in str(m.content) for m in final
-    ), "the dropped result left the view"
+    assert not any(m.role == "tool" and "old" in str(m.content) for m in final), (
+        "the dropped result left the view"
+    )
     assert any(m.role == "tool" and "keep" in str(m.content) for m in final)

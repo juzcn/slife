@@ -437,14 +437,10 @@ class TurnRuntime:
         self, name: str, arguments: dict[str, Any]
     ) -> dict[str, Any]:
         """One context-plugin RPC, as its structured answer payload."""
-        payload = tool_payload(
-            await (await self.memory()).call_tool(name, arguments)
-        )
+        payload = tool_payload(await (await self.memory()).call_tool(name, arguments))
         return payload
 
-    async def helper_reply(
-        self, helper: str, arguments: dict[str, Any]
-    ) -> HelperReply:
+    async def helper_reply(self, helper: str, arguments: dict[str, Any]) -> HelperReply:
         """One `__<tool>_helper` call: its raw answer, or its LLM failure.
 
         **Only the answer's own shape is read strictly.**  `arguments` is text
@@ -455,9 +451,7 @@ class TurnRuntime:
         helper's own LLM failure is the `failure` the harness writes into the
         tool's pair.
         """
-        payload = tool_payload(
-            await (await self.memory()).call_tool(helper, arguments)
-        )
+        payload = tool_payload(await (await self.memory()).call_tool(helper, arguments))
         answer = payload.get("arguments")
         failure = payload.get("failure")
         if not isinstance(answer, (str, dict)) or not isinstance(failure, str):

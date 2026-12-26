@@ -181,9 +181,7 @@ def view_messages(
     out: list[Message] = []
     for index, message in enumerate(messages):
         mid = message.mid or (
-            f"{CURRENT_PREFIX}{index - at}"
-            if at is not None and index >= at
-            else ""
+            f"{CURRENT_PREFIX}{index - at}" if at is not None and index >= at else ""
         )
         if mid and mid in hidden_ids:
             continue
@@ -204,19 +202,13 @@ def rows_of_view(messages: Sequence[Message]) -> list[Row]:
         if messages[index].role != "system":
             last = index
             break
-    opening_id = (
-        f"{CURRENT_PREFIX}0"
-        if at is not None and at < len(messages)
-        else ""
-    )
+    opening_id = f"{CURRENT_PREFIX}0" if at is not None and at < len(messages) else ""
     rows: list[Row] = []
     for index, message in enumerate(messages):
         if message.role == "system":
             continue
         mid = message.mid or (
-            f"{CURRENT_PREFIX}{index - at}"
-            if at is not None and index >= at
-            else ""
+            f"{CURRENT_PREFIX}{index - at}" if at is not None and index >= at else ""
         )
         if not mid:
             continue
@@ -292,7 +284,10 @@ def exchange_members(rows: Sequence[Row]) -> list[list[str]]:
         for other in rows[index + 1 :]:
             if other.turn != row.turn or other.role == "assistant":
                 break
-            if other.role == "tool" and str(other.message.get("tool_call_id")) in call_ids:
+            if (
+                other.role == "tool"
+                and str(other.message.get("tool_call_id")) in call_ids
+            ):
                 group.append(other.id)
         groups.append(group)
     return groups
@@ -341,7 +336,9 @@ def header_text(
     system_text = message_text(head) if head is not None else ""
     lines.append(system_text if system_text else "(none)")
     lines.append("")
-    lines.append(f"CONTEXT: last measured call {usage or 'not measured'}. {budget_line}")
+    lines.append(
+        f"CONTEXT: last measured call {usage or 'not measured'}. {budget_line}"
+    )
     running = [row for row in rows if row.turn == CURRENT_PREFIX.rstrip(".")]
     if running:
         opening = next((row for row in running if row.index == 0), running[0])
@@ -360,7 +357,9 @@ def header_text(
         label = "running cur" if turn == "cur" else f"turn {turn}"
         tokens = sum(row.tokens for row in trows)
         index_parts.append(f"{label}: {len(trows)} msg / ~{tokens} tok")
-    lines.append("IN-HAND TURNS: " + ("; ".join(index_parts) if index_parts else "none"))
+    lines.append(
+        "IN-HAND TURNS: " + ("; ".join(index_parts) if index_parts else "none")
+    )
     return "\n".join(lines)
 
 
@@ -408,7 +407,9 @@ def pack_pages(
         return estimate_text_tokens(render_row(row)) + 1
 
     def emit(group: list[Row]) -> Page:
-        return Page(rows=list(group), document=render_document(header, group), recall=False)
+        return Page(
+            rows=list(group), document=render_document(header, group), recall=False
+        )
 
     pages: list[Page] = []
     current: list[Row] = []
@@ -482,9 +483,7 @@ def _split_row(row: Row, available: int, line_cost: Any) -> list[Row]:
         low, high, best = 1, len(text) - start, 0
         while low <= high:
             middle = (low + high) // 2
-            probe = replace(
-                row, text=text[start : start + middle], part="0000/0000"
-            )
+            probe = replace(row, text=text[start : start + middle], part="0000/0000")
             if line_cost(probe) <= available:
                 best = middle
                 low = middle + 1

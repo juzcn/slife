@@ -109,12 +109,9 @@ def test_a_damaged_dual_state_is_refused_rather_than_coerced(damaged) -> None:
 def test_a_dual_turn_id_no_row_can_have_is_dropped_and_counted() -> None:
     """An integer past SQLite's range names no row: dropped, the list stands."""
     assert dual().decode_state([1, 9223372036854775808]).turn_ids == [1]
-    assert (
-        dual()
-        .decode_state({"kind": "dual_granularity", "state": {"turn_ids": [1, 2**70]}})
-        .turn_ids
-        == [1]
-    )
+    assert dual().decode_state(
+        {"kind": "dual_granularity", "state": {"turn_ids": [1, 2**70]}}
+    ).turn_ids == [1]
 
 
 # ── message_granularity ──────────────────────────────────────────────────────

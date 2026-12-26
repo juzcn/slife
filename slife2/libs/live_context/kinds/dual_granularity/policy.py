@@ -80,9 +80,7 @@ class DualGranularityPolicy:
         return tuple(tool.name for tool in self.tools())
 
     def model_visible_tools(self) -> tuple[str, ...]:
-        return tuple(
-            tool.name for tool in self.tools() if tool.name.startswith("_")
-        )
+        return tuple(tool.name for tool in self.tools() if tool.name.startswith("_"))
 
     def turn_cost(self, messages: Sequence[Mapping[str, Any]]) -> int:
         return estimate_turn_tokens(messages)
@@ -109,9 +107,7 @@ class DualGranularityPolicy:
         *,
         head: Mapping[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
-        return messages_from_turns(
-            rows, head=head, message_id=self.turn_message_id
-        )
+        return messages_from_turns(rows, head=head, message_id=self.turn_message_id)
 
     def turn_message_id(self, turn_id: int, index: int) -> str:
         return compact.turn_message_id(turn_id, index)
