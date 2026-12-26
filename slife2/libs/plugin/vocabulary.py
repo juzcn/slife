@@ -289,6 +289,11 @@ FORGET = "forget"
 #: here rather than in either.
 TRANSCRIPT = "transcript"
 
+#: The clear a window presses `Ctrl+N` for: the agent server drops the
+#: conversation's live loop and has the context plugin replace its stored live
+#: state with the selected kind's fresh state.  The turns stay in the log.
+RESET = "reset"
+
 
 # ═══════════════════════════════════════════════════════════════════════
 # The turn log (`context`)

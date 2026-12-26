@@ -28,6 +28,7 @@ from slife2.libs.live_context.kinds.message_granularity import MESSAGE_GRANULARI
 from slife2.libs.live_context.kinds.message_granularity.document import (
     CURRENT_PREFIX,
 )
+from slife2.libs.plugin.audience import conversation_meta
 from slife2.libs.store.db import TurnStore
 from slife2.libs.turn.events import ViewCompacted, decode
 from slife2.libs.turn.messages import StreamChatResult, ToolCall
@@ -249,6 +250,27 @@ async def test_a_saved_turn_joins_the_message_keep_list_and_restores() -> None:
         f"{ids[1]}.1",
     ]
     assert [row["turn_id"] for row in data["turns"]] == ids
+
+
+@pytest.mark.asyncio
+async def test_forget_clears_the_message_keep_list_and_keeps_every_turn() -> None:
+    """The reset's write half under this kind: fresh state, the log untouched."""
+    async with Client(build_context(_config(), embedder=EMBEDDER)) as client:
+        await _seed(client, "jack", ("one", "1"))
+        forgotten = await client.call_tool("forget", {"agent": "jack"})
+        restored = await client.call_tool(
+            "restore", {"agent": "jack", "messages": [SYSTEM]}
+        )
+        listed = await client.call_tool(
+            "turn_list", {}, meta=conversation_meta("jack")
+        )
+
+    assert forgotten.data == {"forgotten": True}
+    stored = TurnStore(agent_dir("jack") / "turns.db").context()
+    assert stored == {"kind": "message_granularity", "state": {"kept": []}}
+    assert restored.data["messages"] == [SYSTEM]
+    assert restored.data["turns"] == []
+    assert listed.data["total"] == 1, "the log keeps every turn"
 
 
 @pytest.mark.asyncio

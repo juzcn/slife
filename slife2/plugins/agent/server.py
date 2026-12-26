@@ -12,8 +12,9 @@ one of its subagents, an agent it made and owns (`subagent_create`, SDD §3.5). 
 caller submits a user message under that key and gets
 that turn's answer back.  The management surface a client uses is
 `send_message`, `transcript` (what a window that has just opened asks
-for), `subagents` (the list a conversation switcher offers), and `watch` (the
-live read of a conversation the caller is not running).  `_check_new_input` is
+for), `reset` (clear the context, the way out of a conversation that outgrew
+its window), `subagents` (the list a conversation switcher offers), and `watch`
+(the live read of a conversation the caller is not running).  `_check_new_input` is
 not part of that surface: it is the name a message arriving mid-turn is
 delivered under, and it is declared here because the pair the harness writes
 into a conversation has to name a tool the request carries.

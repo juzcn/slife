@@ -199,6 +199,9 @@ class FakeAgentClient:
         #: How many times the history was read, so a test can prove a window
         #: reads it once rather than once per connection.
         self.reads = 0
+        #: How many times `reset` was called, so a test can prove Ctrl+N reached
+        #: the server rather than only emptying the window.
+        self.resets = 0
         #: What `answer_approval` was called with, in order — the half of the
         #: `_approve` handshake that leaves the window (`slife2.tui.app`).
         self.answers: list[tuple[str, bool]] = []
@@ -223,6 +226,13 @@ class FakeAgentClient:
             raise ConnectionError("not connected")
         self.reads += 1
         return Conversation(list(self.turns), [dict(item) for item in self.plan])
+
+    async def reset(self) -> dict[str, Any]:
+        """Clear the conversation, as the real client asks the agent server."""
+        if not self.connected:
+            raise ConnectionError("not connected")
+        self.resets += 1
+        return {"reset": True}
 
     async def close(self) -> None:
         self.connected = False

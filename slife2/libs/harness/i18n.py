@@ -272,6 +272,13 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "the model was not switched: {err}",
         "zh": "模型未切换：{err}",
     },
+    # `Ctrl+N` against a conversation the server refused to clear — a turn still
+    # holds it, so the transcript stays up rather than claiming a clear that did
+    # not happen.
+    "context_not_cleared": {
+        "en": "the context was not cleared: {err}",
+        "zh": "上下文未清空：{err}",
+    },
     # The switch that happened.  **Two keys and not one**, because the second
     # clause is conditional and a template that always carried it would have to
     # translate an empty string: `moved` is empty when nothing was running, and
@@ -589,8 +596,8 @@ _STRINGS: dict[str, dict[str, str]] = {
     # — because they are what is printed on the keyboard and a translated one
     # breaks the key-to-action scan; the words after them are the words.
     "status_keybinds": {
-        "en": "Esc/Ctrl+C interrupt  Ctrl+S model  Ctrl+O watch  Ctrl+L mode  Ctrl+C quit",
-        "zh": "Esc/Ctrl+C 中断  Ctrl+S 模型  Ctrl+O 观看  Ctrl+L 模式  Ctrl+C 退出",
+        "en": "Esc/Ctrl+C interrupt  Ctrl+N new  Ctrl+S model  Ctrl+O watch  Ctrl+L mode  Ctrl+C quit",
+        "zh": "Esc/Ctrl+C 中断  Ctrl+N 新对话  Ctrl+S 模型  Ctrl+O 观看  Ctrl+L 模式  Ctrl+C 退出",
     },
 }
 

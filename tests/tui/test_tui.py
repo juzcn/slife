@@ -3985,6 +3985,196 @@ async def test_escape_cancels_and_stops_there() -> None:
         assert app.is_running
 
 
+# --- clearing the conversation (Ctrl+N) ---------------------------------------
+
+
+async def test_ctrl_n_clears_the_transcript_and_tells_the_server() -> None:
+    """`Ctrl+N` empties the window and asks the server to forget the context.
+
+    The next message starts a fresh transcript; nothing of the conversation that
+    was cleared is drawn under it, and the status bar's context figure resets
+    with it.
+    """
+    client = FakeAgentClient(answering("ok", tokens=42))
+    app = window(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "hi")
+        assert "You> hi" in shown(app)
+        assert "42" in status(app)
+
+        await pilot.press("ctrl+n")
+        assert await settled(pilot, lambda: not app._resetting)
+
+        assert client.resets == 1
+        assert shown(app) == ""
+        assert "42" not in status(app), "the context figure reset with the context"
+
+        await submit(pilot, "again")
+        text = shown(app)
+        assert "You> again" in text
+        assert "hi" not in text, "the cleared conversation came back"
+
+
+async def test_ctrl_n_empties_the_restored_history_and_plan() -> None:
+    """A restored conversation is cleared like a live one: turns, plan and all."""
+    client = answering_with(*CONVERSATION)
+    client.plan = [{"text": "step one", "status": "active"}]
+    app = window(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await restored(pilot, app)
+        assert "You> what is 6*7?" in shown(app)
+        assert app.query_one(PlanView).display is True
+
+        await pilot.press("ctrl+n")
+        assert await settled(pilot, lambda: not app._resetting)
+
+        assert shown(app) == ""
+        assert app.query_one(PlanView).display is False
+        assert client.resets == 1
+
+
+async def test_ctrl_n_stops_the_running_turn_and_drops_what_waited() -> None:
+    """The running turn and every submission behind it are cancelled.
+
+    The window is emptied rather than given `[interrupted]`: the turn being
+    stopped belonged to the conversation that ends here.  A message sent after
+    the clear runs on its own, in an empty transcript.
+    """
+    started = asyncio.Event()
+    calls: list[str] = []
+
+    async def run_turn(prompt, on_event, *, channel="tui", images=None, receipt=""):
+        calls.append(prompt)
+        if prompt != "after":
+            if prompt == "one":
+                started.set()
+            await asyncio.sleep(30)
+        on_event(TextDelta(f"reply {prompt}"))
+        return TurnReply(f"reply {prompt}")
+
+    client = FakeAgentClient(answering("unused"))
+    client.run_turn = run_turn  # type: ignore[method-assign]
+    app = window(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "one")
+        await asyncio.wait_for(
+            started.wait(),
+            timeout=2,  # timeouts: the value this test is built around, not a budget
+        )
+        await submit(pilot, "two")
+        assert await settled(pilot, lambda: len(calls) == 2)
+
+        await pilot.press("ctrl+n")
+        assert await settled(pilot, lambda: not app._resetting)
+
+        assert client.resets == 1
+        assert shown(app) == ""
+        assert not app._order and not app._submissions
+        assert "interrupted" not in shown(app)
+
+        await submit(pilot, "after")
+        await settle(pilot, app)
+        text = shown(app)
+        assert "You> after" in text
+        assert "reply after" in text
+        assert "one" not in text and "two" not in text
+
+
+async def test_ctrl_n_survives_a_reset_that_fails() -> None:
+    """A key binding that raises takes the whole app down with it.
+
+    Textual's message pump turns an exception out of an action into a fatal
+    error, so `Ctrl+N` against a server that has just died would close the
+    window — the one outcome a window built to survive a dead server must not
+    have.  The bar goes offline like a turn's, and the window is still there.
+    """
+    client = FakeAgentClient(answering("ok"))
+
+    async def refuse():
+        raise ConnectionError("the server died")
+
+    client.reset = refuse  # type: ignore[method-assign]
+    app = SlifeApp(
+        "http://test/mcp",
+        client_factory=lambda: client,
+        model_label="deepseek/deepseek-flash",
+        agent="jack",
+    )
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        assert await settled(pilot, lambda: app._connected)
+        await pilot.press("ctrl+n")
+        assert await settled(pilot, lambda: not app._resetting)
+
+        assert app.is_running, "the window closed on a failed reset"
+        assert "disconnected" in status(app), "and it says why"
+
+
+async def test_ctrl_n_keeps_the_conversation_when_the_server_refuses() -> None:
+    """A reset the server refuses did not happen, and the window does not pretend.
+
+    `ToolError` leaves the link up, so the transcript stays and the refusal is
+    drawn as its error — the link does not go offline, unlike a transport
+    failure.
+    """
+    client = FakeAgentClient(answering("ok"))
+    app = window(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "hi")
+        assert "You> hi" in shown(app)
+
+        async def refuse():
+            raise ToolError(
+                "jack is still running a turn; wait for it, then reset the conversation."
+            )
+
+        client.reset = refuse  # type: ignore[method-assign]
+        await pilot.press("ctrl+n")
+        assert await settled(pilot, lambda: not app._resetting)
+
+        text = shown(app)
+        assert "You> hi" in text, "the transcript was cleared by a refused reset"
+        assert "context was not cleared" in text
+        assert "still running a turn" in text
+        assert app._connected
+        assert "disconnected" not in status(app)
+
+
+async def test_a_message_typed_during_ctrl_n_waits_for_the_clear() -> None:
+    """The reset is a boundary: a prompt sent while it runs belongs after it."""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    client = FakeAgentClient(answering("ok"))
+
+    async def slow_reset() -> dict:
+        entered.set()
+        await release.wait()
+        client.resets += 1
+        return {"reset": True}
+
+    client.reset = slow_reset  # type: ignore[method-assign]
+    app = window(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        assert await settled(pilot, lambda: app._connected)
+        await pilot.press("ctrl+n")
+        await asyncio.wait_for(
+            entered.wait(),
+            timeout=2,  # timeouts: the value this test is built around, not a budget
+        )
+
+        await submit(pilot, "hello")
+        await pilot.pause()
+        assert client.prompts == [], "the call reached the conversation being cleared"
+        assert shown(app) == "", "the new block opened in the emptied transcript"
+
+        release.set()
+        await settle(pilot, app)
+        assert await settled(pilot, lambda: "You> hello" in shown(app))
+        assert client.resets == 1
+        assert client.prompts == ["hello"]
+
+
 # --- the approval row ---------------------------------------------------------
 
 
@@ -4037,6 +4227,29 @@ async def test_a_keystroke_while_a_call_awaits_an_answer_does_not_refuse_it() ->
 
     assert client.answers == [], "an answer was sent for a call nobody decided"
     assert typed == "a", "the keystroke went to the draft, which is where it was aimed"
+
+
+async def test_ctrl_n_clears_an_approval_question_with_the_conversation() -> None:
+    """The approval row belongs to the turn being stopped.
+
+    The clear denies the future so its worker ends, and the conversation epoch
+    keeps that worker from sending an answer or drawing a note into the
+    conversation that replaced it.
+    """
+    client = FakeAgentClient(asking())
+    app = SlifeApp("http://test/mcp", client_factory=lambda: client, agent="jack")
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "do it")
+        await pilot.pause()
+        assert app._approval is not None
+
+        await pilot.press("ctrl+n")
+        assert await settled(pilot, lambda: not app._resetting)
+
+        assert shown(app) == ""
+        assert app._approval is None
+        assert client.answers == [], "the old question's answer reached the server"
+        assert client.resets == 1
 
 
 async def test_a_turn_that_fails_under_an_approval_settles_the_question() -> None:

@@ -4,7 +4,7 @@
 serves: the loops table (one conversation per key, created on first use), the
 lock and inbox that make one turn at a time a fact rather than a rule, and the
 turn machinery around them — `send_message`, `run_turn_into`, and the
-watch/transcript reads.
+watch/transcript reads, with `reset` clearing a conversation's context.
 
 **Three subsystems sit beside it, and they take this module's narrow surface**
 (`loops`, `current()`, `this_home()`) rather than a share of one closure:
@@ -15,8 +15,8 @@ subagent.  SDD §5.1 says what each owns.
 **The removal claim is the loops table's, not each tool's.**  A name whose
 directory is being deleted must not start a conversation — its first turn would
 save into the directory the removal then deletes — so `Conversations` holds the
-claim and refuses it on the path that creates a loop (`start`), and every
-reader of it asks the same object.
+claim and refuses it on the path that creates a loop (`start`) and on `reset`,
+which asks the same object.
 """
 
 from __future__ import annotations
@@ -95,6 +95,7 @@ from slife2.libs.plugin.protocol import (
 )
 from slife2.libs.plugin.vocabulary import (
     NOTHING_WAITING,
+    RESET,
     TRANSCRIPT,
 )
 from slife2.libs.turn import attachments, plan
@@ -391,10 +392,10 @@ class Conversations:
         """Refuse *key* if its directory is being deleted.
 
         One reader for every path that must not touch a name mid-removal: a
-        message starting a conversation, and a `subagent_create` making it
-        again.  `remake` adds the way back — a removed subagent can
-        be made again — which only a caller that is *creating* one has a use
-        for.
+        message starting a conversation, a reset clearing one, and a
+        `subagent_create` making it again.  `remake` adds the way back — a
+        removed subagent can be made again — which only a caller that is
+        *creating* one has a use for.
         """
         if key not in self._removing:
             return
@@ -957,6 +958,109 @@ class AgentCore:
 
         task.add_done_callback(done)
         return task
+
+    async def forget_context(self, agent: str, subagent: str) -> None:
+        """Clear a conversation's stored live context.
+
+        **A store that is gone fails the reset**, which is this system's rule
+        and not an exception made for tidiness: a reset that quietly did not
+        happen is a conversation that comes back on the next message, which is
+        the one outcome the caller was trying to prevent.  The answer's shape is
+        read strictly for the same reason — a context plugin from another build
+        is unreadable, not a clear.
+        """
+        payload = tool_payload(
+            await (await self.runtime.memory()).call_tool(
+                "forget", {"agent": agent, "subagent": subagent}
+            )
+        )
+        if not isinstance(payload.get("forgotten"), bool):
+            raise unreadable("the context store", "answer the forget", payload)
+
+    async def reset(self, agent: str, subagent: str = "") -> dict[str, Any]:
+        """Clear a conversation's context, and retire its loop.
+
+        **The way out of a conversation that outgrew its context window**: a
+        provider answers 400 and every later turn would resend the same
+        overflowing list.  What is cleared is the context, not the log — the
+        turns stay in the store and `turn_list` still finds them; the
+        conversation simply stops being made of them.
+
+        **The stored live state goes with the loop.**  A key that has just been
+        dropped is a key whose next message *restores*, so dropping the
+        in-memory loop alone would bring the conversation back on the next
+        prompt.  The context plugin's `forget` replaces the stored state with the
+        selected kind's fresh state, and `plan.yaml` is removed with it: a plan
+        is conversation state, not part of the log a reset keeps.
+
+        **An idle loop is retired under the lock, after its interrupted turn
+        finishes recording.**  A cancelled turn's detached write can still be
+        on its way to the store; clearing the stored context before it lands
+        lets the save append the turn back and resurrect the conversation the
+        reset was meant to end.  The loop is marked removed before it leaves
+        the table, so a message that queued behind the lock does not run on it.
+
+        Idempotent: a caller that had nothing to forget is already in the state
+        it asked for, and the stored context is cleared either way.  A name with
+        no subagent record is not a conversation; a name being removed is
+        refused by the loops table's claim.
+
+        Args:
+            agent: Whose conversation.
+            subagent: Which of that agent's conversations; empty for its own.
+
+        Returns:
+            `reset`: whether there was a live conversation there to retire.
+        """
+        if subagent and not subagent_file(agent, subagent).is_file():
+            return {"reset": False}
+        key = conversation_key(agent, subagent)
+        self.conversations.refuse_removal(key, subject=describe((agent, subagent)))
+        loop = self.conversations.get(key)
+        if loop is None:
+            # The remote half goes first for the reason the locked branch gives:
+            # the plan is local and clearing the stored context is a hop that
+            # can fail.  A failed reset is a reset that did not happen.
+            await self.forget_context(agent, subagent)
+            plan.write(agent, subagent, [])
+            self.watching.drop(key)
+            logger.debug("reset: %s was not running", describe((agent, subagent)))
+            return {"reset": False}
+        try:
+            async with asyncio.timeout(_T.timeouts.grace.turn):
+                await loop.lock.acquire()
+        except TimeoutError:
+            raise ToolError(
+                f"{describe((agent, subagent))} is still running a turn; wait for "
+                f"it, then reset the conversation."
+            ) from None
+        try:
+            if self.conversations.get(key) is not loop:
+                raise ToolError(
+                    f"{describe((agent, subagent))} changed while it was being "
+                    f"reset; try again."
+                )
+            pending = loop.record_pending
+            if pending is not None:
+                try:
+                    async with asyncio.timeout(_T.timeouts.grace.drain):
+                        await asyncio.shield(pending.written)
+                except TimeoutError:
+                    raise ToolError(
+                        f"{describe((agent, subagent))} is still recording its "
+                        f"last turn; try again in a moment."
+                    ) from None
+                except Exception:  # noqa: BLE001 - a refused write wrote nothing
+                    pass
+            await self.forget_context(agent, subagent)
+            plan.write(agent, subagent, [])
+            loop.removed = True
+            self.conversations.pop(key)
+            self.watching.drop(key)
+        finally:
+            loop.lock.release()
+        logger.debug("reset: %s forgotten", describe((agent, subagent)))
+        return {"reset": True}
 
     async def restore_into(self, loop: Loop) -> None:
         """Put a conversation back on the context it had when it last stopped.
@@ -3005,6 +3109,7 @@ class AgentCore:
             FunctionTool.from_function(self.answer_surface),
             FunctionTool.from_function(self.send_message),
             FunctionTool.from_function(self.transcript, name=TRANSCRIPT),
+            FunctionTool.from_function(self.reset, name=RESET),
             FunctionTool.from_function(self.watch),
         ):
             mcp.add_tool(tool)

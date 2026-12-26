@@ -702,6 +702,35 @@ class ChatView(VerticalScroll):
         self._streaming = None
         self._streaming_text = ""
 
+    async def clear_all(self) -> None:
+        """Empty the transcript, as a new conversation starts over.
+
+        **Every piece of drawing state goes with the widgets.**  The tool panels
+        are keyed by call id and the live ids by widget: a map kept across a
+        clear addresses widgets that no longer exist, and a hidden set or a
+        parked view from the conversation that ended would hide widgets of the
+        one that replaced it.  The live turn's anchor and the redraw marker go
+        for the same reason — a new turn opens with nothing to anchor above.
+        """
+        self._turn_open = False
+        self._turn_drawn = ""
+        self._streaming = None
+        self._streaming_text = ""
+        self._pending_usage = 0
+        self._pending_text = []
+        self._tools.clear()
+        self._mids.clear()
+        self._live_widgets.clear()
+        self._inactive.clear()
+        self._hidden = set()
+        self._live_anchor = None
+        self._awaiting_anchor = False
+        self._insert_before = None
+        self._recording_live = False
+        self._at_tail = True
+        self._autoscroll = True
+        await self.remove_children()
+
     # --- messages ------------------------------------------------------------
 
     def add_user(

@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `Ctrl+N` clears the current conversation's context without deleting its
+  turns: the window cancels the running turn and queued messages, calls the
+  agent server's `reset`, and empties the transcript, plan strip and context
+  figure. `reset` retires the loop, removes `plan.yaml`, and has the context
+  plugin's `forget` replace the stored live state with the selected kind's
+  fresh state, so the next message starts from the system prompt alone. This
+  is the way out of a conversation whose context outgrew the model's window
+  (a provider 400).
 - The `message_granularity` `messages.live_context` kind: the same
   keep → recall → screen logic with the message as the selection unit. The
   decision model reads an in-memory, paged message document (header: full

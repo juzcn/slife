@@ -978,6 +978,55 @@ async def test_a_read_of_a_conversation_that_was_never_written_creates_nothing()
     assert not subagent_path("jack", "ghost").exists(), "the read made its directory"
 
 
+# --- forget: clearing the live context, keeping the log -----------------------
+
+
+@pytest.mark.asyncio
+async def test_forget_clears_the_context_and_keeps_every_turn() -> None:
+    """A reset must not restore the conversation it just forgot.
+
+    Dropping the in-memory loop is not enough: the next message under that key
+    restores — so the stored live state is replaced with the selected kind's
+    fresh state, and the log is left alone.
+    """
+    async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
+        await _seed(client, "jack", ("one", "1"))
+        forgotten = await client.call_tool("forget", {"agent": "jack"})
+        restored = await client.call_tool(
+            "restore", {"agent": "jack", "messages": [SYSTEM]}
+        )
+        still_readable = await client.call_tool(
+            "turn_read", {"turn_id": 1}, meta=conversation_meta("jack")
+        )
+        listed = await client.call_tool(
+            "turn_list", {}, meta=conversation_meta("jack")
+        )
+
+    assert forgotten.data == {"forgotten": True}
+    assert restored.data == {
+        "messages": [SYSTEM],
+        "turn_ids": [],
+        "turns": [],
+        "missing": [],
+        "unreadable": [],
+    }
+    assert still_readable.data["messages"][0]["content"] == "one"
+    assert listed.data["total"] == 1, "the log keeps every turn"
+    assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == []
+
+
+@pytest.mark.asyncio
+async def test_forgetting_a_conversation_that_never_ran_creates_nothing() -> None:
+    """A reset of a name that never ran has nothing to clear, and makes nothing."""
+    async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
+        answer = await client.call_tool(
+            "forget", {"agent": "jack", "subagent": "ghost"}
+        )
+
+    assert answer.data == {"forgotten": False}
+    assert not subagent_path("jack", "ghost").exists()
+
+
 @pytest.mark.asyncio
 async def test_a_restore_replays_the_list_and_names_its_turns() -> None:
     """The context at exit, in the list's order, with a footnote per turn.

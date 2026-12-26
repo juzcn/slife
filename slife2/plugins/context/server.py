@@ -27,7 +27,8 @@ home selects (`registry.kind_runtime`) and dispatches to it — nothing here
 imports a kind package, so a different kind changes no line of this server.
 The `restore`, `rebuild`, `trim` and `__<tool>_helper` endpoints are the
 plugin's RPC faces of that contract; the agent servers reach the same runtime
-for the turn-side half.
+for the turn-side half.  `forget` is the reset's write half: it replaces the
+stored live state with the selected kind's fresh state and keeps every turn.
 
 ```
 send_message
@@ -1267,6 +1268,39 @@ def build_server(
         missing capability).
         """
         return int(current().resolve(model)[2].prompt_window)
+
+    @mcp.tool
+    async def forget(agent: str, subagent: str = "") -> dict[str, Any]:
+        """Clear a conversation's live context, and keep every turn of it.
+
+        Called by the agent server's `reset`: dropping the in-memory loop alone
+        is not clearing the conversation, because the next message under that
+        key restores — so the stored state is replaced with the selected kind's
+        fresh state (no turns, no kept messages; the kind's codec stamps it).
+
+        **The turns are not deleted.**  They are the log, and the log is storage
+        rather than state: `turn_list` goes on finding all of them, and what
+        changed is only which of them this conversation is made of.
+
+        **A conversation that was never written is answered, not created.**
+        Opening a store makes its directory and file; a reset of a name that
+        never ran has nothing to clear, and creating a store to clear it would
+        leave a conversation behind.
+
+        Args:
+            agent: Whose conversation.
+            subagent: Which of that agent's conversations; empty for its own.
+
+        Returns:
+            `forgotten`: whether there was a stored context to clear.
+        """
+        store = await read_store_of(agent, subagent)
+        if store is None:
+            return {"forgotten": False}
+        runtime = kind_runtime(current().messages_policy)
+        await off_loop(store.set_context, runtime.encode_state(runtime.fresh_state()))
+        logger.info("forgot the context of %s", describe((agent, subagent)))
+        return {"forgotten": True}
 
     @mcp.tool
     async def restore(

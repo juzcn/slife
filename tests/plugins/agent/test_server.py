@@ -254,6 +254,12 @@ async def send(
         )
 
 
+async def reset(server: FastMCP, *, agent: str = DEFAULT_AGENT, subagent: str = ""):
+    """Call `reset` the way a window's Ctrl+N does, and answer the tool result."""
+    async with Client(server) as client:
+        return await client.call_tool("reset", {"agent": agent, "subagent": subagent})
+
+
 async def attach(
     server: FastMCP, sources: list[str], *, agent: str = DEFAULT_AGENT
 ) -> dict[str, Any]:
@@ -469,6 +475,7 @@ async def test_the_server_exposes_its_own_tools(context, hub) -> None:
         "model_set",
         "model_switch",
         "plan_write",
+        "reset",
         "send_message",
         "subagent_create",
         "subagent_remove",
@@ -1204,6 +1211,148 @@ async def test_a_subagent_is_a_conversation_of_its_own(context, hub) -> None:
 
 
 # --- an unknown loop ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_reset_starts_the_conversation_over(context, hub) -> None:
+    """`Ctrl+N`'s server half: the next message starts from the system prompt alone.
+
+    Idempotent, because a caller that had nothing to forget is already in the
+    state it asked for — and a second reset of an idle conversation is not an
+    error.
+    """
+    backend = FakeBackend(
+        ScriptedTurn(result=StreamChatResult(text="first")),
+        ScriptedTurn(result=StreamChatResult(text="second")),
+    )
+    server = build_server(
+        default_config(), context_client=context, hub_client=hub, backend=backend
+    )
+
+    await send(server, "one")
+    assert (await reset(server)).data["reset"]
+    assert not (await reset(server)).data["reset"]
+
+    await send(server, "two")
+    # The new conversation opened with its system prompt and nothing else.
+    assert prompts_seen(backend, 1) == ["user:two"]
+
+
+@pytest.mark.asyncio
+async def test_reset_clears_a_stored_context_the_server_is_not_holding(
+    context, hub
+) -> None:
+    """A reset after a restart or an idle sweep clears the *stored* context too.
+
+    Dropping the in-memory loop alone would not clear the conversation: the
+    next message under the key restores what the store holds.  The turns stay
+    in the log, so `turn_list` still finds them.
+    """
+    first = build_server(
+        default_config(),
+        context_client=context,
+        hub_client=hub,
+        backend=FakeBackend(text_turn("first")),
+    )
+    await send(first, "one")
+
+    # A second server over the same store: it holds no loop for the key, as a
+    # process that restarted or reaped it does not.
+    backend = FakeBackend(text_turn("second"))
+    second = build_server(
+        default_config(), context_client=context, hub_client=hub, backend=backend
+    )
+    assert not (await reset(second)).data["reset"]
+
+    await send(second, "two")
+    assert prompts_seen(backend, 0) == ["user:two"]
+
+    listed = await context.call_tool(
+        "turn_list", {}, meta=conversation_meta(DEFAULT_AGENT)
+    )
+    assert listed.data["total"] == 2, "the log keeps the turn reset dropped"
+
+
+@pytest.mark.asyncio
+async def test_reset_removes_the_plan_with_the_conversation(context, hub) -> None:
+    """The plan is conversation state, not part of the log a reset keeps."""
+    server = build_server(
+        default_config(),
+        context_client=context,
+        hub_client=hub,
+        backend=FakeBackend(),
+    )
+    await write_plan(server, PLAN_ITEMS)
+
+    await reset(server)
+
+    assert plan.read(DEFAULT_AGENT, "") == []
+
+
+@pytest.mark.asyncio
+async def test_reset_refuses_while_a_turn_still_holds_the_conversation(
+    context, hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reset that cannot happen is refused, not half-applied.
+
+    The lock is bounded: a turn still holding it is the server saying no, and
+    the conversation (and its stored context) is left exactly as it was.
+    """
+    monkeypatch.setattr(_T.timeouts.grace, "turn", 0.05)
+    backend = FakeBackend(
+        text_turn(
+            "slow",
+            chunks=["s", "l", "o", "w"],
+            delay=0.2,  # timeouts: the value this test is built around, not a budget
+        )
+    )
+    server = build_server(
+        default_config(), context_client=context, hub_client=hub, backend=backend
+    )
+    turn = asyncio.create_task(send(server, "one"))
+    await wait_for_streams(backend, 1)
+
+    with pytest.raises(ToolError, match="still running a turn"):
+        await reset(server)
+
+    await turn
+    stored = await context.call_tool(
+        "restore",
+        {"agent": DEFAULT_AGENT, "messages": []},
+    )
+    assert [turn["turn_id"] for turn in stored.data["turns"]] == [1]
+
+
+@pytest.mark.asyncio
+async def test_reset_right_after_a_cancelled_turn_starts_the_next_one_clean(
+    context, hub
+) -> None:
+    """`Ctrl+N` cancels the turn and resets at once, which must not resurrect it.
+
+    A cancelled turn's record is written detached and can still be on its way
+    to the store when the reset clears the stored context; the reset waits for
+    that write first, so the next message cannot restore the turn it ended.
+    """
+    backend = FakeBackend(
+        text_turn(
+            "slow",
+            chunks=["s", "l", "o", "w"],
+            delay=0.2,  # timeouts: the value this test is built around, not a budget
+        ),
+        text_turn("fresh"),
+    )
+    server = build_server(
+        default_config(), context_client=context, hub_client=hub, backend=backend
+    )
+    interrupted = asyncio.create_task(send(server, "one"))
+    await wait_for_streams(backend, 1)
+    interrupted.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await interrupted
+
+    assert (await reset(server)).data["reset"] is True
+    await send(server, "two")
+    assert prompts_seen(backend, 1) == ["user:two"]
 
 
 @pytest.mark.asyncio
@@ -5298,16 +5447,17 @@ async def test_removing_a_subagent_tells_the_network_before_it_deletes(
 
 
 @pytest.mark.asyncio
-async def test_a_removal_claim_refuses_messages_and_creates_while_it_runs(
+async def test_a_removal_claim_refuses_messages_resets_and_creates_while_it_runs(
     context, hub
 ) -> None:
     """**The claim is one invariant, tested at the wire.**
 
     `subagent_remove` holds it from before its first await until the directory
-    is gone.  A message or a second `subagent_create` that names the subagent in
-    that window is refused by the loops table rather than racing the delete: a
-    turn would save into the directory the removal then deletes, and a create
-    would rewrite the record — or make the directory again — behind it.
+    is gone.  A message, a `reset` or a second `subagent_create` that names the
+    subagent in that window is refused by the loops table rather than racing
+    the delete: a turn would save into the directory the removal then deletes,
+    a reset would clear a store on its way out, and a create would rewrite the
+    record — or make the directory again — behind it.
     """
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -5340,6 +5490,10 @@ async def test_a_removal_claim_refuses_messages_and_creates_while_it_runs(
         with pytest.raises(ToolError) as sent:
             await send(server, "are you there?", subagent="researcher")
         assert "being removed" in str(sent.value)
+
+        with pytest.raises(ToolError) as resetting:
+            await reset(server, subagent="researcher")
+        assert "being removed" in str(resetting.value)
 
         # A second create is the other path: without the claim it would rewrite
         # the record the removal is about to delete, or make the directory again

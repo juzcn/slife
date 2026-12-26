@@ -983,8 +983,9 @@ A conversation has one plan: a list the model writes whole through `plan_write`,
 each item one line of text and one of `pending`, `active`, `done` or `blocked`.
 The last successful write is the plan; an empty list clears it; there are no
 ids and no transition rules. The file is `plan.yaml` in the conversation's own
-directory, written atomically; an empty write removes it. A missing file is no
-plan; an unreadable one fails the turn and names the path.
+directory, written atomically; an empty write removes it, and `reset` removes
+it with the conversation's context (§5.5). A missing file is no plan; an
+unreadable one fails the turn and names the path.
 
 The plan is not a turn and is not in the context store. Before every turn the
 agent server reads it and adds it to the `[TURN-PROMPT:{…}]` lead, which is
@@ -1414,6 +1415,18 @@ estimate for the view it leaves**, taken after the hiding. A rebuild resets the
 compaction's view (`hidden` is cleared). A decision whose answer cannot be used
 leaves the turn on the context it had; a model's own selection that cannot be
 read is a tool error it corrects.
+
+**`reset(agent, subagent)` clears the context, not the log.** It is the way out
+of a conversation that outgrew the model's window: the window's `Ctrl+N` calls
+it. It waits (bounded) for the loop's lock and for an interrupted turn's pending
+record write, retires the loop (marked removed so a queued message does not run
+on it), replaces the stored live state with the selected kind's fresh state
+(the context plugin's `forget`) and removes `plan.yaml`. The turns stay in the
+store and `turn_list` still finds them; the next message starts from the system
+prompt alone. A name being removed is refused by the conversation table's
+claim; a name with no subagent record is not a conversation. A conversation
+whose loop was reaped or lost to a restart still has its stored state cleared,
+and the answer's `reset` says only whether a live loop was retired.
 
 **The message-granularity kind (`message_granularity`).** The same keep →
 recall → screen logic with the message as the selection unit. **State**: the
@@ -2836,7 +2849,7 @@ provider knowledge, and no API key. It maintains three connections:
 
 | Connection | Client | Direction |
 |---|---|---|
-| Agent server | `AgentClient` | The window asks: `run_turn`, `transcript`, `models`, `subagents`, `answer_approval`, `switch_model`. |
+| Agent server | `AgentClient` | The window asks: `run_turn`, `transcript`, `reset`, `models`, `subagents`, `answer_approval`, `switch_model`. |
 | Terminal inbox plugin | `WindowClient` | The window is asked: `attach` is held open and messages are pushed down it. |
 | Mesh plugin | `MeshClient` | The window holds a place: `join` is held open while the agent is online. |
 
@@ -2919,6 +2932,13 @@ to an agent with no window is refused by name (`NO_WINDOW`).
   classic restores the turns and messages live had dropped or hidden.
   `Ctrl+L` toggles the mode, the status bar shows it, and the choice is written
   back to `tui.display:`.
+- **`Ctrl+N` clears the conversation.** It cancels the running turn and every
+  queued submission, calls the agent server's `reset`, empties the transcript,
+  the plan strip and the context figure, and opens a new conversation under the
+  same name. A message sent while the reset is in flight waits for it before
+  sending or drawing. A `ToolError` refusal leaves the transcript up and draws
+  the reason (the link is up and the conversation is still there); a transport
+  failure puts the bar offline and empties the window anyway.
 
 ### 10.3 Approval
 

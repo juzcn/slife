@@ -382,6 +382,7 @@ default 100, `0` disables it, and it is ignored outside mirrored mode.
 | `Shift+Enter` | Insert a line break. |
 | `Esc` | Interrupt the running turn. |
 | `Ctrl+C` | Copy when something is selected; otherwise interrupt; otherwise quit. |
+| `Ctrl+N` | Clear the conversation's context and start a new conversation under the same name. |
 | `Ctrl+S` | Open the model picker. `↑`/`↓` move, `Enter` selects, `Esc` closes. |
 | `Ctrl+O` | Open the picker for subagents and running agent tasks; choosing one opens a read-only view. `Esc` closes it. |
 | `Ctrl+L` | Toggle the display mode between `classic` and `live`; the status bar names the mode and the choice is written to `tui.display:`. |
@@ -459,7 +460,8 @@ hand-over.
 
 Closing and reopening the window, restarting the servers, or an idle sweep does
 not start a new conversation. The transcript is restored with its timestamps,
-tool calls, and results; reasoning is folded where it was folded live.
+tool calls, and results; reasoning is folded where it was folded live. **`Ctrl+N`**
+is what starts a genuinely new conversation.
 
 The status bar opens with the run's name: `jack`, or `jack.coder.dev` while the
 run holds post `coder` in profile `dev`. It reports the context size left by
@@ -480,6 +482,21 @@ counted. A switched-off entry (`enabled: false`) is left out of the denominator.
 The window reads the hub's own `servers` answer at start-up and after each
 turn, and repeats the read while a server is still connecting — a cold start's
 `2/19` settles to `19/19` rather than waiting for the next turn.
+
+### Clearing the context
+
+`Ctrl+N` clears the current conversation's context without deleting its turns:
+the window empties, the plan strip is cleared, and the next message starts from
+the system prompt alone. The stored live context is cleared too, so a restarted
+window does not bring the old context back. A turn in flight and any messages
+waiting behind it are stopped.
+
+Use it when a conversation has grown past the model's context window and the
+provider answers 400 — every later turn would resend the same overflowing list.
+The turns stay in the turn log: the model can still find them with `turn_list`
+and `turn_search`.
+A reset the server refuses, such as one a turn still holds, leaves the
+transcript up and shows the reason.
 
 ### Images
 
