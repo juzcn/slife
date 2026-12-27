@@ -160,7 +160,11 @@ def load_turns(ids: set[int]) -> dict[int, dict]:
     out: dict[int, dict] = {}
     for row in rows:
         messages = json.loads(row["messages"])
-        users = [text_of(m) for m in messages if m.get("role") == "user" and text_of(m).strip()]
+        users = [
+            text_of(m)
+            for m in messages
+            if m.get("role") == "user" and text_of(m).strip()
+        ]
         assistants = [
             text_of(m)
             for m in messages
@@ -197,7 +201,9 @@ def main() -> None:
             if record is None:
                 continue
             assistant = record["assistant"]
-            if not assistant.strip() or assistant.lstrip().startswith("[TURN-INTERRUPTED"):
+            if not assistant.strip() or assistant.lstrip().startswith(
+                "[TURN-INTERRUPTED"
+            ):
                 continue
             is_target = turn_id == spec["target"]
             history.append(
@@ -211,7 +217,9 @@ def main() -> None:
                 target_index = len(history)
         if target_index is None:
             raise SystemExit(f"target turn {spec['target']} not found in window")
-        task = spec["question"] + " 请只根据我们之前的对话回答，不要调用工具或重新检索。"
+        task = (
+            spec["question"] + " 请只根据我们之前的对话回答，不要调用工具或重新检索。"
+        )
         case = {
             "id": spec["id"],
             "history": history,
