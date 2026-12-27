@@ -531,3 +531,31 @@ def test_the_e2e_lanes_context_file_loads_with_the_selected_policy(
     assert policy.kind == "dual_granularity"
     autoload = loaded.tool_load_policy().settings.autoload
     assert set(required_autoload(policy)) <= set(autoload)
+
+
+def test_selecting_a_live_context_policy_swaps_its_harness_tools_in_autoload(
+    tmp_path: Path,
+) -> None:
+    """Selecting another kind's policy keeps the selected policy's tools loaded.
+
+    The loader adds the selected policy's tools at load; a copy that selects
+    another definition (`ContextConfig.selecting`, the eval lane's condition)
+    must move them with the selection: the previous policy's pair leaves and
+    the new policy's pair enters.
+    """
+    text = MINIMAL.replace(
+        "        kind: dual_granularity\n",
+        "        kind: dual_granularity\n"
+        "      message_granularity:\n"
+        "        kind: message_granularity\n",
+    )
+    loaded = load_context_config(_write(tmp_path, text))
+    autoload = loaded.tool_load_policy().settings.autoload
+    assert "_context_rebuild" in autoload and "_context_compact" in autoload
+    assert "_context_select" not in autoload and "_context_trim" not in autoload
+
+    chosen = loaded.selecting("messages.live_context", "message_granularity")
+    swapped = chosen.tool_load_policy().settings.autoload
+    assert set(required_autoload(chosen.messages_policy())) <= set(swapped)
+    assert "_context_select" in swapped and "_context_trim" in swapped
+    assert "_context_rebuild" not in swapped and "_context_compact" not in swapped

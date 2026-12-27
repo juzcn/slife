@@ -7,7 +7,11 @@ Replaying that event through a policy — the recorded one, another registered
 policy, or the same policy under a different ceiling — answers a counterfactual
 without calling a model or an embedder: *with the same decision and the same
 candidates, what would this policy have selected, how large would the context
-have been, and would it have fit?*
+have been, and would it have fit?*  Each kind's event is replayed by that
+kind's runtime: `dual_granularity` recomputes the turn-level fit and render,
+`message_granularity` re-gates the recorded funnel and recomputes message
+closure, the message budget and the budget trim; an event recorded by another
+kind is unreplayable.
 
 **What it does not re-decide.**  The decision model's `keep`/`recall` and the
 recall screen's answer are inputs, not recomputed: the replay isolates the
@@ -22,7 +26,10 @@ replayed either: a trace event records a rebuild, so the `messages.live_context`
 surface's shared threshold is recorded in provenance and left to the live run.
 The screen's
 recorded outcome is reported beside the replay so a reader can see when the
-pre-screen selection the replay measures was narrowed in life.
+pre-screen selection the replay measures was narrowed in life.  For
+`message_granularity` the recorded select drops and the screen's drops are
+inputs; the replayed selection is the closure and budget trim over the rows
+those decisions and the re-gated recall funnel leave.
 
 **The data, in three layers.**
 
@@ -69,7 +76,7 @@ from slife2.libs.host.context_config import (
     ContextConfigError,
     load_context_config,
 )
-from slife2.libs.live_context.contract import MessagesPolicy
+from slife2.libs.live_context.contract import REPLAYED_SETTINGS, MessagesPolicy
 from slife2.libs.live_context.registry import kind_runtime
 from slife2.libs.store.db import TurnStore
 from slife2.libs.store.index import MAX_PAGE
@@ -83,15 +90,6 @@ from .labels import LabelError, labels_by_event, load_labels
 from .trace import TRACE_VERSION, event_key, read_events, trace_files
 
 REPORT_VERSION = 2
-
-#: Policy parameters the replay recomputes from a recorded event.  Anything
-#: outside this list shaped the live retrieval and is reported as inherited.
-REPLAYED_SETTINGS: tuple[str, ...] = (
-    "ceiling",
-    "min_similarity",
-    "rerank_min_score",
-)
-INHERITED_SETTINGS: tuple[str, ...] = ("keyword_weight", "recall_page_limit")
 
 
 def _percentile(values: Sequence[int | float], fraction: float) -> int:
@@ -205,13 +203,21 @@ def replay_event(
     **The replay is the policy's kind's** (`MessagesRuntime.replay_event`):
     the event's payload is the kind's trace shape, and its arithmetic — cost,
     budget, score floors, fit, render — is recomputed from the stored rows so a
-    policy change is the only difference.  A kind without an offline replay
-    raises ValueError, which the run records as an unreplayable event.
+    policy change is the only difference.  An event another kind recorded is
+    refused: the two kinds' decisions and selections name different units
+    (turns vs messages) and one cannot be replayed as the other.
 
     Raises:
-        ValueError: If a turn the event names is missing from *store*, the
-            rendered list has an unexpected shape, or the kind has no replay.
+        ValueError: If the event was recorded by another kind, a turn the event
+            names is missing from *store*, or the rendered list has an
+            unexpected shape.
     """
+    recorded_kind = event.get("policy_kind")
+    if recorded_kind and recorded_kind != policy.kind:
+        raise ValueError(
+            f"the event was recorded by {recorded_kind!r}; "
+            f"{policy.name!r} is a {policy.kind!r} policy"
+        )
     runtime = kind_runtime(policy)
     return Replayed(
         **runtime.replay_event(event, store, ceiling=ceiling, relevant=relevant)
@@ -319,10 +325,43 @@ def aggregate(
     return row
 
 
+def _turns_of_message_ids(ids: Sequence[Any]) -> list[int]:
+    """The saved turn ids a list of message addresses names, in order."""
+    turns: list[int] = []
+    for raw in ids:
+        turn, dot, index = str(raw).partition(".")
+        if not dot or not turn.isdigit() or not index.isdigit():
+            continue
+        turn_id = int(turn)
+        if turn_id not in turns:
+            turns.append(turn_id)
+    return turns
+
+
 def decision_summary(events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """How the live conversation chose, over every traced rebuild."""
     counts: Counter[str] = Counter()
     for event in events:
+        if event.get("policy_kind") == "message_granularity":
+            keep = event.get("keep") or []
+            counts["keep_listed"] += 1
+            if not keep:
+                counts["cleared"] += 1
+            if event.get("recall") is not None:
+                counts["recall_asked"] += 1
+                status = str(event.get("recall_status") or "")
+                counts[f"recall_status_{status or 'unknown'}"] += 1
+                if event.get("recall_kept"):
+                    counts["recall_found"] += 1
+            if int(event.get("screen_pages") or 0):
+                counts["screen_ran"] += 1
+                offered = set(event.get("screen_offered") or [])
+                chosen = event.get("screen_kept")
+                if isinstance(chosen, list) and set(chosen) != offered:
+                    counts["screen_reduced"] += 1
+            if event.get("changed"):
+                counts["changed"] += 1
+            continue
         decision = event.get("decision") or {}
         keep = decision.get("keep")
         if keep is None:
@@ -364,7 +403,9 @@ def recall_summary(
     and are left out of the stage means; a stage whose events are zero reports
     `events: 0`.  Selection figures are over every labeled event: `pre_screen`
     is the decision's keep plus the recall's recorded `kept`, `final` is the
-    context after the screen.
+    context after the screen.  Each kind's trace is read as its own shape:
+    turns for `dual_granularity`, message addresses mapped to their turns for
+    `message_granularity`.
     """
     matched, unmatched = labels_by_event(list(events), labels)
     stages: dict[str, list[tuple[Sequence[int], Sequence[int]]]] = {
@@ -381,15 +422,21 @@ def recall_summary(
         relevant = matched.get(index)
         if relevant is None:
             continue
-        base = {int(turn_id) for turn_id in event.get("base") or []}
-        recall = event.get("recall")
-        kept = (
-            [int(turn_id) for turn_id in (recall or {}).get("kept") or []]
-            if recall is not None
-            else []
-        )
+        if event.get("policy_kind") == "message_granularity":
+            base = set(_turns_of_message_ids(event.get("keep") or []))
+            recall = event.get("recall_funnel")
+            kept = [int(turn_id) for turn_id in event.get("recall_kept") or []]
+            final = set(_turns_of_message_ids(event.get("final") or []))
+        else:
+            base = {int(turn_id) for turn_id in event.get("base") or []}
+            recall = event.get("recall")
+            kept = (
+                [int(turn_id) for turn_id in (recall or {}).get("kept") or []]
+                if recall is not None
+                else []
+            )
+            final = {int(turn_id) for turn_id in event.get("final") or []}
         pre = base | set(kept)
-        final = {int(turn_id) for turn_id in event.get("final") or []}
         pre_hits += len(set(relevant) & pre)
         final_hits += len(set(relevant) & final)
         relevant_total += len(set(relevant))

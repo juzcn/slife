@@ -34,6 +34,7 @@ from slife2.helpers.clock import now
 from slife2.helpers.threads import off_loop
 from slife2.lab.trace import TRACE_VERSION
 from slife2.libs.live_context.contract import (
+    INHERITED_SETTINGS,
     AgentContext,
     ContextTransport,
     DecisionCall,
@@ -58,6 +59,7 @@ from slife2.libs.live_context.kinds.message_granularity.document import (
     fixed_rows,
     header_text,
     pack_pages,
+    row_of,
     rows_for_turn,
     rows_from_wire,
     view_messages,
@@ -147,6 +149,22 @@ class MGRecallStage:
     gated: list[int] = field(default_factory=list)
     scored: list[tuple[int, float]] = field(default_factory=list)
     order: list[int] = field(default_factory=list)
+
+
+def _recall_funnel(stage: MGRecallStage) -> dict[str, Any]:
+    """The recall funnel as the trace records it, in the replay's one shape."""
+    return {
+        "status": stage.status,
+        "question": stage.question,
+        "ask": stage.ask,
+        "embedder": stage.embedder,
+        "rerank_model": stage.rerank_model,
+        "ranked": [[int(turn_id), sim] for turn_id, sim in stage.ranked],
+        "gated": [int(turn_id) for turn_id in stage.gated],
+        "reranked": [[int(turn_id), score] for turn_id, score in stage.scored],
+        "order": [int(turn_id) for turn_id in stage.order],
+        "kept": [int(turn_id) for turn_id in stage.kept],
+    }
 
 
 class MessageGranularityRuntime:
@@ -852,12 +870,24 @@ class MessageGranularityRuntime:
                     "carried": carried,
                     "pages": len(pages),
                     "screen_pages": screen_pages,
+                    "head_tokens": head_tokens,
+                    "carried_tokens": tail_tokens,
+                    "base_cost": base_cost,
+                    "budget": budget,
                     "keep": [row.id for row in rows if row.id in first_keep],
                     "recall": recall_condition,
+                    "recall_funnel": (
+                        _recall_funnel(stage) if recall_condition is not None else None
+                    ),
                     "recall_status": stage.status,
                     "recall_kept": list(stage.kept),
                     "recalled": [row.id for row in recalled_rows],
                     "screen": screen,
+                    "screen_offered": [row.id for row in complete],
+                    "screen_kept": [
+                        row.id for row in complete if row.id in final_candidates
+                    ],
+                    "pre_trim": list(historical_keep),
                     "final": list(final_ids),
                     "trimmed": list(trimmed_ids),
                     "tokens": rebuilt_tokens,
@@ -1227,7 +1257,7 @@ class MessageGranularityRuntime:
             "is asked inside the tool body, and the kind has no helper endpoint"
         )
 
-    # ── the offline replay (none yet) ───────────────────────────────────
+    # ── the offline replay ──────────────────────────────────────────────
 
     def replay_event(
         self,
@@ -1237,13 +1267,124 @@ class MessageGranularityRuntime:
         ceiling: float | None = None,
         relevant: Sequence[int] = (),
     ) -> dict[str, Any]:
-        """The message-granularity trace is not the rebuild envelope replay recomputes.
+        """Put one recorded rebuild through this policy under *ceiling*.
 
-        Its trace records message ids and pages rather than a turn-level funnel;
-        an offline replay for this kind is not built yet, so the lane reports
-        the event as unreplayable rather than inventing a selection.
+        **The decisions and the screen are the event's; the arithmetic is the
+        policy's.**  The recalled turns come from the recorded recall funnel
+        re-gated by this policy's `min_similarity` and `rerank_min_score`, the
+        first keep and the screen's drops are the recorded model inputs, and
+        closure, the message budget (`ceiling × prompt_window − base`) and the
+        budget trim are recomputed from the stored rows — so a policy change is
+        the only difference.  `matches_recorded` is the replayed final message
+        selection against the recorded `final`.
         """
-        raise ValueError("message_granularity has no offline rebuild replay yet")
+        policy = self.policy
+        settings = policy.settings
+        prompt_window = int(event.get("prompt_window") or 0)
+        head_tokens = int(event.get("head_tokens") or 0)
+        carried_tokens = int(event.get("carried_tokens") or 0)
+        base_cost = int(event.get("base_cost") or (head_tokens + carried_tokens))
+        ceiling_now = float(ceiling if ceiling is not None else settings.ceiling)
+        budget = int(prompt_window * ceiling_now) - base_cost
+
+        keep = [str(mid) for mid in event.get("keep") or []]
+        base_ids = [mid for mid in keep if _saved_address(mid)]
+        funnel = event.get("recall_funnel")
+        if funnel is None:
+            order = [int(turn_id) for turn_id in event.get("recall_kept") or []]
+            inherited: tuple[str, ...] = ()
+            mismatches: tuple[str, ...] = ()
+        else:
+            order = _replayed_order(funnel, policy)
+            inherited = INHERITED_SETTINGS
+            recorded_settings = event.get("settings") or {}
+            own = asdict(settings)
+            mismatches = tuple(
+                name
+                for name in INHERITED_SETTINGS
+                if name in recorded_settings
+                and recorded_settings[name] != own.get(name)
+            )
+        screen_offered = {str(mid) for mid in event.get("screen_offered") or []}
+        screen_kept = {str(mid) for mid in event.get("screen_kept") or []}
+        screen_dropped = screen_offered - screen_kept
+
+        recorded_final = [str(mid) for mid in event.get("final") or []]
+        needed: list[int] = []
+        for mid in [*base_ids, *recorded_final]:
+            turn_id = _turn_of(mid)
+            if turn_id is not None and turn_id not in needed:
+                needed.append(turn_id)
+        for turn_id in order:
+            if turn_id not in needed:
+                needed.append(turn_id)
+        records, missing = store.fetch_turns(needed) if needed else ([], [])
+        if missing:
+            raise ValueError(f"turn(s) {missing} are not in the turn store")
+        by_turn = {int(record.turn_id): record for record in records}
+        unreadable = [turn_id for turn_id in needed if by_turn[turn_id].body_unreadable]
+        if unreadable:
+            raise ValueError(f"turn(s) {unreadable} have an unreadable body")
+
+        def base_row(mid: str) -> Row:
+            """A kept in-hand row as the agent's wire list carried it."""
+            turn_id = _turn_of(mid)
+            assert turn_id is not None
+            record = by_turn[turn_id]
+            index = int(mid.rpartition(".")[2])
+            if index >= len(record.messages):
+                raise ValueError(f"message {mid!r} is not in turn {turn_id}")
+            message = dict(record.messages[index])
+            if index == 0:
+                note = turn_note(
+                    turn_id,
+                    str(record.created_at or ""),
+                    record.completed_at,
+                    str(record.channel or ""),
+                )
+                if note:
+                    message["content"] = with_note(message.get("content"), note)
+            return row_of(mid, message)
+
+        base_rows = [base_row(mid) for mid in base_ids]
+        recalled_rows = [
+            row
+            for turn_id in order
+            for row in rows_for_turn(turn_id, by_turn[turn_id].messages)
+        ]
+        complete = _ordered_rows([*base_rows, *recalled_rows])
+        keep_now = [row.id for row in complete if row.id not in screen_dropped]
+        complete_keep = selection.close(complete, keep_now, fixed=())
+        historical = [row for row in complete if row.turn != _CUR_TURN]
+        historical_keep = [row.id for row in historical if row.id in complete_keep]
+        final_ids, trimmed_ids = selection.trim_to_budget(
+            historical, historical_keep, budget=budget, fixed=()
+        )
+        final_turns = _turns_of_ids(final_ids)
+        rendered = render_kept(
+            [by_turn[turn_id].to_wire() for turn_id in final_turns],
+            final_ids,
+            head=None,
+        )
+        tokens = estimate_turn_tokens(rendered) + head_tokens + carried_tokens
+        return {
+            "policy": policy.name,
+            "ceiling": ceiling_now,
+            "base_cost": base_cost,
+            "budget": budget,
+            "headroom": "",
+            "kept": list(dict.fromkeys(order)),
+            "over_budget": _turns_of_ids(trimmed_ids),
+            "target": final_turns,
+            "rendered_tokens": tokens,
+            "prompt_window": prompt_window,
+            "matches_recorded": recorded_final == final_ids,
+            "recorded_tokens": int(event.get("tokens") or 0),
+            "inherited": inherited,
+            "mismatches": mismatches,
+            "relevant": tuple(int(turn_id) for turn_id in relevant),
+            "pool_missing": False,
+        }
 
 
 _CUR_TURN = CURRENT_PREFIX.rstrip(".")
@@ -1319,6 +1460,34 @@ def _priority_rows(rows: Sequence[Row]) -> list[Row]:
         seen.add(row.id)
         ordered.append(row)
     return ordered
+
+
+def _replayed_order(funnel: Mapping[str, Any], policy: Any) -> list[int]:
+    """The candidate turn order *policy*'s score floors leave from the funnel.
+
+    The same rule `_recall_into` applies live: `min_similarity` gates the
+    ranked pool, then the reranker's scores gate and reorder it when a
+    cross-encoder ran; without reranked scores the gated order stands.
+    """
+    if str(funnel.get("status") or "") != "asked":
+        return []
+    ranked = [
+        (int(pair[0]), None if pair[1] is None else float(pair[1]))
+        for pair in funnel.get("ranked") or []
+    ]
+    gated = [
+        turn_id for turn_id, _ in gate_ranked(ranked, policy.settings.min_similarity)
+    ]
+    reranked = [(int(pair[0]), float(pair[1])) for pair in funnel.get("reranked") or []]
+    if not reranked:
+        return gated
+    order: list[int] = []
+    seen: set[int] = set()
+    for turn_id, score in reranked:
+        if score >= policy.settings.rerank_min_score and turn_id not in seen:
+            seen.add(turn_id)
+            order.append(turn_id)
+    return order
 
 
 def _head(messages: list[dict[str, Any]]) -> dict[str, Any] | None:

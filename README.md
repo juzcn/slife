@@ -696,7 +696,7 @@ messages:
         bytes: 32768         # keep head and tail evenly, omit the middle, dump all
   live_context:
     compact_at: 0.9            # surface-level shared parameter; 0 disables automatic compaction
-    policy: dual_granularity
+    policy: message_granularity
     policies:
       dual_granularity:
         kind: dual_granularity
@@ -705,11 +705,15 @@ messages:
         min_similarity: 0.52
         keyword_weight: 1.0
         rerank_min_score: 0.3
+      message_granularity:
+        kind: message_granularity
+        ceiling: 0.8
+        decision_output: 1024
 trace:
   enabled: false             # true writes one JSONL event per rebuild
   path: runtime/context-trace
 eval:
-  policies: [dual_granularity] # defaults for slife2.lab.replay and the eval lane
+  policies: [dual_granularity, message_granularity] # defaults for slife2.lab.replay and the eval lane
   ceiling_sweep: []
   out: runtime/eval-report.json
 ```
@@ -731,13 +735,15 @@ costs, budget arithmetic, selection and rendered estimate — outside `turns.db`
 `python -m slife2.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...]
 [--labels FILE]` replays those events offline through the named `messages`
 definitions — ceiling, `min_similarity`, `rerank_min_score`, cost, fit and
-render — and writes
+render (or, for `message_granularity`, the recalled funnel re-gate, closure,
+message budget and budget trim) — and writes
 the report named by `eval.out`: decision counts, the turn-corpus profile and
 composition, per-policy overflow, token, turn, over-budget, headroom and match
 counts with bootstrap intervals, and paired comparisons across policies.
 `keyword_weight` and `recall_page_limit` come from the recorded retrieval and a
-definition that changes them is flagged. `--labels` adds relevance-labeled
-recall metrics, `--csv` and `--outcomes` export summary and per-event tables.
+definition that changes them is flagged; an event is replayed only by its own
+kind. `--labels` adds relevance-labeled recall metrics, `--csv` and `--outcomes`
+export summary and per-event tables.
 
 `python -m slife2.lab.eval --home <data> --cases <file> [--policy NAME ...]
 [--repeat N]` runs the eval lane: every case goes through the real turn

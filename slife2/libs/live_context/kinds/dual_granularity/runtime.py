@@ -36,6 +36,7 @@ from slife2.helpers.clock import now
 from slife2.helpers.threads import off_loop
 from slife2.lab.trace import TRACE_VERSION
 from slife2.libs.live_context.contract import (
+    INHERITED_SETTINGS,
     AgentContext,
     Applied,
     ContextTransport,
@@ -86,16 +87,6 @@ from slife2.libs.turn.messages import Message
 from slife2.libs.turn.tokens import estimate_message_tokens, estimate_turn_tokens
 
 logger = logging.getLogger(__name__)
-
-
-#: Policy parameters the replay recomputes from a recorded event.  Anything
-#: outside this list shaped the live retrieval and is reported as inherited.
-REPLAYED_SETTINGS: tuple[str, ...] = (
-    "ceiling",
-    "min_similarity",
-    "rerank_min_score",
-)
-INHERITED_SETTINGS: tuple[str, ...] = ("keyword_weight", "recall_page_limit")
 
 
 #: How much of a candidate a cross-encoder reads.  The turn's own exchange is

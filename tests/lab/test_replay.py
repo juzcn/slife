@@ -52,6 +52,25 @@ messages:
       dual_granularity_tiny:
         kind: dual_granularity
         ceiling: 0.0001
+      message_granularity:
+        kind: message_granularity
+        ceiling: 0.8
+        recall_page_limit: 80
+        min_similarity: 0.52
+        keyword_weight: 1.0
+        rerank_min_score: 0.3
+        decision_output: 1024
+      message_granularity_low_floor:
+        kind: message_granularity
+        ceiling: 0.8
+        rerank_min_score: 0.0
+      message_granularity_different_weight:
+        kind: message_granularity
+        ceiling: 0.8
+        keyword_weight: 0.5
+      message_granularity_tiny:
+        kind: message_granularity
+        ceiling: 0.0001
 trace:
   enabled: true
   path: runtime/context-trace
@@ -833,3 +852,218 @@ async def test_a_no_headroom_event_reports_the_pool_a_higher_ceiling_cannot_inve
     assert rows["dual_granularity"]["matches_recorded"] == 0
     assert rows["dual_granularity"]["recalled"]["n"] == 1
     assert rows["dual_granularity"]["recalled"]["max"] == 0
+
+
+class MGScreen:
+    """The message-granularity recall screen: drops nothing."""
+
+    async def __call__(
+        self,
+        agent: str,
+        subagent: str,
+        model: str,
+        messages: list[dict[str, Any]],
+    ) -> str:
+        return json.dumps({"drop": []})
+
+
+async def _traced_mg(home: Path, *, screen: Any = None) -> None:
+    """Run one traced message_granularity rebuild and leave its trace and store."""
+    loaded = load_context_config(home / "context.yaml").selecting(
+        "messages.live_context", "message_granularity"
+    )
+    config = replace(_config_with_window(1000), context_config=loaded)
+    server = build_server(
+        config,
+        embedder=RerankingEmbedder(),
+        ask=Replies(json.dumps({"drop": [], "recall": {"query": "trump important"}})),
+        screen=MGScreen() if screen is None else screen,
+    )
+    async with Client(server) as client:
+        for question, answer in (
+            ("trump one", "1"),
+            ("trump important two", "2"),
+            ("trump three", "3"),
+        ):
+            await client.call_tool(
+                "remember",
+                {
+                    "agent": "jack",
+                    "messages": [
+                        {"role": "user", "content": question},
+                        {"role": "assistant", "content": answer},
+                    ],
+                },
+            )
+        await client.call_tool(
+            "rebuild",
+            {
+                "agent": "jack",
+                "messages": [
+                    SYSTEM,
+                    {"role": "user", "content": "what about trump important?"},
+                ],
+                "state": {"kept": []},
+                "carried": 1,
+                "prompt_window": 1000,
+            },
+        )
+
+
+@pytest.mark.asyncio
+async def test_replaying_message_granularity_reproduces_and_sweeps_ceilings(
+    isolated_runtime: Path, tmp_path: Path
+) -> None:
+    """The message kind's recorded rebuild is replayable, ceiling included.
+
+    The recorded policy reproduces the recorded final selection and token
+    estimate; a tiny ceiling leaves nothing historical, and `matches_recorded`
+    says so.  The trace carries the fields the replay needs (head/tail tokens,
+    base cost, budget, the recall funnel and the screen's offer/keep).
+    """
+    home = isolated_runtime
+    _home(home)
+    await _traced_mg(home)
+    event = read_events(trace_file(home / "runtime" / "context-trace", "jack"))[0]
+    assert event["policy_kind"] == "message_granularity"
+    assert event["recall_funnel"]["order"] == [2]
+    assert event["final"] == ["2.0", "2.1"]
+    store = TurnStore(Path(event["database"]))
+    loaded = load_context_config(home / "context.yaml")
+
+    recorded = replay.replay_event(
+        event, store, loaded.messages_named("message_granularity")
+    )
+    assert recorded.target == [2] and recorded.matches_recorded
+    assert recorded.rendered_tokens == event["tokens"]
+    tiny = replay.replay_event(
+        event, store, loaded.messages_named("message_granularity_tiny")
+    )
+    assert tiny.target == []
+    assert not tiny.matches_recorded
+    assert tiny.budget < 0 <= recorded.budget
+
+
+@pytest.mark.asyncio
+async def test_message_granularity_replay_reapplies_floors_and_labels(
+    isolated_runtime: Path, tmp_path: Path
+) -> None:
+    """The replay re-gates the recorded funnel and scores labels against turns.
+
+    A zero rerank floor selects the turns the recorded floor excluded; a
+    changed `keyword_weight` is inherited and flagged.  Labels name turn ids
+    while the trace names message addresses, and both the funnel stages and
+    the selection metrics read them through their turns.
+    """
+    home = isolated_runtime
+    _home(home)
+    await _traced_mg(home)
+    event = read_events(trace_file(home / "runtime" / "context-trace", "jack"))[0]
+    labels = tmp_path / "labels.jsonl"
+    labels.write_text(
+        json.dumps({"event": event["id"], "relevant": [2]}) + "\n",
+        encoding="utf-8",
+    )
+    report = replay.run(
+        home,
+        policies=[
+            "message_granularity",
+            "message_granularity_low_floor",
+            "message_granularity_different_weight",
+        ],
+        labels=labels,
+        out=tmp_path / "report.json",
+    )
+    decisions = report["decisions"]
+    assert decisions["recall_asked"] == 1
+    assert decisions["recall_status_asked"] == 1
+    assert decisions["recall_found"] == 1
+    assert decisions["screen_ran"] == 1
+    rows = {row["policy"]: row for row in report["policies"]}
+    assert rows["message_granularity"]["matches_recorded"] == 1
+    assert rows["message_granularity"]["inherited_differences"] == []
+    assert rows["message_granularity_low_floor"]["matches_recorded"] == 0
+    assert rows["message_granularity_different_weight"]["matches_recorded"] == 1
+    assert rows["message_granularity_different_weight"]["inherited_differences"] == [
+        "keyword_weight"
+    ]
+    assert rows["message_granularity"]["replayed_settings"] == [
+        "ceiling",
+        "min_similarity",
+        "rerank_min_score",
+    ]
+    recall = report["recall"]
+    assert recall["matched"] == 1
+    assert recall["stages"]["selected"]["recall_at"]["1"] == 1.0
+    assert recall["selection"]["final_recall"] == 1.0
+    assert rows["message_granularity"]["context_recall"] == 1.0
+    assert rows["message_granularity"]["context_precision"] == 1.0
+    assert rows["message_granularity_low_floor"]["context_precision"] == 0.3333
+    comparison = next(
+        item
+        for item in report["comparisons"]
+        if item["a"]["policy"] == "message_granularity"
+        and item["b"]["policy"] == "message_granularity_low_floor"
+    )
+    assert comparison["events"] == 1
+    assert comparison["tokens"]["mean_diff"] < 0
+
+
+@pytest.mark.asyncio
+async def test_replaying_a_message_granularity_event_with_dual_is_refused(
+    isolated_runtime: Path, tmp_path: Path
+) -> None:
+    """An event is replayed only by its own kind; another kind is unreplayable."""
+    home = isolated_runtime
+    _home(home)
+    await _traced_mg(home)
+    report = replay.run(
+        home,
+        policies=["dual_granularity"],
+        out=tmp_path / "report.json",
+    )
+    row = report["policies"][0]
+    assert row["replayed"] == 0 and row["unreplayable"] == 1
+    assert "message_granularity" in row["failures"][0]
+
+
+@pytest.mark.asyncio
+async def test_message_granularity_replay_applies_the_recorded_screen_drops(
+    isolated_runtime: Path,
+) -> None:
+    """The screen's drops are a recorded input the replay keeps.
+
+    The screen drops one message of the recalled turn; the recorded final and
+    the replay both have the other message only, and the token estimate matches
+    the trace.
+    """
+
+    class DropAssistant(MGScreen):
+        async def __call__(
+            self,
+            agent: str,
+            subagent: str,
+            model: str,
+            messages: list[dict[str, Any]],
+        ) -> str:
+            document = str(messages[-1].get("content") or "")
+            drop = [
+                str(json.loads(line)["id"])
+                for line in document.splitlines()
+                if line.startswith('{"id"')
+                and str(json.loads(line)["id"]).endswith(".1")
+            ]
+            return json.dumps({"drop": drop})
+
+    home = isolated_runtime
+    _home(home)
+    await _traced_mg(home, screen=DropAssistant())
+    event = read_events(trace_file(home / "runtime" / "context-trace", "jack"))[0]
+    assert event["final"] == ["2.0"]
+    store = TurnStore(Path(event["database"]))
+    loaded = load_context_config(home / "context.yaml")
+    recorded = replay.replay_event(
+        event, store, loaded.messages_named("message_granularity")
+    )
+    assert recorded.target == [2] and recorded.matches_recorded
+    assert recorded.rendered_tokens == event["tokens"]

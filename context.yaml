@@ -130,6 +130,6 @@ trace:
 # Defaults for `python -m slife2.lab.replay` and the eval lane's `live_context`
 # policy list.
 eval:
-  policies: [dual_granularity]
+  policies: [dual_granularity, message_granularity]
   ceiling_sweep: []
   out: runtime/eval-report.json

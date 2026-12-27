@@ -77,6 +77,18 @@ def trace_files(path: Path) -> list[Path]:
     return []
 
 
+def rendered_tokens(event: Mapping[str, Any]) -> int:
+    """One event's rendered context estimate, whichever kind wrote it.
+
+    `dual_granularity` records `rendered.tokens` beside its per-turn costs;
+    `message_granularity` records the same estimate as `tokens`.
+    """
+    rendered = event.get("rendered")
+    if isinstance(rendered, Mapping):
+        return int(rendered.get("tokens") or 0)
+    return int(event.get("tokens") or 0)
+
+
 def read_events(path: Path) -> list[dict[str, Any]]:
     """Every event in *path*'s trace file(s), in file order.
 

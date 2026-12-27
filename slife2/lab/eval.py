@@ -6,8 +6,8 @@ whole suite under each named `messages.live_context` policy from the home's
 `context.yaml`, through the real agent server, the real context plugin and the
 real tool hub — so the decision model's keep/recall, the recall funnel, the
 screen, the live selector's compaction and the tools are the ones production
-runs.  Each condition runs that definition's whole dual-granularity contract —
-its rebuild arithmetic with the `messages.live_context` surface's shared
+runs.  Each condition runs that definition's whole contract — its kind's
+rebuild arithmetic with the `messages.live_context` surface's shared
 `compact_at` compaction threshold — and the report's provenance records the kind
 and settings and every surface's selected policy and surface settings.  Only the
 two external edges may be
@@ -83,7 +83,7 @@ from slife2.plugins.toolhub.server import build_server as build_hub
 
 from . import analysis
 from .cases import Case, CaseError, evaluate_expectation, load_cases
-from .trace import event_key, read_events, trace_file
+from .trace import event_key, read_events, rendered_tokens, trace_file
 
 REPORT_VERSION = 1
 
@@ -262,10 +262,7 @@ async def _run_case(
         (int(record.context_tokens) for record in task_records), default=0
     )
     events = read_events(trace_file(trace_dir, agent))
-    estimated = max(
-        (int((event.get("rendered") or {}).get("tokens") or 0) for event in events),
-        default=0,
-    )
+    estimated = max((rendered_tokens(event) for event in events), default=0)
     relevant_ids = (
         [history_ids[index - 1] for index in case.relevant] if case.relevant else []
     )

@@ -26,6 +26,17 @@ from typing import Any, Protocol
 from slife2.libs.plugin.protocol import unreadable
 from slife2.libs.turn.messages import Message
 
+#: Policy parameters the offline replay recomputes from a recorded event.
+#: Anything outside this list shaped the live retrieval and is reported as
+#: inherited from the recorded event (a definition that changes one is flagged
+#: in its row rather than silently presented as replayed).
+REPLAYED_SETTINGS: tuple[str, ...] = (
+    "ceiling",
+    "min_similarity",
+    "rerank_min_score",
+)
+INHERITED_SETTINGS: tuple[str, ...] = ("keyword_weight", "recall_page_limit")
+
 
 @dataclass(frozen=True)
 class HarnessTool:
@@ -691,9 +702,12 @@ class MessagesRuntime(Protocol):
     ) -> dict[str, Any]:
         """One recorded rebuild event put through this policy, as a `Replayed` field dict.
 
-        A kind whose trace is not the rebuild envelope raises `ValueError`
-        (`slife2.lab.replay` records that as an unreplayable event), so the
-        offline lane is per kind like every other decision.
+        Each kind reads its own trace payload: the recorded decision, screen
+        and funnel are the event's inputs, and the mechanical arithmetic
+        (`REPLAYED_SETTINGS`) is recomputed from the stored rows.  A malformed
+        or damaged event raises `ValueError`, which `slife2.lab.replay` records
+        as an unreplayable event; the lane dispatches by kind and refuses an
+        event recorded by another kind.
         """
         ...
 

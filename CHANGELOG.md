@@ -43,6 +43,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `dual_granularity` and `message_granularity` are defined in the shipped
   `context.yaml` and selected with `live_context.policy:`; the selected
   policy's harness tools are added to `autoload` automatically.
+- The eval lane and offline replay cover `message_granularity` as well as
+  `dual_granularity`: its trace records the recall funnel, head/tail token cost,
+  base cost/budget, the screen's offer/keep and the pre-trim historical keep,
+  and `MessagesRuntime.replay_event` recomputes closure, the message budget and
+  the budget trim from the stored rows (re-gating the recorded funnel's score
+  floors; `keyword_weight`/`recall_page_limit` inherited and flagged). Replay
+  dispatches by policy kind and refuses an event another kind recorded;
+  `ContextConfig.selecting` keeps the selected live_context policy's harness
+  tools in `autoload`, eval's estimated-context-token read handles both trace
+  shapes, and the shipped `context.yaml` `eval.policies` lists both shipped
+  definitions.
 - `messages.tool_result` gains the `keep_head_tail_dump` kind: an oversized
   tool result keeps its head and tail (the bytes left after the `[DUMP:…]`
   address are split evenly between the two ends, by UTF-8 bytes), omits the

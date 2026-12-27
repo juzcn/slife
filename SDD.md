@@ -1477,9 +1477,9 @@ and the store are untouched; it resets at turn start and on a rebuild.
 The kind's agent tools are parameterless (`_context_select`, `_context_trim`;
 `context_usage` is the fixed usage read every kind gets); its decision calls
 advertise `_message_select`, `_message_screen` and `_message_trim` (§5.3). The
-trace carries the common
-envelope with message-id payload; offline replay is the dual kind's — a
-`message_granularity` event is reported unreplayable until the kind has one.
+trace carries the common envelope with the message-address payload the offline
+replay reads: the recall funnel, head/tail token costs, base cost and budget,
+the screen's offer/keep and the pre-trim historical keep.
 
 **Why word-shaped queries.** On the live turn log, a sentence-shaped keyword
 query fired on 0 of 16 queries; a word-shaped query fired on 10 of 15 and found
@@ -1577,15 +1577,20 @@ shared `compact_at`.
 Offline replay (`slife2.lab.replay`) asks the policy's kind runtime
 (`MessagesRuntime.replay_event`): the `dual_granularity` kind recomputes its
 rebuild half — ceiling, `min_similarity`, `rerank_min_score`, cost, fit and
-render — from the recorded funnel; `keyword_weight` and `recall_page_limit`
+render — from the recorded funnel; the `message_granularity` kind re-gates the
+recorded recall funnel by `min_similarity` and `rerank_min_score`, takes the
+recorded select keep and screen drops as inputs, and recomputes closure, the
+message budget (`ceiling × prompt_window − head/tail base`) and the budget trim
+from the stored rows, so `matches_recorded` compares its replayed final message
+selection with the recorded final. `keyword_weight` and `recall_page_limit`
 shaped the live retrieval, so they are inherited from the recorded event and a
 definition that changes them is flagged in its row rather than silently
 presented as replayed. The compaction threshold belongs to the live run: replay
 records the definitions' and surfaces' settings in provenance and does not
 replay a turn's compaction. An event recorded under `no_headroom` has no candidate pool,
 so a larger ceiling is reported as `pool_missing` rather than read as an empty
-recall. The `message_granularity` kind has no offline replay yet: its event is
-reported unreplayable.
+recall. An event is replayed only by a policy of the kind that recorded it; a
+cross-kind attempt is reported unreplayable.
 
 **One budget, and it is the ceiling's.** The kept turns are the conversation's
 in-hand context and stand as the decision chose them — the harness never cuts

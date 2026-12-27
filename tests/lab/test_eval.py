@@ -54,6 +54,17 @@ messages:
       dual_granularity_tiny:
         kind: dual_granularity
         ceiling: 0.0001
+      message_granularity:
+        kind: message_granularity
+        ceiling: 0.8
+        recall_page_limit: 80
+        min_similarity: 0.52
+        keyword_weight: 1.0
+        rerank_min_score: 0.3
+        decision_output: 1024
+      message_granularity_tiny:
+        kind: message_granularity
+        ceiling: 0.0001
 trace:
   enabled: false
   path: runtime/context-trace
@@ -430,3 +441,102 @@ def test_main_refuses_a_missing_case_file(
     )
     assert code == 2
     assert "no cases file" in capsys.readouterr().err
+
+
+def _is_mg_document(text: str) -> bool:
+    """Whether a decision seam's text is a message_granularity document."""
+    return any(line.startswith('{"id"') for line in text.splitlines())
+
+
+async def _decide_any(
+    agent: str,
+    subagent: str,
+    model: str,
+    messages: list[dict[str, Any]],
+    *,
+    usage: str = "",
+) -> str:
+    """A decision seam that answers either kind's decision call."""
+    text = "\n".join(str(message.get("content") or "") for message in messages)
+    if _is_mg_document(text):
+        recall = {"query": "trump"} if "trump" in text else {}
+        return json.dumps({"drop": [], "recall": recall})
+    return await _decide(agent, subagent, model, messages, usage=usage)
+
+
+class _ScreenAny:
+    """A recall screen that answers either kind's screen call."""
+
+    async def __call__(
+        self,
+        agent: str,
+        subagent: str,
+        model: str,
+        messages: list[dict[str, Any]],
+    ) -> str:
+        text = "\n".join(str(message.get("content") or "") for message in messages)
+        if _is_mg_document(text):
+            return json.dumps({"drop": []})
+        ids = [
+            int(json.loads(match.group(1))["turn_id"])
+            for message in messages
+            if isinstance(message.get("content"), str)
+            for match in re.finditer(r"\[TURN:(\{[^}]*\})", message["content"])
+        ]
+        return json.dumps({"keep": {"turn_ids": ids}})
+
+
+@pytest.mark.asyncio
+async def test_the_matrix_runs_dual_and_message_granularity(
+    isolated_runtime: Path, tmp_path: Path
+) -> None:
+    """Both shipped kinds run through the eval lane in one matrix.
+
+    `selecting` keeps the selected policy's harness tools in `autoload` across
+    kinds, so the message-granularity condition reaches its own decision
+    tools; its recall, cost estimate from the trace and tiny-ceiling counterfactual
+    are measured beside the dual condition's.
+    """
+    home = _home(isolated_runtime)
+    cases_path = tmp_path / "cases.yaml"
+    cases_path.write_text(CASES, encoding="utf-8")
+    config = replace(
+        _config_with_window(4000),
+        context_config=load_context_config(home / "context.yaml"),
+    )
+    report = await lab_eval.run(
+        home,
+        cases_path,
+        policies=[
+            "dual_granularity",
+            "message_granularity",
+            "message_granularity_tiny",
+        ],
+        config=config,
+        embedder=EMBEDDER,
+        ask=_decide_any,
+        screen=_ScreenAny(),
+        backend=AlwaysAnswer(),
+        hub_transports=plugin_transports(config),
+        out=tmp_path / "matrix.json",
+        seed=7,
+        resamples=100,
+    )
+    assert report["provenance"]["policies"]["message_granularity"]["kind"] == (
+        "message_granularity"
+    )
+    by_case_policy = {(row["case"], row["policy"]): row for row in report["rows"]}
+    dual = by_case_policy[("recall-trump", "dual_granularity")]
+    mg = by_case_policy[("recall-trump", "message_granularity")]
+    tiny = by_case_policy[("recall-trump", "message_granularity_tiny")]
+    assert dual["status"] == "ok" and dual["context_recall"] == 1.0
+    assert mg["status"] == "ok" and mg["success"] is True
+    assert mg["context_recall"] == 1.0
+    assert mg["rebuilds"] >= 1
+    assert mg["estimated_context_tokens"] > 0
+    assert tiny["context_recall"] == 0.0
+    assert by_case_policy[("plain", "message_granularity")]["context_recall"] is None
+    aggregates = {row["policy"]: row for row in report["aggregates"]}
+    assert aggregates["dual_granularity"]["context_recall"] == 1.0
+    assert aggregates["message_granularity"]["context_recall"] == 1.0
+    assert aggregates["message_granularity_tiny"]["context_recall"] == 0.0

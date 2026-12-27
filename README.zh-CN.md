@@ -453,7 +453,7 @@ messages:
         bytes: 32768         # 头尾平均保留，省略中部，完整输出 dump 到文件
   live_context:
     compact_at: 0.9            # surface 级共享参数；0 关闭自动压缩
-    policy: dual_granularity
+    policy: message_granularity
     policies:
       dual_granularity:
         kind: dual_granularity
@@ -462,11 +462,15 @@ messages:
         min_similarity: 0.52
         keyword_weight: 1.0
         rerank_min_score: 0.3
+      message_granularity:
+        kind: message_granularity
+        ceiling: 0.8
+        decision_output: 1024
 trace:
   enabled: false             # true 时每次 rebuild 写一条 JSONL 事件
   path: runtime/context-trace
 eval:
-  policies: [dual_granularity] # slife2.lab.replay 与 eval lane 的默认值
+  policies: [dual_granularity, message_granularity] # slife2.lab.replay 与 eval lane 的默认值
   ceiling_sweep: []
   out: runtime/eval-report.json
 ```
@@ -477,7 +481,7 @@ eval:
 
 `context.yaml` 也是配置上下文实验的地方；不打开就什么都不运行。线上运行的是通用 agent，实验平台共享它的配置界面而不是另起一套模式，因此在这里度量的 policy 定义就是 agent 实际运行的策略。把 `trace.enabled: true` 打开后，context 插件会在 trace 路径下为每次 rebuild 写一条 JSONL 事件——事件 id、slife2 版本、policy 名、kind 与 settings、决策、embedding 与 rerank 模型信息、带相似度与 rerank 分数的候选、每轮成本、预算算术、选择结果与渲染估算——不写入 `turns.db`。
 
-`python -m slife2.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...] [--labels FILE]` 会离线把这些事件按具名定义（ceiling、`min_similarity`、`rerank_min_score`、成本、fit 与 render）重放，并写出 `eval.out` 指定的指标报告：决策计数、turn 语料画像与组成、每个 policy 的溢出、token、轮数、超预算、headroom 与匹配计数，附带 bootstrap 区间与 policy 间配对检验。`keyword_weight` 与 `recall_page_limit` 来自记录的检索结果，定义改了它们会被标记。`--labels` 增加带相关性标注的 recall 指标，`--csv`、`--outcomes` 导出汇总表与逐事件表。
+`python -m slife2.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...] [--labels FILE]` 会离线把这些事件按具名定义（ceiling、`min_similarity`、`rerank_min_score`、成本、fit 与 render；对 `message_granularity` 则是召回漏斗重新过阈值、closure、消息预算与预算裁剪）重放，并写出 `eval.out` 指定的指标报告：决策计数、turn 语料画像与组成、每个 policy 的溢出、token、轮数、超预算、headroom 与匹配计数，附带 bootstrap 区间与 policy 间配对检验。`keyword_weight` 与 `recall_page_limit` 来自记录的检索结果，定义改了它们会被标记；事件只能由记录它的同一 kind 的 policy 重放。`--labels` 增加带相关性标注的 recall 指标，`--csv`、`--outcomes` 导出汇总表与逐事件表。
 
 `python -m slife2.lab.eval --home <data> --cases <file> [--policy NAME ...] [--repeat N]` 运行 eval lane：每个 case 在真实 turn 流水线上按每个具名 `messages.live_context` policy 执行，记录模型调用与 rebuild trace，并给出每个 policy 的成功率、上下文 recall 与成本指标。每个条件运行该定义的重建算术，并共用 `messages.live_context` surface 的 `compact_at` 压缩阈值——报告 provenance 会记录该定义的设置、surface 设置以及每个 surface 选中的策略。case 文件是 YAML：
 

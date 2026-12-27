@@ -244,12 +244,37 @@ class ContextConfig:
         }
 
     def selecting(self, path: str, name: str) -> ContextConfig:
-        """A copy with surface *path* selecting definition *name*."""
+        """A copy with surface *path* selecting definition *name*.
+
+        Selecting a `messages.live_context` definition also updates the
+        selected `tool_schema.tool_load` definition's `autoload`: the previous
+        policy's own tools leave and the selected policy's enter, keeping the
+        invariant the loader enforces for the selected policy's harness tools.
+        """
         self.named(path, name)
         surface = self.surfaces[path]
-        return replace(
-            self, surfaces={**self.surfaces, path: replace(surface, selected=name)}
-        )
+        surfaces = {**self.surfaces, path: replace(surface, selected=name)}
+        if path == "messages.live_context":
+            load_surface = surfaces.get("tool_schema.tool_load")
+            if load_surface is not None:
+                old_tools = surface.policy().required_tools()
+                new_tools = surface.policies[name].required_tools()
+                load = load_surface.policy()
+                autoload = tuple(
+                    item for item in load.settings.autoload if item not in old_tools
+                )
+                autoload = (
+                    *autoload,
+                    *(item for item in new_tools if item not in autoload),
+                )
+                updated = replace(
+                    load, settings=replace(load.settings, autoload=autoload)
+                )
+                surfaces["tool_schema.tool_load"] = replace(
+                    load_surface,
+                    policies={**load_surface.policies, updated.name: updated},
+                )
+        return replace(self, surfaces=surfaces)
 
     def _home(self, fallback: Path) -> Path:
         return self.path.parent if self.path is not None else fallback
