@@ -446,3 +446,22 @@ messages:
     )
     with pytest.raises(ContextConfigError, match="missing .*_context_select"):
         load_context_config(_write(tmp_path, stale))
+
+
+def test_the_e2e_lanes_context_file_loads_with_the_selected_policy(
+    tmp_path: Path,
+) -> None:
+    """The e2e lane's generated `context.yaml` carries its policy's tools.
+
+    The lane writes `required_autoload(policy)`; its hand-kept copy fell behind
+    when the context tools moved out of `REQUIRED_AUTOLOAD`, and the fast lane
+    never loaded that generated file.
+    """
+    from tests.e2e.conftest import _config_text
+
+    _home, _machine, context = _config_text("http://stub", {"agent": 1}, 2)
+    loaded = load_context_config(_write(tmp_path, context))
+    policy = loaded.messages_policy()
+    assert policy.kind == "dual_granularity"
+    autoload = loaded.tool_load_policy().settings.autoload
+    assert set(required_autoload(policy)) <= set(autoload)

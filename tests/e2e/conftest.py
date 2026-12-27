@@ -44,7 +44,8 @@ import slife2.helpers.timeouts as _T
 from slife2.libs.host import launcher, statefile
 from slife2.libs.host.config import LOCAL_SERVERS, load
 from slife2.libs.host.paths import DATA_ENV_VAR, MACHINE_ENV_VAR
-from slife2.libs.turn.policy import REQUIRED_AUTOLOAD
+from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+from slife2.libs.turn.policy import required_autoload
 from tests.e2e.edges import (
     MODEL,
     WECHAT_AGENT,
@@ -155,11 +156,14 @@ def _config_text(
     The addresses are the machine's; the context surfaces are the home's.
     """
     servers = "\n".join(f"  {name}: {{port: {port}}}" for name, port in ports.items())
-    # **The names the system works by are read from their one spelling.**  A
+    # **The names the system works by are read from their one spelling** —
+    # the base `REQUIRED_AUTOLOAD` plus the selected policy's own tools.  A
     # copy here is a copy that falls behind (it did when `_context_compact`
     # arrived), and the e2e lane is outside the fast run that would have said
     # so — its first sign is every scenario failing to load this file.
-    required = "\n".join(f"          - {name}" for name in REQUIRED_AUTOLOAD)
+    required = "\n".join(
+        f"          - {name}" for name in required_autoload(DUAL_GRANULARITY)
+    )
     home = f"""\
 # Written by the e2e test: no sections a turn does not need; the addresses are
 # in the machine file beside it and the context surfaces in context.yaml.
