@@ -35,7 +35,7 @@ from collections.abc import (
     Iterable,
     Mapping,
 )
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import httpx2
@@ -44,6 +44,7 @@ from fastmcp import Context, FastMCP
 from slife2.helpers.text import encodable
 from slife2.libs.host.config import (
     Config,
+    ModelSettings,
     ProviderSettings,
     load_cached,
     unresolved_reference,
@@ -291,6 +292,20 @@ def forced_tool(tools: list[ToolSpec], tool_choice: str) -> None:
             f"tool_choice {tool_choice!r} names a tool the call does not send "
             f"(tools: {names})"
         )
+
+
+def honor_strict(tools: list[ToolSpec], settings: ModelSettings) -> list[ToolSpec]:
+    """The tools with `strict` as this model's endpoint can take it.
+
+    `compat.strict: omit` is the escape hatch for a gateway that refuses the
+    field (the same quirk an operator names for `thinking` or `stream_usage`):
+    the request carries no strict flag at all.  An absent `compat.strict` sends
+    it on every tool that asks for it, which is the decision tools only — every
+    ordinary agent tool has `ToolSpec.strict` false and its wire is unchanged.
+    """
+    if settings.strict != "omit":
+        return tools
+    return [replace(tool, strict=False) if tool.strict else tool for tool in tools]
 
 
 def wire_safe(value: Any) -> Any:

@@ -142,11 +142,14 @@ RECALL_REPLY: dict[str, Any] = {
             "description": (
                 "The earlier turns the current work needs and that are not in "
                 "hand: questions (`sentences`), words (`query`), a period "
-                "(`since`/`until`), and which end survives (`anchor`). An empty "
-                "object `{}` says nothing outside is needed. The recall "
-                "searches only the turn log outside the turns in hand."
+                "(`since`/`until`), and which end survives (`anchor`). Every "
+                "field is always given — null (or an empty list or string) "
+                "means the field is not used, and every field null or empty "
+                "says nothing outside is needed. The recall searches only the "
+                "turn log outside the turns in hand."
             ),
             "additionalProperties": False,
+            "required": ["sentences", "query", "since", "until", "anchor"],
             "properties": {
                 "sentences": {
                     "description": (
@@ -154,9 +157,9 @@ RECALL_REPLY: dict[str, Any] = {
                         "your own words, one sentence per idea. Read by meaning; "
                         "several sentences are several questions. A follow-up "
                         "whose subject is no longer in hand carries it into the "
-                        "sentence."
+                        "sentence. null when no question is asked."
                     ),
-                    "type": "array",
+                    "type": ["array", "null"],
                     "items": {"type": "string"},
                 },
                 "query": {
@@ -166,29 +169,37 @@ RECALL_REPLY: dict[str, Any] = {
                         "fallback when no sentence names the subject; without a "
                         "sentence it is also read by meaning. A query with no "
                         "word in it is dropped, and without a sentence that "
-                        "drops the recall."
+                        "drops the recall. null when no words are given."
                     ),
-                    "type": "string",
+                    "type": ["string", "null"],
                 },
                 "since": {
-                    "description": f"Start of a period. Takes {BOUND_GRAMMAR}.",
-                    "type": "string",
+                    "description": (
+                        f"Start of a period. Takes {BOUND_GRAMMAR}. null when "
+                        "no period is given."
+                    ),
+                    "type": ["string", "null"],
                 },
                 "until": {
-                    "description": ('End of a period, in the same grammar as "since".'),
-                    "type": "string",
+                    "description": (
+                        'End of a period, in the same grammar as "since". null '
+                        "when no period is given."
+                    ),
+                    "type": ["string", "null"],
                 },
                 "anchor": {
-                    "type": "string",
                     "description": (
-                        "Which end of a period to recall from; omit for the "
+                        "Which end of a period to recall from; null for the "
                         "newest end. A period recall may truncate as the context "
                         "is bounded, and this chooses which end survives. A "
                         "question recall ignores it: relevance decides which end "
                         "the budget spends from. Alone, it reads the whole log "
                         "from that end."
                     ),
-                    "enum": ["newest", "oldest"],
+                    "anyOf": [
+                        {"type": "string", "enum": ["newest", "oldest"]},
+                        {"type": "null"},
+                    ],
                 },
             },
         },

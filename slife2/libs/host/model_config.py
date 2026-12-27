@@ -49,6 +49,7 @@ Api = Literal["openai-completions", "anthropic-messages", "openai-responses"]
 Modality = Literal["text", "image", "document", "audio"]
 Thinking = Literal["enabled", "disabled", "omit"]
 StreamUsage = Literal["omit"]
+Strict = Literal["omit"]
 CacheControl = Literal["ephemeral", "5m", "1h"]
 
 
@@ -78,6 +79,10 @@ class Compat(BaseModel):
     cache_control: CacheControl | None = Field(
         description="Anthropic's automatic prompt cache: `ephemeral`, `5m` or "
         "`1h`; null sends nothing."
+    )
+    strict: Strict | None = Field(
+        description="`omit` for a gateway that rejects the strict tool field; "
+        "null sends it on the decision tools."
     )
 
 
@@ -153,6 +158,7 @@ COMPAT_DEFAULTS: dict[str, Any] = {
     "stream_usage": None,
     "store": None,
     "cache_control": None,
+    "strict": None,
 }
 
 #: What a file that omits a model field means.  The loader merges these under

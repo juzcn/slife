@@ -56,44 +56,57 @@ def _recall_schema() -> dict[str, Any]:
         "description": (
             "The earlier turns the current work needs and that are not in hand: "
             "questions (`sentences`), words (`query`), a period "
-            "(`since`/`until`), and which end survives (`anchor`). An empty "
-            "object `{}` says nothing outside is needed. Leave `recall` as `{}` "
-            "on a page that does not hold the running turn."
+            "(`since`/`until`), and which end survives (`anchor`). Every field "
+            "is always given — null (or an empty list or string) means the "
+            "field is not used, and every field null or empty says nothing "
+            "outside is needed. Leave every field null or empty on a page that "
+            "does not hold the running turn."
         ),
         "additionalProperties": False,
+        "required": ["sentences", "query", "since", "until", "anchor"],
         "properties": {
             "sentences": {
                 "description": (
                     "What the current work needs from the earlier turns, in "
                     "your own words, one sentence per idea. Read by meaning; "
-                    "several sentences are several questions."
+                    "several sentences are several questions. null when no "
+                    "question is asked."
                 ),
-                "type": "array",
+                "type": ["array", "null"],
                 "items": {"type": "string"},
             },
             "query": {
                 "description": (
                     "Words the keyword leg should find — names, paths, exact "
                     "strings — for what the current work needs. Without a "
-                    "sentence it is also read by meaning."
+                    "sentence it is also read by meaning. null when no words "
+                    "are given."
                 ),
-                "type": "string",
+                "type": ["string", "null"],
             },
             "since": {
-                "description": f"Start of a period. Takes {BOUND_GRAMMAR}.",
-                "type": "string",
+                "description": (
+                    f"Start of a period. Takes {BOUND_GRAMMAR}. null when no "
+                    "period is given."
+                ),
+                "type": ["string", "null"],
             },
             "until": {
-                "description": 'End of a period, in the same grammar as "since".',
-                "type": "string",
+                "description": (
+                    'End of a period, in the same grammar as "since". null '
+                    "when no period is given."
+                ),
+                "type": ["string", "null"],
             },
             "anchor": {
-                "type": "string",
                 "description": (
-                    "Which end of a period to recall from; omit for the newest "
+                    "Which end of a period to recall from; null for the newest "
                     "end. A question recall ignores it."
                 ),
-                "enum": ["newest", "oldest"],
+                "anyOf": [
+                    {"type": "string", "enum": ["newest", "oldest"]},
+                    {"type": "null"},
+                ],
             },
         },
     }

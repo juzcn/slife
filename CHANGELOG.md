@@ -25,6 +25,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   listing tool and a config edit — `cannot read <path>: …` for YAML it cannot
   parse, `<path>: expected a mapping at the top level` for a top level that is
   not a mapping — so the same problem is recognisable wherever it is reported.
+- Decision calls ask for strict structured output: the one advertised tool is
+  sent with `strict: true` unless the model sets `compat.strict: omit`, and the
+  decision schemas are strict-compatible (every object sets
+  `additionalProperties: false` and lists every property in `required`; the
+  recall fields are always present and nullable, all-null meaning no recall).
+  The decision-model contract (templates, schema descriptions, SDD §5.3) states
+  it.
+
+### Fixed
+
+- Decision calls really disable thinking: the Anthropic wire sends
+  `thinking: {"type": "disabled"}` (keeping the decision's `temperature: 0` and
+  dropping past reasoning blocks) and the Responses wire sends
+  `reasoning: {"effort": "none"}` instead of omitting the field;
+  `compat.thinking: omit` stays the gateway escape hatch. A model whose endpoint
+  defaults to reasoning when the field is absent (bailian's
+  deepseek-v4.1-flash) spent 17k–27k tokens and 100–185 s thinking before
+  answering a decision, enough for the turn-boundary `_context_select` to hit
+  the 300 s context RPC timeout.
+- A context-plugin decision, screen or trim call that receives no chunk for
+  `work.stall` (120 s) now fails with `StreamStallError` and takes its kind's
+  fail-open path, instead of holding the rebuild until the agent's 300 s RPC
+  clock reports a raw transport timeout.
 
 ## [0.9.1] - 2026-12-27
 

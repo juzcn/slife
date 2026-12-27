@@ -1247,6 +1247,11 @@ class ModelSettings:
     #: the other two wires have no such parameter.  See
     #: `slife2.plugins.llm.anthropic_server.cache_control_parameter`.
     cache_control: str = ""
+    #: `compat.strict` — `omit` for a gateway that rejects the strict tool
+    #: field; absent sends it on the tools that ask for it (the decision
+    #: tools, `ToolSpec.strict`).  Every adapter reads it through
+    #: `server_common.honor_strict`.
+    strict: str = ""
 
     @property
     def accepts_images(self) -> bool:
@@ -4428,6 +4433,7 @@ def _model_settings(cfg: ModelConfig) -> ModelSettings:
         stream_usage=cfg.compat.stream_usage or "",
         store=cfg.compat.store,
         cache_control=cfg.compat.cache_control or "",
+        strict=cfg.compat.strict or "",
     )
 
 

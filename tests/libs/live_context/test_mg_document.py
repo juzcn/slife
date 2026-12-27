@@ -440,6 +440,70 @@ def test_the_decision_schemas_require_a_drop_list() -> None:
     assert "recall" not in TRIM_REPLY["properties"]
 
 
+def _strict_problems(schema: Any, path: str = "$") -> list[str]:
+    """What about *schema* a provider's strict tool mode would refuse.
+
+    OpenAI's strict mode requires every object to set `additionalProperties:
+    false` and list every property in `required` (optional values are nullable);
+    Anthropic's strict subset additionally refuses `maxItems`/`uniqueItems` and
+    the like, and wants an enum with null as an `anyOf` branch.  One walker so
+    every decision schema is checked the same way.
+    """
+    problems: list[str] = []
+    if not isinstance(schema, dict):
+        return problems
+    for banned in ("maxItems", "minItems", "uniqueItems", "oneOf", "not", "allOf"):
+        if banned in schema:
+            problems.append(f"{path}: unsupported keyword {banned}")
+    if "properties" in schema:
+        if schema.get("additionalProperties") is not False:
+            problems.append(f"{path}: additionalProperties must be false")
+        props = set(schema.get("properties") or {})
+        missing = sorted(props - set(schema.get("required") or []))
+        if missing:
+            problems.append(f"{path}: properties not required: {missing}")
+        for name, sub in (schema.get("properties") or {}).items():
+            problems.extend(_strict_problems(sub, f"{path}.{name}"))
+    if "items" in schema:
+        problems.extend(_strict_problems(schema["items"], f"{path}[]"))
+    for index, branch in enumerate(schema.get("anyOf") or []):
+        problems.extend(_strict_problems(branch, f"{path}.anyOf[{index}]"))
+    return problems
+
+
+def test_the_decision_schemas_are_strict_compatible() -> None:
+    """The decision tools are sent `strict: true`, so their schemas must pass."""
+    for name, schema in (
+        ("SELECT_REPLY", SELECT_REPLY),
+        ("SCREEN_REPLY", SCREEN_REPLY),
+        ("TRIM_REPLY", TRIM_REPLY),
+    ):
+        assert _strict_problems(schema) == [], name
+
+    recall = SELECT_REPLY["properties"]["recall"]
+    assert recall["required"] == ["sentences", "query", "since", "until", "anchor"]
+    assert recall["properties"]["sentences"]["type"] == ["array", "null"]
+    assert recall["properties"]["query"]["type"] == ["string", "null"]
+    assert recall["properties"]["since"]["type"] == ["string", "null"]
+    assert recall["properties"]["until"]["type"] == ["string", "null"]
+    assert recall["properties"]["anchor"]["anyOf"] == [
+        {"type": "string", "enum": ["newest", "oldest"]},
+        {"type": "null"},
+    ]
+
+
+def test_a_recall_of_all_null_fields_is_no_recall() -> None:
+    """The strict schema makes every recall field always present; all of them
+    null (or empty) is the answer "nothing outside is needed"."""
+    dropped, reason = parse_decision(
+        '{"drop": [], "recall": {"sentences": null, "query": null, '
+        '"since": null, "until": null, "anchor": null}}',
+        allow_recall=True,
+    )
+    assert reason == ""
+    assert dropped == Dropped(drop=[], recall=None)
+
+
 # ── the policy and the state codec ───────────────────────────────────────────
 
 

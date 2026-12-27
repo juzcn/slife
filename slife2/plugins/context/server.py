@@ -88,8 +88,10 @@ the persisted list and the write that maintains it, which both are.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
+import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -98,7 +100,9 @@ from typing import Any, Protocol
 from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
 
+import slife2.helpers.timeouts as _T
 from slife2.clients.embedder import EmbedderConnection
+from slife2.clients.model import StreamStallError
 from slife2.helpers.threads import off_loop
 from slife2.lab.trace import write_event
 from slife2.libs.host.config import (
@@ -248,10 +252,12 @@ async def _ask_material(
     returns the call's raw argument text.
 
     **The call is structured.**  The one tool advertised is the kind's, forced
-    by `tool_choice`, with the reply schema as its `parameters`; the
-    instruction the kind wrote travels as a message.  A model left free in a
-    tool-heavy conversation continues the conversation's own calls instead of
-    deciding; a forced tool has nowhere else to put the answer.
+    by `tool_choice`, with the reply schema as its `parameters`, and
+    `strict: true` asks the provider to validate the call's input against that
+    schema (`compat.strict: omit` suppresses the field for a gateway that
+    refuses it); the instruction the kind wrote travels as a message.  A model
+    left free in a tool-heavy conversation continues the conversation's own
+    calls instead of deciding; a forced tool has nowhere else to put the answer.
 
     **The tool is named, not run.**  For the decision tools the forced name is
     the real tool's; a recall screen has no real tool and names its own
@@ -281,6 +287,7 @@ async def _ask_material(
         name=plan.tool.name,
         description=plan.tool.description,
         parameters=dict(plan.tool.schema),
+        strict=True,
     )
     result = await _stream_chat(
         config,
@@ -395,6 +402,44 @@ async def _ask_screen(
     )
 
 
+async def _watched_stream_call(client: Client, arguments: dict[str, Any]) -> Any:
+    """One `stream_chat` call with the agent loop's stall watchdog.
+
+    **A stall, not a total clock.**  The deadline sits on the wait for the next
+    progress chunk and every chunk restarts it — the rule
+    `slife2.clients.model.MCPBackend._drain` states for a turn's own model call:
+    a slow-but-live answer is never cut, and a provider that has gone quiet for
+    `work.stall` seconds is indistinguishable from one that has hung.  The
+    progress handler exists only to feed that clock; its notifications stay on
+    this hop and reach no transcript or observer.
+    """
+    stall = _T.timeouts.work.stall
+    last = time.monotonic()
+
+    async def on_progress(
+        progress: float, total: float | None, message: str | None
+    ) -> None:
+        nonlocal last
+        last = time.monotonic()
+
+    task = asyncio.create_task(
+        client.call_tool("stream_chat", arguments, progress_handler=on_progress)
+    )
+    try:
+        while True:
+            remaining = stall - (time.monotonic() - last)
+            if remaining <= 0:
+                raise StreamStallError(stall)
+            done, _ = await asyncio.wait({task}, timeout=remaining)
+            if task in done:
+                return await task
+    finally:
+        if not task.done():
+            task.cancel()
+        with contextlib.suppress(BaseException):
+            await task
+
+
 async def _stream_chat(
     config: Config,
     clients: dict[str, Client],
@@ -414,21 +459,21 @@ async def _stream_chat(
     **The call is structured and silent.**  `tools` is the one decision tool and
     `tool_choice` forces it, so the provider returns a tool call rather than
     content; `thinking` is the per-call override that makes a forced choice
-    legal on a thinking endpoint.  No progress handler is passed, which is what
-    makes the call silent: the server reports progress only to a caller that
-    asked for a token, so a decision reaches no transcript and no observer by
-    construction rather than by a filter somebody has to remember.
+    legal on a thinking endpoint.  The progress handler attached below exists
+    only to feed the stall watchdog: the server reports progress only to a
+    caller that asked for a token, and those notifications stay on this hop, so
+    a decision reaches no transcript and no observer.
 
     The client is opened once per *model server* and kept for the process — the
     agent server's arrangement, for the agent server's reason: a handshake per
     call is a handshake per call.  Keyed by URL because a server speaks one wire
     format for every provider that uses it.
 
-    **No timeout of its own.**  This is a model call like the turn's own, so it
-    is bounded where every model call is — the provider's own limits inside the
-    model server — and a slow answer only makes the turn late.  A second, shorter
-    clock here was a knob with no job: it turned a working-but-slow provider
-    into a refused decision, and the refusal looked exactly like a broken one.
+    **No total timeout, but a stall watchdog.**  A slow-but-live answer is the
+    model service's business and only makes the turn late; a provider that sends
+    no chunk for `work.stall` is declared stalled (`StreamStallError`), the same
+    rule the loop's own model call applies, so the caller's fail-open path
+    reports the reason instead of the turn hanging on the context RPC's clock.
 
     **An answer this build cannot read is refused, not read as a silent one.**
     FastMCP leaves `CallToolResult.data` as `None` whenever the far end sent no
@@ -449,8 +494,8 @@ async def _stream_chat(
                 name=API_SERVER_NAMES[provider.api],
                 fallback_tool="stream_chat",
             )
-    result = await clients[url].call_tool(
-        "stream_chat",
+    result = await _watched_stream_call(
+        clients[url],
         {
             "provider": name,
             "model": settings.model,

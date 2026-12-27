@@ -48,6 +48,7 @@ from slife2.plugins.llm.server_common import (
     build_backend_server,
     content_parts,
     forced_tool,
+    honor_strict,
     read_int,
     render_tool_result,
     sdk_client_factory,
@@ -303,7 +304,8 @@ def to_responses_tools(tools: list[ToolSpec]) -> list[dict[str, Any]]:
     Flat is the whole difference from chat-completions: there is no `function`
     wrapper, so `name`, `description` and `parameters` sit at the top level
     beside `type`.  Sending the nested shape here is a 400 that names a field
-    the config never mentioned.
+    the config never mentioned.  A tool that asks for it carries `strict: true`
+    at the same top level.
     """
     return [
         {
@@ -311,6 +313,7 @@ def to_responses_tools(tools: list[ToolSpec]) -> list[dict[str, Any]]:
             "name": tool.name,
             "description": tool.description,
             "parameters": tool.parameters,
+            **({"strict": True} if tool.strict else {}),
         }
         for tool in tools
     ]
@@ -326,11 +329,17 @@ def reasoning_parameter(settings: ModelSettings) -> dict[str, Any] | None:
     config does not claim reasons would be sent a parameter it has no use for,
     and possibly one it rejects.
 
-    `compat.thinking: omit` or `disabled` suppress it, for a gateway that
-    rejects the field while reasoning anyway — the same escape hatch the other
-    two backends offer, because the gateways that need it are the same ones.
+    **Leaving the field out is not "off".**  This API's reasoning models reason
+    by default; `disabled` (the decision calls' per-call override) therefore
+    sends the explicit `{"effort": "none"}`, and `omit` sends nothing at all —
+    the escape hatch for a gateway that rejects the field while reasoning
+    anyway, the same one the other two backends offer.
     """
-    if not settings.reasoning or settings.thinking in ("omit", "disabled"):
+    if settings.thinking == "omit":
+        return None
+    if settings.thinking == "disabled":
+        return {"effort": "none"}
+    if not settings.reasoning:
         return None
     return {"summary": "auto"}
 
@@ -369,17 +378,18 @@ def build_request(
     the model's configured value for this call; the forced-choice guard is
     `server_common.forced_tool`.
     """
-    if thinking and settings.reasoning:
+    if thinking and settings.reasoning and settings.thinking != "omit":
         settings = replace(settings, thinking=thinking)
     if temperature is not None:
         settings = replace(settings, temperature=temperature)
     forced_tool(tools, tool_choice)
     reasoning = reasoning_parameter(settings)
+    asks_reasoning = reasoning is not None and reasoning.get("effort") != "none"
     # A model that did not ask for reasoning is a model to which another one's
     # items are not ours to send; the empty model makes `reasoning_items` drop
     # them.
     instructions, items = to_responses_input(
-        messages, model=settings.model if reasoning is not None else ""
+        messages, model=settings.model if asks_reasoning else ""
     )
 
     request: dict[str, Any] = {
@@ -390,7 +400,7 @@ def build_request(
     if instructions:
         request["instructions"] = instructions
     if tools:
-        request["tools"] = to_responses_tools(tools)
+        request["tools"] = to_responses_tools(honor_strict(tools, settings))
         if tool_choice:
             request["tool_choice"] = {"type": "function", "name": tool_choice}
 
@@ -418,7 +428,7 @@ def build_request(
     # when reasoning was asked for: an endpoint that has no reasoning has no
     # use for the field, and a partial gateway may refuse the ones it does not
     # implement.
-    if reasoning is not None and store is False:
+    if asks_reasoning and store is False:
         request["include"] = ["reasoning.encrypted_content"]
     return request
 

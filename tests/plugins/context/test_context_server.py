@@ -18,7 +18,8 @@ import logging
 import re
 import sqlite3
 from dataclasses import replace
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from fastmcp import Client
@@ -26,6 +27,7 @@ from fastmcp.exceptions import ToolError
 
 import slife2.libs.live_context.kinds.dual_granularity.runtime as dual_runtime
 import slife2.plugins.context.server as context_server
+from slife2.clients.model import StreamStallError
 from slife2.helpers.timeutil import BOUND_GRAMMAR
 from slife2.libs.host.config import default_config, load_cached
 from slife2.libs.host.paths import agent_dir, register_home, subagent_path
@@ -1907,8 +1909,86 @@ async def test_the_screen_is_a_forced_tool_call(monkeypatch) -> None:
     assert tool["name"] == RECALL_SCREEN
     assert tool["description"] == RECALL_SCREEN_TEXT
     assert tool["parameters"] == SCREEN_REPLY
+    assert tool["strict"] is True, "decision tools ask for strict structured output"
     assert call["tool_choice"] == RECALL_SCREEN
     assert call["thinking"] == "disabled"
+
+
+class _FakeChatClient:
+    """A `Client.call_tool` stand-in for the stall watchdog's one call."""
+
+    def __init__(
+        self, *, delay: float, progress_every: float = 0.0, data: Any = None
+    ) -> None:
+        self.delay = delay
+        self.progress_every = progress_every
+        self.data = data
+        self.calls: list[dict[str, Any]] = []
+
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        progress_handler: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        self.calls.append(
+            {"name": name, "arguments": arguments, "progress": progress_handler}
+        )
+        handler = progress_handler
+        if self.progress_every and handler is not None:
+            sent = 0
+            while sent * self.progress_every < self.delay:
+                await asyncio.sleep(self.progress_every)
+                sent += 1
+                await handler(float(sent), None, "chunk")
+            return SimpleNamespace(data=self.data)
+        await asyncio.sleep(self.delay)
+        return SimpleNamespace(data=self.data)
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_decision_stream_fails_at_the_stall_watchdog(
+    monkeypatch,
+) -> None:
+    """No chunk for `work.stall` fails with the loop's own stall error.
+
+    The context plugin's decision calls had no watchdog, so a quiet provider
+    held the whole rebuild until the agent's 300 s RPC clock gave up with a
+    bare transport timeout.  Now the call fails at the same `work.stall`
+    boundary the turn's own model calls do, and the caller's fail-open path
+    reports it.
+    """
+    monkeypatch.setattr(context_server._T.timeouts.work, "stall", 0.05)
+    fake = _FakeChatClient(delay=5.0)
+    with pytest.raises(StreamStallError, match="no data"):
+        await asyncio.wait_for(
+            context_server._watched_stream_call(cast(Any, fake), {"messages": []}),
+            timeout=2.0,
+        )
+    assert fake.calls[0]["name"] == "stream_chat"
+    assert fake.calls[0]["progress"] is not None, "the watchdog reads progress chunks"
+
+
+@pytest.mark.asyncio
+async def test_a_live_stream_outlasting_the_stall_window_succeeds(
+    monkeypatch,
+) -> None:
+    """A slow-but-live answer is not cut: each chunk restarts the clock."""
+    monkeypatch.setattr(context_server._T.timeouts.work, "stall", 0.08)
+    fake = _FakeChatClient(
+        delay=0.25,
+        progress_every=0.02,
+        data=StreamChatResult(
+            tool_calls=(ToolCall(id="c1", name="_recall_screen", arguments={}),),
+            stop_reason="tool_calls",
+        ).to_wire(),
+    )
+    result = await asyncio.wait_for(
+        context_server._watched_stream_call(cast(Any, fake), {}), timeout=2.0
+    )
+    assert result.data["stop_reason"] == "tool_calls"
 
 
 @pytest.mark.asyncio

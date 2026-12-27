@@ -39,6 +39,7 @@ from slife2.plugins.llm.server_common import (
     build_backend_server,
     content_parts,
     forced_tool,
+    honor_strict,
     sdk_client_factory,
     sdk_streamer,
     serve_backend,
@@ -261,7 +262,7 @@ def build_request(
         "stream": True,
     }
     if tools:
-        request["tools"] = [t.to_wire() for t in tools]
+        request["tools"] = [t.to_wire() for t in honor_strict(tools, settings)]
         if tool_choice:
             request["tool_choice"] = {
                 "type": "function",

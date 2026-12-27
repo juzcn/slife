@@ -1057,18 +1057,39 @@ against the tool the agent knows) and runs nothing.
    figure, the forced tool's name, the statement that the conversation is
    material rather than instructions, and the ban on continuing the
    conversation's own calls or answering in prose. One tool is advertised, with
-   the reply schema as its `parameters`, and `tool_choice` forces it. A reply
-   with no call or a call to another tool is an LLM failure, not a tool failure.
+   the reply schema as its `parameters`, `tool_choice` forces it, and it is sent
+   with `strict: true` (unless the model's `compat.strict: omit`) so a provider
+   that enforces strict tool use validates the call's input against the schema;
+   the decision schemas are strict-compatible — every object sets
+   `additionalProperties: false` and lists every property in `required`, an
+   optional value is nullable (`null` in its type, or an `anyOf` branch holding
+   `{"type": "null"}` beside an enum), and the recall fields are all required
+   with all-null meaning no recall. Strict mode constrains shapes, not lengths
+   (no array-length keyword is in its subset), and nothing relies on it to
+   bound a reply. A reply with no call or a call to another tool is an LLM
+   failure, not a tool failure.
 2. **Thinking is off and temperature is 0.** A thinking endpoint rejects a
    forced `tool_choice` (DeepSeek answers 400), and a decision is a selection,
    not prose; 0 overrides the model's configured temperature for this call only.
-3. **The call is silent.** No progress handler, so no decision call reaches the
-   transcript or an observer. The model server's usage line names the call's
-   `kind` (`decision`, `compactor`, `screen`), and its tokens are not added to
-   the turn's bill.
-4. **It has no clock of its own.** The waits are the model service's; a slow
-   provider makes the turn late, and a failed call is no decision rather than a
-   failed turn.
+   Off is sent as each wire's explicit disable — `anthropic-messages`:
+   `thinking: {"type": "disabled"}`; `openai-completions`:
+   `extra_body.thinking = {"type": "disabled"}`; `openai-responses`:
+   `reasoning: {"effort": "none"}` — because omitting the field leaves each
+   model's own default, and a reasoning model's default may be thinking on. The
+   adaptive blocks and reasoning items are then not replayed either.
+   `compat.thinking: omit` is the operator's escape hatch for a gateway that
+   rejects the field, and the per-call override does not reopen it.
+3. **The call is silent.** No observer sees it: the progress handler attached to
+   the model-server call feeds only the stall watchdog below, and its
+   notifications stay on the context plugin's own hop. The model server's usage
+   line names the call's `kind` (`decision`, `compactor`, `screen`), and its
+   tokens are not added to the turn's bill.
+4. **No total clock, but a stall watchdog.** A slow-but-live answer is the
+   model service's business and only makes the turn late; a call that receives
+   no chunk for `work.stall` (120 s) fails with `StreamStallError` — the rule the
+   loop's own model call applies (`slife2.clients.model.MCPBackend._drain`) — and
+   the kind's fail-open path reports the reason. There is no shorter total
+   deadline: one turned a working-but-slow provider into a refused decision.
 5. **No repair, and one check.** The tool checks legality and answers with a tool
    error the agent can read and retry. A helper's decision call is never asked
    twice, and the decision model never validates its own answer. A provider
@@ -1255,9 +1276,10 @@ The automatic path is a forced `_context_rebuild` call under §5.3's contract.
 Its input is the conversation's **text only** — footnotes kept, tool calls,
 results and reasoning stripped — so a past `_context_rebuild` pair is not there
 to be copied (`conversation_text`). A model whose `compat.thinking: omit`
-refuses the thinking field is not
-overridden; a forced choice the endpoint still refuses is an LLM failure, which
-the pair's `argument assembly failed: <reason>` result names. A model left free
+refuses the thinking field is not overridden; otherwise the decision call sends
+its wire's explicit thinking-off (§5.3, item 2). A forced choice the endpoint
+still refuses is an LLM failure, which the pair's `argument assembly failed:
+<reason>` result names. A model left free
 in a tool-heavy conversation continues it instead of deciding; the instruction
 forbids that explicitly. The same decision rules hold for every kind; what
 differs is the input a kind's runtime shapes (`decision_call`) — for
@@ -1801,6 +1823,7 @@ A model entry declares its capabilities in its own configuration row:
 | `compat.thinking` | Provider-specific thinking setting. |
 | `compat.store` | Provider-specific persistence setting. |
 | `compat.cache_control` | Anthropic's top-level automatic prompt cache: `ephemeral`, `5m` or `1h`; absent or `omit` sends nothing. |
+| `compat.strict` | `omit` for a gateway that rejects the strict tool field; null sends `strict: true` on the decision tools (the only tools that ask for it). |
 | `max_tokens` | The completion request, sent as the call's `max_tokens`. A provider counts it against the window with the prompt, so it is reserved from the context budget rather than being a free parameter. |
 | `temperature`, `top_p` | Generation parameters. |
 | `compat.stream_usage` | Whether the provider reports usage in the stream. |

@@ -8,6 +8,7 @@ in the template is a copy that drifts.
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 
@@ -103,13 +104,16 @@ def test_the_recall_decision_keeps_its_rules_in_the_schema() -> None:
     assert "a string containing one" in schema
     assert "non-empty list naming none of the shown turns is refused" in schema
     assert "An empty array keeps none of them" in schema
-    assert "empty object" in schema
+    assert "every field null or empty" in schema
     assert RECALL_REPLY["required"] == ["keep", "recall"]
     assert set(RECALL_REPLY["properties"]) == {"keep", "recall"}
     keep_schema = RECALL_REPLY["properties"]["keep"]
     assert keep_schema["required"] == ["turn_ids"]
     assert set(keep_schema["properties"]) == {"turn_ids"}
-    assert "empty object" in RECALL_REPLY["properties"]["recall"]["description"]
+    assert (
+        "every field null or empty"
+        in RECALL_REPLY["properties"]["recall"]["description"]
+    )
 
     # **No rule is restated in either prompt.**  A sentence that governs the
     # fields belongs to the schema, which the self-calling model sees.
@@ -117,6 +121,80 @@ def test_the_recall_decision_keeps_its_rules_in_the_schema() -> None:
         assert "A follow-up" not in prompt
         assert "JSON array" not in prompt
         assert "turn id" not in prompt
+
+
+def _strict_problems(schema: Any, path: str = "$") -> list[str]:
+    """What about *schema* a provider's strict tool mode would refuse.
+
+    OpenAI's strict mode requires every object to set `additionalProperties:
+    false` and list every property in `required` (optional values are nullable);
+    Anthropic's strict subset additionally refuses `maxItems`/`uniqueItems` and
+    the like, and wants an enum with null as an `anyOf` branch.  One walker so
+    every decision schema is checked the same way.
+    """
+    problems: list[str] = []
+    if not isinstance(schema, dict):
+        return problems
+    for banned in ("maxItems", "minItems", "uniqueItems", "oneOf", "not", "allOf"):
+        if banned in schema:
+            problems.append(f"{path}: unsupported keyword {banned}")
+    if "properties" in schema:
+        if schema.get("additionalProperties") is not False:
+            problems.append(f"{path}: additionalProperties must be false")
+        props = set(schema.get("properties") or {})
+        missing = sorted(props - set(schema.get("required") or []))
+        if missing:
+            problems.append(f"{path}: properties not required: {missing}")
+        for name, sub in (schema.get("properties") or {}).items():
+            problems.extend(_strict_problems(sub, f"{path}.{name}"))
+    if "items" in schema:
+        problems.extend(_strict_problems(schema["items"], f"{path}[]"))
+    for index, branch in enumerate(schema.get("anyOf") or []):
+        problems.extend(_strict_problems(branch, f"{path}.anyOf[{index}]"))
+    return problems
+
+
+def test_the_decision_schemas_are_strict_compatible() -> None:
+    """The decision tools are sent `strict: true`, so their schemas must pass."""
+    for name, schema in (
+        ("RECALL_REPLY", RECALL_REPLY),
+        ("SCREEN_REPLY", SCREEN_REPLY),
+        ("live_schema", live_schema()),
+    ):
+        assert _strict_problems(schema) == [], name
+
+    recall = RECALL_REPLY["properties"]["recall"]
+    assert recall["required"] == ["sentences", "query", "since", "until", "anchor"]
+    assert recall["properties"]["sentences"]["type"] == ["array", "null"]
+    assert recall["properties"]["query"]["type"] == ["string", "null"]
+    assert recall["properties"]["since"]["type"] == ["string", "null"]
+    assert recall["properties"]["until"]["type"] == ["string", "null"]
+    assert recall["properties"]["anchor"]["anyOf"] == [
+        {"type": "string", "enum": ["newest", "oldest"]},
+        {"type": "null"},
+    ]
+
+
+def test_a_recall_of_all_null_fields_is_no_recall() -> None:
+    """The strict schema makes every recall field always present; all of them
+    null (or empty) is the answer "nothing outside is needed"."""
+    from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+        rebuild_selection,
+    )
+
+    empty = {
+        "sentences": None,
+        "query": None,
+        "since": None,
+        "until": None,
+        "anchor": None,
+    }
+    selection = rebuild_selection({"turn_ids": [1]}, empty)
+    decision, reason = parse_with_reason(json.dumps(selection))
+    assert reason == ""
+    assert decision is not None
+    assert decision.keep == [1]
+    assert decision.recall is None
 
 
 def test_the_paired_rebuild_arguments_map_to_the_internal_selection() -> None:

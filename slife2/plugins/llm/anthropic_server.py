@@ -44,6 +44,7 @@ from slife2.plugins.llm.server_common import (
     build_backend_server,
     content_parts,
     forced_tool,
+    honor_strict,
     read_int,
     render_tool_result,
     sdk_client_factory,
@@ -361,12 +362,19 @@ def to_anthropic_messages(
 
 
 def to_anthropic_tools(tools: list[ToolSpec]) -> list[dict[str, Any]]:
-    """Convert neutral tool definitions to Anthropic's `input_schema` form."""
+    """Convert neutral tool definitions to Anthropic's `input_schema` form.
+
+    A tool that asks for it carries `strict: true` — the wire's strict tool use,
+    which validates the call's input against `input_schema`.  A model whose
+    `compat.strict: omit` drops the field before it reaches here
+    (`server_common.honor_strict`).
+    """
     return [
         {
             "name": tool.name,
             "description": tool.description,
             "input_schema": tool.parameters,
+            **({"strict": True} if tool.strict else {}),
         }
         for tool in tools
     ]
@@ -381,8 +389,12 @@ def thinking_parameter(
     `reasoning: true` is enough to ask for it — a model that reasons natively is
     not going to do it unless told, and there is no ambiguity about the shape.
 
-    `compat.thinking: omit` or `disabled` suppress it, for a gateway that
-    rejects the field while reasoning anyway.
+    **Leaving the field out is not "off".**  What omitting `thinking` means is
+    the model's own default — a reasoning model on some gateways thinks anyway —
+    so the two spellings mean what their names say: `disabled` sends the
+    protocol's explicit `{"type": "disabled"}` (the decision calls' per-call
+    override), and `omit` sends nothing at all, the escape hatch for a gateway
+    that rejects the field while reasoning anyway.
 
     **A cap too small to hold a budget is refused, not quietly downgraded.**  A
     model the config says reasons, with a `max_tokens` that cannot leave a
@@ -391,7 +403,11 @@ def thinking_parameter(
     that was asked for (SDD Appendix C), and the caller is told nothing either way.  So
     it raises, naming the model and the two numbers.
     """
-    if not settings.reasoning or settings.thinking in ("omit", "disabled"):
+    if settings.thinking == "omit":
+        return None
+    if settings.thinking == "disabled":
+        return {"type": "disabled"}
+    if not settings.reasoning:
         return None
     # **Both bounds, because the API has both.**  `budget_tokens` must be at
     # least `MIN_THINKING_BUDGET` *and* smaller than `max_tokens`, so the two
@@ -460,19 +476,23 @@ def build_request(
 
     `tool_choice` names the one tool the call must use and `thinking` overrides
     the model's configured value for this call; the forced-choice guard is
-    `server_common.forced_tool`.
+    `server_common.forced_tool`.  `compat.thinking: omit` is the operator's and
+    the per-call override does not reopen it.
     """
-    if thinking and settings.reasoning:
+    if thinking and settings.reasoning and settings.thinking != "omit":
         settings = replace(settings, thinking=thinking)
     if temperature is not None:
         settings = replace(settings, temperature=temperature)
     forced_tool(tools, tool_choice)
     max_tokens = settings.max_tokens or DEFAULT_MAX_TOKENS
     thinking_block = thinking_parameter(settings, max_tokens)
+    asks_thinking = thinking_block is not None and (
+        thinking_block.get("type") == "enabled"
+    )
     # A model that did not ask for thinking is a model to which a signed block
     # is not ours to send; the empty model makes `reasoning_blocks` drop them.
     system, converted = to_anthropic_messages(
-        messages, model=settings.model if thinking_block is not None else ""
+        messages, model=settings.model if asks_thinking else ""
     )
 
     request: dict[str, Any] = {
@@ -484,7 +504,7 @@ def build_request(
     if system:
         request["system"] = system
     if tools:
-        request["tools"] = to_anthropic_tools(tools)
+        request["tools"] = to_anthropic_tools(honor_strict(tools, settings))
         if tool_choice:
             request["tool_choice"] = {"type": "tool", "name": tool_choice}
 
@@ -513,10 +533,13 @@ def build_request(
 
     if thinking_block is not None:
         request["thinking"] = thinking_block
-        # A thinking budget must leave room for an answer, and sampling is what
-        # this endpoint rejects alongside extended thinking — so it is dropped
-        # where it is collected rather than sent and refused.
-        sampling = {}
+        if asks_thinking:
+            # A thinking budget must leave room for an answer, and sampling is
+            # what this endpoint rejects alongside extended thinking — so it
+            # is dropped where it is collected rather than sent and refused.
+            # An explicit `disabled` asks for no thinking, so temperature=0
+            # still rides along.
+            sampling = {}
 
     cache_control = cache_control_parameter(settings)
     if cache_control is not None:

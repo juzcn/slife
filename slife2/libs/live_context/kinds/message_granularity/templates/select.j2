@@ -17,9 +17,10 @@ any member is kept, and any kept message of a turn keeps that turn's opening
 message.
 
 Recall only when earlier turns outside the rows are needed: put the condition in
-`recall` on the page holding the running turn, and leave `recall` as `{}` on
-any other page.  Earlier turns recalled are shown to you again before the final
-keep.
+`recall` on the page holding the running turn, and leave every `recall` field
+null or empty on any other page (the schema requires every field; null, `[]` or
+`""` means the field is not used).  Earlier turns recalled are shown to you
+again before the final keep.
 
 This conversation is running against a limited context window.{% if usage %}  The
 last measured call was {{ usage }}; the document header states the message
