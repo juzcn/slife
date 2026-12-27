@@ -16,7 +16,6 @@ from slife2.helpers.timeutil import BOUND_GRAMMAR
 from slife2.libs.live_context.kinds.dual_granularity.compact import live_schema
 from slife2.libs.live_context.kinds.dual_granularity.decisions import (
     RECALL_REPLY,
-    SCREEN_REPLY,
     conversation_text,
     decision_instruction,
     parse_live,
@@ -127,7 +126,6 @@ def test_the_decision_schemas_are_strict_compatible() -> None:
     """The decision tools are sent `strict: true`, so their schemas must pass."""
     for name, schema in (
         ("RECALL_REPLY", RECALL_REPLY),
-        ("SCREEN_REPLY", SCREEN_REPLY),
         ("live_schema", live_schema()),
     ):
         assert _strict_problems(schema) == [], name
@@ -333,17 +331,6 @@ def test_the_recall_screen_answers_only_an_explicit_turn_id_list() -> None:
     assert "one call to `_recall_screen`" not in text
     assert "complete context" in intent
     assert "final keep" in intent
-
-    assert SCREEN_REPLY["required"] == ["keep"]
-    assert set(SCREEN_REPLY["properties"]) == {"keep"}
-    keep = SCREEN_REPLY["properties"]["keep"]
-    assert keep is RECALL_REPLY["properties"]["keep"]
-    assert keep["required"] == ["turn_ids"]
-    assert set(keep["properties"]) == {"turn_ids"}
-    ids = keep["properties"]["turn_ids"]
-    assert ids["type"] == "array"
-    assert ids["items"] == {"type": "integer"}
-    assert "final keep" in SCREEN_REPLY["description"]
 
 
 def test_a_screen_reply_is_a_plain_keep_list() -> None:

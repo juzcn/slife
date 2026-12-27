@@ -207,36 +207,6 @@ RECALL_REPLY: dict[str, Any] = {
 }
 
 
-#: The recall screen's tool schema: the second keep, answered over the complete
-#: context — the turns kept in hand and the recalled turns together, in time
-#: order — with **the same `_KEEP` turn-id list** as the first decision, and no
-#: `recall` half (the screen's answer is only which turns stay).  **Recall is
-#: the coarse half and this is the fine half**: retrieval remembers turns that
-#: might be relevant, and the second keep names the turns that truly serve the
-#: current work.  That keep is authoritative — its answer is the context the
-#: turn runs on, so it names every turn to keep and may leave a first-kept turn
-#: out; `[]` keeps none.  **No action word and no `recall` half**: the complete
-#: context carries the first decision's own `_context_rebuild` call, and an
-#: ids-only reply cannot be copied from it.  The rules are here and not in the
-#: template for the live selector schema's reason: the schema is what the model
-#: fills, and the model's own call never sees a template.
-SCREEN_REPLY: dict[str, Any] = {
-    "type": "object",
-    "description": (
-        "The final keep for the turn running. The conversation above is the "
-        "complete context assembled for the turn: the turns kept from the "
-        "conversation in hand and earlier turns recalled from the turn log, in "
-        "time order. Your answer is the context the turn runs on — name every "
-        "turn to keep; a turn not named is left out. Keep only the turns the "
-        "current work truly needs — a turn merely about the same project, about "
-        "the same files, or topically near is left out."
-    ),
-    "additionalProperties": False,
-    "required": ["keep"],
-    "properties": {"keep": _KEEP},
-}
-
-
 #: The two ends a period can be read from.  Anything else is a reply this build
 #: does not understand, and an unread reply is one it does not act on.
 ANCHORS = ("newest", "oldest")
@@ -586,8 +556,7 @@ def decision_instruction(usage: str, tool: str) -> str:
     `recall_screen.j2` on purpose: the decisions need different emphases, and a
     shared envelope made a calibration of one move the other.  Each template
     names its own tool and carries its own task; the field rules stay in its
-    schema (`RECALL_REPLY` / the selected policy's `compact_schema` /
-    `SCREEN_REPLY`).
+    schema (`RECALL_REPLY` / the selected policy's `compact_schema`).
 
     **The call is the whole answer.**  The model must not continue the
     conversation's own tool calls or answer in prose; it names the tool and
@@ -652,7 +621,7 @@ def parse_live(text: str) -> tuple[list[str] | None, str]:
 def parse_screen(text: str) -> tuple[list[int] | None, str]:
     """One recall-screen reply, as the list of turn ids to keep — or why not.
 
-    The reply carries `SCREEN_REPLY`: `keep` is one object holding `turn_ids`,
+    The reply carries `keep` — one object holding `turn_ids`,
     a JSON array of turn ids from the complete context shown: every turn to
     keep is named, a turn not named is left out, and `[]` keeps none of them.
     It is read by the same `rebuild_selection` as the first decision's `keep`,
