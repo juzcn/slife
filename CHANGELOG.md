@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   notifications are no longer one per streamed token; the call result remains
   authoritative.
 
+### Changed
+
+- A broken `slife2.yaml` gets the same refusal sentence from the loader, a
+  listing tool and a config edit — `cannot read <path>: …` for YAML it cannot
+  parse, `<path>: expected a mapping at the top level` for a top level that is
+  not a mapping — so the same problem is recognisable wherever it is reported.
+
 ## [0.9.1] - 2026-12-27
 
 ### Fixed

@@ -93,17 +93,20 @@ def _document(text: str, path: Path) -> CommentedMap:
     A mapping is required and nothing else is tolerated: everything below is
     "reach into this section by name", and a file that is a list, or empty, has
     no section to reach into — said here rather than at the first `KeyError`.
+
+    The refusal sentences are `_read`'s and `config._read_mapping_file`'s: one
+    broken file reads the same sentence whichever reader reports it.
     """
     if not text.strip():
         return CommentedMap()
     try:
         document = _yaml().load(text)
     except YAMLError as exc:
-        raise ConfigError(f"{path} is not YAML: {exc}") from exc
+        raise ConfigError(f"cannot read {path}: {exc}") from exc
     if document is None:
         return CommentedMap()
     if not isinstance(document, dict):
-        raise ConfigError(f"{path} is not a mapping, so it has no sections")
+        raise ConfigError(f"{path}: expected a mapping at the top level")
     # `rt` mode builds every mapping as a CommentedMap, so the shape check above
     # has proved the concrete type too — which a plain `isinstance(…, dict)`
     # widens back out of.
@@ -962,6 +965,9 @@ def _read(target: Path) -> dict[str, Any]:
     three failure messages are what a person sees and three copies is how they
     come to disagree about which file they are describing.
 
+    The two refusal sentences are `config._read_mapping_file`'s, so the same
+    broken file reads the same sentence whichever reader reports it.
+
     Safe and not the round-trip loader on purpose — nothing here is written
     back, and the round-trip document would carry comments into a value a tool
     returns over a wire.
@@ -974,9 +980,9 @@ def _read(target: Path) -> dict[str, Any]:
         # one that has none" disagreement this reader exists to prevent.
         document = YAML(typ="safe").load(text)
     except YAMLError as exc:
-        raise ConfigError(f"{target} is not YAML: {exc}") from exc
+        raise ConfigError(f"cannot read {target}: {exc}") from exc
     if document is None:
         document = {}
     if not isinstance(document, dict):
-        raise ConfigError(f"{target} is not a mapping, so it has no sections")
+        raise ConfigError(f"{target}: expected a mapping at the top level")
     return document
