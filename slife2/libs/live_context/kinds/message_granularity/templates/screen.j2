@@ -10,13 +10,14 @@ The rows are the complete context assembled for the turn, in priority order:
 first the messages kept from the conversation in hand, then the messages of
 earlier turns recalled from the turn log in hit-rank order.  Your answer is
 one call to `_message_screen`, its arguments filled from the tool's schema — no
-prose, no other tool.  The `keep` list is the final keep: name every message
-the current work truly needs; a message not named is left out.  Fixed rows are
-kept whatever you name.  A tool exchange is kept whole when any member is
-kept, and any kept message of a turn keeps that turn's opening message.
+prose, no other tool.  The `drop` list is the final drop-list: name every
+message the current work can do without; a message not named is kept, and an
+empty list `[]` keeps every row shown.  Fixed rows are kept whatever you name.
+A tool exchange is kept whole when any member is kept, and any kept message of
+a turn keeps that turn's opening message.
 
-Keep only what the current work truly needs — a turn merely about the same
-project, about the same files, or topically near is left out.
+Drop everything the current work does not truly need — a turn merely about the
+same project, about the same files, or topically near is dropped.
 
 This conversation is running against a limited context window.{% if usage %}  The
 last measured call was {{ usage }}; the document header states the message

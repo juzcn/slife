@@ -23,10 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   decision model reads an in-memory, paged message document (header: full
   system prompt, budget/usage, current work, in-hand turn index; one JSON row
   per message: id, role, kind, tokens, full message text) and answers a
-  keep-list;
-  the harness closes legality (a tool exchange whole, a kept message keeps its
-  turn's opening, fixed rows always kept) and enforces the message budget
-  (whole atoms trimmed earliest-first, never refused). Both keeps page every
+  drop-list — the ids to leave out, a message not named kept, `[]` keeping
+  every row shown; the harness closes legality (a tool exchange whole, a kept
+  message keeps its turn's opening, fixed rows always kept) and the rebuild
+  enforces the message budget (whole atoms trimmed earliest-first, never
+  refused). The transient `_context_trim` enforces no budget: it sees the same
+  in-hand list the select decision sees and drops only what its decision
+  names. Both keeps page every
   row under the decision model's context limit; recall has no budget control
   of its own, and the screen pages the merged rows in priority order — the
   first keep's messages first, then the recalled turns by hit rank; a message

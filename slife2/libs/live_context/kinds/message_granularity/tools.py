@@ -9,7 +9,7 @@ its model, with this kind's wording.
 
 **The decision model's forced tools are internal.**  The one-shot decision
 calls advertise `_message_select`, `_message_screen` and `_message_trim` — names
-no agent ever sees — with the keep-list schemas in `selection.py`; their calls
+no agent ever sees — with the drop-list schemas in `selection.py`; their calls
 are consumed inside the pipeline and never enter a conversation.
 """
 
@@ -31,21 +31,21 @@ CONTEXT_USAGE = "context_usage"
 #: The model-facing description of `_context_select`.
 CONTEXT_SELECT_TEXT = (
     "Rebuild the conversation's live context — the saved messages this turn "
-    "runs on. A decision model reads the message rows and keeps the ones the "
-    "current work needs, recalling earlier turns from the turn log when it "
-    "needs them; the harness enforces legality and the message budget. The "
-    "answer reports how many messages were kept and the context's estimated "
-    "`message tokens`. It takes no arguments."
+    "runs on. A decision model reads the message rows and drops the ones the "
+    "current work does not need, recalling earlier turns from the turn log "
+    "when it needs them; the harness enforces legality and the message budget. "
+    "The answer reports how many messages were kept and the context's "
+    "estimated `message tokens`. It takes no arguments."
 )
 
 #: The model-facing description of `_context_trim`.
 CONTEXT_TRIM_TEXT = (
     "Drop what this turn no longer needs from the view its later calls are "
-    "sent. A decision model reads the visible message rows and keeps the ones "
-    "the turn still needs; the dropped messages leave this turn's view only — "
-    "the record and the next turn keep every one of them. The answer reports "
-    "how many left the view and the view's estimated `message tokens`. It "
-    "takes no arguments. `_context_select` edits the durable context instead."
+    "sent. A decision model reads the visible message rows and drops the ones "
+    "the turn no longer needs; the dropped messages leave this turn's view "
+    "only — the record and the next turn keep every one of them. The answer "
+    "reports how many left the view and the view's estimated `message tokens`. "
+    "It takes no arguments. `_context_select` edits the durable context instead."
 )
 
 #: The model-facing description of `context_usage`.
@@ -68,22 +68,24 @@ EMPTY_SCHEMA: dict[str, Any] = {
 #: forced call's tool spec.
 SELECT_DECISION = "_message_select"
 SELECT_DECISION_TEXT = (
-    "Keep the messages the current work needs from the message rows shown, and "
-    "ask the turn log for earlier turns when it needs them. The answer is the "
-    "keep-list: a message not named is left out."
+    "Drop the messages the current work does not need from the message rows "
+    "shown, and ask the turn log for earlier turns when it needs them. The "
+    "answer is the drop-list: a message not named is kept, and `[]` keeps "
+    "every row shown."
 )
 
 SCREEN_DECISION = "_message_screen"
 SCREEN_DECISION_TEXT = (
-    "Keep the messages the current work truly needs from the complete message "
-    "rows — first the ones kept from the conversation in hand, then the ones "
-    "recalled from the turn log in hit-rank order. The answer is the final "
-    "keep-list: a message not named is left out."
+    "Drop the messages the current work does not need from the complete "
+    "message rows — first the ones kept from the conversation in hand, then "
+    "the ones recalled from the turn log in hit-rank order. The answer is the "
+    "final drop-list: a message not named is kept."
 )
 
 TRIM_DECISION = "_message_trim"
 TRIM_DECISION_TEXT = (
-    "Keep the messages this turn's later calls need from the visible message "
-    "rows. The answer is the keep-list: a message not named is hidden from this "
-    "turn's view (the record keeps it)."
+    "Drop the messages this turn's later calls no longer need from the visible "
+    "message rows. The answer is the drop-list: a message not named stays in "
+    "this turn's view, and `[]` keeps every one (the record keeps every "
+    "message either way)."
 )

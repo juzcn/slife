@@ -4,7 +4,7 @@ The kind's pipeline runs through the context plugin in
 `tests/plugins/context/test_message_granularity.py`; these pin the pure parts
 the plan names: the bounded document and its paging (including a huge single
 turn shrunk then split), the legality closure (exchanges, openings, fixed
-rows), the budget trim's determinism, the keep-list parse, and the state codec.
+rows), the budget trim's determinism, the drop-list parse, and the state codec.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from slife2.libs.live_context.kinds.message_granularity.selection import (
     SCREEN_REPLY,
     SELECT_REPLY,
     TRIM_REPLY,
-    Kept,
+    Dropped,
     close,
     fixed_ids,
     parse_decision,
@@ -391,49 +391,51 @@ def test_a_partially_kept_turn_trims_as_one_atom() -> None:
     assert sorted(dropped) == ["2.0", "2.1", "2.2", "2.3"]
 
 
-# ── the keep-list parse ──────────────────────────────────────────────────────
+# ── the drop-list parse ──────────────────────────────────────────────────────
 
 
-def test_a_keep_list_parse_collapses_duplicates_and_requires_string_ids() -> None:
+def test_a_drop_list_parse_collapses_duplicates_and_requires_string_ids() -> None:
     assert parse_decision(
-        '{"keep": ["2.1", "1.0", "2.1"], "recall": {}}', allow_recall=True
-    ) == (Kept(keep=["2.1", "1.0"], recall=None), "")
-    assert parse_decision('{"keep": []}', allow_recall=False) == (
-        Kept(keep=[], recall=None),
+        '{"drop": ["2.1", "1.0", "2.1"], "recall": {}}', allow_recall=True
+    ) == (Dropped(drop=["2.1", "1.0"], recall=None), "")
+    assert parse_decision('{"drop": []}', allow_recall=False) == (
+        Dropped(drop=[], recall=None),
         "",
     )
-    # A string containing an array, a non-string item, or a missing keep.
+    # A string containing an array, a non-string item, or a missing drop.
     for text in (
-        '{"keep": "[1.0, 2.1]"}',
-        '{"keep": [1.0]}',
-        '{"keep": [{"id": "1.0"}]}',
+        '{"drop": "[1.0, 2.1]"}',
+        '{"drop": [1.0]}',
+        '{"drop": [{"id": "1.0"}]}',
         '{"recall": {}}',
         "not json",
     ):
-        kept, reason = parse_decision(text, allow_recall=False)
-        assert kept is None and reason, text
+        dropped, reason = parse_decision(text, allow_recall=False)
+        assert dropped is None and reason, text
 
 
 def test_an_unknown_id_is_left_to_the_pipeline_and_a_bad_recall_is_refused() -> None:
-    kept, reason = parse_decision('{"keep": ["9.9"]}', allow_recall=False)
-    assert kept == Kept(keep=["9.9"]) and reason == "", "the parse never sees the rows"
-    kept, reason = parse_decision(
-        '{"keep": [], "recall": {"since": "whenever"}}', allow_recall=True
+    dropped, reason = parse_decision('{"drop": ["9.9"]}', allow_recall=False)
+    assert dropped == Dropped(drop=["9.9"]) and reason == "", (
+        "the parse never sees the rows"
     )
-    assert kept is None and "recall.since" in reason
-    kept, reason = parse_decision(
-        '{"keep": [], "recall": {"query": "trump"}}', allow_recall=False
+    dropped, reason = parse_decision(
+        '{"drop": [], "recall": {"since": "whenever"}}', allow_recall=True
     )
-    assert kept is None and "only" in reason
+    assert dropped is None and "recall.since" in reason
+    dropped, reason = parse_decision(
+        '{"drop": [], "recall": {"query": "trump"}}', allow_recall=False
+    )
+    assert dropped is None and "only" in reason
 
 
-def test_the_decision_schemas_require_a_keep_list() -> None:
+def test_the_decision_schemas_require_a_drop_list() -> None:
     for schema in (SELECT_REPLY, SCREEN_REPLY, TRIM_REPLY):
-        assert schema["properties"]["keep"]["type"] == "array"
-        assert schema["properties"]["keep"]["items"]["type"] == "string"
-    assert SELECT_REPLY["required"] == ["keep", "recall"]
-    assert SCREEN_REPLY["required"] == ["keep"]
-    assert TRIM_REPLY["required"] == ["keep"]
+        assert schema["properties"]["drop"]["type"] == "array"
+        assert schema["properties"]["drop"]["items"]["type"] == "string"
+    assert SELECT_REPLY["required"] == ["drop", "recall"]
+    assert SCREEN_REPLY["required"] == ["drop"]
+    assert TRIM_REPLY["required"] == ["drop"]
     assert "recall" not in SCREEN_REPLY["properties"]
     assert "recall" not in TRIM_REPLY["properties"]
 

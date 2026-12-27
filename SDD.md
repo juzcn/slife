@@ -1428,41 +1428,46 @@ claim; a name with no subagent record is not a conversation. A conversation
 whose loop was reaped or lost to a restart still has its stored state cleared,
 and the answer's `reset` says only whether a live loop was retired.
 
-**The message-granularity kind (`message_granularity`).** The same keep →
+**The message-granularity kind (`message_granularity`).** The same select →
 recall → screen logic with the message as the selection unit. **State**: the
 ordered kept message addresses `{turn_id}.{index}` of saved turns; the system
 prompt and the running turn's tail are never in it, and on save the new turn's
 messages `T.0..T.k` join it. **Document**: in memory per decision call, never a
 file and never the agent's message array — a header (the full system prompt,
-fixed; the budget/usage figure; the current work; a one-line index of the
-in-hand turns) and one JSON row per message (`id`, `role`, `kind`, `tokens`, the
-full message `text`). **Paging** packs whole turns under the decision input
-budget (`prompt_window − instruction − decision_output − header`); each page is
-one one-shot forced call and the keeps are unioned; the header repeats on every
-page; only the page holding the running turn asks `recall`; a turn over the
-page budget splits at message boundaries, and a single message still over it
-splits into numbered `part` rows carrying the same id so every character reaches
-the decision model. **Both keeps page every row**: the in-hand messages of the first keep and the merged messages of
-the screen may exceed the decision model's context limit, so each is paged
-under that budget and every page is decided. **Legality closure**:
-a tool exchange (the assistant call and all its results) is kept whole when any
-member is kept; any kept message of a turn keeps that turn's opening message;
-fixed rows are always kept (the system prompt, the running turn's opening and
-frontier); a historical closing answer is selectable. **Budget**: `ceiling ×
-prompt_window − base` (system prompt + running tail); the keep-list is a
-preference — over budget, whole atoms (a turn's kept block) are dropped
-earliest-first, deterministically, never a refusal on the automatic path.
-**Rebuild**: the first keep over all in-hand rows → recall (the existing
-turn-level hybrid retrieval; a turn is the index unit and its messages become
-rows; every survivor goes on in hit-rank order, with no recall budget control
-of its own) → the screen keep over the kept ∪ recalled rows in priority order
-(first the messages the first keep kept, then the recalled turns in hit-rank
-order), paged under the decision input budget → closure → budget trim →
-state = the final kept ids.
+fixed; the usage figure and the budget line — the trim says no budget applies;
+the current work; a one-line index of the in-hand turns) and one JSON row per
+message (`id`, `role`, `kind`, `tokens`, the full message `text`). **Paging**
+packs whole turns under the decision input budget (`prompt_window − instruction
+− decision_output − header`); each page is one one-shot forced call and the
+drop-lists are unioned; the header repeats on every page; only the page holding
+the running turn asks `recall`; a turn over the page budget splits at message
+boundaries, and a single message still over it splits into numbered `part` rows
+carrying the same id so every character reaches the decision model. **Every
+decision answers a drop-list**: the message ids to leave out; a message not
+named is kept, and `[]` keeps every row shown — there is no keep-all option and
+no other answer shape. **Both keeps page every row**: the in-hand rows of the
+first decision and the merged rows of the screen may exceed the decision
+model's context limit, so each is paged under that budget and every page is
+decided. **Legality closure**: a tool exchange (the assistant call and all its
+results) is kept whole when any member is kept; any kept message of a turn
+keeps that turn's opening message; fixed rows are always kept (the system
+prompt, the running turn's opening and frontier); a historical closing answer
+is selectable. **Budget** (the rebuild's): `ceiling × prompt_window − base`
+(system prompt + running tail); the drop-list is a preference — over budget,
+whole atoms (a turn's kept block) are dropped earliest-first, deterministically,
+never a refusal on the automatic path. **Rebuild**: the select decision's
+drop-list over all in-hand rows → recall (the existing turn-level hybrid
+retrieval; a turn is the index unit and its messages become rows; every
+survivor goes on in hit-rank order, with no recall budget control of its own) →
+the screen's drop-list over the complete rows in priority order (first the
+messages the first decision kept, then the recalled turns in hit-rank order),
+paged under the decision input budget → closure → budget trim → state = the
+final kept ids.
 **Transient trim** (`compact_at`): the document over the visible rows (the
-durable kept messages + the running tail, minus what this turn already hid) →
-keep-list → closure → trim → the dropped ids are the turn's hidden set; the
-record and the store are untouched; it resets at turn start and on a rebuild.
+same in-hand list the select decision sees, minus what this turn already hid) →
+drop-list → closure → the dropped ids are the turn's hidden set; **no message
+budget applies** — the view shrinks only by what the decision drops; the record
+and the store are untouched; it resets at turn start and on a rebuild.
 The agent's tools are parameterless (`_context_select`, `_context_trim`,
 `context_usage`); its decision calls advertise `_message_select`,
 `_message_screen` and `_message_trim` (§5.3). The trace carries the common
@@ -1499,7 +1504,7 @@ dotted path.
 | Key (in a `messages.live_context` policy definition) | Meaning |
 |---|---|
 | `kind` | The policy implementation (`slife2.libs.live_context.kinds.<kind>`); shipped: `dual_granularity`, `message_granularity`. |
-| `ceiling` | Fraction of the **prompt budget** (`context_window - max_tokens`) the recall may top the kept turns up to. The kept turns are not cut; a recall spends what they leave below it, and nothing when they already reach it. For `message_granularity` it bounds the whole kept message set (`ceiling × prompt_window − base`). |
+| `ceiling` | Fraction of the **prompt budget** (`context_window - max_tokens`) the recall may top the kept turns up to. The kept turns are not cut; a recall spends what they leave below it, and nothing when they already reach it. For `message_granularity` it bounds the rebuild's kept message set (`ceiling × prompt_window − base`); the transient trim enforces no budget. |
 | `recall_page_limit` | Candidates each leg retrieves; fusion returns their union uncut, and the floors and the token budget decide membership from there. |
 | `min_similarity` | Similarity a measured candidate must reach; keyword hits are exempt. |
 | `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. `turn_search` reads the selected `messages.live_context` policy's weight. |

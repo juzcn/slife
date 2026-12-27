@@ -12,10 +12,10 @@ as the selection unit.  The kind's package owns:
   prompt, budget/usage, current work, in-hand turn index) and paging by whole
   turns under the decision input budget (message boundaries, then numbered
   parts for one over-budget message) — both keeps page every row;
-* `selection.py` — the keep-list schemas and parse, the legality closure (a
+* `selection.py` — the drop-list schemas and parse, the legality closure (a
   tool exchange whole, a kept message keeps its turn's opening, fixed rows
-  always kept), the budget trim (whole atoms earliest-first, never a refusal)
-  and the reports;
+  always kept), the rebuild's budget trim (whole atoms earliest-first, never a
+  refusal) and the reports;
 * `runtime.py` — `MGState` and `MessageGranularityRuntime`: the live-state
   codec (`kept` message addresses `T.N`, transient `hidden`), the agent-side
   turn helpers and tool bodies, and the store-side `restore`/`rebuild`/`trim`
@@ -25,9 +25,11 @@ as the selection unit.  The kind's package owns:
 
 **The agent never sees a message id.**  `_context_select` and `_context_trim`
 are parameterless; calling one asks the decision model inside the tool body
-over the document, and the harness enforces sequence legality and the token
-budget.  The answer is a keep-list; the decision is one-shot and never the
-agent's own conversation array.
+over the document, and the harness enforces sequence legality (the rebuild
+also enforces the token budget; the transient trim enforces none).  The
+decision's answer is always a drop-list — the message ids to leave out, `[]`
+to keep every row shown; the decision is one-shot and never the agent's own
+conversation array.
 """
 
 from __future__ import annotations

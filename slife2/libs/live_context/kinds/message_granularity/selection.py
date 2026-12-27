@@ -1,13 +1,13 @@
 """The message-granularity decision: schemas, parses, legality closure, budget trim.
 
-**The answer is a keep-list.**  The decision model names the message ids it
-wants kept (`[]` keeps none of the shown rows); the harness turns that
-preference into a legal, in-budget selection: closure keeps every tool exchange
-whole and every kept turn's opening message, fixed rows are always kept, and
-over budget whole atoms are dropped earliest-first (never a refusal on the
-automatic path).
+**The answer is a drop-list.**  The decision model names the message ids it
+leaves out; a message not named is kept, and `[]` keeps every shown row.  The
+harness turns that decision into a legal selection: closure keeps every tool
+exchange whole and every kept turn's opening message, fixed rows are always
+kept, and over budget whole atoms are dropped earliest-first (never a refusal
+on the automatic path).
 
-**Nothing here does I/O** — a reply is parsed into a `Kept`, rows are closed
+**Nothing here does I/O** — a reply is parsed into a `Dropped`, rows are closed
 and trimmed, and a report is built from the result.  The store rows, the model
 call and the live state are the runtime's.
 """
@@ -32,7 +32,7 @@ RECALL_KEYS = ("query", "sentences", "since", "until", "anchor")
 ANCHORS = ("newest", "oldest")
 
 
-def _keep_field(description: str) -> dict[str, Any]:
+def _drop_field(description: str) -> dict[str, Any]:
     return {
         "type": "array",
         "items": {"type": "string"},
@@ -40,12 +40,12 @@ def _keep_field(description: str) -> dict[str, Any]:
     }
 
 
-_KEEP_TEXT = (
-    "The message ids to keep, exactly as the document rows spell them: "
+_DROP_TEXT = (
+    "The message ids to drop, exactly as the document rows spell them: "
     "`<turn_id>.<index>` for a saved turn's message and `cur.<index>` for the "
-    "running turn's. Name every message to keep; a message not named is left "
-    "out. Only the ids of rows shown in this document are read; an empty array "
-    "`[]` keeps none of them. A JSON array of strings — never a string "
+    "running turn's. Name every message to drop; a message not named is kept. "
+    "Only the ids of rows shown in this document are read; an empty array "
+    "`[]` keeps every one of them. A JSON array of strings — never a string "
     "containing one."
 )
 
@@ -99,56 +99,57 @@ def _recall_schema() -> dict[str, Any]:
     }
 
 
-#: The first-keep decision's tool schema: the keep-list plus the recall condition.
+#: The first-keep decision's tool schema: the drop-list plus the recall condition.
 SELECT_REPLY: dict[str, Any] = {
     "type": "object",
     "description": (
-        "The messages the current work needs, as a keep-list, and the earlier "
-        "turns to recall when the work needs what is not in hand. A follow-up "
-        "keeps the messages of the turn it continues; a new subject keeps "
-        "little or nothing and recalls what it needs."
+        "The messages the current work can do without, as a drop-list, and "
+        "the earlier turns to recall when the work needs what is not in hand. "
+        "A follow-up keeps the messages of the turn it continues; a new "
+        "subject drops what does not serve it and recalls what it needs."
     ),
     "additionalProperties": False,
-    "required": ["keep", "recall"],
+    "required": ["drop", "recall"],
     "properties": {
-        "keep": _keep_field(_KEEP_TEXT),
+        "drop": _drop_field(_DROP_TEXT),
         "recall": _recall_schema(),
     },
 }
 
-#: The recall screen's tool schema: the keep-list only.
+#: The recall screen's tool schema: the drop-list only.
 SCREEN_REPLY: dict[str, Any] = {
     "type": "object",
     "description": (
-        "The final keep-list for the turn running, over the complete set of "
+        "The final drop-list for the turn running, over the complete set of "
         "message rows: first the ones kept in hand, then the ones recalled "
-        "from the turn log in hit-rank order. Name every message to keep; a "
-        "message not named is left out."
+        "from the turn log in hit-rank order. Name every message to drop; a "
+        "message not named is kept."
     ),
     "additionalProperties": False,
-    "required": ["keep"],
-    "properties": {"keep": _keep_field(_KEEP_TEXT)},
+    "required": ["drop"],
+    "properties": {"drop": _drop_field(_DROP_TEXT)},
 }
 
-#: The transient trim's tool schema: the keep-list over the visible rows.
+#: The transient trim's tool schema: the drop-list over the visible rows.
 TRIM_REPLY: dict[str, Any] = {
     "type": "object",
     "description": (
-        "The messages this turn's later calls still need, as a keep-list over "
-        "the visible rows. Name every message to keep; a message not named is "
-        "hidden from this turn's view (the record keeps it)."
+        "The messages this turn's later calls no longer need, as a drop-list "
+        "over the visible rows. Name every message to drop; a message not "
+        "named stays in this turn's view, and `[]` keeps every one (the record "
+        "keeps every message either way)."
     ),
     "additionalProperties": False,
-    "required": ["keep"],
-    "properties": {"keep": _keep_field(_KEEP_TEXT)},
+    "required": ["drop"],
+    "properties": {"drop": _drop_field(_DROP_TEXT)},
 }
 
 
 @dataclass(frozen=True)
-class Kept:
-    """One parsed decision: the ids to keep and, when asked, a recall condition."""
+class Dropped:
+    """One parsed decision: the ids to drop and, when asked, a recall condition."""
 
-    keep: list[str]
+    drop: list[str]
     recall: dict[str, str | list[str] | None] | None = None
 
 
@@ -199,34 +200,34 @@ def _recall(raw: Any) -> dict[str, str | list[str] | None] | None | str:
     return condition if any(value for value in condition.values()) else None
 
 
-def parse_decision(text: str, *, allow_recall: bool) -> tuple[Kept | None, str]:
-    """One decision reply as a `Kept`, or why it cannot be read."""
+def parse_decision(text: str, *, allow_recall: bool) -> tuple[Dropped | None, str]:
+    """One decision reply as a `Dropped`, or why it cannot be read."""
     raw, reason = _one_object(text)
     if raw is None:
         return None, reason
-    allowed = {"keep", "recall"} if allow_recall else {"keep"}
+    allowed = {"drop", "recall"} if allow_recall else {"drop"}
     unknown = set(raw) - allowed
     if unknown:
         names = ", ".join(
             sorted(json.dumps(name, ensure_ascii=False) for name in unknown)
         )
         return None, f"only {sorted(allowed)} are read, and the reply also held {names}"
-    raw_keep = raw.get("keep")
-    if not isinstance(raw_keep, list) or any(
-        not isinstance(value, str) or not value.strip() for value in raw_keep
+    raw_drop = raw.get("drop")
+    if not isinstance(raw_drop, list) or any(
+        not isinstance(value, str) or not value.strip() for value in raw_drop
     ):
         return (
             None,
-            '"keep" is a JSON array of message id strings — never a string containing one',
+            '"drop" is a JSON array of message id strings — never a string containing one',
         )
-    ids = normalise_mids(value.strip() for value in raw_keep)
+    ids = normalise_mids(value.strip() for value in raw_drop)
     recall: dict[str, str | list[str] | None] | None = None
     if allow_recall:
         parsed = _recall(raw.get("recall"))
         if isinstance(parsed, str):
             return None, parsed
         recall = parsed
-    return Kept(keep=ids, recall=recall), ""
+    return Dropped(drop=ids, recall=recall), ""
 
 
 def fixed_ids(rows: Sequence[Row]) -> set[str]:
@@ -336,7 +337,7 @@ def trim_to_budget(
 ) -> tuple[list[str], list[str]]:
     """Drop whole atoms earliest-first until the kept rows cost at most *budget*.
 
-    **The model's keep-list is a preference; the budget is the harness's
+    **The model's drop-list is a preference; the budget is the harness's
     bound.**  The kept rows are closed first (`close`), then grouped into
     atoms (`atoms`); while the kept rows' estimated tokens exceed *budget* the
     earliest atom that holds no fixed row is dropped whole.  An atom holding a

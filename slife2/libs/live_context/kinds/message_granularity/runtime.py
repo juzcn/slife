@@ -6,9 +6,10 @@ the parameterless harness tools (`_context_select`, `_context_trim`,
 `context_usage`) whose bodies ask the decision model inside the context plugin
 and apply the result to the live state.  The store-side half answers the
 context plugin's RPC endpoints: `restore` renders the kept messages from their
-rows; `rebuild` runs the keep → recall → screen → closure → budget pipeline
-over in-memory message documents and returns the new keep-list; `trim` runs the
-transient keep over the visible rows and returns the ids to hide.
+rows; `rebuild` runs the drop-list → recall → screen → closure → budget
+pipeline over in-memory message documents and returns the new keep-list;
+`trim` runs the transient drop over the visible rows and returns the ids to
+hide — it enforces no message budget.
 
 **The agent never sees a message id.**  The decision model reads an in-memory
 document (a header plus one JSON row per message; `document.py`), paged under
@@ -565,7 +566,7 @@ class MessageGranularityRuntime:
         **System = the contract, user = the page's document.**  The material's
         `messages` is the document's one user message (built by the store-half
         runtime); the instruction is the kind's template for that role, and the
-        forced tool is the kind's internal keep-list tool.  The material-is-not-
+        forced tool is the kind's internal drop-list tool.  The material-is-not-
         instructions guard, the task and the legality rules are the template's
         and the schema's — the model never sees the agent's tool list or any id
         of the conversation being real.
@@ -678,12 +679,13 @@ class MessageGranularityRuntime:
         publish: bool,
         selection_in: Any,
     ) -> dict[str, Any]:
-        """The `rebuild` RPC's answer: keep → recall → screen → closure → budget.
+        """The `rebuild` RPC's answer: drop → recall → screen → closure → budget.
 
         **The decision is asked inside the pipeline.**  The agent's tool is
-        parameterless, so there is no caller-supplied keep-list; the decision
+        parameterless, so there is no caller-supplied selection; the decision
         model reads the in-memory document (paged by whole turns), answers a
-        keep-list, and the harness closes legality and trims over budget.
+        drop-list (a message not named is kept; `[]` keeps every row shown),
+        and the harness closes legality and trims over budget.
         **Both keeps page under the decision model's context limit** so all
         current-context rows and all merged rows are decided, however many
         pages they take.  Recall has no budget control of its own — every
@@ -736,7 +738,7 @@ class MessageGranularityRuntime:
             ask_recall=True,
         )
 
-        keep_ids: set[str] = set()
+        dropped_ids: set[str] = set()
         recall_condition: dict[str, Any] | None = None
         decisions: list[str] = []
         fixed_in_hand = fixed_rows(rows)
@@ -746,26 +748,27 @@ class MessageGranularityRuntime:
                 services, "select", page.document, usage_text, decisions
             )
             if answer is None:
-                keep_ids.update(shown)
                 continue
-            kept, reason = selection.parse_decision(answer, allow_recall=True)
-            if kept is None:
+            parsed, reason = selection.parse_decision(answer, allow_recall=True)
+            if parsed is None:
                 decisions.append(reason)
-                keep_ids.update(shown)
                 continue
-            if page.recall and kept.recall is not None and recall_condition is None:
-                recall_condition = kept.recall
-            unknown = [mid for mid in kept.keep if mid not in shown]
+            if page.recall and parsed.recall is not None and recall_condition is None:
+                recall_condition = parsed.recall
+            unknown = [mid for mid in parsed.drop if mid not in shown]
             if unknown:
-                services.logger.info("message_select_kept_ids_unknown ids=%s", unknown)
-            known = [mid for mid in kept.keep if mid in shown]
-            if kept.keep and not known:
-                decisions.append("the keep-list named no message in the document")
-                keep_ids.update(shown)
+                services.logger.info("message_select_drop_ids_unknown ids=%s", unknown)
+            known = [mid for mid in parsed.drop if mid in shown]
+            if parsed.drop and not known:
+                decisions.append("the drop-list named no message in the document")
             else:
-                keep_ids.update(known)
+                dropped_ids.update(known)
         decision = decisions[0] if decisions else ""
-        first_keep = selection.close(rows, keep_ids, fixed=fixed_in_hand)
+        first_keep = selection.close(
+            rows,
+            [row.id for row in rows if row.id not in dropped_ids],
+            fixed=fixed_in_hand,
+        )
         base_rows = [row for row in rows if row.id in first_keep]
 
         # ── recall ───────────────────────────────────────────────────────
@@ -942,7 +945,7 @@ class MessageGranularityRuntime:
         budget_line: str,
         decisions: list[str],
     ) -> tuple[set[str], str, int]:
-        """The second keep over the complete rows; `(kept ids, status, pages)`.
+        """The screen's drop-list over the complete rows; `(kept ids, status, pages)`.
 
         Pages are packed from *candidates* in priority order — the messages the
         first keep kept first, then the recalled turns in hit-rank order — and
@@ -961,7 +964,7 @@ class MessageGranularityRuntime:
             page_budget=self._page_budget(services, "screen", header),
             ask_recall=False,
         )
-        kept: set[str] = set()
+        dropped: set[str] = set()
         status = ""
         for page in pages:
             shown = {row.id for row in page.rows}
@@ -975,17 +978,18 @@ class MessageGranularityRuntime:
                 services.logger.info("recall_screen_unreadable reason=%s", reason)
                 decisions.append(reason)
                 return {row.id for row in complete}, "unreadable", len(pages)
-            unknown = [mid for mid in parsed.keep if mid not in shown]
+            unknown = [mid for mid in parsed.drop if mid not in shown]
             if unknown:
-                services.logger.info("recall_screen_unknown ids=%s", unknown)
-            known = [mid for mid in parsed.keep if mid in shown]
-            if parsed.keep and not known:
+                services.logger.info("recall_screen_drop_ids_unknown ids=%s", unknown)
+            known = [mid for mid in parsed.drop if mid in shown]
+            if parsed.drop and not known:
                 services.logger.info(
-                    "recall_screen_unreadable reason=the keep-list named no "
+                    "recall_screen_unreadable reason=the drop-list named no "
                     "message in the document"
                 )
                 return {row.id for row in complete}, "unreadable", len(pages)
-            kept.update(known)
+            dropped.update(known)
+        kept = {row.id for row in complete} - dropped
         return kept, status, len(pages)
 
     async def _recall_into(
@@ -1110,15 +1114,16 @@ class MessageGranularityRuntime:
         hidden: list[str],
         carried: int = 0,
     ) -> dict[str, Any]:
-        """The `trim` RPC's answer: the transient keep over the visible rows.
+        """The `trim` RPC's answer: the transient drop over the visible rows.
 
         The document covers the visible rows of the live list (durable kept
         messages plus the running turn's tail, minus what this turn already
-        hid); the model's keep-list is closed (exchanges whole, a turn's opening
-        kept, running opening/frontier fixed) and trimmed under the ceiling.
-        The dropped ids are the new hidden ids; nothing is persisted.
+        hid) — the same in-hand list `_context_select` decides over.  The
+        model's drop-list is closed (exchanges whole, a turn's opening kept,
+        running opening/frontier fixed); **no message budget is enforced** —
+        the view shrinks only by what the decision drops.  The dropped ids are
+        the new hidden ids; nothing is persisted.
         """
-        settings = self.policy.settings
         try:
             self.decode_state(state)
         except ValueError as exc:
@@ -1134,11 +1139,9 @@ class MessageGranularityRuntime:
         )
         head = _head(messages)
         head_tokens = estimate_message_tokens(head) if head is not None else 0
-        budget = int(services.prompt_window * settings.ceiling) - head_tokens
-        budget_line = (
-            f"The visible messages may cost at most {max(budget, 0)} tokens "
-            f"(ceiling {settings.ceiling:.0%} of {services.prompt_window} prompt "
-            f"tokens minus the system prompt, {head_tokens} tokens)."
+        context_line = (
+            "No message budget applies to this trim: the harness keeps every "
+            "visible message the decision does not drop."
         )
         if not rows:
             return {
@@ -1150,7 +1153,7 @@ class MessageGranularityRuntime:
         header = header_text(
             head=head,
             rows=rows,
-            budget_line=budget_line,
+            budget_line=context_line,
             usage=usage_text,
         )
         pages = pack_pages(
@@ -1159,7 +1162,7 @@ class MessageGranularityRuntime:
             page_budget=self._page_budget(services, "trim", header),
             ask_recall=False,
         )
-        keep_ids: set[str] = set()
+        dropped_ids: set[str] = set()
         failures: list[str] = []
         for page in pages:
             shown = {row.id for row in page.rows}
@@ -1178,40 +1181,34 @@ class MessageGranularityRuntime:
             except Unanswered as exc:
                 services.logger.info("live_selector_unanswered reason=%s", exc.reason)
                 failures.append(exc.reason)
-                keep_ids.update(shown)
                 continue
-            except Exception as exc:  # noqa: BLE001 — a failed selector keeps rows
+            except Exception as exc:  # noqa: BLE001 — a failed selector drops nothing
                 services.logger.info(
                     "live_selector_failed reason=%s", failure_text(exc)
                 )
                 failures.append(failure_text(exc))
-                keep_ids.update(shown)
                 continue
             parsed, reason = selection.parse_decision(answer, allow_recall=False)
             if parsed is None:
                 failures.append(f"the selection could not be read: {reason}")
-                keep_ids.update(shown)
                 continue
-            unknown = [mid for mid in parsed.keep if mid not in shown]
+            unknown = [mid for mid in parsed.drop if mid not in shown]
             if unknown:
-                services.logger.info("live_selector_unknown ids=%s", unknown)
-            known = [mid for mid in parsed.keep if mid in shown]
-            if parsed.keep and not known:
-                failures.append("the keep-list named no message in the document")
-                keep_ids.update(shown)
+                services.logger.info("live_selector_drop_ids_unknown ids=%s", unknown)
+            known = [mid for mid in parsed.drop if mid in shown]
+            if parsed.drop and not known:
+                failures.append("the drop-list named no message in the document")
             else:
-                keep_ids.update(known)
+                dropped_ids.update(known)
         decision = failures[0] if failures else ""
         fixed = fixed_rows(rows)
-        closed = selection.close(rows, keep_ids, fixed=fixed)
-        final_ids, _trimmed = selection.trim_to_budget(
-            rows, closed, budget=budget, fixed=fixed
+        closed = selection.close(
+            rows,
+            [row.id for row in rows if row.id not in dropped_ids],
+            fixed=fixed,
         )
-        final_set = set(final_ids)
-        dropped = [row.id for row in rows if row.id not in final_set]
-        kept_tokens = head_tokens + sum(
-            row.tokens for row in rows if row.id in final_set
-        )
+        dropped = [row.id for row in rows if row.id not in closed]
+        kept_tokens = head_tokens + sum(row.tokens for row in rows if row.id in closed)
         tokens_text = context_usage(kept_tokens, services.prompt_window)[0]
         services.logger.info(
             "live_trim seen=%d dropped=%d decision=%s",

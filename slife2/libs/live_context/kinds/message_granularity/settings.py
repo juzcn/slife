@@ -28,7 +28,7 @@ class MessageGranularitySettings:
     This kind's own:
 
     * `decision_output` — tokens reserved for the decision model's answer (the
-      keep-list) out of the page budget.
+      drop-list) out of the page budget.
 
     Document rows always carry the full message text; paging splits a long
     message into numbered parts under the decision input budget.
