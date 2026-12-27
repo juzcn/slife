@@ -1859,6 +1859,32 @@ async def test_stream_chat_returns_the_assembled_text() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_burst_of_text_chunks_is_coalesced() -> None:
+    """Consecutive text deltas leave as the leading chunk plus a merged run.
+
+    A fast local model streams a token at a time; the model server sends the
+    leading delta at once and holds the rest of the run for the coalescing
+    window.  The assembled result is the whole text either way.
+    """
+    server = build_llm_server(
+        name="t",
+        streamer=scripted(
+            Chunk(text="a"),
+            Chunk(text="b"),
+            Chunk(text="c"),
+            Chunk(text="d"),
+            Finish("stop"),
+        ),
+    )
+    result, chunks = await call_stream_chat(
+        server, messages=[{"role": "user", "content": "hi"}], tools=[], model="m"
+    )
+
+    assert result.data["text"] == "abcd"
+    assert [c.text for c in chunks] == ["a", "bcd"]
+
+
+@pytest.mark.asyncio
 async def test_a_split_surrogate_pair_reaches_the_result_whole() -> None:
     """**The progress channel escapes; the result is UTF-8.**  A provider that
     splits one emoji across two chunks left two lone surrogates, and FastMCP's

@@ -66,7 +66,7 @@ from slife2.libs.live_context.kinds.dual_granularity.tools import (
     CONTEXT_COMPACT,
     CONTEXT_REBUILD,
 )
-from slife2.libs.model.base import Chunk
+from slife2.libs.model.base import Chunk, Stream
 from slife2.libs.plugin.audience import (
     FOR_THE_MODEL,
     conversation_meta,
@@ -1539,6 +1539,67 @@ async def test_a_watch_opens_with_the_brief_and_replays_a_turn_it_joined(
         result = await asyncio.wait_for(call, timeout=10)
 
     assert result.data == {"closed": True}
+    await wait_for_handover(window)
+
+
+async def test_a_watched_task_turn_coalesces_its_text_deltas(
+    hub: Client, store: Store, window: Window
+) -> None:
+    """The task's own observer publishes through the same coalescer.
+
+    A watcher gets the text as the leading delta plus a merged run — not one
+    frame per streamed token — and the turn's result is still the whole answer.
+    """
+    text = "abcdefgh"
+    release = asyncio.Event()
+
+    class Gated:
+        """A backend whose model call streams a burst, then waits to finish."""
+
+        name = "gated"
+
+        def stream(self, messages: Any, tools: Any) -> Any:
+            async def chunks() -> Any:
+                for piece in text:
+                    yield Chunk(text=piece)
+
+            async def result() -> StreamChatResult:
+                await release.wait()
+                return StreamChatResult(text=text, stop_reason="stop")
+
+            return Stream(chunks=chunks(), result=result())
+
+    backend = Gated()
+    built = Built(
+        mcp=build_server(
+            config(),
+            backend=backend,
+            context_client=store.client,
+            hub_client=hub,
+            window_client=window.client,
+            source=lambda: config(),
+        ),
+        backend=backend,  # type: ignore[arg-type]
+        window=window,
+    )
+    await start(built)
+    async with watching(built) as (frames, call):
+        deadline = time.monotonic() + 10.0  # timeouts: a test's patience
+        deltas: list[TextDelta] = []
+        while time.monotonic() < deadline:
+            deltas = [item for item in frames if isinstance(item, TextDelta)]
+            if "".join(item.text for item in deltas) == text:
+                break
+            await asyncio.sleep(0.01)
+        else:
+            raise AssertionError(f"the held run never flushed; frames: {frames!r}")
+        release.set()
+        finished = await wait_for_frame(frames, TurnFinished)
+        deltas = [item for item in frames if isinstance(item, TextDelta)]
+        assert deltas[0] == TextDelta("a"), "the leading delta is not held"
+        assert len(deltas) < len(text), "the burst did not coalesce"
+        assert finished.text == text
+        await asyncio.wait_for(call, timeout=10)
     await wait_for_handover(window)
 
 

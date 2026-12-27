@@ -50,7 +50,7 @@ from slife2.libs.host.config import (
 )
 from slife2.libs.host.secrets import masked_obj
 from slife2.libs.model.base import Chunk, Finish, ProviderEvent, Streamer, ToolCallDelta
-from slife2.libs.model.wire import encode_chunk
+from slife2.libs.model.wire import coalesce_chunks, encode_chunk
 from slife2.libs.plugin.protocol import house_server, serve_plugin
 from slife2.libs.plugin.vocabulary import PROVIDER_REFUSED
 from slife2.libs.turn.messages import (
@@ -361,28 +361,43 @@ async def stream_chat_impl(
     **The two per-call options are forwarded only when set** (`call_options`):
     `tool_choice` forces the one tool the decision calls must use, and
     `thinking` overrides the model's configured value for this call.
+
+    **Display deltas are coalesced on the way out** (`pacing.delta_coalesce`):
+    a fast local model streams a token every few milliseconds, and the display
+    needs the text, not one notification per token.  The leading delta of a run
+    goes at once; the rest leave merged, and the held tail is flushed before
+    the result returns.  The result is the answer either way — the progress
+    stream is display only.
     """
     builder = _TurnBuilder()
     reported = 0
 
-    async with contextlib.aclosing(
-        streamer(
-            provider,
-            [Message.from_wire(m) for m in messages],
-            [ToolSpec.from_wire(t) for t in tools],
-            model,
-            **call_options(tool_choice, thinking, temperature),
-        )
-    ) as events:
-        async for event in events:
-            chunk = builder.absorb(event)
-            if chunk is None:
-                continue
-            reported += 1
-            # A no-op when the client sent no progress token, which is the intended
-            # behaviour: a caller that does not want a stream should not pay for
-            # one, and gets the same result at the end.  See `slife2.libs.turn.events`.
-            await ctx.report_progress(reported, None, encode_chunk(chunk))
+    async def report(chunk: Chunk) -> None:
+        nonlocal reported
+        reported += 1
+        # A no-op when the client sent no progress token, which is the intended
+        # behaviour: a caller that does not want a stream should not pay for
+        # one, and gets the same result at the end.  See `slife2.libs.turn.events`.
+        await ctx.report_progress(reported, None, encode_chunk(chunk))
+
+    coalescer = coalesce_chunks(report)
+    try:
+        async with contextlib.aclosing(
+            streamer(
+                provider,
+                [Message.from_wire(m) for m in messages],
+                [ToolSpec.from_wire(t) for t in tools],
+                model,
+                **call_options(tool_choice, thinking, temperature),
+            )
+        ) as events:
+            async for event in events:
+                chunk = builder.absorb(event)
+                if chunk is not None:
+                    await coalescer.on_event(chunk)
+        await coalescer.flush()
+    finally:
+        coalescer.close()
 
     if not builder.finished:
         raise RuntimeError(
@@ -1104,9 +1119,11 @@ def build_llm_server(*, name: str, streamer: Streamer) -> FastMCP:
         """Stream one chat completion.
 
         Provider output arrives as `notifications/progress` on the calling
-        request, one notification per chunk.  The return value is the complete
-        assistant message and is authoritative: a client that ignores the
-        progress stream still gets the whole answer.
+        request: consecutive text and thinking deltas are coalesced over a short
+        window (`pacing.delta_coalesce`), while a chunk carrying tool-call
+        fragments, usage or reasoning is one notification of its own.  The
+        return value is the complete assistant message and is authoritative: a
+        client that ignores the progress stream still gets the whole answer.
 
         Args:
             provider: Which configured provider to call.  One process serves

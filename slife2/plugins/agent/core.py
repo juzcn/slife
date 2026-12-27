@@ -118,6 +118,7 @@ from slife2.libs.turn.events import (
     ToolsCounted,
     TurnEvent,
     TurnObserver,
+    coalesce_turn_events,
     emit,
     encode,
 )
@@ -207,9 +208,12 @@ class ProgressObserver:
     handed).  The caller's own notification is sent after it, so a broken
     watcher cannot cost the caller an event.
 
-    This class is also the seam for coalescing.  A fast local model can produce
-    hundreds of notifications a second, and if that ever matters the fix is a
-    small buffer here — one place, not threaded through the loop.
+    **Consecutive text and thinking deltas are coalesced**
+    (`slife2.libs.coalesce.DeltaCoalescer`, window `pacing.delta_coalesce`):
+    the leading delta of a run goes out at once and the rest of it leaves
+    merged; any other event flushes what is held before it is reported, so the
+    display sees the turn in order.  `close()` ends the window when the turn is
+    over.
     """
 
     def __init__(
@@ -221,8 +225,9 @@ class ProgressObserver:
         self._ctx = ctx
         self._publish = publish
         self._count = 0
+        self._coalescer = coalesce_turn_events(self._deliver)
 
-    async def on_event(self, event: TurnEvent) -> None:
+    async def _deliver(self, event: TurnEvent) -> None:
         if self._publish is not None:
             self._publish(event)
         self._count += 1
@@ -231,6 +236,13 @@ class ProgressObserver:
         # client that does not want a stream simply does not get one, and still
         # gets a correct result at the end.
         await self._ctx.report_progress(self._count, None, encode(event))
+
+    async def on_event(self, event: TurnEvent) -> None:
+        await self._coalescer.on_event(event)
+
+    def close(self) -> None:
+        """Stop the coalescer's timer; the turn this observer reported is over."""
+        self._coalescer.close()
 
 
 class _SilentProgress:
@@ -1967,9 +1979,11 @@ class AgentCore:
         it again; that is not an error and a caller cannot tell it happened.
 
         Assistant output streams back as `notifications/progress` on this
-        request, one notification per chunk.  The returned `text` is the final
-        answer and is authoritative — a client that ignores the progress stream
-        still gets the whole thing.
+        request: consecutive text and thinking deltas are coalesced over a short
+        window (`pacing.delta_coalesce`), while every other event is one
+        notification.  The returned `text` is the final answer and is
+        authoritative — a client that ignores the progress stream still gets the
+        whole thing.
 
         **A message sent to a busy conversation waits rather than displacing
         anything** — and what it waits *for* is the running turn's next
@@ -2090,6 +2104,9 @@ class AgentCore:
         # never records (a refused write) has none to bind.
         failure: BaseException | None = None
         turn_id: int | None = None
+        #: This turn's observer, once it exists — `close()` ends its coalescing
+        #: window on every way out, before the progress stream can go away.
+        observer: ProgressObserver | None = None
         #: This turn's token and the handle that puts it back when the turn is
         #: over.  Empty and unset until a turn of this message actually starts:
         #: a message folded into a running turn runs no turn of its own and has
@@ -2373,6 +2390,12 @@ class AgentCore:
                     if turn_id is not None:
                         self.recorder.address_turn(loop, outcome, item, turn_id)
         finally:
+            # **The coalescing window ends with the turn.**  A normal ending
+            # already flushed its last deltas before `TurnFinished`; a failure
+            # or cancellation drops what was still held (display only) and
+            # stops the timer so nothing reports to a stream that is closing.
+            if observer is not None:
+                observer.close()
             # On every path, including a cancellation while queued: the turn
             # never started, so there is nothing to record, but the inbox entry
             # must not be left behind.  A no-op when the running turn folded this

@@ -3955,6 +3955,90 @@ async def test_events_arrive_as_progress_notifications(context, hub) -> None:
     assert finished.iterations == 2  # type: ignore[union-attr]
 
 
+@pytest.mark.asyncio
+async def test_a_burst_of_text_deltas_arrives_coalesced(context, hub) -> None:
+    """A token-at-a-time stream reaches the caller as fewer notifications.
+
+    The leading delta goes out at once and the rest of the run is held for
+    `pacing.delta_coalesce`, then flushed before the turn's next event, so the
+    display gets the text without one notification per token.
+    """
+    text = "abcdefgh"
+    backend = FakeBackend(
+        ScriptedTurn(
+            result=StreamChatResult(text=text, stop_reason="stop"),
+            chunks=[Chunk(text=piece) for piece in text],
+        )
+    )
+    server = build_server(
+        default_config(), context_client=context, hub_client=hub, backend=backend
+    )
+    seen: list[TurnEvent] = []
+
+    async def on_progress(progress, total, message):
+        event = decode(message or "")
+        if event is not None:
+            seen.append(event)
+
+    await send_with_progress(server, "x", on_progress)
+
+    deltas = [event for event in seen if isinstance(event, TextDelta)]
+    assert deltas[0] == TextDelta("a"), "the leading delta is not held"
+    assert "".join(event.text for event in deltas) == text
+    assert len(deltas) < len(text), "the burst did not coalesce"
+    last_text = max(i for i, event in enumerate(seen) if isinstance(event, TextDelta))
+    finished = next(
+        i for i, event in enumerate(seen) if isinstance(event, TurnFinished)
+    )
+    assert last_text < finished, "a delta leaked past the turn's end"
+
+
+@pytest.mark.asyncio
+async def test_held_deltas_are_flushed_while_the_provider_is_quiet(
+    context, hub
+) -> None:
+    """The window is a time bound, not only a boundary: a held run reaches the
+    caller while the model stream waits for its next token."""
+    release = asyncio.Event()
+
+    class Gated:
+        name = "gated"
+
+        def stream(self, messages, tools):
+            async def chunks():
+                yield Chunk(text="he")
+                yield Chunk(text="llo")
+                await release.wait()
+
+            async def result():
+                await release.wait()
+                return StreamChatResult(text="hello", stop_reason="stop")
+
+            return Stream(chunks=chunks(), result=result())
+
+    server = build_server(
+        default_config(), context_client=context, hub_client=hub, backend=Gated()
+    )
+    deltas: list[TextDelta] = []
+    held = asyncio.Event()
+
+    async def on_progress(progress, total, message):
+        event = decode(message or "")
+        if isinstance(event, TextDelta):
+            deltas.append(event)
+            if "".join(one.text for one in deltas) == "hello":
+                held.set()
+
+    turn = asyncio.create_task(send_with_progress(server, "x", on_progress))
+    try:
+        await asyncio.wait_for(held.wait(), timeout=5)
+    finally:
+        release.set()
+    await turn
+
+    assert [one.text for one in deltas] == ["he", "llo"]
+
+
 def failing_rebuild_agent(reached: list[str]) -> FastMCP:
     """The agent source's `_context_rebuild`, failing before its body runs.
 
@@ -4161,6 +4245,9 @@ async def test_a_broken_observer_does_not_lose_the_message(
         async def on_event(self, _event: TurnEvent) -> None:
             raise RuntimeError("the progress stream is closed")
 
+        def close(self) -> None:
+            return None
+
     monkeypatch.setattr(core_module, "ProgressObserver", Broken)
 
     backend = FakeBackend(text_turn("the answer"))
@@ -4196,6 +4283,9 @@ async def test_an_approval_request_that_cannot_be_written_refuses_the_call(
 
         async def on_event(self, _event: TurnEvent) -> None:
             raise RuntimeError("the progress stream is closed")
+
+        def close(self) -> None:
+            return None
 
     monkeypatch.setattr(core_module, "ProgressObserver", Broken)
     caplog.set_level(logging.ERROR, logger="slife2.plugins.agent.core")
@@ -4702,7 +4792,11 @@ async def test_report_progress_is_a_no_op_without_a_token() -> None:
 
     @server.tool
     async def report(ctx: Context) -> str:
-        await ProgressObserver(ctx).on_event(TextDelta("x"))
+        observer = ProgressObserver(ctx)
+        try:
+            await observer.on_event(TextDelta("x"))
+        finally:
+            observer.close()
         return "reported"
 
     # No token: the observer's call is the no-op that has to be silent.

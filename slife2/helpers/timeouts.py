@@ -458,6 +458,14 @@ class Pacing:
     #: agent server lets its live list go.  Housekeeping, not a lifetime a caller
     #: can observe: the next message under the same key starts it again.
     loop_idle: float = 1800.0
+    #: How long consecutive text/thinking deltas are held for one progress
+    #: notification after the leading delta of a run goes out.  A fast local
+    #: model streams a token every few milliseconds; batching a run over a
+    #: display-scale window keeps the stream live without one notification (and
+    #: one redraw) per token.  **A cadence, not a budget**: the leading delta is
+    #: never delayed and the held run leaves when the window ends
+    #: (`slife2.libs.coalesce.DeltaCoalescer`).
+    delta_coalesce: float = 0.05
 
 
 @dataclass(frozen=True)

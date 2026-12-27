@@ -20,8 +20,10 @@ measurable share of the bytes on the hot path.
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable, Callable
 from typing import Any
 
+from slife2.libs.coalesce import DeltaCoalescer
 from slife2.libs.model.base import Chunk, ToolCallDelta
 from slife2.libs.turn.messages import Usage
 
@@ -173,3 +175,31 @@ def _delta_from_wire(raw: Any) -> ToolCallDelta | None:
         name=name,
         arguments_delta=arguments,
     )
+
+
+def _chunk_kind(chunk: Chunk) -> str | None:
+    """The label two chunks merge under, or `None` for a boundary chunk.
+
+    Only a pure text or pure thinking increment is a delta.  A chunk carrying
+    tool-call fragments, usage, reasoning blocks, or both text and thinking
+    is a boundary: it flushes what is held and goes out unchanged.
+    """
+    if chunk.tool_call_deltas or chunk.usage is not None or chunk.reasoning:
+        return None
+    if chunk.text and not chunk.thinking:
+        return "text"
+    if chunk.thinking and not chunk.text:
+        return "thinking"
+    return None
+
+
+def _merge_chunk(first: Chunk, second: Chunk) -> Chunk:
+    return Chunk(
+        text=first.text + second.text,
+        thinking=first.thinking + second.thinking,
+    )
+
+
+def coalesce_chunks(send: Callable[[Chunk], Awaitable[None]]) -> DeltaCoalescer[Chunk]:
+    """A coalescer for the model server's chunk stream (`stream_chat`)."""
+    return DeltaCoalescer(send, kind=_chunk_kind, merge=_merge_chunk)

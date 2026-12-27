@@ -837,6 +837,10 @@ write, `model_tools.py` the model config, and `membership.py` the subagents.
 run on, the incoming user message, an **observer** that may drop, delay, or
 coalesce display events without affecting the conversation, and optionally the
 harness's `auto` callback, which names a tool the harness wants called mid-turn.
+The agent server's observer (and an agent task's watcher publisher) coalesces
+consecutive text and thinking deltas over `pacing.delta_coalesce`: the leading
+delta of a run goes out at once, the rest leave merged, and any other event
+flushes what is held before it.
 
 The loop is a pure function over a message list. It owns no conversation,
 socket, or clock. The compaction threshold is the `messages.live_context`
@@ -1746,6 +1750,10 @@ Rules:
 
 - **The result is authoritative and the chunks are not.** Progress notifications
   may be dropped, delayed, or coalesced by the transport.
+- **Deltas are coalesced on the way out.** `stream_chat` sends the leading chunk
+  of a text or thinking run at once and the rest merged over
+  `pacing.delta_coalesce`; a chunk carrying tool-call fragments, usage or
+  reasoning flushes what is held and goes out unchanged.
 - **An unreadable result is refused, not read as an empty answer.** A missing
   result read as an empty assistant message is a turn that "succeeds" with
   nothing in it. A `null` field, or a tool-call list holding something that is
@@ -3829,7 +3837,6 @@ The following are not implemented in this version:
 | Durable inbound WeChat messages | The bridge re-serves a batch only until its ack cursor advances; holding one without a durable queue would re-run every already-delivered message on reconnect, and that queue is a capability of its own. | The cursor advances before the hand-over, and a message past `MAX_INFLIGHT` is dropped for good; a redelivery is deduplicated only for `pacing.wechat_dedup` (30 s). |
 | Durable interrupted tasks | The ordinary continuation state is process-local, like the bridge and reply topic; the profile does not require persistence. An approval's is the inbox's (§9.2, rule 21). | A restart loses a paused ordinary task; the peer can cancel or re-send. A paused approval is re-offered. |
 | Markdown rendering | A taste decision about the transcript, not a system gap. | Model output is plain text. |
-| Delta coalescing | One progress notification per token is acceptable on loopback. | One progress notification per token is sent. |
 | A cap on agent-task work | No concurrency or rate limit is enforced on the tasks a conversation starts; `agent_task_list` and `agent_task_cancel` make them visible and stoppable. | An agent may start any number of tasks; total work over time is unbounded. |
 | A cap on the number of conversations | The inbox is capped; the number of loops is not. | A client can create conversations without a machine-wide limit. |
 | A cap on scheduled tasks | A cron is bounded by time; a runaway is many rarely firing tasks. | `schedule_list`/`schedule_remove` make it visible and stoppable. |

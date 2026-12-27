@@ -23,9 +23,11 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, assert_never
 
+from slife2.libs.coalesce import DeltaCoalescer
 from slife2.libs.turn.messages import Usage
 
 logger = logging.getLogger(__name__)
@@ -369,6 +371,39 @@ async def emit(observer: TurnObserver, event: TurnEvent) -> bool:
         logger.warning("observer failed on %s", type(event).__name__, exc_info=True)
         return False
     return True
+
+
+def _delta_kind(event: TurnEvent) -> str | None:
+    """The label two deltas merge under, or `None` for an event that is not one.
+
+    A thinking delta and a text delta are different kinds: the display folds
+    reasoning away, and merging the two would turn one into the other.
+    """
+    if isinstance(event, TextDelta):
+        return "text"
+    if isinstance(event, ThinkingDelta):
+        return "thinking"
+    return None
+
+
+def _merge_delta(first: TurnEvent, second: TurnEvent) -> TurnEvent:
+    if isinstance(first, TextDelta) and isinstance(second, TextDelta):
+        return TextDelta(first.text + second.text)
+    if isinstance(first, ThinkingDelta) and isinstance(second, ThinkingDelta):
+        return ThinkingDelta(first.text + second.text)
+    raise TypeError("only deltas of one kind merge")
+
+
+def coalesce_turn_events(
+    send: Callable[[TurnEvent], Awaitable[None]],
+) -> DeltaCoalescer[TurnEvent]:
+    """A coalescer for the turn-event stream.
+
+    `TextDelta` and `ThinkingDelta` are the deltas; every other event flushes
+    what is held and goes out at once, so the display sees tool calls,
+    approvals and the turn's end in the order they happened.
+    """
+    return DeltaCoalescer(send, kind=_delta_kind, merge=_merge_delta)
 
 
 def encode(event: TurnEvent) -> str:

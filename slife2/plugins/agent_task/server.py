@@ -167,6 +167,7 @@ from slife2.libs.turn.context import (
 from slife2.libs.turn.events import (
     TurnEvent,
     TurnObserver,
+    coalesce_turn_events,
 )
 from slife2.libs.turn.loop import AgentLoop, AutoCall, TurnResult
 from slife2.libs.turn.messages import Message, ToolCall
@@ -244,13 +245,25 @@ class WatchPublisher:
     is waiting on it, so the one reader it can have is a watcher.  `publish` is
     synchronous by the hub's contract; `on_event` is async because a turn's
     observer is.
+
+    **Deltas are coalesced before they are published** (`DeltaCoalescer`,
+    window `pacing.delta_coalesce`), so a watcher is spared the one
+    notification per streamed token the caller's observer also batches.
     """
 
     def __init__(self, publish: Callable[[TurnEvent], None]) -> None:
         self._publish = publish
+        self._coalescer = coalesce_turn_events(self._deliver)
+
+    async def _deliver(self, event: TurnEvent) -> None:
+        self._publish(event)
 
     async def on_event(self, event: TurnEvent) -> None:
-        self._publish(event)
+        await self._coalescer.on_event(event)
+
+    def close(self) -> None:
+        """Stop the coalescer's timer; the task's turn is over."""
+        self._coalescer.close()
 
 
 @dataclass
@@ -1141,6 +1154,7 @@ def build_server(
         remembered it.  A task that has stopped holds nothing.
         """
         outcome = FAILED
+        publisher = WatchPublisher(partial(watching.publish, task.key))
         try:
             outcome = FINISHED
             # **One token for one task turn.**  A task runs a turn of the
@@ -1152,10 +1166,7 @@ def build_server(
             # of the turn that delivery starts.
             with logcontext.turning(logcontext.new_turn()):
                 try:
-                    result = await run_loop(
-                        task,
-                        WatchPublisher(partial(watching.publish, task.key)),
-                    )
+                    result = await run_loop(task, publisher)
                     task.text = (
                         result.text.strip()
                         or "(the task stopped without saying anything)"
@@ -1198,6 +1209,10 @@ def build_server(
             if outcome == FINISHED:
                 task.status = FINISHED if delivered else FAILED
         finally:
+            # **The coalescing window ends with the task's turn**, before the
+            # watchers are closed: a failed or cancelled turn drops what was
+            # still held and stops the timer.
+            publisher.close()
             # **A watcher is told how it ended, and the tap goes with the task.**
             # The sentence is kept on the object first: a watch that arrives
             # after this frame has no events to replay, and the status alone

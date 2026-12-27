@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Delta coalescing: the model server's `stream_chat` and the agent servers'
+  turn-event streams (the caller's progress stream and a task's watcher
+  publisher) merge consecutive text and thinking deltas over
+  `pacing.delta_coalesce` (50 ms). The leading delta of a run is sent at once;
+  the rest leave merged when the window ends or any other event arrives, and the
+  turn's end drops what a failed or cancelled turn still held. Progress
+  notifications are no longer one per streamed token; the call result remains
+  authoritative.
+
 ## [0.9.1] - 2026-12-27
 
 ### Fixed
