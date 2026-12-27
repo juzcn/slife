@@ -152,7 +152,7 @@ class MessageGranularityPolicy:
         hidden: Collection[str],
         ids: Sequence[str],
     ) -> tuple[list[str], list[list[str]]]:
-        """The ids a drop-list hides, keeping a half-named tool exchange whole."""
+        """The ids a keep-list leaves out, keeping a half-named tool exchange whole."""
         chosen = set(normalise_mids(ids))
         rows = rows_of_view(view)
         held: list[list[str]] = []

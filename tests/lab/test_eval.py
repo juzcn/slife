@@ -448,6 +448,14 @@ def _is_mg_document(text: str) -> bool:
     return any(line.startswith('{"id"') for line in text.splitlines())
 
 
+def _mg_row_ids(text: str) -> list[str]:
+    return [
+        str(json.loads(line)["id"])
+        for line in text.splitlines()
+        if line.startswith('{"id"')
+    ]
+
+
 async def _decide_any(
     agent: str,
     subagent: str,
@@ -460,7 +468,7 @@ async def _decide_any(
     text = "\n".join(str(message.get("content") or "") for message in messages)
     if _is_mg_document(text):
         recall = {"query": "trump"} if "trump" in text else {}
-        return json.dumps({"drop": [], "recall": recall})
+        return json.dumps({"keep": _mg_row_ids(text), "recall": recall})
     return await _decide(agent, subagent, model, messages, usage=usage)
 
 
@@ -476,7 +484,7 @@ class _ScreenAny:
     ) -> str:
         text = "\n".join(str(message.get("content") or "") for message in messages)
         if _is_mg_document(text):
-            return json.dumps({"drop": []})
+            return json.dumps({"keep": _mg_row_ids(text)})
         ids = [
             int(json.loads(match.group(1))["turn_id"])
             for message in messages

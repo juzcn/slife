@@ -35,15 +35,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- Decision calls really disable thinking: the Anthropic wire sends
-  `thinking: {"type": "disabled"}` (keeping the decision's `temperature: 0` and
-  dropping past reasoning blocks) and the Responses wire sends
-  `reasoning: {"effort": "none"}` instead of omitting the field;
-  `compat.thinking: omit` stays the gateway escape hatch. A model whose endpoint
-  defaults to reasoning when the field is absent (bailian's
-  deepseek-v4.1-flash) spent 17k–27k tokens and 100–185 s thinking before
-  answering a decision, enough for the turn-boundary `_context_select` to hit
-  the 300 s context RPC timeout.
+- Decision calls are one-shot structured-data calls: no decision tool is
+  advertised and no `tool_choice` is forced; the instruction asks the model for
+  one JSON object and the harness parses it and executes the work itself (both
+  `dual_granularity` and `message_granularity`: select → recall/closure/screen
+  work → screen → final keep). `messages.live_context.decision_thinking`
+  (default `enabled`) still chooses configured thinking, the model's default
+  (`omit`), or explicit off (`disabled`); the one-shot reply is one JSON object
+  with no prose output, and its thinking is neither read nor replayed.
+- `message_granularity` decisions answer a keep-list (saved-turn message ids in
+  `keep`, plus `recall` on the page showing `cur.0`); the running turn's
+  messages always stay. Its `_context_select` report names its units (`kept
+  K/M message(s) in hand (+R running fixed), recalled T/O turn(s) (N
+  message(s)), screen dropped D message(s), final keep F message(s)`), and the
+  select decision, recall funnel and screen write INFO log lines
+  (`message_select_decided`, `message_recall_funnel`, `message_screen_decided`)
+  for live inspection. Decision templates for both kinds state the task and
+  the explicit JSON output requirement; provider schemas remain strict-
+  compatible.
 - A context-plugin decision, screen or trim call that receives no chunk for
   `work.stall` (120 s) now fails with `StreamStallError` and takes its kind's
   fail-open path, instead of holding the rebuild until the agent's 300 s RPC

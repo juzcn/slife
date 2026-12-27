@@ -854,8 +854,17 @@ async def test_a_no_headroom_event_reports_the_pool_a_higher_ceiling_cannot_inve
     assert rows["dual_granularity"]["recalled"]["max"] == 0
 
 
+def _mg_row_ids(messages: list[dict[str, Any]]) -> list[str]:
+    text = str(messages[-1].get("content") or "")
+    return [
+        str(json.loads(line)["id"])
+        for line in text.splitlines()
+        if line.startswith('{"id"')
+    ]
+
+
 class MGScreen:
-    """The message-granularity recall screen: drops nothing."""
+    """The message-granularity recall screen: keeps every shown message."""
 
     async def __call__(
         self,
@@ -864,7 +873,20 @@ class MGScreen:
         model: str,
         messages: list[dict[str, Any]],
     ) -> str:
-        return json.dumps({"drop": []})
+        return json.dumps({"keep": _mg_row_ids(messages)})
+
+
+async def _mg_keep_all_ask(
+    agent: str,
+    subagent: str,
+    model: str,
+    messages: list[dict[str, Any]],
+    *,
+    usage: str = "",
+) -> str:
+    return json.dumps(
+        {"keep": _mg_row_ids(messages), "recall": {"query": "trump important"}}
+    )
 
 
 async def _traced_mg(home: Path, *, screen: Any = None) -> None:
@@ -876,7 +898,7 @@ async def _traced_mg(home: Path, *, screen: Any = None) -> None:
     server = build_server(
         config,
         embedder=RerankingEmbedder(),
-        ask=Replies(json.dumps({"drop": [], "recall": {"query": "trump important"}})),
+        ask=_mg_keep_all_ask,
         screen=MGScreen() if screen is None else screen,
     )
     async with Client(server) as client:
@@ -1046,14 +1068,13 @@ async def test_message_granularity_replay_applies_the_recorded_screen_drops(
             model: str,
             messages: list[dict[str, Any]],
         ) -> str:
-            document = str(messages[-1].get("content") or "")
-            drop = [
-                str(json.loads(line)["id"])
-                for line in document.splitlines()
-                if line.startswith('{"id"')
-                and str(json.loads(line)["id"]).endswith(".1")
-            ]
-            return json.dumps({"drop": drop})
+            return json.dumps(
+                {
+                    "keep": [
+                        mid for mid in _mg_row_ids(messages) if not mid.endswith(".1")
+                    ]
+                }
+            )
 
     home = isolated_runtime
     _home(home)

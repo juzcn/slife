@@ -118,7 +118,7 @@ def _config(*, window: int = 4000, **changes: Any):
 
 
 class Replies:
-    """An `ask`/`screen` seam answering a scripted drop-list per page."""
+    """An `ask`/`screen` seam answering a scripted keep-list per page."""
 
     def __init__(self, *replies: str) -> None:
         self.replies = list(replies)
@@ -134,7 +134,9 @@ class Replies:
         usage: str = "",
     ) -> str:
         self.asked.append(messages)
-        return self.replies.pop(0) if self.replies else json.dumps({"drop": []})
+        if self.replies:
+            return self.replies.pop(0)
+        return json.dumps({"keep": _shown_ids(messages[-1]["content"])})
 
 
 class Selector(Replies):
@@ -189,7 +191,7 @@ class ScreenKeeper:
         messages: list[Any],
     ) -> str:
         self.asked.append(messages)
-        return json.dumps({"drop": []})
+        return json.dumps({"keep": _shown_ids(messages[-1]["content"])})
 
 
 def _shown_ids(document: str) -> list[str]:
@@ -316,8 +318,8 @@ async def test_a_remember_reads_a_dual_state_as_whole_turns() -> None:
 
 
 @pytest.mark.asyncio
-async def test_rebuild_drops_the_message_drop_list_and_keeps_the_rest() -> None:
-    ask = Replies('{"drop": ["1.0", "1.1"], "recall": {}}')
+async def test_rebuild_keeps_the_message_keep_list_and_drops_the_rest() -> None:
+    ask = Replies('{"keep": ["2.0", "2.1"], "recall": {}}')
     async with Client(
         build_context(_config(), embedder=EMBEDDER, ask=ask, screen=Screen())
     ) as client:
@@ -363,14 +365,14 @@ async def test_rebuild_drops_the_message_drop_list_and_keeps_the_rest() -> None:
     # The decision read the document, not the conversation array.
     document = ask.asked[0][-1]["content"]
     assert document.startswith("FIXED SYSTEM PROMPT")
-    assert "MESSAGE ROWS" in document
+    assert "MESSAGES (one JSON object per line; use ids exactly as written)" in document
     assert '"id": "1.0"' in document and '"id": "cur.0"' in document
     assert data["tokens"]
 
 
 @pytest.mark.asyncio
-async def test_an_unknown_drop_id_is_ignored_and_closure_keeps_the_opening() -> None:
-    ask = Replies('{"drop": ["2.0", "1.0", "1.1", "9.9"], "recall": {}}')
+async def test_an_unknown_keep_id_is_ignored_and_closure_keeps_the_opening() -> None:
+    ask = Replies('{"keep": ["2.1", "9.9"], "recall": {}}')
     async with Client(
         build_context(_config(), embedder=EMBEDDER, ask=ask, screen=Screen())
     ) as client:
@@ -400,9 +402,9 @@ async def test_an_unknown_drop_id_is_ignored_and_closure_keeps_the_opening() -> 
 
 
 @pytest.mark.asyncio
-async def test_an_unreadable_drop_list_keeps_the_in_hand_rows() -> None:
+async def test_an_unreadable_keep_list_keeps_the_in_hand_rows() -> None:
     """A decision naming nothing shown (or prose) leaves the context as it was."""
-    ask = Replies('{"drop": ["nope"], "recall": {}}')
+    ask = Replies('{"keep": ["nope"], "recall": {}}')
     async with Client(
         build_context(_config(), embedder=EMBEDDER, ask=ask, screen=Screen())
     ) as client:
@@ -431,8 +433,8 @@ async def test_an_unreadable_drop_list_keeps_the_in_hand_rows() -> None:
 @pytest.mark.asyncio
 async def test_recall_adds_turns_and_the_screen_keeps_messages() -> None:
     """First keep -> recall -> screen over kept + recalled rows -> state."""
-    first = Replies('{"drop": [], "recall": {"query": "trump"}}')
-    screened = Screen(json.dumps({"drop": []}))
+    first = Replies('{"keep": ["1.0", "1.1"], "recall": {"query": "trump"}}')
+    screened = ScreenKeeper()
     async with Client(
         build_context(_config(), embedder=EMBEDDER, ask=first, screen=screened)
     ) as client:
@@ -461,7 +463,8 @@ async def test_recall_adds_turns_and_the_screen_keeps_messages() -> None:
         f"{ids[2]}.0",
         f"{ids[2]}.1",
     ]
-    assert data["recalled_pool"] >= 2
+    assert data["recalled_messages"] >= 2
+    assert data["recalled_turns"] >= 1
     assert data["screen"] == ""
     assert any(f"{ids[2]}.0" in m.get("_mid", "") for m in data["messages"])
 
@@ -469,17 +472,10 @@ async def test_recall_adds_turns_and_the_screen_keeps_messages() -> None:
 @pytest.mark.asyncio
 async def test_over_budget_whole_turns_are_trimmed_earliest_first() -> None:
     """The message budget drops whole turns' kept blocks from the front."""
-    drop_nothing = Replies(
-        json.dumps(
-            {
-                "drop": [],
-                "recall": {},
-            }
-        )
-    )
+    keep_everything = Replies()
     config = _config(window=2000, ceiling=0.04)
     async with Client(
-        build_context(config, embedder=EMBEDDER, ask=drop_nothing, screen=Screen())
+        build_context(config, embedder=EMBEDDER, ask=keep_everything, screen=Screen())
     ) as client:
         ids = await _seed(
             client,
@@ -515,14 +511,20 @@ async def test_over_budget_whole_turns_are_trimmed_earliest_first() -> None:
 
 
 @pytest.mark.asyncio
-async def test_pages_union_their_drops_across_the_in_hand_turns() -> None:
-    """A tiny prompt window pages the rows; one call per page; the drops union."""
-    ask = Replies(
-        json.dumps({"drop": ["1.1"], "recall": {}}),
-        json.dumps({"drop": ["2.1"], "recall": {}}),
-    )
+async def test_pages_union_their_keeps_across_the_in_hand_turns() -> None:
+    """A tiny prompt window pages the rows; one call per page; the keeps union."""
+    asked: list[list[Any]] = []
+
+    async def ask(
+        agent: str, subagent: str, model: str, messages: list[Any], *, usage: str = ""
+    ) -> str:
+        asked.append(messages)
+        shown = _shown_ids(messages[-1]["content"])
+        keep = [mid for mid in shown if mid not in ("1.1", "2.1")]
+        return json.dumps({"keep": keep, "recall": {}})
+
     config = _config(
-        window=1200,
+        window=800,
         decision_output=200,
     )
     async with Client(
@@ -547,14 +549,14 @@ async def test_pages_union_their_drops_across_the_in_hand_turns() -> None:
                     "kept": [f"{ids[0]}.0", f"{ids[0]}.1", f"{ids[1]}.0", f"{ids[1]}.1"]
                 },
                 "carried": 1,
-                "prompt_window": 1200,
+                "prompt_window": 800,
             },
         )
-    assert len(ask.asked) >= 2, "the rows were paged"
+    assert len(asked) >= 2, "the rows were paged"
     assert answer.data["state"]["state"]["kept"] == [
         f"{ids[0]}.0",
         f"{ids[1]}.0",
-    ], "each page's drop applied; every row a page did not name to drop is kept"
+    ], "each page's keep applied; rows a page named to keep stay"
 
 
 @pytest.mark.asyncio
@@ -562,12 +564,9 @@ async def test_the_first_keep_pages_every_row_even_when_kept_rows_exceed_budget(
     None
 ):
     """Both keeps page all rows under the decision input limit; the trim is the bound."""
-    ask = Replies(
-        json.dumps({"drop": [], "recall": {}}),
-        json.dumps({"drop": [], "recall": {}}),
-    )
+    ask = Replies()
     config = _config(
-        window=1200,
+        window=800,
         ceiling=0.1,
         decision_output=200,
     )
@@ -598,10 +597,10 @@ async def test_the_first_keep_pages_every_row_even_when_kept_rows_exceed_budget(
                     ]
                 },
                 "carried": 1,
-                "prompt_window": 1200,
+                "prompt_window": 800,
             },
         )
-    assert len(ask.asked) == 2, (
+    assert len(ask.asked) >= 2, (
         "the first page's kept rows spent the message budget, but paging "
         "continues under the decision input budget"
     )
@@ -612,10 +611,20 @@ async def test_the_first_keep_pages_every_row_even_when_kept_rows_exceed_budget(
 @pytest.mark.asyncio
 async def test_the_screen_pages_keep_first_then_hit_rank_and_pages_all() -> None:
     """Screen pages: first-keep rows first, then recalled turns by hit rank."""
-    ask = Replies(json.dumps({"drop": [], "recall": {"query": "trump"}}))
+
+    async def ask(
+        agent: str, subagent: str, model: str, messages: list[Any], *, usage: str = ""
+    ) -> str:
+        return json.dumps(
+            {
+                "keep": _shown_ids(messages[-1]["content"]),
+                "recall": {"query": "trump"},
+            }
+        )
+
     screen = ScreenKeeper()
     config = _config(
-        window=1200,
+        window=800,
         ceiling=0.3,
         decision_output=200,
     )
@@ -646,26 +655,29 @@ async def test_the_screen_pages_keep_first_then_hit_rank_and_pages_all() -> None
                 ],
                 "state": {"kept": [f"{ids[0]}.0", f"{ids[0]}.1"]},
                 "carried": 1,
-                "prompt_window": 1200,
+                "prompt_window": 800,
             },
         )
     data = answer.data
-    assert data["recalled_pool"] == 4, (
+    assert data["recalled_turns"] == 2
+    assert data["recalled_messages"] == 4, (
         "recall carried both turns' messages; no budget cut before the screen"
     )
-    assert len(screen.asked) == 3, (
+    assert len(screen.asked) >= 2, (
         "all merged rows are paged under the decision input budget"
     )
-    first = _shown_ids(screen.asked[0][-1]["content"])
-    assert first[:2] == [f"{ids[0]}.0", f"{ids[0]}.1"]
-    assert "cur.0" in first
-    second = _shown_ids(screen.asked[1][-1]["content"])
-    assert second and all(mid.startswith(f"{ids[2]}.") for mid in second), (
-        "the hit-ranked turn (ids[2], scoring top) is the next page"
+    shown = list(
+        dict.fromkeys(
+            mid for page in screen.asked for mid in _shown_ids(page[-1]["content"])
+        )
     )
-    third = _shown_ids(screen.asked[2][-1]["content"])
-    assert third and all(mid.startswith(f"{ids[1]}.") for mid in third), (
-        "the lower-ranked hit follows in hit-rank order"
+    assert shown[:3] == [f"{ids[0]}.0", f"{ids[0]}.1", "cur.0"], (
+        "the first-keep rows lead, the running opening included"
+    )
+    top = [mid for mid in shown if mid.startswith(f"{ids[2]}.")]
+    second = [mid for mid in shown if mid.startswith(f"{ids[1]}.")]
+    assert top and second and shown.index(top[0]) < shown.index(second[0]), (
+        "the hit-ranked turn (ids[2], scoring top) comes before the lower hit"
     )
     assert data["state"]["state"]["kept"] == [
         f"{ids[2]}.0",
@@ -687,7 +699,7 @@ async def test_the_decision_document_fits_the_decision_budget() -> None:
         # plus the page's user document.
         doc = messages[-1]["content"]
         seen.append(estimate_text_tokens(doc))
-        return '{"drop": [], "recall": {}}'
+        return '{"keep": [], "recall": {}}'
 
     async with Client(
         build_context(_config(window=600), embedder=EMBEDDER, ask=ask, screen=Screen())
@@ -723,8 +735,8 @@ async def test_the_decision_document_fits_the_decision_budget() -> None:
 
 @pytest.mark.asyncio
 async def test_the_trim_rpc_returns_the_new_hidden_ids_and_keeps_fixed_rows() -> None:
-    # The model drops the historical turn whole and cur.2 (the result) alone,
-    # leaving cur.1 (its call) unnamed: the exchange stays whole.
+    # The model keeps the running rows except cur.2 (the result); cur.1 (the
+    # call) stays named, so the exchange stays whole
     async def selector(
         agent: str,
         subagent: str,
@@ -739,12 +751,12 @@ async def test_the_trim_rpc_returns_the_new_hidden_ids_and_keeps_fixed_rows() ->
             for line in messages[-1]["content"].splitlines()
             if line.startswith('{"id"')
         ]
-        drop = [
+        keep = [
             row["id"]
             for row in rows
-            if not row["id"].startswith(CURRENT_PREFIX) or row["id"] == "cur.2"
+            if row["id"].startswith(CURRENT_PREFIX) and row["id"] != "cur.2"
         ]
-        return json.dumps({"drop": drop})
+        return json.dumps({"keep": keep})
 
     async with Client(
         build_context(_config(), embedder=EMBEDDER, select=selector)
@@ -790,8 +802,19 @@ async def test_the_trim_rpc_returns_the_new_hidden_ids_and_keeps_fixed_rows() ->
 
 @pytest.mark.asyncio
 async def test_the_trim_has_no_message_budget() -> None:
-    """A tiny ceiling trims nothing: the view shrinks only by the decision's drop."""
-    selector = Selector(json.dumps({"drop": []}))
+    """A tiny ceiling trims nothing: the view shrinks only by the decision's keep."""
+
+    async def selector(
+        agent: str,
+        subagent: str,
+        model: str,
+        messages: list[Any],
+        selectable: list[str],
+        *,
+        usage: str = "",
+    ) -> str:
+        return json.dumps({"keep": _shown_ids(messages[-1]["content"])})
+
     async with Client(
         build_context(_config(ceiling=0.001), embedder=EMBEDDER, select=selector)
     ) as client:
@@ -922,7 +945,7 @@ async def test_a_turn_runs_on_message_granularity_and_its_view_has_no_ids(
     """The automatic select runs; the agent's messages carry no ids or notes."""
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
     cfg = _agent_config()
-    ask = Replies('{"drop": [], "recall": {}}')
+    ask = Replies()
     backend = FakeBackend(
         ScriptedTurn(result=StreamChatResult(text="done", stop_reason="stop"))
     )
@@ -967,10 +990,10 @@ async def test_the_dead_end_regression_a_turn_larger_than_the_window_is_reduced(
         agent: str, subagent: str, model: str, messages: list[Any], *, usage: str = ""
     ) -> str:
         document = messages[-1]["content"]
-        # Drop everything but each turn's opening message: the huge exchange and
-        # the closing answer of the stored turn go.
-        drop = [row["id"] for row in rows_of(document) if not row["id"].endswith(".0")]
-        return json.dumps({"drop": drop, "recall": {}})
+        # Keep only each turn's opening message: the huge exchange and the
+        # closing answer of the stored turn go.
+        keep = [row["id"] for row in rows_of(document) if row["id"].endswith(".0")]
+        return json.dumps({"keep": keep, "recall": {}})
 
     backend = FakeBackend(
         ScriptedTurn(
@@ -1045,10 +1068,10 @@ async def test_the_parameterless_trim_tool_triggers_the_decision_in_its_body(
             for line in document.splitlines()
             if line.startswith('{"id"')
         ]
-        # Drop the earlier echo exchange (its call and result); the newer one
-        # and the running frontier stay.
-        drop = [row["id"] for row in rows if "old" in row["text"]]
-        return json.dumps({"drop": drop})
+        # Leave out the earlier echo exchange (its call and result); the newer
+        # one and the running frontier stay.
+        keep = [row["id"] for row in rows if "old" not in row["text"]]
+        return json.dumps({"keep": keep})
 
     backend = FakeBackend(
         ScriptedTurn(

@@ -1170,11 +1170,12 @@ def build_llm_server(*, name: str, streamer: Streamer) -> FastMCP:
                 leaves the choice to the model; the decision calls name their
                 single decision tool, because a model left free in a tool-heavy
                 conversation continues the conversation instead of deciding.
-            thinking: `enabled` or `disabled` to override the model's configured
-                `compat.thinking` for this call only; empty uses the config.
-                The decision calls disable it — a thinking endpoint rejects a
-                forced `tool_choice`, and the structured call is what makes the
-                decision readable.
+            thinking: `enabled`, `disabled` or `omit` to override the model's
+                configured `compat.thinking` for this call only; empty uses the
+                config.  `omit` sends no thinking field (the model's own
+                default); the decision calls pass the surface's
+                `decision_thinking` mode.  A thinking endpoint may reject a
+                forced `tool_choice`, which is why `disabled` exists.
             temperature: A sampling temperature to use for this call only;
                 omitted uses the model's configured value. The decision calls
                 send 0, because a selection should not vary between runs.

@@ -9,10 +9,10 @@ as the selection unit.  The kind's package owns:
   decision output reservation);
 * `document.py` — the in-memory message document: one row per message (`id`,
   `role`, `kind`, `tokens`, full `text`), a per-page header (full system
-  prompt, budget/usage, current work, in-hand turn index) and paging by whole
+  prompt, budget/usage, the running turn's message, in-hand turn index) and paging by whole
   turns under the decision input budget (message boundaries, then numbered
   parts for one over-budget message) — both keeps page every row;
-* `selection.py` — the drop-list schemas and parse, the legality closure (a
+* `selection.py` — the keep-list schemas and parse, the legality closure (a
   tool exchange whole, a kept message keeps its turn's opening, fixed rows
   always kept), the rebuild's budget trim (whole atoms earliest-first, never a
   refusal) and the reports;
@@ -27,8 +27,8 @@ as the selection unit.  The kind's package owns:
 are parameterless; calling one asks the decision model inside the tool body
 over the document, and the harness enforces sequence legality (the rebuild
 also enforces the token budget; the transient trim enforces none).  The
-decision's answer is always a drop-list — the message ids to leave out, `[]`
-to keep every row shown; the decision is one-shot and never the agent's own
+decision's answer is always a keep-list — the message ids to keep, `[]` to
+keep none of the rows shown; the decision is one-shot and never the agent's own
 conversation array.
 """
 

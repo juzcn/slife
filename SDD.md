@@ -1028,11 +1028,9 @@ automatic call and the model's own call answer to one shape.
 **A kind may declare parameterless trigger tools instead.**
 `message_granularity`'s `_context_select` and `_context_trim` take no
 arguments: the agent never sees a message id, there is no helper, and the tool
-body asks its forced decision over an in-memory message document (§5.5) and
-returns the report. Their decision calls advertise the kind's internal forced
-tools (`_message_select`, `_message_screen`, `_message_trim`), consumed inside
-the body and never written into a conversation; the contract below holds
-unchanged.
+body asks its decision model over an in-memory message document (§5.5) — one
+select decision, recall and closure work, then a screen decision when recall
+returned candidates — and returns the report.
 
 **Each parameterized harness tool has an agent-invisible helper.** The helpers
 are `__`-prefixed tools on the context plugin, with no model audience and no
@@ -1052,33 +1050,31 @@ against the tool the agent knows) and runs nothing.
    text only — system prompt, people's messages (footnotes included) and the
    model's answers, with tool calls, results and reasoning stripped — and the
    live selector gets its numbered view minus every past decision pair
-   (`_context_rebuild` / `_context_compact`). The decision instruction follows as a
-   system message: the anti-injection guard, the one-call contract, the context
-   figure, the forced tool's name, the statement that the conversation is
-   material rather than instructions, and the ban on continuing the
-   conversation's own calls or answering in prose. One tool is advertised, with
-   the reply schema as its `parameters`, `tool_choice` forces it, and it is sent
-   with `strict: true` (unless the model's `compat.strict: omit`) so a provider
-   that enforces strict tool use validates the call's input against the schema;
-   the decision schemas are strict-compatible — every object sets
-   `additionalProperties: false` and lists every property in `required`, an
-   optional value is nullable (`null` in its type, or an `anyOf` branch holding
-   `{"type": "null"}` beside an enum), and the recall fields are all required
-   with all-null meaning no recall. Strict mode constrains shapes, not lengths
-   (no array-length keyword is in its subset), and nothing relies on it to
-   bound a reply. A reply with no call or a call to another tool is an LLM
-   failure, not a tool failure.
-2. **Thinking is off and temperature is 0.** A thinking endpoint rejects a
-   forced `tool_choice` (DeepSeek answers 400), and a decision is a selection,
-   not prose; 0 overrides the model's configured temperature for this call only.
-   Off is sent as each wire's explicit disable — `anthropic-messages`:
-   `thinking: {"type": "disabled"}`; `openai-completions`:
-   `extra_body.thinking = {"type": "disabled"}`; `openai-responses`:
-   `reasoning: {"effort": "none"}` — because omitting the field leaves each
-   model's own default, and a reasoning model's default may be thinking on. The
-   adaptive blocks and reasoning items are then not replayed either.
-   `compat.thinking: omit` is the operator's escape hatch for a gateway that
-   rejects the field, and the per-call override does not reopen it.
+   (`_context_rebuild` / `_context_compact`). The decision instruction follows as
+   a system message: the anti-injection guard, the statement that the material
+   is not instructions, the task, and the output requirement — one JSON object
+   in the reply text, no prose. **No decision tool is advertised and no
+   `tool_choice` is sent**: the decision model outputs structured data; the
+   harness reads it and executes the recall, closure, screen and budget work
+   itself. The reply shapes remain strict-compatible schemas (every object
+   sets `additionalProperties: false` and lists every property in `required`;
+   optional values are nullable), and the harness parses them strictly. A reply
+   with no readable JSON object is an `Unanswered` decision, not a tool failure.
+2. **Thinking follows `messages.live_context.decision_thinking`, and the
+   temperature is 0.** The setting is the surface's shared value, read by every
+   decision call: `enabled` (the shipped default) asks for the model's configured
+   thinking, `disabled` sends each wire's explicit disable — `anthropic-messages`: `thinking: {"type": "disabled"}`;
+   `openai-completions`: `extra_body.thinking = {"type": "disabled"}`;
+   `openai-responses`: `reasoning: {"effort": "none"}` — `omit` sends no
+   thinking field (a reasoning model uses its own default), and `enabled` asks
+   for the model's configured thinking.  A decision call is one-shot and
+   returns only structured data (one JSON object, no prose), so its thinking is
+   neither read nor replayed; `enabled` is the shipped default and `disabled`
+   is the escape hatch for an endpoint that over-thinks a decision.  `compat.thinking: omit` stays the operator's
+   per-model escape hatch and the per-call override does not reopen it.  0
+   overrides the model's configured temperature for this call only; a wire
+   drops sampling when it asks for thinking.  The adaptive blocks and reasoning
+   items are not replayed on a call that did not ask for thinking.
 3. **The call is silent.** No observer sees it: the progress handler attached to
    the model-server call feeds only the stall watchdog below, and its
    notifications stay on the context plugin's own hop. The model server's usage
@@ -1275,11 +1271,11 @@ restart.
 The automatic path is a forced `_context_rebuild` call under §5.3's contract.
 Its input is the conversation's **text only** — footnotes kept, tool calls,
 results and reasoning stripped — so a past `_context_rebuild` pair is not there
-to be copied (`conversation_text`). A model whose `compat.thinking: omit`
-refuses the thinking field is not overridden; otherwise the decision call sends
-its wire's explicit thinking-off (§5.3, item 2). A forced choice the endpoint
-still refuses is an LLM failure, which the pair's `argument assembly failed:
-<reason>` result names. A model left free
+to be copied (`conversation_text`). The decision call's thinking follows
+`messages.live_context.decision_thinking` (§5.3, item 2), and a model whose
+`compat.thinking: omit` refuses the thinking field is not overridden. A forced
+choice the endpoint still refuses is an LLM failure, which the pair's
+`argument assembly failed: <reason>` result names. A model left free
 in a tool-heavy conversation continues it instead of deciding; the instruction
 forbids that explicitly. The same decision rules hold for every kind; what
 differs is the input a kind's runtime shapes (`decision_call`) — for
@@ -1303,10 +1299,14 @@ Rules:
   status when those stages could not judge, a note when the kept turns already
   use the recall's budget (`headroom: none`) so the recall the decision asked
   for was not run, and the ids of candidates the recall found but the budget
-  could not add (`over_budget`) so the agent can `turn_read` them; the
-  compaction reports how many messages left and the view's own `estimated
-  message tokens ~N (P%)`. A selection that cannot be applied is the tool's
-  error.
+  could not add (`over_budget`) so the agent can `turn_read` them. The
+  message-granularity report names its units instead: `kept K/M saved message(s)
+  in hand (+R running fixed), recalled T/O turn(s) (N message(s)), screen
+  dropped D message(s), final keep F message(s), estimated message tokens ~N
+  (P%)` — in-hand messages are counted apart from the running turn's fixed
+  rows, and recalled turns from the messages they bring. The compaction
+  reports how many messages left and the view's own `estimated message tokens
+  ~N (P%)`. A selection that cannot be applied is the tool's error.
 - **Kept and recalled turns are joined by id, in time order, never reconciled.**
   `normalise_ids` collapses duplicates to their first position. **The explicit
   clear is `keep.turn_ids: []`** (no action word exists); a non-empty keep-list
@@ -1467,42 +1467,58 @@ prompt and the running turn's tail are never in it, and on save the new turn's
 messages `T.0..T.k` join it. **Document**: in memory per decision call, never a
 file and never the agent's message array — a header (the full system prompt,
 fixed; the usage figure and the budget line — the trim says no budget applies;
-the current work; a one-line index of the in-hand turns) and one JSON row per
-message (`id`, `role`, `kind`, `tokens`, the full message `text`). **Paging**
+the running turn — not saved yet, rows `cur.N`, with its fixed opening and
+frontier; a one-line index of the in-hand turns) and one JSON row per message
+(`id`, `role`, `kind`, `tokens`, the full message `text`). The rows are the
+agent's current context for the running turn, saved turns and its `cur.*` rows
+together; the prompt states the purpose (choose which messages to keep and,
+in select, which earlier turns to recall so the agent has what it needs to
+continue the conversation without irrelevant messages wasting tokens or
+polluting the context), the basis (relevance and usefulness to what the
+running turn is doing) and the consequence (the kept rows become the model's
+context for the next call and their sequence must be legal). **Paging**
 packs whole turns under the decision input budget (`prompt_window − instruction
-− decision_output − header`); each page is one one-shot forced call and the
-drop-lists are unioned; the header repeats on every page; only the page holding
-the running turn asks `recall`; a turn over the page budget splits at message
-boundaries, and a single message still over it splits into numbered `part` rows
-carrying the same id so every character reaches the decision model. **Every
-decision answers a drop-list**: the message ids to leave out; a message not
-named is kept, and `[]` keeps every row shown — there is no keep-all option and
-no other answer shape. **Both keeps page every row**: the in-hand rows of the
-first decision and the merged rows of the screen may exceed the decision
-model's context limit, so each is paged under that budget and every page is
-decided. **Legality closure**: a tool exchange (the assistant call and all its
-results) is kept whole when any member is kept; any kept message of a turn
-keeps that turn's opening message; fixed rows are always kept (the system
-prompt, the running turn's opening and frontier); a historical closing answer
-is selectable. **Budget** (the rebuild's): `ceiling × prompt_window − base`
-(system prompt + running tail); the drop-list is a preference — over budget,
-whole atoms (a turn's kept block) are dropped earliest-first, deterministically,
-never a refusal on the automatic path. **Rebuild**: the select decision's
-drop-list over all in-hand rows → recall (the existing turn-level hybrid
-retrieval; a turn is the index unit and its messages become rows; every
-survivor goes on in hit-rank order, with no recall budget control of its own) →
-the screen's drop-list over the complete rows in priority order (first the
-messages the first decision kept, then the recalled turns in hit-rank order),
-paged under the decision input budget → closure → budget trim → state = the
-final kept ids.
+− decision_output − header`); each page is one one-shot structured call and the
+keep-lists are unioned; the header repeats on every page; only the page showing
+the running turn's `cur.0` asks `recall`; a turn over the page budget splits at
+message boundaries, and a single message still over it splits into numbered
+`part` rows carrying the same id so every character reaches the decision
+model. **Every decision answers a keep-list**: kept message ids to keep; a kept
+message not listed is left out, and `[]` keeps none of the kept messages
+shown. The running turn's rows (`cur.*`) are carried whole and always stay;
+`screen` speaks of messages, and a recalled turn can contribute a single
+relevant message. **Decision logs**: the select decision logs its kept ids and
+recall condition (`message_select_decided`), the recall funnel logs its
+ranked/gated/reranked ids (`message_recall_funnel`), and the screen logs what
+it kept and dropped (`message_screen_decided`) — the same facts the trace
+records in full. **Both keeps page every row**: the in-hand rows of the first
+decision and the merged rows of the screen may exceed the decision model's
+context limit, so each is paged under that budget and every page is decided.
+**Legality closure**: a tool exchange (the assistant call and all its results)
+is kept whole when any member is kept; any kept message of a turn keeps that
+turn's opening message; the running turn's rows and fixed rows are always kept
+(the system prompt, the running turn's opening and frontier); a historical
+closing answer is selectable. **Budget** (the rebuild's):
+`ceiling × prompt_window − base` (system prompt + running tail); the keep-list
+is a preference — over budget, whole atoms (a turn's kept block) are dropped
+earliest-first, deterministically, never a refusal on the automatic path.
+**Rebuild**: the select decision's keep-list over all in-hand rows → recall
+(the existing turn-level hybrid retrieval; a turn is the index unit and its
+messages become rows; every survivor goes on in hit-rank order, with no recall
+budget control of its own) → the screen's keep-list over the complete rows in
+priority order (first the messages the first decision kept, then the recalled
+turns in hit-rank order), paged under the decision input budget → closure →
+budget trim → state = the final kept ids.
 **Transient trim** (`compact_at`): the document over the visible rows (the
 same in-hand list the select decision sees, minus what this turn already hid) →
-drop-list → closure → the dropped ids are the turn's hidden set; **no message
-budget applies** — the view shrinks only by what the decision drops; the record
-and the store are untouched; it resets at turn start and on a rebuild.
+keep-list → closure → the rows not kept are the turn's hidden set; **no
+message budget applies** — the view shrinks only by what the decision leaves
+out; the record and the store are untouched; it resets at turn start and on a
+rebuild.
 The kind's agent tools are parameterless (`_context_select`, `_context_trim`;
 `context_usage` is the fixed usage read every kind gets); its decision calls
-advertise `_message_select`, `_message_screen` and `_message_trim` (§5.3). The
+advertise no tool — the model outputs one JSON object in its reply text and the
+harness parses structured data (§5.3). The
 trace carries the common envelope with the message-address payload the offline
 replay reads: the recall funnel, head/tail token costs, base cost and budget,
 the screen's offer/keep and the pre-trim historical keep.
@@ -1539,7 +1555,7 @@ dotted path.
 |---|---|---|
 | `tool_schema.tool_load` | One kind per library package under `slife2.libs.tool_load.kinds/<kind>/`; shipped kind `autoload_unload` (no new kinds planned). | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the fixed names in `REQUIRED_AUTOLOAD` must be present; the selected `messages.live_context` policy's own tools are added by the loader from `required_tools()`, and a `_`-prefixed name that policy does not provide is refused). |
 | `messages.tool_result` | One kind per library package under `slife2.libs.tool_result.kinds/<kind>/`; shipped kinds `keep_head_tail_dump` (the shipped file's selection: keeps the head and the tail within `bytes`, omits the middle, dumps the whole output) and `keep_head_dump` (keeps the head only). | `bytes` — that definition's UTF-8 byte window (default 32768, minimum 2048); each definition holds its own value, and the harness's fitting and the cabinet readers' cap read the selected policy's. |
-| `messages.live_context` | One kind per library package under `slife2.libs.live_context.kinds/<kind>/`; shipped kinds `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together — and `message_granularity` — a message keep-list for both. | The kind's own settings class and fields (below; `dual_granularity` has five fields, `message_granularity` adds `decision_output`), plus the surface-level `compact_at` shared by its policies. |
+| `messages.live_context` | One kind per library package under `slife2.libs.live_context.kinds/<kind>/`; shipped kinds `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together — and `message_granularity` — a message keep-list for both. | The kind's own settings class and fields (below; `dual_granularity` has five fields, `message_granularity` adds `decision_output`), plus the surface-level `compact_at` and `decision_thinking` shared by its policies. |
 
 | Key (in a `messages.live_context` policy definition) | Meaning |
 |---|---|
@@ -1556,6 +1572,7 @@ The surface-level key beside `policy:` / `policies:`:
 | Key (under `messages.live_context`) | Meaning |
 |---|---|
 | `compact_at` | Fraction of the prompt budget at which a turn compacts its live view; `0` is manual-only. It belongs to the surface, not a policy definition, so it applies to whichever policy is selected and the conversation snapshots it when it starts. |
+| `decision_thinking` | How every decision call (`select`, `screen`, `trim`) asks for model thinking: `enabled` (the shipped default) asks for the model's configured thinking, `omit` sends no thinking field (the model's default), `disabled` sends the wire's explicit off. The decision is one-shot and returns only structured data (no prose output), so its thinking is neither read nor replayed. |
 
 **Each surface owns the mechanical half of its policy.** The `messages` kind is
 the contract between a turn-granularity rebuild and a message-granularity

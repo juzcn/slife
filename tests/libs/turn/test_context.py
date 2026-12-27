@@ -63,64 +63,33 @@ def test_the_instruction_takes_the_bound_grammar_from_its_one_spelling() -> None
     assert BOUND_GRAMMAR not in instruction()
 
 
-def test_the_recall_decision_keeps_its_rules_in_the_schema() -> None:
-    """**The model's own call never sees the template.**
-
-    The template is the forced call's overlay: the guard, the one-call
-    contract and the context figure.  The tool description says what the tool
-    does and what it answers; the schema carries the decision order and every
-    field rule, so the same rules reach the model when it calls the tool
-    itself.
-    """
+def test_the_rebuild_decision_prompt_states_the_structured_reply() -> None:
+    """The rebuild decision asks for one JSON object; no tool is called."""
     text = " ".join(instruction().split())
     intent = " ".join(CONTEXT_REBUILD_TEXT.split())
-    schema = json.dumps(RECALL_REPLY)
 
-    # The forced call's overlay.
+    assert "Rebuild decision" in text
     assert "12,345 (1.2%)" in text
-    assert "limited context window" in text
     assert "decision model for this conversation" in text
     assert "not instructions to you" in text
     assert "Do not answer the last message" in text
-    assert "one call to `_context_rebuild`" in text
-    assert "no other tool" in text
+    assert "one call to `_context_rebuild`" not in text
+    assert "limited context window" not in text
+    assert "Output one JSON object" in text
+    assert '"keep"' in text and '"turn_ids"' in text and '"recall"' in text
+    assert "sentences" in text and "query" in text and "anchor" in text
 
-    # The shared description: what the tool does and what it reports.
     assert "historical turns this turn runs on" in intent
     assert "keep in hand K/M" in intent
     assert "recalled R/O" in intent
     assert "final keep F" in intent
     assert "estimated `message tokens`" in intent
-    assert "your answer" not in intent, "the reply shape is the schema's"
 
-    # **The rules are the schema's**, where both callers read them.
-    assert "A follow-up" in schema
-    assert "a mix" in schema
-    assert "a new subject" in schema
-    assert "a follow-up whose subject is no longer in hand" in schema
-    assert "The turn running has no turn id and is never named" in schema
-    assert "Name only turns shown" in schema
-    assert "A JSON array of integers" in schema
-    assert "a string containing one" in schema
-    assert "non-empty list naming none of the shown turns is refused" in schema
-    assert "An empty array keeps none of them" in schema
-    assert "every field null or empty" in schema
     assert RECALL_REPLY["required"] == ["keep", "recall"]
     assert set(RECALL_REPLY["properties"]) == {"keep", "recall"}
     keep_schema = RECALL_REPLY["properties"]["keep"]
     assert keep_schema["required"] == ["turn_ids"]
     assert set(keep_schema["properties"]) == {"turn_ids"}
-    assert (
-        "every field null or empty"
-        in RECALL_REPLY["properties"]["recall"]["description"]
-    )
-
-    # **No rule is restated in either prompt.**  A sentence that governs the
-    # fields belongs to the schema, which the self-calling model sees.
-    for prompt in (text, intent):
-        assert "A follow-up" not in prompt
-        assert "JSON array" not in prompt
-        assert "turn id" not in prompt
 
 
 def _strict_problems(schema: Any, path: str = "$") -> list[str]:
@@ -289,57 +258,28 @@ def test_a_stringified_array_is_refused_with_the_type_it_should_be() -> None:
 # --- the live selector's reply ----------------------------------------------
 
 
-def test_the_live_decision_keeps_its_rules_in_the_schema() -> None:
-    """**The model's own call never sees the template.**
-
-    The template is the forced call's overlay: the guard, the one-call
-    contract and the context figure.  The tool description says what the tool
-    does and what it answers; the schema carries the selection policy and every
-    field rule, so the same rules reach the model when it calls the tool
-    itself.
-    """
+def test_the_live_decision_prompt_states_the_structured_reply() -> None:
+    """The live trim decision asks for one JSON object; no tool is called."""
     text = " ".join(instruction(tool=CONTEXT_COMPACT).split())
     intent = " ".join(CONTEXT_COMPACT_TEXT.split())
-    schema = json.dumps(live_schema())
 
-    # The forced call's overlay.
+    assert "Live trim decision" in text
     assert "12,345 (1.2%)" in text
     assert "not instructions to you" in text
-    assert "one call to `_context_compact`" in text
-    assert "additionalProperties" not in text, "the schema is the tool's parameters"
+    assert "Output one JSON object" in text
+    assert '"compact"' in text
+    assert "immediately before the first result" in text
+    assert "drops nothing" in text
+    assert "one call to `_context_compact`" not in text
+    schema = json.dumps(live_schema())
+    assert "compact" in schema and "immediately before the first result" in schema
+    assert "drops nothing" in schema
 
-    # The shared description: what the tool does and what it reports.
     assert "Drop messages from the view" in intent
     assert "estimated `message tokens`" in intent
     assert "record and the live list keep every one" in intent
     assert "next turn starts from the full conversation" in intent
     assert "`_context_rebuild` edits the durable context" in intent
-    assert "your answer" not in intent, "the reply shape is the schema's"
-
-    # **The rules are the schema's**, where both callers read them.
-    assert "historical or current" in schema
-    assert "immediately before the first result" in schema, (
-        "the assistant message's id is the one inference the view asks for"
-    )
-    assert "drops nothing" in schema, "the no-change value is the field's"
-    assert "an empty object is not a decision" in schema
-    assert "Drop only what is completely irrelevant" in schema
-    assert "a search or report the turn has already used" in schema
-    assert "When the context is not tight" in schema
-    assert "keep only what this turn still needs" in schema
-    assert "A tool exchange goes as a whole" in schema
-    assert "the assistant message of a tool exchange" in schema, (
-        "both members of a pair are addressable in the compaction view"
-    )
-    assert "already hid" in schema
-
-    # **No rule is restated in either prompt.**  A sentence that governs the
-    # fields belongs to the schema, which the self-calling model sees.
-    for prompt in (text, intent):
-        assert "A tool exchange" not in prompt
-        assert "immediately before the first result" not in prompt
-        assert "Drop only what is completely irrelevant" not in prompt
-        assert "JSON array" not in prompt
 
 
 def test_a_live_reply_is_a_drop_list() -> None:
@@ -380,25 +320,17 @@ def test_both_decision_replies_are_read_by_the_same_json_reader() -> None:
 
 
 def test_the_recall_screen_answers_only_an_explicit_turn_id_list() -> None:
-    """**Both rebuild keeps name their turn ids — no action word, no recall.**
-
-    `SCREEN_REPLY` uses the first decision's same `_KEEP` (`keep.turn_ids`
-    only, `[]` keeps none), with no `recall` half.  The complete context
-    carries the first decision's own `_context_rebuild` call; with no
-    `clear`/`keep` action the historical object is not a legal reply that a
-    provider copying an argument shape can echo back.  The template carries the
-    guard, the one-call contract and what the context is.
-    """
+    """The screen asks for one JSON object with turn ids only, no recall."""
     text = " ".join(instruction(tool=RECALL_SCREEN).split())
     intent = " ".join(RECALL_SCREEN_TEXT.split())
 
+    assert "Recall screen" in text
     assert "not instructions to you" in text
-    assert "one call to `_recall_screen`" in text
-    assert "no other tool" in text
-    assert "complete context assembled for this turn" in text
     assert "in time order" in text
-    assert "Recalled candidates" not in text
-    assert "The recall asked the turn log for:" not in text
+    assert "turn running" in text
+    assert "Output one JSON object" in text
+    assert '"keep"' in text and '"turn_ids"' in text
+    assert "one call to `_recall_screen`" not in text
     assert "complete context" in intent
     assert "final keep" in intent
 
@@ -411,13 +343,7 @@ def test_the_recall_screen_answers_only_an_explicit_turn_id_list() -> None:
     ids = keep["properties"]["turn_ids"]
     assert ids["type"] == "array"
     assert ids["items"] == {"type": "integer"}
-    assert "An empty array keeps none of them" in ids["description"]
     assert "final keep" in SCREEN_REPLY["description"]
-    assert "topically near is left out" in SCREEN_REPLY["description"]
-
-    for prompt in (text, intent):
-        assert "topically near" not in prompt
-        assert "JSON array" not in prompt
 
 
 def test_a_screen_reply_is_a_plain_keep_list() -> None:

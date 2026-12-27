@@ -392,8 +392,8 @@ def thinking_parameter(
     **Leaving the field out is not "off".**  What omitting `thinking` means is
     the model's own default — a reasoning model on some gateways thinks anyway —
     so the two spellings mean what their names say: `disabled` sends the
-    protocol's explicit `{"type": "disabled"}` (the decision calls' per-call
-    override), and `omit` sends nothing at all, the escape hatch for a gateway
+    protocol's explicit `{"type": "disabled"}` (the decision calls' `disabled`
+    mode), and `omit` sends nothing at all, the escape hatch for a gateway
     that rejects the field while reasoning anyway.
 
     **A cap too small to hold a budget is refused, not quietly downgraded.**  A

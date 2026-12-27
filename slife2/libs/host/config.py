@@ -2177,6 +2177,11 @@ class Config:
         return self.context_config.messages_compact_at()
 
     @property
+    def messages_decision_thinking(self) -> str:
+        """The `messages.live_context` surface's shared `decision_thinking` mode."""
+        return self.context_config.messages_decision_thinking()
+
+    @property
     def tool_load_policy(self) -> ToolLoadPolicy:
         """The policy `tool_schema.tool_load` selects: autoload names and the cap."""
         return self.context_config.tool_load_policy()

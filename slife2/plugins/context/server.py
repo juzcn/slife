@@ -89,7 +89,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import logging
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -145,7 +144,7 @@ from slife2.libs.store.db import (
 from slife2.libs.store.index import MAX_PAGE, Embedder, page_limit, time_window
 from slife2.libs.store.textindex import terms
 from slife2.libs.turn.context import failure_text
-from slife2.libs.turn.messages import StreamChatResult, ToolSpec, Usage
+from slife2.libs.turn.messages import StreamChatResult, Usage
 
 logger = logging.getLogger(__name__)
 
@@ -243,52 +242,30 @@ async def _ask_material(
     *,
     usage: str = "",
 ) -> str:
-    """One forced decision call, shaped by the selected kind and sent silently.
+    """One structured decision call, shaped by the selected kind and sent silently.
 
     **The kind shapes; the plugin transports.**  The policy's runtime
-    (`registry.kind_runtime`) builds the message list, the forced tool and its
-    log label from the material (`MessagesRuntime.decision_call`); this
-    function calls the model server's `stream_chat` with that tool forced and
-    returns the call's raw argument text.
+    (`registry.kind_runtime`) builds the message list and the log label from
+    the material (`MessagesRuntime.decision_call`); its instruction asks the
+    model to output one JSON object, and this function calls the model server's
+    `stream_chat` with no tool advertised and returns that reply text.
 
-    **The call is structured.**  The one tool advertised is the kind's, forced
-    by `tool_choice`, with the reply schema as its `parameters`, and
-    `strict: true` asks the provider to validate the call's input against that
-    schema (`compat.strict: omit` suppresses the field for a gateway that
-    refuses it); the instruction the kind wrote travels as a message.  A model
-    left free in a tool-heavy conversation continues the conversation's own
-    calls instead of deciding; a forced tool has nowhere else to put the answer.
+    **The answer is raw and unchecked.**  No parser runs here and nothing is
+    asked twice: the kind's pipeline checks the answer.  A reply with no text
+    is `Unanswered`, which the caller reports the same way.
 
-    **The tool is named, not run.**  For the decision tools the forced name is
-    the real tool's; a recall screen has no real tool and names its own
-    internal one, whose call is consumed inside the rebuild and never enters a
-    conversation.  This function talks to the model server directly and never
-    the toolhub: what comes back is a tool *call*, and its arguments are the
-    decision the caller applies.  Nothing in this path dispatches a tool, so a
-    name that is also a live tool executes nothing.
-
-    **The answer is the raw argument text, unchecked.**  No parser runs here
-    and nothing is asked twice: the kind's pipeline checks the answer.  A
-    provider that answers with prose or another tool is `Unanswered`, which
-    the caller reports the same way.
-
-    **Thinking is off, and the temperature is zero.**  A thinking endpoint
-    rejects a forced `tool_choice` (DeepSeek answers 400), and the structured
-    call is what makes the answer readable; the turn's own calls keep the
-    configured thinking.  A decision is a selection, not prose, so sampling can
-    only add variance to the same answer.
+    **Thinking follows `messages.live_context.decision_thinking`.**  The
+    decision call is one-shot and returns only structured data, so thinking is
+    neither read nor replayed; the setting chooses explicit off (`disabled`,
+    the shipped default), the model's own default (`omit`), or configured
+    thinking (`enabled`).  The temperature is zero: a decision is a selection,
+    not prose, so sampling can only add variance to the same answer.
 
     The transport's rules — the kept client, the silence, the absence of a
     timeout and the refusal of an unreadable answer — are `_stream_chat`'s.
     """
     runtime = kind_runtime(config.messages_policy)
     plan = runtime.decision_call(role, material)
-    tool = ToolSpec(
-        name=plan.tool.name,
-        description=plan.tool.description,
-        parameters=dict(plan.tool.schema),
-        strict=True,
-    )
     result = await _stream_chat(
         config,
         clients,
@@ -297,12 +274,10 @@ async def _ask_material(
         subagent,
         model,
         plan.messages,
-        tools=[tool.to_wire()],
-        tool_choice=plan.tool.name,
-        thinking="disabled",
+        thinking=config.messages_decision_thinking,
         kind=plan.kind,
     )
-    return decision_arguments(result, plan.tool.name)
+    return decision_text(result)
 
 
 async def _ask_model(
@@ -449,20 +424,17 @@ async def _stream_chat(
     model: str,
     asked: list[dict[str, Any]],
     *,
-    tools: list[dict[str, Any]],
-    tool_choice: str,
     thinking: str,
     kind: str,
 ) -> StreamChatResult:
-    """One silent `stream_chat` call: the transport both decisions share.
+    """One silent `stream_chat` call: the transport every decision shares.
 
-    **The call is structured and silent.**  `tools` is the one decision tool and
-    `tool_choice` forces it, so the provider returns a tool call rather than
-    content; `thinking` is the per-call override that makes a forced choice
-    legal on a thinking endpoint.  The progress handler attached below exists
-    only to feed the stall watchdog: the server reports progress only to a
-    caller that asked for a token, and those notifications stay on this hop, so
-    a decision reaches no transcript and no observer.
+    **The call is silent.**  No tool is advertised; the instruction in `asked`
+    asks for one JSON object in the reply text, and `thinking` is the
+    decision's thinking mode.  The progress handler attached below exists only
+    to feed the stall watchdog: the server reports progress only to a caller
+    that asked for a token, and those notifications stay on this hop, so a
+    decision reaches no transcript and no observer.
 
     The client is opened once per *model server* and kept for the process — the
     agent server's arrangement, for the agent server's reason: a handshake per
@@ -505,8 +477,7 @@ async def _stream_chat(
             # kind: reading the decision apart from the turn's own calls is the
             # whole reason the word travels.
             "kind": kind,
-            "tools": tools,
-            "tool_choice": tool_choice,
+            "tools": [],
             "thinking": thinking,
             # **Zero sampling.**  The decision is a selection, so the same
             # conversation should produce the same answer; a provider that is
@@ -525,24 +496,16 @@ async def _stream_chat(
         ) from exc
 
 
-def decision_arguments(result: StreamChatResult, expected: str) -> str:
-    """The decision tool's arguments, as the raw text the tool will check.
+def decision_text(result: StreamChatResult) -> str:
+    """The structured reply's text, as the raw text the caller will parse.
 
-    **A call is the decision, and it has to be the forced tool's.**  A reply
-    that is not that call is an `Unanswered`: no call is a model that answered
-    in prose, and another tool is the continuation the forced choice exists to
-    prevent.  A damaged call (the expected tool, unreadable arguments) keeps the
-    model's own argument text (`raw_arguments`), so the tool that receives it
-    names what was wrong.
+    A decision asks for one JSON object in the reply; a reply with no text is
+    an `Unanswered`.
     """
-    if not result.tool_calls:
-        raise Unanswered("the reply held no tool call")
-    call = result.tool_calls[0]
-    if call.name != expected:
-        raise Unanswered(f"the reply called {call.name!r}, not {expected!r}")
-    if call.raw_arguments is not None:
-        return call.raw_arguments
-    return json.dumps(call.arguments, ensure_ascii=False)
+    text = (result.text or "").strip()
+    if not text:
+        raise Unanswered("the reply held no structured answer")
+    return text
 
 
 def build_server(

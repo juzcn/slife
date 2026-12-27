@@ -5,7 +5,7 @@ One row per message carries its address (`turn_id.index` for a saved turn,
 `cur.index` for the running turn), its role and kind, its estimated token
 count, and the **complete message text** the decision model decides over.  The
 header repeats the agent's full system prompt, the budget/usage figure, the
-current work and a one-line index of every in-hand turn.
+running turn's fixed rows and a one-line index of every in-hand turn.
 
 **Paging packs whole turns under the decision input budget**: the prompt window
 minus the instruction, the reserved output and the header.  A turn over that
@@ -17,6 +17,7 @@ the header; only the page holding the running turn asks the recall condition.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
@@ -27,8 +28,8 @@ from slife2.libs.turn.tokens import estimate_message_tokens, estimate_text_token
 #: The prefix a message of the turn running carries in its address.
 CURRENT_PREFIX = "cur."
 
-#: The row marker the document renders before its JSON lines.
-ROWS_MARKER = "MESSAGE ROWS (one JSON object per line; keep ids exactly as written):"
+#: The message marker the document renders before its JSON lines.
+MESSAGES_MARKER = "MESSAGES (one JSON object per line; use ids exactly as written):"
 
 
 def turn_address(turn_id: int, index: int) -> str:
@@ -295,8 +296,6 @@ def exchange_members(rows: Sequence[Row]) -> list[list[str]]:
 
 def render_row(row: Row) -> str:
     """One row as a JSON line of the document, with the message's full text."""
-    import json
-
     payload: dict[str, Any] = {
         "id": row.id,
         "role": row.role,
@@ -313,7 +312,7 @@ def render_row(row: Row) -> str:
 
 def render_document(header: str, rows: Sequence[Row]) -> str:
     """The user message's text: the header, then one JSON line per row."""
-    lines = [header.rstrip(), "", ROWS_MARKER]
+    lines = [header.rstrip(), "", MESSAGES_MARKER]
     lines.extend(render_row(row) for row in rows)
     return "\n".join(lines)
 
@@ -325,7 +324,7 @@ def header_text(
     budget_line: str,
     usage: str,
 ) -> str:
-    """The per-page header: system prompt, budget/usage, current work, in-hand index.
+    """The per-page header: system prompt, budget/usage, running turn, in-hand index.
 
     **Fixed and repeated on every page.**  The full system prompt is followed
     by the running turn's fixed row ids; the in-hand index is one line per turn
@@ -344,11 +343,11 @@ def header_text(
         opening = next((row for row in running if row.index == 0), running[0])
         frontier = running[-1]
         lines.append(
-            "CURRENT WORK: the running turn is not saved yet (rows `cur.N`, "
-            f"fixed opening {opening.id} and fixed frontier {frontier.id})."
+            "RUNNING TURN: not saved yet (messages `cur.N`); fixed opening "
+            f"{opening.id} and fixed frontier {frontier.id} are always kept."
         )
     else:
-        lines.append("CURRENT WORK: no running turn is in this document.")
+        lines.append("RUNNING TURN: none in this document.")
     by_turn: dict[str, list[Row]] = {}
     for row in rows:
         by_turn.setdefault(row.turn, []).append(row)
@@ -400,7 +399,7 @@ def pack_pages(
         else:
             groups.append([row])
 
-    base = estimate_text_tokens(header) + estimate_text_tokens(ROWS_MARKER) + 4
+    base = estimate_text_tokens(header) + estimate_text_tokens(MESSAGES_MARKER) + 4
     available = max(page_budget - base, 1)
 
     def line_cost(row: Row) -> int:

@@ -818,6 +818,7 @@ def test_context_engineering_sections_live_in_context_yaml(tmp_path) -> None:
     assert config.messages_policy.name == "dual_granularity"
     assert config.messages_policy.settings.ceiling == 0.8
     assert config.messages_compact_at == 0.9
+    assert config.messages_decision_thinking == "enabled"
     assert config.tool_load_policy.name == "default"
     assert config.tool_result_policy.name == "keep_head_dump"
 

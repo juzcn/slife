@@ -135,12 +135,21 @@ class LiveContextSettings:
     They sit beside `policy:` and `policies:` under the surface node, not in a
     policy definition: policy definitions share no parameters, and a field name
     two kinds write is each kind's own.  `compact_at` belongs here because the
-    fixed `context_usage` tool reads one threshold whatever policy is selected.
+    fixed `context_usage` tool reads one threshold whatever policy is selected;
+    `decision_thinking` belongs here because the decision and screen calls are
+    the plugin's one contract, whichever kind shapes the call.
     """
 
     #: The fraction of the prompt budget at which a turn compacts its live
     #: view; `0` is manual-only.  Snapshotted when a conversation starts.
     compact_at: float = 0.9
+    #: How a decision call asks for model thinking: `enabled` (the shipped
+    #: default) asks for the model's configured thinking, `omit` sends no
+    #: thinking field (a reasoning model uses its own default), and `disabled`
+    #: sends the wire's explicit off.  The decision is one-shot and returns
+    #: only structured data (one JSON object, no prose): thinking is neither
+    #: read nor replayed, and the harness executes the tool logic in code.
+    decision_thinking: str = "enabled"
 
 
 @dataclass(frozen=True)
@@ -229,13 +238,18 @@ class ContextConfig:
         settings = surface.settings if surface is not None else None
         if not isinstance(settings, LiveContextSettings):
             raise ContextConfigError(
-                "messages.live_context has no surface settings (expected compact_at)"
+                "messages.live_context has no surface settings (expected "
+                "compact_at and decision_thinking)"
             )
         return settings
 
     def messages_compact_at(self) -> float:
         """The `messages.live_context` surface's shared compaction threshold."""
         return self.messages_settings().compact_at
+
+    def messages_decision_thinking(self) -> str:
+        """The `messages.live_context` surface's shared decision thinking mode."""
+        return self.messages_settings().decision_thinking
 
     def selected_policies(self) -> dict[str, Any]:
         """The selected policy of every surface, keyed by its dotted path."""
@@ -367,6 +381,15 @@ _LIVE_CONTEXT_SURFACE_FIELDS: tuple[Field, ...] = (
         check=bound(
             lambda fraction: 0 <= fraction <= 1,
             "{value} is not a window fraction (0 <= compact_at <= 1)",
+        ),
+    ),
+    Field(
+        "decision_thinking",
+        read_text,
+        check=bound(
+            lambda mode: mode in ("omit", "disabled", "enabled"),
+            "{value!r} is not a decision thinking mode — write `omit`, "
+            "`disabled` or `enabled`",
         ),
     ),
 )

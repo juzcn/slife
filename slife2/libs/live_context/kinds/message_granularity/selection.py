@@ -1,13 +1,13 @@
 """The message-granularity decision: schemas, parses, legality closure, budget trim.
 
-**The answer is a drop-list.**  The decision model names the message ids it
-leaves out; a message not named is kept, and `[]` keeps every shown row.  The
-harness turns that decision into a legal selection: closure keeps every tool
-exchange whole and every kept turn's opening message, fixed rows are always
-kept, and over budget whole atoms are dropped earliest-first (never a refusal
-on the automatic path).
+**The answer is a keep-list.**  The decision model names the message ids to
+keep; a message not named is left out, and `[]` keeps none of the shown rows.
+The harness turns that decision into a legal selection: closure keeps every
+tool exchange whole and every kept turn's opening message, fixed rows are
+always kept, and over budget whole atoms are dropped earliest-first (never a
+refusal on the automatic path).
 
-**Nothing here does I/O** — a reply is parsed into a `Dropped`, rows are closed
+**Nothing here does I/O** — a reply is parsed into a `Kept`, rows are closed
 and trimmed, and a report is built from the result.  The store rows, the model
 call and the live state are the runtime's.
 """
@@ -32,7 +32,7 @@ RECALL_KEYS = ("query", "sentences", "since", "until", "anchor")
 ANCHORS = ("newest", "oldest")
 
 
-def _drop_field(description: str) -> dict[str, Any]:
+def _id_list_field(description: str) -> dict[str, Any]:
     return {
         "type": "array",
         "items": {"type": "string"},
@@ -40,13 +40,20 @@ def _drop_field(description: str) -> dict[str, Any]:
     }
 
 
-_DROP_TEXT = (
-    "The message ids to drop, exactly as the document rows spell them: "
-    "`<turn_id>.<index>` for a saved turn's message and `cur.<index>` for the "
-    "running turn's. Name every message to drop; a message not named is kept. "
-    "Only the ids of rows shown in this document are read; an empty array "
-    "`[]` keeps every one of them. A JSON array of strings — never a string "
-    "containing one."
+_KEEP_KEPT_TEXT = (
+    "The kept message ids to keep, exactly as shown: "
+    "`<turn_id>.<index>`. The running turn's messages (`cur.*`) always stay; a "
+    "kept message not listed is left out, and `[]` keeps none of the kept "
+    "messages shown. Each page is decided on its own; only ids shown in this "
+    "document are read. A JSON array of strings."
+)
+
+_KEEP_VISIBLE_TEXT = (
+    "The message ids to keep, exactly as shown: "
+    "`<turn_id>.<index>` for an earlier turn's message and `cur.<index>` for "
+    "the running turn's. A message not listed leaves the view; `[]` keeps none "
+    "of the messages shown. Each page is decided on its own; only ids shown in "
+    "this document are read. A JSON array of strings."
 )
 
 
@@ -54,47 +61,41 @@ def _recall_schema() -> dict[str, Any]:
     return {
         "type": "object",
         "description": (
-            "The earlier turns the current work needs and that are not in hand: "
+            "Earlier turns the running turn needs from outside the current context: "
             "questions (`sentences`), words (`query`), a period "
-            "(`since`/`until`), and which end survives (`anchor`). Every field "
-            "is always given — null (or an empty list or string) means the "
-            "field is not used, and every field null or empty says nothing "
-            "outside is needed. Leave every field null or empty on a page that "
-            "does not hold the running turn."
+            "(`since`/`until`) and which end survives (`anchor`). Every field "
+            "is always given — null or empty means unused; all empty means no "
+            "recall. Fill it only on the page showing `cur.0`; leave every "
+            "field empty on other pages."
         ),
         "additionalProperties": False,
         "required": ["sentences", "query", "since", "until", "anchor"],
         "properties": {
             "sentences": {
                 "description": (
-                    "What the current work needs from the earlier turns, in "
-                    "your own words, one sentence per idea. Read by meaning; "
-                    "several sentences are several questions. null when no "
-                    "question is asked."
+                    "Questions for the earlier turns, in your own words, one "
+                    "sentence per idea. null when none."
                 ),
                 "type": ["array", "null"],
                 "items": {"type": "string"},
             },
             "query": {
                 "description": (
-                    "Words the keyword leg should find — names, paths, exact "
-                    "strings — for what the current work needs. Without a "
-                    "sentence it is also read by meaning. null when no words "
-                    "are given."
+                    "Keyword words for the earlier turns — names, paths, exact "
+                    "strings. Without a sentence they are also read by meaning. "
+                    "null when none."
                 ),
                 "type": ["string", "null"],
             },
             "since": {
                 "description": (
-                    f"Start of a period. Takes {BOUND_GRAMMAR}. null when no "
-                    "period is given."
+                    f"Start of a period. Takes {BOUND_GRAMMAR}. null when none."
                 ),
                 "type": ["string", "null"],
             },
             "until": {
                 "description": (
-                    'End of a period, in the same grammar as "since". null '
-                    "when no period is given."
+                    'End of a period, in the same grammar as "since". null when none.'
                 ),
                 "type": ["string", "null"],
             },
@@ -112,57 +113,55 @@ def _recall_schema() -> dict[str, Any]:
     }
 
 
-#: The first-keep decision's tool schema: the drop-list plus the recall condition.
+#: The first-keep decision's tool schema: the keep-list plus the recall condition.
 SELECT_REPLY: dict[str, Any] = {
     "type": "object",
     "description": (
-        "The messages the current work can do without, as a drop-list, and "
-        "the earlier turns to recall when the work needs what is not in hand. "
-        "A follow-up keeps the messages of the turn it continues; a new "
-        "subject drops what does not serve it and recalls what it needs."
+        "The keep-list for the running turn's context, and the earlier turns "
+        "to recall when it needs what is not in hand. Keep what is relevant "
+        "and useful to continue the conversation."
     ),
     "additionalProperties": False,
-    "required": ["drop", "recall"],
+    "required": ["keep", "recall"],
     "properties": {
-        "drop": _drop_field(_DROP_TEXT),
+        "keep": _id_list_field(_KEEP_KEPT_TEXT),
         "recall": _recall_schema(),
     },
 }
 
-#: The recall screen's tool schema: the drop-list only.
+#: The recall screen's tool schema: the keep-list only.
 SCREEN_REPLY: dict[str, Any] = {
     "type": "object",
     "description": (
-        "The final drop-list for the turn running, over the complete set of "
-        "message rows: first the ones kept in hand, then the ones recalled "
-        "from the turn log in hit-rank order. Name every message to drop; a "
-        "message not named is kept."
+        "The final keep-list for the running turn's context, over the "
+        "messages kept in hand and those recalled. Keep what is relevant and "
+        "useful to continue the conversation; a recalled turn may contribute a "
+        "single message; there is no further recall."
     ),
     "additionalProperties": False,
-    "required": ["drop"],
-    "properties": {"drop": _drop_field(_DROP_TEXT)},
+    "required": ["keep"],
+    "properties": {"keep": _id_list_field(_KEEP_KEPT_TEXT)},
 }
 
-#: The transient trim's tool schema: the drop-list over the visible rows.
+#: The transient trim's tool schema: the keep-list over the visible rows.
 TRIM_REPLY: dict[str, Any] = {
     "type": "object",
     "description": (
-        "The messages this turn's later calls no longer need, as a drop-list "
-        "over the visible rows. Name every message to drop; a message not "
-        "named stays in this turn's view, and `[]` keeps every one (the record "
-        "keeps every message either way)."
+        "The keep-list over the visible messages: what this turn's later "
+        "calls still need. A message not listed leaves this turn's view; `[]` "
+        "keeps none."
     ),
     "additionalProperties": False,
-    "required": ["drop"],
-    "properties": {"drop": _drop_field(_DROP_TEXT)},
+    "required": ["keep"],
+    "properties": {"keep": _id_list_field(_KEEP_VISIBLE_TEXT)},
 }
 
 
 @dataclass(frozen=True)
-class Dropped:
-    """One parsed decision: the ids to drop and, when asked, a recall condition."""
+class Kept:
+    """One parsed decision: the ids to keep and, when asked, a recall condition."""
 
-    drop: list[str]
+    keep: list[str]
     recall: dict[str, str | list[str] | None] | None = None
 
 
@@ -213,34 +212,34 @@ def _recall(raw: Any) -> dict[str, str | list[str] | None] | None | str:
     return condition if any(value for value in condition.values()) else None
 
 
-def parse_decision(text: str, *, allow_recall: bool) -> tuple[Dropped | None, str]:
-    """One decision reply as a `Dropped`, or why it cannot be read."""
+def parse_decision(text: str, *, allow_recall: bool) -> tuple[Kept | None, str]:
+    """One decision reply as a `Kept`, or why it cannot be read."""
     raw, reason = _one_object(text)
     if raw is None:
         return None, reason
-    allowed = {"drop", "recall"} if allow_recall else {"drop"}
+    allowed = {"keep", "recall"} if allow_recall else {"keep"}
     unknown = set(raw) - allowed
     if unknown:
         names = ", ".join(
             sorted(json.dumps(name, ensure_ascii=False) for name in unknown)
         )
         return None, f"only {sorted(allowed)} are read, and the reply also held {names}"
-    raw_drop = raw.get("drop")
-    if not isinstance(raw_drop, list) or any(
-        not isinstance(value, str) or not value.strip() for value in raw_drop
+    raw_keep = raw.get("keep")
+    if not isinstance(raw_keep, list) or any(
+        not isinstance(value, str) or not value.strip() for value in raw_keep
     ):
         return (
             None,
-            '"drop" is a JSON array of message id strings — never a string containing one',
+            '"keep" is a JSON array of message id strings — never a string containing one',
         )
-    ids = normalise_mids(value.strip() for value in raw_drop)
+    ids = normalise_mids(value.strip() for value in raw_keep)
     recall: dict[str, str | list[str] | None] | None = None
     if allow_recall:
         parsed = _recall(raw.get("recall"))
         if isinstance(parsed, str):
             return None, parsed
         recall = parsed
-    return Dropped(drop=ids, recall=recall), ""
+    return Kept(keep=ids, recall=recall), ""
 
 
 def fixed_ids(rows: Sequence[Row]) -> set[str]:
@@ -350,7 +349,7 @@ def trim_to_budget(
 ) -> tuple[list[str], list[str]]:
     """Drop whole atoms earliest-first until the kept rows cost at most *budget*.
 
-    **The model's drop-list is a preference; the budget is the harness's
+    **The model's keep-list is a preference; the budget is the harness's
     bound.**  The kept rows are closed first (`close`), then grouped into
     atoms (`atoms`); while the kept rows' estimated tokens exceed *budget* the
     earliest atom that holds no fixed row is dropped whole.  An atom holding a
@@ -382,13 +381,23 @@ def trim_to_budget(
 
 @dataclass(frozen=True)
 class RebuildReport:
-    """The counts the durable rebuild's model-facing report prints."""
+    """The counts the durable rebuild's model-facing report prints.
+
+    Every count names its unit: `kept`/`in_hand` are in-hand messages,
+    `running` is the running-turn rows carried outside that count,
+    `recalled_turns`/`outside` are turns and `recalled_messages` are the
+    recalled turns' messages, `screen_dropped` is the messages the screen left
+    out, and `final_keep` is every non-system message in the rebuilt view.
+    """
 
     kept: int
     in_hand: int
-    recalled_pool: int
+    running: int
+    recalled_turns: int
+    recalled_messages: int
     outside: int
     final_keep: int
+    screen_dropped: int
     tokens: str
     rerank: str = ""
     screen: str = ""
@@ -400,11 +409,12 @@ class RebuildReport:
 def rebuild_report(report: RebuildReport) -> str:
     """What `_context_select` answers on success, in one line.
 
-    The counts run in the order the decision ran: what the first keep kept of
-    the in-hand messages, how many the recall funnel brought in, and the final
-    keep the screen and the budget settled on, plus the rebuilt list's
-    estimated size.  Notes name a lost cross-encoder, a failed screen, a
-    budget trim and a decision that did not answer.
+    The counts run in the order the decision ran and each carries its unit:
+    in-hand messages kept (the running rows are fixed and counted apart),
+    turns and messages recalled from the log outside the context, messages the
+    screen dropped, the final keep the screen and the budget settled on, and
+    the rebuilt list's estimated size.  Notes name a lost cross-encoder, a
+    failed screen, a budget trim and a decision that did not answer.
     """
     notes = ""
     if report.rerank:
@@ -415,11 +425,13 @@ def rebuild_report(report: RebuildReport) -> str:
         notes += f" (budget trimmed {report.trimmed} message(s))"
     if report.decision:
         notes += f" (decision: {report.decision})"
+    running = f" (+{report.running} running fixed)" if report.running else ""
     return (
-        f"kept {report.kept}/{report.in_hand} message(s) in hand, "
-        f"recalled {report.recalled_pool}/{report.outside}, "
-        f"final keep {report.final_keep}{notes}, "
-        f"estimated message tokens ~{report.tokens}."
+        f"kept {report.kept}/{report.in_hand} message(s) in hand"
+        f"{running}, recalled {report.recalled_turns}/{report.outside} turn(s) "
+        f"({report.recalled_messages} message(s)), screen dropped "
+        f"{report.screen_dropped} message(s), final keep {report.final_keep} "
+        f"message(s){notes}, estimated message tokens ~{report.tokens}."
     )
 
 

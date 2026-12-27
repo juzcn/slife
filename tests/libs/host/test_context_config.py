@@ -57,6 +57,7 @@ messages:
         bytes: 4096
   live_context:
     compact_at: 0.75
+    decision_thinking: enabled
     policy: dual_granularity
     policies:
       dual_granularity:
@@ -111,8 +112,11 @@ def test_a_context_file_loads_its_surfaces_and_defaults(tmp_path: Path) -> None:
     assert tight.settings.ceiling == 0.6
     assert tight.settings.recall_page_limit == 120
     assert loaded.messages_compact_at() == 0.75, "the surface setting is shared"
+    assert loaded.messages_decision_thinking() == "enabled"
     assert not hasattr(base.settings, "compact_at")
     assert not hasattr(tight.settings, "compact_at")
+    assert not hasattr(base.settings, "decision_thinking")
+    assert not hasattr(tight.settings, "decision_thinking")
     assert loaded.trace.enabled is True
     assert loaded.trace_root(home) == home / "runtime" / "context-trace"
     assert loaded.eval.policies == ("dual_granularity", "dual_granularity_tight")
@@ -130,6 +134,7 @@ def test_the_defaults_are_one_policy_per_surface(tmp_path: Path) -> None:
     assert loaded.tool_result_policy().settings.bytes == DEFAULT_TOOL_RESULT_BYTES
     assert loaded.messages_policy().name == "dual_granularity"
     assert loaded.messages_compact_at() == 0.9
+    assert loaded.messages_decision_thinking() == "enabled"
     assert loaded.trace.enabled is False
     assert loaded.eval.policies == ("dual_granularity",)
     assert loaded.eval.ceiling_sweep == ()
@@ -233,6 +238,10 @@ def test_an_unknown_message_policy_is_refused_naming_the_defined_ones(
         MINIMAL.replace(
             "  live_context:\n",
             "  live_context:\n    compact_at: 1.5\n",
+        ),
+        MINIMAL.replace(
+            "  live_context:\n",
+            "  live_context:\n    decision_thinking: sometimes\n",
         ),
         MINIMAL + "trace:\n  enabled: 'yes'\n",
         MINIMAL + "eval:\n  policies: [nope]\n",
@@ -368,6 +377,7 @@ def test_load_resolves_the_selected_message_policy(tmp_path: Path) -> None:
     assert config.messages_policy.settings.ceiling == 0.6
     assert config.messages_policy.settings.recall_page_limit == 120
     assert config.messages_compact_at == 0.75
+    assert config.messages_decision_thinking == "enabled"
     assert config.tool_load_policy.name == "default"
     assert config.tool_load_policy.settings.threshold == 50
     assert config.tool_result_policy.name == "head"

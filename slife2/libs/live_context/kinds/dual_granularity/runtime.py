@@ -42,7 +42,6 @@ from slife2.libs.live_context.contract import (
     ContextTransport,
     DecisionCall,
     DecisionMaterial,
-    DecisionTool,
     HelperArguments,
     HelperReply,
     Rebuilt,
@@ -955,7 +954,7 @@ class DualRuntime:
     # ── decision call shaping ───────────────────────────────────────────
 
     def decision_call(self, role: str, material: DecisionMaterial) -> DecisionCall:
-        """The forced decision call for *role*, shaped as this kind asks it.
+        """The structured decision call for *role*, shaped as this kind asks it.
 
         **The decision is one-shot and reads no past trajectory.**  The
         turn-keeping decisions (`select`, `screen`) get the conversation's text
@@ -963,8 +962,9 @@ class DualRuntime:
         messages and the model's own answers, never a tool call, result or
         reasoning trace.  The live selector (`trim`) needs the numbered view it
         elects from, so its tool exchanges stay — only past decision pairs are
-        dropped (`decisions.without_decision_pairs`).  The caller's list is
-        never changed.
+        dropped (`decisions.without_decision_pairs`).  The model answers one
+        JSON object in its reply text; there is no tool to call.  The caller's
+        list is never changed.
         """
         usage = material.usage
         if role == "select":
@@ -977,7 +977,6 @@ class DualRuntime:
                         "content": decisions.decision_instruction(usage, tool.name),
                     },
                 ],
-                tool=DecisionTool(tool.name, tool.description, tool.schema),
                 kind="decision",
             )
         if role == "trim":
@@ -990,9 +989,6 @@ class DualRuntime:
                         "content": decisions.decision_instruction(usage, tool.name),
                     },
                 ],
-                tool=DecisionTool(
-                    tool.name, tool.description, self.policy.compact_schema()
-                ),
                 kind="compactor",
             )
         if role == "screen":
@@ -1006,11 +1002,6 @@ class DualRuntime:
                         ),
                     },
                 ],
-                tool=DecisionTool(
-                    dual_tools.RECALL_SCREEN,
-                    dual_tools.RECALL_SCREEN_TEXT,
-                    decisions.SCREEN_REPLY,
-                ),
                 kind="screen",
             )
         raise KeyError(f"the dual_granularity policy has no {role!r} decision call")

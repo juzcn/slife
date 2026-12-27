@@ -4,7 +4,7 @@ The kind's pipeline runs through the context plugin in
 `tests/plugins/context/test_message_granularity.py`; these pin the pure parts
 the plan names: the bounded document and its paging (including a huge single
 turn shrunk then split), the legality closure (exchanges, openings, fixed
-rows), the budget trim's determinism, the drop-list parse, and the state codec.
+rows), the budget trim's determinism, the keep-list parse, and the state codec.
 """
 
 from __future__ import annotations
@@ -36,10 +36,12 @@ from slife2.libs.live_context.kinds.message_granularity.selection import (
     SCREEN_REPLY,
     SELECT_REPLY,
     TRIM_REPLY,
-    Dropped,
+    Kept,
+    RebuildReport,
     close,
     fixed_ids,
     parse_decision,
+    rebuild_report,
     trim_to_budget,
 )
 from slife2.libs.live_context.registry import kind_runtime
@@ -153,6 +155,42 @@ def _with_cur() -> list[Row]:
 # ── the document ─────────────────────────────────────────────────────────────
 
 
+def test_the_header_names_the_running_turn_and_its_fixed_rows() -> None:
+    """The header names the running turn's fixed rows; the rows carry its state."""
+    rows = _with_cur()
+    header = header_text(
+        head={"role": "system", "content": "You are jack."},
+        rows=rows,
+        budget_line="budget line",
+        usage="12,345 (1.2%)",
+    )
+    assert "RUNNING TURN: not saved yet" in header
+    assert "fixed opening cur.0 and fixed frontier cur.3 are always kept" in header
+    assert "IN-HAND TURNS:" in header
+
+
+def test_the_rebuild_report_keeps_turns_and_messages_apart() -> None:
+    """Each count names its unit: saved vs running, turns vs messages."""
+    report = rebuild_report(
+        RebuildReport(
+            kept=0,
+            in_hand=6,
+            running=1,
+            recalled_turns=3,
+            recalled_messages=73,
+            outside=225,
+            final_keep=1,
+            screen_dropped=73,
+            tokens="1,909 (0.3%)",
+        )
+    )
+    assert report == (
+        "kept 0/6 message(s) in hand (+1 running fixed), "
+        "recalled 3/225 turn(s) (73 message(s)), screen dropped 73 message(s), "
+        "final keep 1 message(s), estimated message tokens ~1,909 (0.3%)."
+    )
+
+
 def test_a_row_carries_the_full_message_text_and_metadata() -> None:
     """One JSON line per message; the row carries the whole message text."""
     messages = [
@@ -191,7 +229,13 @@ def test_a_row_carries_the_full_message_text_and_metadata() -> None:
         rows,
     )
     lines = doc.splitlines()
-    marker = next(i for i, line in enumerate(lines) if line.startswith("MESSAGE ROWS"))
+    marker = next(
+        i
+        for i, line in enumerate(lines)
+        if line.startswith(
+            "MESSAGES (one JSON object per line; use ids exactly as written)"
+        )
+    )
     parsed = [json.loads(line) for line in lines[marker + 1 :]]
     assert [row["id"] for row in parsed] == ["7.0", "7.1", "7.2", "7.3", "cur.0"]
     assert set(parsed[0]) >= {"id", "role", "kind", "tokens", "text"}
@@ -391,51 +435,49 @@ def test_a_partially_kept_turn_trims_as_one_atom() -> None:
     assert sorted(dropped) == ["2.0", "2.1", "2.2", "2.3"]
 
 
-# ── the drop-list parse ──────────────────────────────────────────────────────
+# ── the keep-list parse ──────────────────────────────────────────────────────
 
 
-def test_a_drop_list_parse_collapses_duplicates_and_requires_string_ids() -> None:
+def test_a_keep_list_parse_collapses_duplicates_and_requires_string_ids() -> None:
     assert parse_decision(
-        '{"drop": ["2.1", "1.0", "2.1"], "recall": {}}', allow_recall=True
-    ) == (Dropped(drop=["2.1", "1.0"], recall=None), "")
-    assert parse_decision('{"drop": []}', allow_recall=False) == (
-        Dropped(drop=[], recall=None),
+        '{"keep": ["2.1", "1.0", "2.1"], "recall": {}}', allow_recall=True
+    ) == (Kept(keep=["2.1", "1.0"], recall=None), "")
+    assert parse_decision('{"keep": []}', allow_recall=False) == (
+        Kept(keep=[], recall=None),
         "",
     )
-    # A string containing an array, a non-string item, or a missing drop.
+    # A string containing an array, a non-string item, or a missing keep.
     for text in (
-        '{"drop": "[1.0, 2.1]"}',
-        '{"drop": [1.0]}',
-        '{"drop": [{"id": "1.0"}]}',
+        '{"keep": "[1.0, 2.1]"}',
+        '{"keep": [1.0]}',
+        '{"keep": [{"id": "1.0"}]}',
         '{"recall": {}}',
         "not json",
     ):
-        dropped, reason = parse_decision(text, allow_recall=False)
-        assert dropped is None and reason, text
+        kept, reason = parse_decision(text, allow_recall=False)
+        assert kept is None and reason, text
 
 
 def test_an_unknown_id_is_left_to_the_pipeline_and_a_bad_recall_is_refused() -> None:
-    dropped, reason = parse_decision('{"drop": ["9.9"]}', allow_recall=False)
-    assert dropped == Dropped(drop=["9.9"]) and reason == "", (
-        "the parse never sees the rows"
+    kept, reason = parse_decision('{"keep": ["9.9"]}', allow_recall=False)
+    assert kept == Kept(keep=["9.9"]) and reason == "", "the parse never sees the rows"
+    kept, reason = parse_decision(
+        '{"keep": [], "recall": {"since": "whenever"}}', allow_recall=True
     )
-    dropped, reason = parse_decision(
-        '{"drop": [], "recall": {"since": "whenever"}}', allow_recall=True
+    assert kept is None and "recall.since" in reason
+    kept, reason = parse_decision(
+        '{"keep": [], "recall": {"query": "trump"}}', allow_recall=False
     )
-    assert dropped is None and "recall.since" in reason
-    dropped, reason = parse_decision(
-        '{"drop": [], "recall": {"query": "trump"}}', allow_recall=False
-    )
-    assert dropped is None and "only" in reason
+    assert kept is None and "only" in reason
 
 
-def test_the_decision_schemas_require_a_drop_list() -> None:
+def test_the_decision_schemas_require_a_keep_list() -> None:
     for schema in (SELECT_REPLY, SCREEN_REPLY, TRIM_REPLY):
-        assert schema["properties"]["drop"]["type"] == "array"
-        assert schema["properties"]["drop"]["items"]["type"] == "string"
-    assert SELECT_REPLY["required"] == ["drop", "recall"]
-    assert SCREEN_REPLY["required"] == ["drop"]
-    assert TRIM_REPLY["required"] == ["drop"]
+        assert schema["properties"]["keep"]["type"] == "array"
+        assert schema["properties"]["keep"]["items"]["type"] == "string"
+    assert SELECT_REPLY["required"] == ["keep", "recall"]
+    assert SCREEN_REPLY["required"] == ["keep"]
+    assert TRIM_REPLY["required"] == ["keep"]
     assert "recall" not in SCREEN_REPLY["properties"]
     assert "recall" not in TRIM_REPLY["properties"]
 
@@ -495,13 +537,43 @@ def test_the_decision_schemas_are_strict_compatible() -> None:
 def test_a_recall_of_all_null_fields_is_no_recall() -> None:
     """The strict schema makes every recall field always present; all of them
     null (or empty) is the answer "nothing outside is needed"."""
-    dropped, reason = parse_decision(
-        '{"drop": [], "recall": {"sentences": null, "query": null, '
+    kept, reason = parse_decision(
+        '{"keep": [], "recall": {"sentences": null, "query": null, '
         '"since": null, "until": null, "anchor": null}}',
         allow_recall=True,
     )
     assert reason == ""
-    assert dropped == Dropped(drop=[], recall=None)
+    assert kept == Kept(keep=[], recall=None)
+
+
+def test_the_decision_instructions_ask_for_structured_data_not_tools() -> None:
+    """The decision model answers one JSON object; the harness applies it."""
+    from slife2.libs.live_context.contract import DecisionMaterial
+
+    runtime = MessageGranularityRuntime(MESSAGE_GRANULARITY)
+    material = DecisionMaterial(
+        messages=[{"role": "user", "content": "the messages"}],
+        usage="12,345 (1.2%)",
+    )
+    for role in ("select", "screen"):
+        call = runtime.decision_call(role, material)
+        assert call.kind in ("decision", "screen")
+        text = " ".join(call.messages[0]["content"].split())
+        assert "current context for the running turn" in text
+        assert "continue the conversation" in text
+        assert "relevant and useful" in text
+        assert "sequence must be legal" in text
+        assert "current work" not in text
+        assert "rows" not in text.lower()
+        assert "Output one JSON object" in text
+        assert '"keep"' in text
+    assert (
+        '"recall"' in runtime.decision_call("select", material).messages[0]["content"]
+    )
+    assert (
+        "no further recall"
+        in runtime.decision_call("screen", material).messages[0]["content"]
+    )
 
 
 # ── the policy and the state codec ───────────────────────────────────────────

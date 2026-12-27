@@ -6,10 +6,10 @@ a message id: `_context_select` (the durable selection of the live context) and
 arguments, and calling one asks the decision model inside the tool body over an
 in-memory message document.
 
-**The decision model's forced tools are internal.**  The one-shot decision
-calls advertise `_message_select`, `_message_screen` and `_message_trim` — names
-no agent ever sees — with the drop-list schemas in `selection.py`; their calls
-are consumed inside the pipeline and never enter a conversation.
+**The decision model answers structured data, not tool calls.**  Each
+one-shot decision call asks the model for one JSON object in its reply text;
+the pipeline parses that object and applies the decision inside the harness
+tool body.  No decision tool is advertised to the model or the agent.
 """
 
 from __future__ import annotations
@@ -26,22 +26,21 @@ CONTEXT_TRIM = "_context_trim"
 
 #: The model-facing description of `_context_select`.
 CONTEXT_SELECT_TEXT = (
-    "Rebuild the conversation's live context — the saved messages this turn "
-    "runs on. A decision model reads the message rows and drops the ones the "
-    "current work does not need, recalling earlier turns from the turn log "
-    "when it needs them; the harness enforces legality and the message budget. "
-    "The answer reports how many messages were kept and the context's "
-    "estimated `message tokens`. It takes no arguments."
+    "Rebuild the live context this turn runs on: a decision model keeps the "
+    "messages relevant and useful to continue the running turn and recalls "
+    "earlier turns when needed; the harness enforces legality and the message "
+    "budget. The answer reports kept, recalled, dropped and final counts with "
+    "estimated `message tokens`. Takes no arguments."
 )
 
 #: The model-facing description of `_context_trim`.
 CONTEXT_TRIM_TEXT = (
-    "Drop what this turn no longer needs from the view its later calls are "
-    "sent. A decision model reads the visible message rows and drops the ones "
-    "the turn no longer needs; the dropped messages leave this turn's view "
-    "only — the record and the next turn keep every one of them. The answer "
-    "reports how many left the view and the view's estimated `message tokens`. "
-    "It takes no arguments. `_context_select` edits the durable context instead."
+    "Trim this turn's view to the messages its later calls still need: a "
+    "decision model reads the visible messages and keeps what the turn needs; "
+    "dropped messages leave this turn's view only — the record and the next "
+    "turn keep them. The answer reports how many left and the view's estimated "
+    "`message tokens`. Takes no arguments. `_context_select` edits the durable "
+    "context instead."
 )
 
 #: The schema of a tool that takes no arguments.
@@ -50,30 +49,3 @@ EMPTY_SCHEMA: dict[str, Any] = {
     "properties": {},
     "additionalProperties": False,
 }
-
-#: The decision model's internal forced tools.  Not agent tools: declared in no
-#: tool list, written into no conversation; the model sees each one only in its
-#: forced call's tool spec.
-SELECT_DECISION = "_message_select"
-SELECT_DECISION_TEXT = (
-    "Drop the messages the current work does not need from the message rows "
-    "shown, and ask the turn log for earlier turns when it needs them. The "
-    "answer is the drop-list: a message not named is kept, and `[]` keeps "
-    "every row shown."
-)
-
-SCREEN_DECISION = "_message_screen"
-SCREEN_DECISION_TEXT = (
-    "Drop the messages the current work does not need from the complete "
-    "message rows — first the ones kept from the conversation in hand, then "
-    "the ones recalled from the turn log in hit-rank order. The answer is the "
-    "final drop-list: a message not named is kept."
-)
-
-TRIM_DECISION = "_message_trim"
-TRIM_DECISION_TEXT = (
-    "Drop the messages this turn's later calls no longer need from the visible "
-    "message rows. The answer is the drop-list: a message not named stays in "
-    "this turn's view, and `[]` keeps every one (the record keeps every "
-    "message either way)."
-)

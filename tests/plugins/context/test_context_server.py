@@ -32,20 +32,11 @@ from slife2.helpers.timeutil import BOUND_GRAMMAR
 from slife2.libs.host.config import default_config, load_cached
 from slife2.libs.host.paths import agent_dir, register_home, subagent_path
 from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
-from slife2.libs.live_context.kinds.dual_granularity.compact import live_schema
-from slife2.libs.live_context.kinds.dual_granularity.decisions import (
-    RECALL_REPLY,
-    SCREEN_REPLY,
-)
 from slife2.libs.live_context.kinds.dual_granularity.tools import (
     CONTEXT_COMPACT,
     CONTEXT_COMPACT_HELPER,
-    CONTEXT_COMPACT_TEXT,
     CONTEXT_REBUILD,
     CONTEXT_REBUILD_HELPER,
-    CONTEXT_REBUILD_TEXT,
-    RECALL_SCREEN,
-    RECALL_SCREEN_TEXT,
 )
 from slife2.libs.plugin.audience import conversation_meta
 from slife2.libs.store.db import EMBED_TEXT_VERSION, TurnStore
@@ -1844,8 +1835,8 @@ async def test_a_failed_or_unreadable_second_keep_falls_back_to_the_recall(
 
 
 @pytest.mark.asyncio
-async def test_the_screen_is_a_forced_tool_call(monkeypatch) -> None:
-    """The screen is a structured forced call: keep-only schema, own kind."""
+async def test_the_screen_is_a_structured_decision_call(monkeypatch) -> None:
+    """The screen asks for one JSON object: final keep, own kind."""
     seen: list[dict[str, Any]] = []
 
     async def capture(
@@ -1857,29 +1848,19 @@ async def test_the_screen_is_a_forced_tool_call(monkeypatch) -> None:
         model: str,
         asked: list[dict[str, Any]],
         *,
-        tools: list[dict[str, Any]],
-        tool_choice: str,
         thinking: str,
         kind: str,
     ) -> StreamChatResult:
         seen.append(
             {
                 "asked": asked,
-                "tools": tools,
-                "tool_choice": tool_choice,
                 "thinking": thinking,
                 "kind": kind,
             }
         )
         return StreamChatResult(
-            tool_calls=(
-                ToolCall(
-                    id="call_1",
-                    name=RECALL_SCREEN,
-                    arguments={"keep": {"turn_ids": [7]}},
-                ),
-            ),
-            stop_reason="tool_calls",
+            text='{"keep": {"turn_ids": [7]}}',
+            stop_reason="stop",
         )
 
     monkeypatch.setattr(context_server, "_stream_chat", capture)
@@ -1899,19 +1880,13 @@ async def test_the_screen_is_a_forced_tool_call(monkeypatch) -> None:
     assert call["kind"] == "screen"
     assert call["asked"][:-1] == context, "the complete context is the message list"
     assert call["asked"][-1]["role"] == "system"
-    instruction = call["asked"][-1]["content"]
-    assert "one call to `_recall_screen`" in instruction
-    assert "complete context assembled for this turn" in instruction
+    instruction = " ".join(call["asked"][-1]["content"].split())
+    assert "Recall screen" in instruction
+    assert "complete context for the running turn" in instruction
     assert "in time order" in instruction
-    assert "Recalled candidates" not in instruction
-    assert "The recall asked the turn log for:" not in instruction
-    tool = call["tools"][0]["function"]
-    assert tool["name"] == RECALL_SCREEN
-    assert tool["description"] == RECALL_SCREEN_TEXT
-    assert tool["parameters"] == SCREEN_REPLY
-    assert tool["strict"] is True, "decision tools ask for strict structured output"
-    assert call["tool_choice"] == RECALL_SCREEN
-    assert call["thinking"] == "disabled"
+    assert "Output one JSON object" in instruction
+    assert "no further recall" in instruction
+    assert call["thinking"] == "enabled"
 
 
 class _FakeChatClient:
@@ -2816,12 +2791,13 @@ async def test_the_context_compact_helper_returns_arguments_or_its_llm_failure()
 
 
 @pytest.mark.asyncio
-async def test_the_decision_is_a_forced_tool_call(monkeypatch) -> None:
-    """The conversation plus one system instruction, answered by the one tool.
+async def test_the_decision_is_a_structured_call(monkeypatch) -> None:
+    """The conversation plus one system instruction, answered by JSON text.
 
-    The instruction is appended as a system message; the decision tool is forced
-    and thinking is off (a thinking endpoint rejects the forced choice).  The
-    live conversation is not otherwise touched.
+    The instruction is appended as a system message; no tool is advertised and
+    thinking follows the surface's `decision_thinking` mode (the default
+    `disabled`: decision calls are one-shot and their thinking is neither read
+    nor replayed).  The live conversation is not otherwise touched.
     """
     seen: list[dict[str, Any]] = []
 
@@ -2834,29 +2810,19 @@ async def test_the_decision_is_a_forced_tool_call(monkeypatch) -> None:
         model: str,
         asked: list[dict[str, Any]],
         *,
-        tools: list[dict[str, Any]],
-        tool_choice: str,
         thinking: str,
         kind: str,
     ) -> StreamChatResult:
         seen.append(
             {
                 "asked": asked,
-                "tools": tools,
-                "tool_choice": tool_choice,
                 "thinking": thinking,
                 "kind": kind,
             }
         )
         return StreamChatResult(
-            tool_calls=(
-                ToolCall(
-                    id="call_1",
-                    name=CONTEXT_REBUILD,
-                    arguments={"context": "clear"},
-                ),
-            ),
-            stop_reason="tool_calls",
+            text='{"keep": {"turn_ids": [1]}, "recall": {}}',
+            stop_reason="stop",
         )
 
     monkeypatch.setattr(context_server, "_stream_chat", capture)
@@ -2872,21 +2838,68 @@ async def test_the_decision_is_a_forced_tool_call(monkeypatch) -> None:
         hold,
         usage="12,345 (1.2%)",
     )
-    assert answer == '{"context": "clear"}', "the tool arguments are the decision"
+    assert answer == '{"keep": {"turn_ids": [1]}, "recall": {}}'
     call = seen[0]
     assert call["kind"] == "decision"
     assert call["asked"][:-1] == hold, (
         "the conversation is the input, unchanged by the call"
     )
     assert call["asked"][-1]["role"] == "system"
-    assert "Decision" in call["asked"][-1]["content"]
+    assert "Rebuild decision" in call["asked"][-1]["content"]
     assert "12,345 (1.2%)" in call["asked"][-1]["content"], "the status bar's figure"
-    tool = call["tools"][0]["function"]
-    assert tool["name"] == CONTEXT_REBUILD
-    assert tool["description"] == CONTEXT_REBUILD_TEXT
-    assert tool["parameters"] == RECALL_REPLY
-    assert call["tool_choice"] == CONTEXT_REBUILD
-    assert call["thinking"] == "disabled"
+    assert call["thinking"] == "enabled"
+
+
+@pytest.mark.asyncio
+async def test_the_decision_thinking_mode_is_the_surface_setting(monkeypatch) -> None:
+    """`messages.live_context.decision_thinking` reaches every decision call."""
+    seen: list[str] = []
+
+    async def capture(
+        config: Any,
+        clients: Any,
+        opening: Any,
+        agent: str,
+        subagent: str,
+        model: str,
+        asked: list[dict[str, Any]],
+        *,
+        thinking: str,
+        kind: str,
+    ) -> StreamChatResult:
+        seen.append(thinking)
+        return StreamChatResult(
+            text='{"keep": {"turn_ids": [1]}, "recall": {}}',
+            stop_reason="stop",
+        )
+
+    monkeypatch.setattr(context_server, "_stream_chat", capture)
+    config = default_config()
+    surface = config.context_config.surfaces["messages.live_context"]
+    config = replace(
+        config,
+        context_config=replace(
+            config.context_config,
+            surfaces={
+                **config.context_config.surfaces,
+                "messages.live_context": replace(
+                    surface,
+                    settings=replace(surface.settings, decision_thinking="disabled"),
+                ),
+            },
+        ),
+    )
+    await _ask_model(
+        config,
+        {},
+        asyncio.Lock(),
+        "jack",
+        "",
+        "m",
+        [SYSTEM, {"role": "user", "content": "test the tools yourself"}],
+        usage="",
+    )
+    assert seen == ["disabled"]
 
 
 @pytest.mark.asyncio
@@ -2915,14 +2928,8 @@ async def test_the_decision_reads_the_conversation_text_not_its_tool_trajectory(
     ) -> StreamChatResult:
         seen.append(asked)
         return StreamChatResult(
-            tool_calls=(
-                ToolCall(
-                    id="call_1",
-                    name=CONTEXT_REBUILD,
-                    arguments={"keep": {"turn_ids": [1]}, "recall": {}},
-                ),
-            ),
-            stop_reason="tool_calls",
+            text='{"keep": {"turn_ids": [1]}, "recall": {}}',
+            stop_reason="stop",
         )
 
     monkeypatch.setattr(context_server, "_stream_chat", capture)
@@ -2973,20 +2980,13 @@ async def test_the_decision_reads_the_conversation_text_not_its_tool_trajectory(
         {"role": "user", "content": "two"},
     ], "the one-shot decision reads the conversation's text, not its trajectory"
     assert seen[0][-1]["role"] == "system"
-    assert "Decision call" in seen[0][-1]["content"]
+    assert "Rebuild decision" in seen[0][-1]["content"]
     assert len(hold) == 8 and hold[2]["tool_calls"] == [old_call, search_call]
 
 
 @pytest.mark.asyncio
-async def test_a_call_to_another_tool_is_not_a_decision(monkeypatch) -> None:
-    """**Only the forced tool's arguments are the answer.**
-
-    A provider that ignores `tool_choice` can return a call the conversation
-    already asked for — a harness tool's `{}` would parse as "keep
-    everything", and the decision model would be credited with an answer it
-    never gave.  The name is part of the decision, so a different one is a
-    failed call (keep the context), not a decision.
-    """
+async def test_a_reply_without_text_is_not_a_decision(monkeypatch) -> None:
+    """A reply that holds no structured answer is a failed decision call."""
 
     async def capture(*_args: Any, **_kwargs: Any) -> StreamChatResult:
         return StreamChatResult(
@@ -2996,15 +2996,15 @@ async def test_a_call_to_another_tool_is_not_a_decision(monkeypatch) -> None:
 
     monkeypatch.setattr(context_server, "_stream_chat", capture)
 
-    with pytest.raises(RuntimeError, match="not '_context_rebuild'"):
+    with pytest.raises(RuntimeError, match="no structured answer"):
         await _ask_model(
             default_config(), {}, asyncio.Lock(), "jack", "", "m", [SYSTEM]
         )
 
 
 @pytest.mark.asyncio
-async def test_the_selection_is_a_forced_tool_call(monkeypatch) -> None:
-    """The live selector is the same forced call, over the numbered view."""
+async def test_the_selection_is_a_structured_call(monkeypatch) -> None:
+    """The live selector is the same JSON-text decision, over the numbered view."""
     seen: list[dict[str, Any]] = []
 
     async def capture(
@@ -3016,30 +3016,17 @@ async def test_the_selection_is_a_forced_tool_call(monkeypatch) -> None:
         model: str,
         asked: list[dict[str, Any]],
         *,
-        tools: list[dict[str, Any]],
-        tool_choice: str,
         thinking: str,
         kind: str,
     ) -> StreamChatResult:
         seen.append(
             {
                 "asked": asked,
-                "tools": tools,
-                "tool_choice": tool_choice,
                 "thinking": thinking,
                 "kind": kind,
             }
         )
-        return StreamChatResult(
-            tool_calls=(
-                ToolCall(
-                    id="call_2",
-                    name=CONTEXT_COMPACT,
-                    arguments={"compact": [1]},
-                ),
-            ),
-            stop_reason="tool_calls",
-        )
+        return StreamChatResult(text='{"compact": [1]}', stop_reason="stop")
 
     monkeypatch.setattr(context_server, "_stream_chat", capture)
     hold = [
@@ -3060,13 +3047,9 @@ async def test_the_selection_is_a_forced_tool_call(monkeypatch) -> None:
         "the view is numbered by its caller"
     )
     assert call["asked"][-1]["role"] == "system"
-    assert "Decision" in call["asked"][-1]["content"]
-    tool = call["tools"][0]["function"]
-    assert tool["name"] == CONTEXT_COMPACT
-    assert tool["description"] == CONTEXT_COMPACT_TEXT
-    assert tool["parameters"] == live_schema()
-    assert call["tool_choice"] == CONTEXT_COMPACT
-    assert call["thinking"] == "disabled"
+    assert "Live trim decision" in call["asked"][-1]["content"]
+    assert "Output one JSON object" in call["asked"][-1]["content"]
+    assert call["thinking"] == "enabled"
 
 
 @pytest.mark.asyncio
@@ -3092,12 +3075,7 @@ async def test_the_selector_drops_past_decision_pairs_from_its_view(
         **_options: Any,
     ) -> StreamChatResult:
         seen.append(asked)
-        return StreamChatResult(
-            tool_calls=(
-                ToolCall(id="call_2", name=CONTEXT_COMPACT, arguments={"compact": []}),
-            ),
-            stop_reason="tool_calls",
-        )
+        return StreamChatResult(text='{"compact": []}', stop_reason="stop")
 
     monkeypatch.setattr(context_server, "_stream_chat", capture)
     rebuild = {
@@ -3151,16 +3129,7 @@ async def test_the_screen_reads_the_conversation_text_not_its_tool_trajectory(
         **_options: Any,
     ) -> StreamChatResult:
         seen.append(asked)
-        return StreamChatResult(
-            tool_calls=(
-                ToolCall(
-                    id="call_3",
-                    name=RECALL_SCREEN,
-                    arguments={"keep": {"turn_ids": [1]}},
-                ),
-            ),
-            stop_reason="tool_calls",
-        )
+        return StreamChatResult(text='{"keep": {"turn_ids": [1]}}', stop_reason="stop")
 
     monkeypatch.setattr(context_server, "_stream_chat", capture)
     rebuild = {

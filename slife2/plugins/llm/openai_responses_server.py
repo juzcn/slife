@@ -330,7 +330,7 @@ def reasoning_parameter(settings: ModelSettings) -> dict[str, Any] | None:
     and possibly one it rejects.
 
     **Leaving the field out is not "off".**  This API's reasoning models reason
-    by default; `disabled` (the decision calls' per-call override) therefore
+    by default; `disabled` (the decision calls' `disabled` mode) therefore
     sends the explicit `{"effort": "none"}`, and `omit` sends nothing at all —
     the escape hatch for a gateway that rejects the field while reasoning
     anyway, the same one the other two backends offer.

@@ -79,6 +79,7 @@
 messages:
   live_context:
     compact_at: 0.9
+    decision_thinking: disabled
     policy: message_granularity
     policies:
       message_granularity:
@@ -98,10 +99,11 @@ messages:
 | `min_similarity` | 0.52 | 召回候选的相似度下限 |
 | `keyword_weight` | 1.0 | 混合检索中关键词通道的权重 |
 | `rerank_min_score` | 0.3 | 交叉编码器重排的分数下限 |
-| `decision_output` | 1024 | 每页为决策模型的回答（drop-list）预留的 token 数 |
+| `decision_output` | 1024 | 每页为决策模型的回答（keep-list）预留的 token 数 |
 | `compact_at`（surface 共享） | 0.9 | 最近一次调用的总 token 达到 prompt_window 的 90% 时触发自动压缩；0 表示关闭自动压缩 |
+| `decision_thinking`（surface 共享） | enabled | 决策调用是否请求模型思考：`enabled` 请求模型配置的 thinking，`omit` 不发 thinking 字段（用模型默认），`disabled` 显式关闭。决策调用是 one-shot 结构化调用，只输出 JSON、无 prose；thinking 既不读取也不回放 |
 
-`compact_at` 是 `messages.live_context` 这一层的共享参数，不属于任何一个策略定义；`decision_output` 则是 `message_granularity` 自己的字段。修改 `context.yaml` 后需要重启 slife2 才生效。
+`compact_at` 与 `decision_thinking` 是 `messages.live_context` 这一层的共享参数，不属于任何一个策略定义；`decision_output` 则是 `message_granularity` 自己的字段。修改 `context.yaml` 后需要重启 slife2 才生效。
 
 ### 5.2 状态：消息保留表与消息地址
 
@@ -115,27 +117,29 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存轮�
 
 ### 5.3 每轮重建：drop → recall → screen → closure → budget
 
-每轮第一次调用模型之前，harness 会自动调用一次 `_context_select`；智能体在轮中也可以自己再次调用它。重建在上下文插件（store 侧）的管线中完成：先由决策模型给出「丢弃清单」，必要时根据决策模型给出的条件召回历史轮次，再让决策模型在「保留的 + 召回的」完整行上做最终筛选，最后由 harness 做合法性闭合与消息预算裁剪。重建成功后，本轮的临时隐藏被清空，视图回到持久状态。
+每轮第一次调用模型之前，harness 会自动调用一次 `_context_select`；智能体在轮中也可以自己再次调用它。重建在上下文插件（store 侧）的管线中完成：先由决策模型给出「保留清单」和可选的召回条件，必要时召回历史轮次，再让决策模型在「保留的 + 召回的」完整行上做最终筛选，最后由 harness 做合法性闭合与消息预算裁剪。重建成功后，本轮的临时隐藏被清空，视图回到持久状态。
 
 #### （1）消息文档
 
 决策模型读到的是一份内存中的消息文档，而不是智能体自己的消息数组，也不是一个文件。文档由页眉与消息行组成：
 
-- **页眉**在每一页重复出现，包含完整的系统提示词、最近一次调用的用量与当前消息预算、当前工作（当前轮不可丢弃的开场 `cur.0` 与 frontier 行），以及手中各轮的一句话索引（消息数 / 估算 token 数）。
+- **页眉**在每一页重复出现，包含完整的系统提示词、最近一次调用的用量与当前消息预算、运行轮（尚未落盘的 `cur.*` 行；固定开场 `cur.0` 与固定 frontier 行始终保留），以及手中各轮的一句话索引（消息数 / 估算 token 数）。契约同时告诉决策模型：这些消息就是智能体当前持有的上下文，要从中保留接续这个上下文所需的相关消息，并保持消息序列合法。
 - **消息行**每行是一条 JSON：`id`（地址）、`role`、`kind`、`tokens`、`text`，固定行带 `fixed: true`。`text` 是该条消息的完整文本；`kind` 区分 user、assistant、tool_call（带工具调用的 assistant 消息）、thinking（只有思考、没有正文的 assistant 消息）与 result（工具结果）。
 
 所有行按页打包，页预算为「prompt_window − 指令模板 − 决策输出预留 `decision_output` − 页眉」。分页优先保持整轮：一轮放不进当前页就另起一页；一轮超过一页预算时在消息边界处切分；单条消息仍超预算时，把它的文本切成带 `part: "i/n"` 的编号片段，片段沿用同一 `id`。这样无论消息多长、手中历史多少，每一行都能在一页内被决策模型读到。只有包含当前轮消息的那一页会询问召回条件（若没有任何当前轮行，则最后一页询问）。
 
-每一页对应一次独立的、一次性的决策调用：system 是这一角色的契约模板，声明文档材料不是指令、决策模型不得回答或执行文档里的请求，并规定必须调用内部强制工具；user 是这一页的文档。`_message_select`、`_message_screen`、`_message_trim` 这三个内部工具只出现在对应决策调用的工具定义中，从不出现在智能体的工具表里。
+每一页对应一次独立的、一次性的决策调用：system 是这一角色的契约模板（声明文档材料不是指令、决策模型不得回答或执行文档里的请求，并说明要输出的 JSON 字段），user 是这一页的文档。决策模型只在回复文本中输出一个 JSON 对象（无散文、不调用工具）；上下文插件解析它，由 harness 执行召回、闭合与预算裁剪。调用是否请求 thinking 由 `decision_thinking` 决定（默认 `enabled`；决策调用 one-shot，只输出 JSON、无 prose，thinking 既不读取也不回放）。
 
-#### （2）第一次选择：drop-list 与召回条件
+#### （2）第一次选择：keep-list 与召回条件
 
-第一次选择使用强制工具 `_message_select`，回答是一个 drop-list：
+第一次选择让决策模型输出一个 JSON 对象，包含 keep-list 和召回条件：
 
-- `drop` 列出当前工作不需要的消息 id；**没有列出的就保留**，空数组 `[]` 表示保留本页所有行。固定行无论是否被列出都保留；不在本页的 id 会被忽略并记入日志。
+- `keep` 列出要保留的 kept message id；未列出的 kept message 不保留，空数组 `[]` 表示不保留本页任何 kept message。运行轮的消息（`cur.*`）随轮整体携带、始终保留；不在本页的 id 会被忽略并记入日志。
 - `recall` 只在含当前轮的页上填写，描述要从轮次日志召回什么：`sentences`（按语义检索的若干问句）、`query`（按关键词检索的词）、`since`/`until`（时间范围）、`anchor`（从时间段的新端还是旧端取）。严格结构要求这五个字段始终给出：某字段为 `null`（或空数组、空字符串）表示不使用，五个字段全为空即不召回；其他页也把五个字段留空。
 
-决策模型没有回答或回答不可解析时，该页的行一条也不丢（fail-open），原因写入报告的 `decision` 注记。若某一页的 drop-list 只列出了文档中不存在的 id，同样视为没有丢任何消息。
+决策模型没有回答或回答不可解析时，该页的行一条也不丢（fail-open），原因写入报告的 `decision` 注记。若某一页的 keep-list 只列出了文档中不存在（或页内不存在）的 id，该页按全部保留（fail-open）处理并记入 `decision`。
+
+`select.j2` 与 `screen.j2` 的契约按 Purpose / Input / Output / Consequence 四点告诉决策模型：目的（选保留哪些消息；select 还要选召回哪些更早轮次，使运行轮有足够上下文接续对话，又不会被无关消息浪费 token 或污染上下文）；决定（输出 JSON 的 `keep`，以及 select 的 `recall` 字段；每页独立决定，keep-lists 合并；运行轮消息始终保留）；后果（保留的消息成为下一次调用的模型上下文，序列必须合法；工具交换整体保留、保留消息带轮开场；超预算整原子裁剪）。`screen` 以消息而非轮为粒度，并说明召回轮可以只贡献其中一条相关消息。
 
 #### （3）召回
 
@@ -143,7 +147,7 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存轮�
 
 #### （4）筛选
 
-若有召回的轮次，管线会发起第二次决策调用，强制工具为 `_message_screen`。它看到的是合并后的完整行集，按优先级排列：先是在第一次选择中被保留的行，再是按命中排名排列的召回轮次消息。它给出最终的 drop-list；没有列出的保留。若这次调用失败或回答不可读，harness 保留合并行集中的全部消息，并把 `screen` 注为 `failed` 或 `unreadable`。若没有召回，第一次选择的保留集直接成为最终候选。
+若有召回的轮次，管线会发起第二次决策调用，决策模型再输出一个 JSON keep-list。它看到的是合并后的完整消息，按优先级排列：先是在第一次选择中被保留的消息，再是按命中排名排列的召回轮次消息。未列出的 kept message 不保留（运行轮消息始终携带）。若这次调用失败或回答不可读，harness 保留合并行集中的全部消息，并把 `screen` 注为 `failed` 或 `unreadable`。若没有召回，第一次选择的保留集直接成为最终候选。
 
 #### （5）合法性闭合
 
@@ -161,21 +165,21 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存轮�
 
 其中 `ceiling` 当前为 0.8，即历史消息最多占据 prompt_window 的 80%，再扣除系统提示词与当前轮尾部。当前轮的消息不被这条预算裁剪：它们整体携带，是计算预算时的成本项。
 
-闭合之后，保留的行按「原子（atom）」分组：同一个工具交换的成员是一个原子，同一轮被保留的消息连同其开场消息也并成一个原子（原子正是上面闭合关系的连通分量）。若保留行的估算 token 总数仍超过预算，就**按时间从最早开始整原子地丢弃**，直到不超预算为止。带固定行的原子不丢（重建时裁剪的是历史消息，其中没有固定行）；如果仅固定原子就超预算，裁剪在此停下，而不是拒绝这次选择。可见，决策模型的 drop-list 是一种偏好，预算才是 harness 的硬边界。
+闭合之后，保留的行按「原子（atom）」分组：同一个工具交换的成员是一个原子，同一轮被保留的消息连同其开场消息也并成一个原子（原子正是上面闭合关系的连通分量）。若保留行的估算 token 总数仍超过预算，就**按时间从最早开始整原子地丢弃**，直到不超预算为止。带固定行的原子不丢（重建时裁剪的是历史消息，其中没有固定行）；如果仅固定原子就超预算，裁剪在此停下，而不是拒绝这次选择。可见，决策模型的 keep-list 是一种偏好，预算才是 harness 的硬边界。
 
 #### （7）渲染与报告
 
-最终保留的地址集合决定了新的 `kept`。harness 按地址从轮次库中取出这些消息，经 `render_kept` 按原时间顺序渲染，加上系统提示词与当前轮尾部，得到这一轮真正提交给模型的消息列表。新状态在需要发布时写回 `context.state`；若列表有变化，或本轮曾隐藏过消息，还会刷新视图（`ContextRebuilt` 事件）。`_context_select` 返回一行报告，例如：
+最终保留的地址集合决定了新的 `kept`。harness 按地址从轮次库中取出这些消息，经 `render_kept` 按原时间顺序渲染，加上系统提示词与当前轮尾部，得到这一轮真正提交给模型的消息列表。新状态在需要发布时写回 `context.state`；若列表有变化，或本轮曾隐藏过消息，还会刷新视图（`ContextRebuilt` 事件）。`_context_select` 返回一行报告，每个数字都带单位，例如：
 
-`kept 12/20 message(s) in hand, recalled 6/25, final keep 9, estimated message tokens ~3,210.`
+`kept 0/6 message(s) in hand (+1 running fixed), recalled 3/225 turn(s) (73 message(s)), screen dropped 73 message(s), final keep 1 message(s), estimated message tokens ~1,909 (0.3%).`
 
-必要时还会带上 `rerank`、`screen`、`budget trimmed N message(s)`、`decision` 等注记。
+其中 `kept/in_hand` 只计手中保留的消息，当前轮的行另记 `running fixed`；`recalled` 的分子分母分别是召回的轮数与库外轮数，括号内是召回轮次带来的消息数；`screen dropped` 是筛掉的合并行数；`final keep` 是重建后非系统消息的总数。必要时还会带上 `rerank`、`screen`、`budget trimmed N message(s)`、`decision` 等注记。
 
 ### 5.4 轮内压缩：_context_trim
 
 当最近一次模型调用的总 token 数达到 `prompt_window × compact_at`（当前 0.9）时，harness 在调用模型前自动触发 `_context_trim`；智能体也可以在同一轮中自己调用。若 `compact_at` 为 0、本轮已经处于 `compact_hold`、或视图中没有可丢的行，则不会触发。
 
-压缩同样是一次性的决策调用（强制工具 `_message_trim`），其文档覆盖当前可见的行（持久保留的消息与当前轮尾部，减去本轮已经 `hidden` 的行）。决策给出一份 drop-list，harness 用与重建相同的闭合规则补齐（工具交换、轮开场、固定行）。与重建不同的是：**压缩不施加任何消息预算**——视图只按决策丢掉的条目缩小，harness 不再以预算为由替它丢行。
+压缩同样是一次性的决策调用，文档覆盖当前可见的消息（持久保留的消息与当前轮尾部，减去本轮已经 `hidden` 的消息）。决策模型在回复中输出一个 JSON keep-list，harness 用与重建相同的闭合规则补齐（工具交换、轮开场、固定行）。与重建不同的是：**压缩不施加任何消息预算**——视图只按决策未保留的条目缩小，harness 不再以预算为由替它丢行。
 
 被丢掉的消息 id 加入本轮的 `hidden`。`hidden` 只在本次轮内有效、从不持久化：下一轮开始时清空，视图回到完整的持久状态。若本轮一条都没丢（或决策失败、回答不可读），则置 `compact_hold`，不再自动重试，直到下一轮或一次 `_context_select` 重建把它清掉。`_context_trim` 的返回会说明丢了几条，并强调轮次日志保留每一条、下一轮仍从完整对话开始。
 
@@ -189,9 +193,9 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存轮�
 
 ### 5.6 可观察、可重放与可评测
 
-打开 `trace.enabled` 后，每一次重建都向独立于对话存储的 JSONL 写入一条事件：策略名与 kind、设置、prompt_window 与最近用量、`in_hand` 与 `outside`（手中的行与库中其余轮次）、`pages`/`screen_pages`、`head_tokens`/`carried_tokens`/`base_cost`/`budget`、第一次选择的保留 `keep`、召回条件 `recall` 与其漏斗 `recall_funnel`（状态、问句、嵌入与重排模型、排名、门控、重排与最终顺序）、召回的结果 `recalled`、筛选状态 `screen` 与 `screen_offered`/`screen_kept`、预算裁剪前的 `pre_trim`、最终 `final` 与被裁掉的 `trimmed`、渲染后的 `tokens` 以及是否 `changed`。
+打开 `trace.enabled` 后，每一次重建都向独立于对话存储的 JSONL 写入一条事件：策略名与 kind、设置、prompt_window 与最近用量、`in_hand` 与 `outside`（手中的行与库中其余轮次）、`pages`/`screen_pages`、`head_tokens`/`carried_tokens`/`base_cost`/`budget`、第一次选择的保留 `keep`、召回条件 `recall` 与其漏斗 `recall_funnel`（状态、问句、嵌入与重排模型、排名、门控、重排与最终顺序）、召回的结果 `recalled`、筛选状态 `screen` 与 `screen_offered`/`screen_kept`、预算裁剪前的 `pre_trim`、最终 `final` 与被裁掉的 `trimmed`、渲染后的 `tokens` 以及是否 `changed`。即使不打开 trace，运行日志也会记录 `message_select_decided`（保留 id 与召回条件）、`message_recall_funnel`（ranked/gated/reranked 的轮 id 与分数）、`message_screen_decided`（保留/丢弃计数与 id）和 `recall_rebuilt` 的最终计数，便于在线排查。
 
-离线重放（`slife2.lab.replay`）对 `message_granularity` 事件重算的是策略负责的那部分算术：召回顺序由记录的漏斗按新策略的 `min_similarity`、`rerank_min_score` 重新门控；第一次选择与筛选的 drop-list 取自记录（模型输入不重问）；闭合、消息预算（可由 `--ceiling` 覆盖）与预算裁剪根据轮次库中的原始行重新计算。改变 `keyword_weight` 或 `recall_page_limit` 会影响线上检索本身，无法离线重算，报告把它们标为「继承」并指出定义改了什么。`matches_recorded` 给出重放得到的结果是否与记录的 `final` 一致。
+离线重放（`slife2.lab.replay`）对 `message_granularity` 事件重算的是策略负责的那部分算术：召回顺序由记录的漏斗按新策略的 `min_similarity`、`rerank_min_score` 重新门控；第一次选择与筛选的 keep 结果取自记录（模型输入不重问）；闭合、消息预算（可由 `--ceiling` 覆盖）与预算裁剪根据轮次库中的原始行重新计算。改变 `keyword_weight` 或 `recall_page_limit` 会影响线上检索本身，无法离线重算，报告把它们标为「继承」并指出定义改了什么。`matches_recorded` 给出重放得到的结果是否与记录的 `final` 一致。
 
 在真实流水线的评测（`slife2.lab.eval`）中，`message_granularity` 作为实验条件之一，与 `dual_granularity` 共用上下文与工具流水线；每个条件产出成功率、context recall、token 成本、模型调用次数、上下文大小与重建次数等指标，并可做条件间的配对比较。这样，5.3 与 5.4 描述的重建与压缩行为，就能在带标准答案的用例上直接度量。
 

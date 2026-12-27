@@ -271,27 +271,17 @@ class MessagesPolicy(Protocol):
 
 
 @dataclass(frozen=True)
-class DecisionTool:
-    """The forced tool of one decision call: the name, description and schema the model sees."""
-
-    name: str
-    description: str
-    schema: Mapping[str, Any]
-
-
-@dataclass(frozen=True)
 class DecisionCall:
     """One decision call's whole input, as its kind shaped it.
 
     `messages` is the complete message list the model server is sent — the kind
     already appended its instruction and shaped the material — and `kind` is
     the model server's log label (`decision`, `compactor`, `screen`).  The
-    plugin supplies only the transport: the forced tool call and the reply's
-    raw argument text.
+    instruction asks for one JSON object in the reply text; the harness parses
+    that structured data and applies it.  No decision tool is advertised.
     """
 
     messages: list[dict[str, Any]]
-    tool: DecisionTool
     kind: str
 
 

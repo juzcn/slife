@@ -25,7 +25,7 @@ class MessageGranularitySettings:
     * `keyword_weight` — the keyword leg's weight in the fused ranking.
     * `rerank_min_score` — the cross-encoder floor.
     * `decision_output` — tokens reserved for the decision model's answer (the
-      drop-list) out of the page budget.
+      keep-list) out of the page budget.
 
     Document rows always carry the full message text; paging splits a long
     message into numbered parts under the decision input budget.

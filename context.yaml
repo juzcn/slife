@@ -10,8 +10,9 @@
 # has `policy:` (the selected name) and `policies:` (named definitions, each a
 # `kind` plus that definition's parameters); where a surface has its own
 # settings, they sit beside those and apply to whichever policy is selected
-# (`messages.live_context` has `compact_at`).  **Editing `context.yaml` takes a
-# restart, not a hot reload**: the file is read when slife2 starts, and the
+# (`messages.live_context` has `compact_at` and `decision_thinking`).  **Editing
+# `context.yaml` takes a restart, not a hot reload**: the file is read when
+# slife2 starts, and the
 # selected policy owns the harness tools, endpoints and live state a running
 # stack fixes at start; edit it and restart slife2.  The installer seeds this
 # file, and on upgrade the shipped copy replaces a changed one (the previous
@@ -81,11 +82,19 @@ messages:
   # message keep-list for both (`message_granularity`).  Defining the same kind
   # twice under different names gives two selectable policies to compare.
   #
-  # `compact_at` is the surface's own shared parameter, not a policy's: it
-  # applies to whichever policy is selected.  Policy definitions share no
-  # parameters — a field another kind also names is that kind's own.
+  # `compact_at` and `decision_thinking` are the surface's own shared
+  # parameters, not a policy's: they apply to whichever policy is selected.
+  # Policy definitions share no parameters — a field another kind also names is
+  # that kind's own.
   live_context:
     compact_at: 0.9
+    # How a decision call (select, screen, trim) asks for model thinking:
+    # `enabled` (the shipped default) asks for the model's configured
+    # thinking, `omit` leaves the model's default, and `disabled` sends the
+    # wire's explicit off.  The decision is one-shot and outputs one JSON
+    # object only: its thinking is neither read nor replayed, and the harness
+    # executes the tool logic in code.
+    decision_thinking: enabled
     policy: message_granularity
     policies:
       dual_granularity:
