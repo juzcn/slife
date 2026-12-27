@@ -632,8 +632,6 @@ class DualRuntime:
             return await self._apply_select(ctx, arguments)
         if tool.role == "trim":
             return await self._apply_trim(ctx, arguments)
-        if tool.role == "usage":
-            return self._apply_usage(ctx)
         raise KeyError(
             f"the {ctx.policy.kind!r} policy's {tool.role!r} tool has no body"
         )
@@ -713,15 +711,6 @@ class DualRuntime:
             ctx.state.compact_hold,
         )
         return compact.report(result, recorded=ctx.recorded)
-
-    def _apply_usage(self, ctx: AgentContext) -> str:
-        """`context_usage`: the last measured call and the compaction threshold."""
-        last = ctx.live.last_usage.total_tokens if ctx.live is not None else 0
-        return compact.usage_report(
-            last,
-            ctx.prompt_window,
-            compact_at=ctx.policy.settings.compact_at,
-        )
 
     async def apply_rebuild(
         self,

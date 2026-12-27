@@ -1401,9 +1401,12 @@ filtered; an id an earlier compaction already hid is already applied. A decision
 nothing and the turn continues (Appendix C); one that keeps everything, fails, or
 is refused stops the automated pass for the rest of the turn. The model can
 still call `_context_compact`, and a later successful call resumes the pass. **The
-figure is on demand**: `context_usage` answers the last measured call's size —
-the whole request, tool schemas included — and the `compact_at` threshold, so
-the model decides on the same number the automatic pass will.
+figure is on demand**: `context_usage` — the fixed harness tool every kind
+gets, its name, description and answer in `slife2.libs.turn.context`, served by
+the agent servers themselves and never a policy's tool — answers the last
+measured call's size (the whole request, tool schemas included) and the
+`compact_at` threshold, so the model decides on the same number the automatic
+pass will.
 
 **The rebuild is the durable edit; the compaction is the transient view.** A
 `_context_rebuild` call with `keep`/`recall` is a selection, applied as it came;
@@ -1468,9 +1471,10 @@ same in-hand list the select decision sees, minus what this turn already hid) �
 drop-list → closure → the dropped ids are the turn's hidden set; **no message
 budget applies** — the view shrinks only by what the decision drops; the record
 and the store are untouched; it resets at turn start and on a rebuild.
-The agent's tools are parameterless (`_context_select`, `_context_trim`,
-`context_usage`); its decision calls advertise `_message_select`,
-`_message_screen` and `_message_trim` (§5.3). The trace carries the common
+The kind's agent tools are parameterless (`_context_select`, `_context_trim`;
+`context_usage` is the fixed usage read every kind gets); its decision calls
+advertise `_message_select`, `_message_screen` and `_message_trim` (§5.3). The
+trace carries the common
 envelope with message-id payload; offline replay is the dual kind's — a
 `message_granularity` event is reported unreplayable until the kind has one.
 
@@ -1538,11 +1542,13 @@ a new `messages.live_context` kind is one package under
 definition fields, its policy builder and its runtime factory
 `kind_runtime(policy)`) — shared code imports the contract and
 the registry, never a kind package, and one kind imports only itself.  **The kind owns its harness tools**:
-`MessagesPolicy.tools()` names the select, trim and usage tools, their
-descriptions, schemas and helpers; the agent server registers them by role,
-`required_autoload(policy)` is the base list plus the policy's required names,
-and the catalogue's model-visible harness set is the fixed base plus the
-selected policy's `model_visible_tools()`.  The `tool_load` and `tool_result`
+`MessagesPolicy.tools()` names the select and trim tools, their descriptions,
+schemas and helpers; the agent server registers them by role, and
+`required_autoload(policy)` is the base list plus the policy's required names.
+`context_usage` is not one of them: it is the fixed usage read in the base
+`REQUIRED_AUTOLOAD`, served by the agent servers themselves.  The catalogue's
+model-visible harness set is the fixed base plus the selected policy's
+`model_visible_tools()`.  The `tool_load` and `tool_result`
 kinds stay in `slife2.libs.turn.policy` (`TOOL_LOAD_POLICY_KINDS`,
 `TOOL_RESULT_POLICY_KINDS`).  The live agent, its subagents, agent tasks and
 the eval lane all read the selected `messages` policy's `compact_at`. Offline replay (`slife2.lab.replay`) asks the policy's kind runtime

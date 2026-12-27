@@ -68,12 +68,6 @@ class DualGranularityPolicy:
                 schema=self.compact_schema(),
                 helper=dual_tools.CONTEXT_COMPACT_HELPER,
             ),
-            HarnessTool(
-                role="usage",
-                name=dual_tools.CONTEXT_USAGE,
-                description=dual_tools.CONTEXT_USAGE_TEXT,
-                schema=dual_tools.EMPTY_SCHEMA,
-            ),
         )
 
     def required_tools(self) -> tuple[str, ...]:

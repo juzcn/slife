@@ -56,6 +56,7 @@ DEFAULT_TOOL_LOAD = 100
 #: * `skill_use` reads the playbooks every session is meant to reach for.
 #: * `check_async` and `cancel_async` are the only tools that can use the task id
 #:   an `_async` call returns.
+#: * `context_usage` is the only read of how full the turn's view is.
 #:
 #: **Spelled here rather than imported from the skills plugin**, because this
 #: module is a library and `slife2.plugins.skills.playbooks` is a plugin.  The
@@ -69,6 +70,7 @@ REQUIRED_AUTOLOAD: tuple[str, ...] = (
     "func_tool_load",
     "func_tool_unload",
     "_check_new_input",
+    "context_usage",
     "skill_use",
     "check_async",
     "cancel_async",

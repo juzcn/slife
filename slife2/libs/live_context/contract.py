@@ -32,13 +32,15 @@ class HarnessTool:
     """One harness tool a `messages.live_context` kind owns.
 
     `role` is what the harness does with the call — `"select"` (the durable
-    selection at a turn boundary), `"trim"` (the transient selection over the
-    live view) or `"usage"` (the read of the last measured call) — and is the
-    stable handle the hosts dispatch on.  `name`, `description` and `schema`
-    are the model's.  `helper` is the agent-invisible endpoint that assembles a
-    parameterized call's arguments before the harness writes the pair; it is
-    empty for a parameterless trigger tool whose decision is asked inside its
-    own body.  `model_callable` false keeps the tool out of the model's list.
+    selection at a turn boundary) or `"trim"` (the transient selection over the
+    live view) — and is the stable handle the hosts dispatch on.  `name`,
+    `description` and `schema` are the model's.  `helper` is the agent-invisible
+    endpoint that assembles a parameterized call's arguments before the harness
+    writes the pair; it is empty for a parameterless trigger tool whose
+    decision is asked inside its own body.  `model_callable` false keeps the
+    tool out of the model's list.  **`context_usage` is not one of these**: it
+    is the fixed usage read the agent servers serve for every kind
+    (`slife2.libs.turn.context`), not a policy's tool.
     """
 
     role: str
@@ -112,7 +114,7 @@ class MessagesPolicy(Protocol):
         ...
 
     def tools(self) -> tuple[HarnessTool, ...]:
-        """The harness tools this kind owns, by role (`select`, `trim`, `usage`)."""
+        """The harness tools this kind owns, by role (`select`, `trim`)."""
         ...
 
     def required_tools(self) -> tuple[str, ...]:

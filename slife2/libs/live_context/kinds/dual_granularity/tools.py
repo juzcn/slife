@@ -9,8 +9,6 @@ kind's; shared code reads them through `MessagesPolicy.tools()`
 
 from __future__ import annotations
 
-from typing import Any
-
 #: The context compaction, by name.
 #:
 #: **One of the two harness tools whose model call is a second trigger rather
@@ -106,26 +104,3 @@ RECALL_SCREEN_TEXT = (
     "the turns kept in hand and the recalled ones, in time order. The answer "
     "is the final keep: a turn it does not name is left out."
 )
-
-#: The model's own read of how full its view is, and the threshold it will be
-#: compacted at.  **A read, not a decision tool**: nothing calls it but the
-#: model, it has no automatic pass, and its answer writes nothing.  The figure
-#: is the provider's own measurement, the one the status bar and the automatic
-#: pass read; the reports' `~` figures cover the views no call has measured.
-CONTEXT_USAGE = "context_usage"
-
-#: The model-facing description of `context_usage`: when to ask.  A call takes
-#: no arguments, so the description is the whole of its interface.
-CONTEXT_USAGE_TEXT = (
-    "Report the last model call's measured token usage — the whole request, "
-    "tool schemas included — its share of the prompt budget, and the fraction "
-    "at which the harness compacts automatically. Call it when deciding "
-    "whether to run `_context_compact` early."
-)
-
-#: The schema of a tool that takes no arguments.
-EMPTY_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {},
-    "additionalProperties": False,
-}

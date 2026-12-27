@@ -253,10 +253,12 @@ CHECK_NEW_INPUT = "_check_new_input"
 #: names that act on a live conversation are spelled in one place.
 ATTACH_IMAGE = "attach_image"
 
-#: The usage read's name, shared by every live_context kind; its description is
-#: the kind's (`MessagesPolicy.tools()`, `slife2.libs.live_context.contract`).
-#: **A read, not a decision tool**: nothing calls it but the model, it has no
-#: automatic pass, and its answer writes nothing.
+#: The usage read's name.  **A fixed harness tool, the same for every
+#: `messages.live_context` kind**: its description, schema and answer are
+#: `slife2.libs.turn.context`'s, and the agent servers serve it beside
+#: `_check_new_input` and `attach_image`, not from the policy's tools.  A read,
+#: not a decision tool: nothing calls it but the model, it has no automatic
+#: pass, and its answer writes nothing.
 CONTEXT_USAGE = "context_usage"
 
 

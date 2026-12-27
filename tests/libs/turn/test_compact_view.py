@@ -20,10 +20,10 @@ from slife2.libs.live_context.kinds.dual_granularity.compact import (
     selectable,
     split_exchanges,
     unknown_ids,
-    usage_report,
     view,
     view_usage,
 )
+from slife2.libs.turn.context import context_usage_report
 from slife2.libs.turn.messages import Message, ToolCall
 
 pytestmark = pytest.mark.unit
@@ -324,7 +324,7 @@ def test_the_usage_report_is_the_last_measurement_and_the_threshold() -> None:
     """**A measurement, not an estimate.**  The tool answers with the provider's
     own figure for the last completed call — the one the automatic pass compares
     — and names the threshold it will be judged by."""
-    text = usage_report(600, 8192, compact_at=0.9)
+    text = context_usage_report(600, 8192, compact_at=0.9)
 
     assert text == (
         "Last model call: token usage 600 (7.3%). The harness compacts "
@@ -335,12 +335,14 @@ def test_the_usage_report_is_the_last_measurement_and_the_threshold() -> None:
 def test_the_usage_report_names_no_figure_or_threshold_it_was_not_given() -> None:
     """A provider that reported nothing and a window nobody declared are
     silence, not a zero and not a made-up deadline."""
-    assert usage_report(0, 8192, compact_at=0.9) == (
+    assert context_usage_report(0, 8192, compact_at=0.9) == (
         "The last model call reported no token usage. The harness compacts "
         "automatically at 90%."
     )
-    assert "compacts automatically" not in usage_report(600, 8192, compact_at=0)
-    assert usage_report(600, 0, compact_at=0) == ("Last model call: token usage 600.")
+    assert "compacts automatically" not in context_usage_report(600, 8192, compact_at=0)
+    assert context_usage_report(600, 0, compact_at=0) == (
+        "Last model call: token usage 600."
+    )
 
 
 def test_the_report_names_the_pair_a_partial_selection_kept() -> None:

@@ -448,10 +448,9 @@ def test_the_kind_owns_its_parameterless_tools_and_kind() -> None:
     assert policy.kind == "message_granularity"
     assert isinstance(policy, MessageGranularityPolicy)
     tools = {tool.role: tool for tool in policy.tools()}
-    assert set(tools) == {"select", "trim", "usage"}
+    assert set(tools) == {"select", "trim"}
     assert tools["select"].name == "_context_select"
     assert tools["trim"].name == "_context_trim"
-    assert tools["usage"].name == "context_usage"
     for role in ("select", "trim"):
         assert tools[role].helper == "", (
             "parameterless: the decision is inside the body"
@@ -460,7 +459,6 @@ def test_the_kind_owns_its_parameterless_tools_and_kind() -> None:
     assert policy.required_tools() == (
         "_context_select",
         "_context_trim",
-        "context_usage",
     )
     assert policy.model_visible_tools() == ("_context_select", "_context_trim")
 

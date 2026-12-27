@@ -4,8 +4,7 @@
 a message id: `_context_select` (the durable selection of the live context) and
 `_context_trim` (the transient trim of the running turn's view) take no
 arguments, and calling one asks the decision model inside the tool body over an
-in-memory message document.  `context_usage` is the same read every kind gives
-its model, with this kind's wording.
+in-memory message document.
 
 **The decision model's forced tools are internal.**  The one-shot decision
 calls advertise `_message_select`, `_message_screen` and `_message_trim` — names
@@ -25,9 +24,6 @@ CONTEXT_SELECT = "_context_select"
 #: running turn's view crosses `compact_at`.
 CONTEXT_TRIM = "_context_trim"
 
-#: The model's own read of how full its view is.
-CONTEXT_USAGE = "context_usage"
-
 #: The model-facing description of `_context_select`.
 CONTEXT_SELECT_TEXT = (
     "Rebuild the conversation's live context — the saved messages this turn "
@@ -46,14 +42,6 @@ CONTEXT_TRIM_TEXT = (
     "only — the record and the next turn keep every one of them. The answer "
     "reports how many left the view and the view's estimated `message tokens`. "
     "It takes no arguments. `_context_select` edits the durable context instead."
-)
-
-#: The model-facing description of `context_usage`.
-CONTEXT_USAGE_TEXT = (
-    "Report the last model call's measured token usage — the whole request, "
-    "tool schemas included — its share of the prompt budget, and the fraction "
-    "at which the harness trims the view automatically. Call it when deciding "
-    "whether to run `_context_trim` early."
 )
 
 #: The schema of a tool that takes no arguments.

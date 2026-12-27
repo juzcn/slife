@@ -400,8 +400,6 @@ class MessageGranularityRuntime:
             return await self._apply_select(ctx)
         if tool.role == "trim":
             return await self._apply_trim(ctx)
-        if tool.role == "usage":
-            return self._apply_usage(ctx)
         raise KeyError(
             f"the {ctx.policy.kind!r} policy's {tool.role!r} tool has no body"
         )
@@ -548,15 +546,6 @@ class MessageGranularityRuntime:
             ctx.state.compact_hold,
         )
         return selection.trim_report(result, recorded=ctx.recorded)
-
-    def _apply_usage(self, ctx: AgentContext) -> str:
-        """`context_usage`: the last measured call and the trim threshold."""
-        last = ctx.live.last_usage.total_tokens if ctx.live is not None else 0
-        return selection.usage_report(
-            last,
-            ctx.prompt_window,
-            compact_at=ctx.policy.settings.compact_at,
-        )
 
     # ── decision call shaping ───────────────────────────────────────────
 

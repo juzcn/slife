@@ -35,8 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   first keep's messages first, then the recalled turns by hit rank; a message
   larger than one page splits into numbered parts carrying the same id so the
   decision model sees every character. The agent never sees a message id: its
-  tools are parameterless (`_context_select`, `_context_trim`, `context_usage`).
-  Settings add `decision_output` to the shared six. Both
+  tools are parameterless (`_context_select`, `_context_trim`). `context_usage`
+  is decoupled from the policy: the fixed usage read every kind gets (one
+  name, description, schema and answer in `slife2.libs.turn.context`, in the
+  base `REQUIRED_AUTOLOAD`, served by the agent servers themselves), no longer
+  declared per kind. Settings add `decision_output` to the shared six. Both
   `dual_granularity` and `message_granularity` are defined in the shipped
   `context.yaml` and selected with `live_context.policy:`; `autoload` carries
   both kinds' harness tools so switching changes only that one line.

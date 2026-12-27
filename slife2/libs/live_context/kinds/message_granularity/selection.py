@@ -451,19 +451,3 @@ def trim_report(result: Trimmed, *, recorded: bool = True) -> str:
         f"The turn log keeps every one of them, and the next turn starts from "
         f"the full conversation.{usage}"
     )
-
-
-def usage_report(last_tokens: int, prompt_window: int, *, compact_at: float) -> str:
-    """What `context_usage` answers: the last measured call and the threshold."""
-    from slife2.libs.turn.context import context_usage
-
-    if last_tokens:
-        report = (
-            "Last model call: token usage "
-            f"{context_usage(last_tokens, prompt_window)[0]}."
-        )
-    else:
-        report = "The last model call reported no token usage."
-    if prompt_window > 0 and compact_at > 0:
-        report += f" The harness trims the view automatically at {compact_at:.0%}."
-    return report

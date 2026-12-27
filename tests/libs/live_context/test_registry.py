@@ -72,19 +72,15 @@ def test_the_kind_owns_its_tool_descriptors() -> None:
     policy = shipped_messages_policy()
     select = tool_for(policy, "select")
     trim = tool_for(policy, "trim")
-    usage = tool_for(policy, "usage")
     assert select.name == "_context_rebuild"
     assert select.helper == "__context_rebuild_helper"
     assert trim.name == "_context_compact"
     assert trim.helper == "__context_compact_helper"
-    assert usage.name == "context_usage"
-    assert usage.helper == ""
     assert select.schema["required"] == ["keep", "recall"]
     assert trim.schema == policy.compact_schema()
     assert policy.required_tools() == (
         "_context_rebuild",
         "_context_compact",
-        "context_usage",
     )
     assert policy.model_visible_tools() == ("_context_rebuild", "_context_compact")
 
@@ -96,6 +92,7 @@ def test_the_required_autoload_set_is_the_base_plus_the_policy_tools() -> None:
     required = required_autoload(policy)
     assert required == (*REQUIRED_AUTOLOAD, *policy.required_tools())
     assert "skill_use" in REQUIRED_AUTOLOAD
+    assert "context_usage" in REQUIRED_AUTOLOAD
     assert "_context_rebuild" not in REQUIRED_AUTOLOAD
 
 
@@ -152,22 +149,19 @@ def test_the_message_granularity_kind_owns_its_parameterless_tools_and_fields() 
         "store_rebuild",
     ):
         assert callable(getattr(runtime, name)), name
-    select, trim, usage = (
+    select, trim = (
         tool_for(policy, "select"),
         tool_for(policy, "trim"),
-        tool_for(policy, "usage"),
     )
-    assert (select.name, trim.name, usage.name) == (
+    assert (select.name, trim.name) == (
         "_context_select",
         "_context_trim",
-        "context_usage",
     )
     assert select.helper == "" and trim.helper == ""
     assert select.schema["properties"] == {} and trim.schema["properties"] == {}
     assert policy.required_tools() == (
         "_context_select",
         "_context_trim",
-        "context_usage",
     )
     assert policy.model_visible_tools() == ("_context_select", "_context_trim")
     assert MESSAGE_GRANULARITY.kind == "message_granularity"

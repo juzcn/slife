@@ -357,12 +357,15 @@ def test_context_compact_is_held_together_across_the_same_boundaries() -> None:
 def test_context_usage_is_loaded_because_the_compaction_reads_it() -> None:
     """The status read is the only way the model sees how close it is to the
     automatic pass.  A load step between the question and the answer is the turn
-    model not asking, so the reader starts in the list."""
+    model not asking, so the reader starts in the list — and it is the same
+    fixed tool for every policy, not a kind's own."""
     from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
-    from slife2.libs.turn.policy import required_autoload
+    from slife2.libs.turn.policy import REQUIRED_AUTOLOAD, required_autoload
     from slife2.plugins.agent.server import CONTEXT_USAGE
 
     assert CONTEXT_USAGE == "context_usage"
+    assert CONTEXT_USAGE in REQUIRED_AUTOLOAD
+    assert CONTEXT_USAGE not in DUAL_GRANULARITY.required_tools()
     assert CONTEXT_USAGE in required_autoload(DUAL_GRANULARITY)
 
 

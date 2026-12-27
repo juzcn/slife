@@ -74,12 +74,6 @@ class MessageGranularityPolicy:
                 description=mg_tools.CONTEXT_TRIM_TEXT,
                 schema=mg_tools.EMPTY_SCHEMA,
             ),
-            HarnessTool(
-                role="usage",
-                name=mg_tools.CONTEXT_USAGE,
-                description=mg_tools.CONTEXT_USAGE_TEXT,
-                schema=mg_tools.EMPTY_SCHEMA,
-            ),
         )
 
     def required_tools(self) -> tuple[str, ...]:

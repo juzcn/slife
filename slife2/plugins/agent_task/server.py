@@ -159,6 +159,7 @@ from slife2.libs.plugin.vocabulary import (
 )
 from slife2.libs.turn import attachments, plan
 from slife2.libs.turn.context import (
+    context_usage_report,
     failure_text,
     turn_prompt_lead,
     with_lead,
@@ -177,6 +178,7 @@ from slife2.libs.turn.runtime import (
 from slife2.libs.turn.tools import (
     ATTACH_IMAGE,
     CHECK_NEW_INPUT,
+    CONTEXT_USAGE,
     META_PROPERTIES,
     META_PROPERTIES_ORG,
     ApprovalRequest,
@@ -823,9 +825,17 @@ def build_server(
             The figure is this loop's own `total_tokens` — the number the task's
             automatic threshold compares — and it is a measurement, not an
             estimate; the agent server's body would read the maker's loop, the
-            other live turn on the same conversation id.
+            other live turn on the same conversation id.  The answer is the
+            shared `context_usage_report`'s: the tool is the same fixed harness
+            tool for every kind.
             """
-            return await context_body(tool_for(turn.policy, "usage").name, {})
+            ctx = task_context(task, turn)
+            last = ctx.live.last_usage.total_tokens if ctx.live is not None else 0
+            return context_usage_report(
+                last,
+                ctx.prompt_window,
+                compact_at=ctx.policy.settings.compact_at,
+            )
 
         async def context_rebuild(arguments: dict[str, Any]) -> str:
             """Apply the selected kind's durable selection tool to this task's clone.
@@ -846,7 +856,7 @@ def build_server(
             ATTACH_IMAGE: attach_image,
             tool_for(turn.policy, "trim").name: context_compact,
             tool_for(turn.policy, "select").name: context_rebuild,
-            tool_for(turn.policy, "usage").name: context_usage,
+            CONTEXT_USAGE: context_usage,
         }
 
     # ── the loop ─────────────────────────────────────────────────────────

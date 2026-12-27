@@ -3,9 +3,9 @@
 What a conversation looks like once it is written down for a model — the
 `[TURN:{…}]` footnote a turn opens with, the `[TURN-PROMPT:{…}]` lead the turn
 about to run carries, the `[TURN-FAILED:…]` / `[TURN-INTERRUPTED:…]` closing
-lines, the one formatter for a context figure and the one turn-to-messages
-builder — plus the id-list rule every selection shares (`normalise_ids`,
-`normalise_mids`).
+lines, the one formatter for a context figure, the usage read's shared tool
+text and report, and the one turn-to-messages builder — plus the id-list rule
+every selection shares (`normalise_ids`, `normalise_mids`).
 
 **None of this is one policy's contract.**  Every `messages.live_context` kind
 addresses the same stored turns and annotates the same transcript, so the text
@@ -207,6 +207,53 @@ def context_usage(tokens: int, window: int) -> tuple[str, float]:
         used = tokens / window * 100
         return f"{tokens:,} ({used:.1f}%)", used
     return (f"{tokens:,}" if tokens else ""), 0.0
+
+
+#: The usage read's model-facing description.  **One spelling for every
+#: `messages.live_context` kind**: `context_usage` is a fixed harness tool of
+#: the agent servers, not a kind's own — the same name, description, schema and
+#: answer whatever policy is selected.
+CONTEXT_USAGE_TEXT = (
+    "Report the last model call's measured token usage — the whole request, "
+    "tool schemas included — its share of the prompt budget, and the fraction "
+    "at which the harness compacts the view automatically. Call it when "
+    "deciding whether to edit the view early."
+)
+
+#: `context_usage`'s schema: it takes no arguments.
+CONTEXT_USAGE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": False,
+}
+
+
+def context_usage_report(
+    last_tokens: int, prompt_window: int, *, compact_at: float
+) -> str:
+    """What `context_usage` answers: the last measured call and the threshold.
+
+    **A measurement, not an estimate.**  The figure is the provider's own
+    `total_tokens` for the last completed call — the number the status bar
+    shows and the automatic pass compares — so the model and the automatic
+    pass read one figure.  A rebuild's or a trim's report carries an estimate
+    because a view it just edited has not been measured; this answers the call
+    that did run.
+
+    No threshold is named when there is no window or the automatic pass is off:
+    a percentage of a window nobody declared means nothing, and a threshold
+    nobody set is not a deadline.
+    """
+    if last_tokens:
+        report = (
+            "Last model call: token usage "
+            f"{context_usage(last_tokens, prompt_window)[0]}."
+        )
+    else:
+        report = "The last model call reported no token usage."
+    if prompt_window > 0 and compact_at > 0:
+        report += f" The harness compacts automatically at {compact_at:.0%}."
+    return report
 
 
 def turn_prompt_note(facts: Mapping[str, Any]) -> str:

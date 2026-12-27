@@ -595,29 +595,3 @@ def view_usage(
         estimate_turn_tokens([message.to_record() for message in shown]),
         prompt_window,
     )[0]
-
-
-def usage_report(last_tokens: int, prompt_window: int, *, compact_at: float) -> str:
-    """What `context_usage` answers: the last measured call, and the threshold
-    it will be compacted at.
-
-    **A measurement, not an estimate.**  The figure is the provider's own
-    `total_tokens` for the last completed call — the number the status bar shows
-    and `compact.due` compares — so the model and the automatic pass read one
-    figure.  The rebuild and compaction reports carry estimates because a view
-    they just edited has not been measured; this answers the call that did run.
-
-    No threshold is named when there is no window or the automatic pass is off:
-    a percentage of a window nobody declared means nothing, and a threshold
-    nobody set is not a deadline.
-    """
-    if last_tokens:
-        report = (
-            "Last model call: token usage "
-            f"{context_usage(last_tokens, prompt_window)[0]}."
-        )
-    else:
-        report = "The last model call reported no token usage."
-    if prompt_window > 0 and compact_at > 0:
-        report += f" The harness compacts automatically at {compact_at:.0%}."
-    return report

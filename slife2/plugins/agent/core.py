@@ -100,6 +100,9 @@ from slife2.libs.plugin.vocabulary import (
 )
 from slife2.libs.turn import attachments, plan
 from slife2.libs.turn.context import (
+    CONTEXT_USAGE_SCHEMA,
+    CONTEXT_USAGE_TEXT,
+    context_usage_report,
     failure_text,
     turn_failed_note,
     turn_interrupted_note,
@@ -130,6 +133,7 @@ from slife2.libs.turn.runtime import (
 from slife2.libs.turn.tools import (
     ATTACH_IMAGE,
     CHECK_NEW_INPUT,
+    CONTEXT_USAGE,
     META_PROPERTIES,
     META_PROPERTIES_ORG,
     ApprovalRequest,
@@ -2893,8 +2897,11 @@ class AgentCore:
         another turn on this conversation is not this turn's, and a missing
         conversation has nothing to measure; both are answered as sentences
         rather than errors, because "there is no live turn" is an answer to
-        the question that was asked.  The selected kind's runtime formats the
-        answer.
+        the question that was asked.  **The answer is the shared
+        `context_usage_report`'s, not the policy's** — the tool is a fixed
+        harness tool of this server, the same whatever `messages.live_context`
+        kind is selected; only the threshold it names is the policy's
+        `compact_at`.
         """
         conversation_id = request_conversation(ctx)
         if not conversation_id:
@@ -2903,9 +2910,12 @@ class AgentCore:
         caller = turn_of(request_meta(ctx))
         if loop is None or (caller and caller != loop.turn_token):
             return "No live turn to measure."
-        runtime = kind_runtime(loop.policy)
-        tool = tool_for(loop.policy, "usage")
-        return await runtime.apply_tool(self._context_ctx(loop), tool.name, {})
+        last = loop.live.last_usage.total_tokens if loop.live is not None else 0
+        return context_usage_report(
+            last,
+            loop.turn_prompt_window,
+            compact_at=loop.policy.settings.compact_at,
+        )
 
     async def check_background_call(self, task_id: str, ctx: Context) -> dict[str, Any]:
         """Where one background call stands.
@@ -3068,11 +3078,12 @@ class AgentCore:
         # and schemas come from `MessagesPolicy.tools()`; the hosts dispatch on
         # the tool's role, not on a name.  The schema is the descriptor's, not
         # the method signature's, because the model's own call and the automatic
-        # decision answer to one shape.
+        # decision answer to one shape.  **`context_usage` is not one of
+        # them**: it is the fixed usage read every kind gets, served here from
+        # `slife2.libs.turn.context`'s one description and schema.
         context_handlers = {
             "select": self.context_rebuild,
             "trim": self.context_compact,
-            "usage": self.context_usage,
         }
         policy_tools = [
             FunctionTool.from_function(
@@ -3094,6 +3105,12 @@ class AgentCore:
             FunctionTool.from_function(
                 self.check_new_input, name=CHECK_NEW_INPUT, meta=FOR_THE_MODEL
             ),
+            FunctionTool.from_function(
+                self.context_usage,
+                name=CONTEXT_USAGE,
+                description=CONTEXT_USAGE_TEXT,
+                meta=FOR_THE_MODEL,
+            ).model_copy(update={"parameters": dict(CONTEXT_USAGE_SCHEMA)}),
             *policy_tools,
             FunctionTool.from_function(
                 self.check_background_call, name=CHECK_ASYNC, meta=FOR_THE_MODEL
