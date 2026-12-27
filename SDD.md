@@ -3816,7 +3816,9 @@ both was fixed, with a test that fails without the fix.
   turn-level fix: the agent reaches such a turn only through
   `turn_read`/`turn_search`. Solving it needs a message-level compaction that
   survives a turn, or a partial-turn recall — a design change, not a budget
-  tweak.
+  tweak. **`Ctrl+N` mitigates it**: the context reset drops the overflowing
+  list and the conversation continues, with the turn still reachable through
+  `turn_read`/`turn_search`.
 
 ### 14.2 Deferred capabilities
 
