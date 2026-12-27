@@ -2049,6 +2049,75 @@ async def test_a_connect_timeout_names_what_never_left_the_machine(caplog) -> No
 
 
 @pytest.mark.asyncio
+async def test_a_4xx_answer_is_named_as_the_provider_refusing_the_request() -> None:
+    """**A refusal is the provider answering no to the request as sent.**
+
+    It is the one failure an attached image can cause and keep causing, so the
+    model server states it and the agent's `repaired_error` reads that sentence
+    through `vocabulary.provider_refused` to decide whether the pictures were
+    what was refused.  The status is read from the exception, not its message:
+    the SDKs' streaming refusals say `event:error` and carry no code in the
+    text.
+    """
+    import httpx2
+    from anthropic import BadRequestError
+    from fastmcp.exceptions import ToolError
+
+    from slife2.libs.plugin.vocabulary import PROVIDER_REFUSED, provider_refused
+
+    response = httpx2.Response(400, request=_post_request())
+    error = BadRequestError("event:error", response=response, body=None)
+    server = build_llm_server(name="t", streamer=failing(error))
+
+    with pytest.raises(ToolError) as raised:
+        await call_stream_chat(
+            server,
+            messages=[{"role": "user", "content": "hi"}],
+            tools=[],
+            model="m",
+        )
+
+    text = str(raised.value)
+    assert f"{PROVIDER_REFUSED} (HTTP 400)" in text
+    assert provider_refused(raised.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [408, 409, 429, 500, 503])
+async def test_a_retryable_status_is_not_marked_as_a_refusal(status: int) -> None:
+    """A status that asks for a retry refused nothing — the pictures stay.
+
+    The retryable set is the SDKs' own: the request timeout 408, the lock
+    contention 409, the rate limit 429 and every 5xx.  None of them says the
+    request was unacceptable, so the error names no refusal and the agent
+    keeps the picture for the retry.
+    """
+    import httpx2
+    from fastmcp.exceptions import ToolError
+    from openai import APIStatusError
+
+    from slife2.libs.plugin.vocabulary import PROVIDER_REFUSED, provider_refused
+
+    response = httpx2.Response(status, request=_post_request())
+    error = APIStatusError(
+        f"Error code: {status} - try again", response=response, body=None
+    )
+    server = build_llm_server(name="t", streamer=failing(error))
+
+    with pytest.raises(ToolError) as raised:
+        await call_stream_chat(
+            server,
+            messages=[{"role": "user", "content": "hi"}],
+            tools=[],
+            model="m",
+        )
+
+    text = str(raised.value)
+    assert PROVIDER_REFUSED not in text
+    assert not provider_refused(raised.value)
+
+
+@pytest.mark.asyncio
 async def test_stream_chat_returns_the_assembled_reasoning() -> None:
     """Assembled the same way the text is, and for the same reason.
 

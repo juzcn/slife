@@ -213,7 +213,7 @@ class Recorder:
 
         **The answer is the live address.**  It maps each part's source URL to
         the `[Image:…]` reference the row now holds, and the caller keeps it on
-        the loop: a later failed turn's repair replaces that live part with the
+        the loop: a later refused turn's repair replaces that live part with the
         same reference rather than claiming the picture was never stored
         (`slife2.libs.turn.attachments.drop`).
 

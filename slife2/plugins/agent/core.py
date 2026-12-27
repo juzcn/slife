@@ -97,6 +97,7 @@ from slife2.libs.plugin.vocabulary import (
     NOTHING_WAITING,
     RESET,
     TRANSCRIPT,
+    provider_refused,
 )
 from slife2.libs.turn import attachments, plan
 from slife2.libs.turn.context import (
@@ -1857,8 +1858,9 @@ class AgentCore:
         provider cannot fetch — so each source becomes the same `image_note` a
         failed turn's attachment leaves, and nothing touches a disk on the way
         out of a failure.  (`run_turn_into`'s own failure path is the other
-        case: there the parts are resolved bytes, and `repaired_error` drops
-        them.)
+        case: there the parts are resolved — bytes or an address — so a
+        non-refusal failure keeps them, and `repaired_error` drops them only
+        when the provider refused the request.)
 
         The clock and the model are taken here for a turn that began before
         `run_turn_into` could take them; the row and the `[TURN:]` footnote are
@@ -1919,16 +1921,20 @@ class AgentCore:
         more: an exit is not a failure either, and both derive straight from
         `BaseException` (`slife2.libs.turn.loop` relies on that for the same purpose).
 
-        **Every other failure drops**, not only a provider's own error — a tool
-        hub that could not be reached would take the picture with it, and the
-        picture was never the problem.  The trade is deliberate and it is the
-        cheap one: what is lost is one attachment the person can send again in a
-        sentence, where the alternative is a conversation that cannot run at all
-        until somebody is told to kill the server.  The repairs that could tell
-        the difference are worth making the day a transient failure can be shown
-        to cost somebody their picture.
+        **Only a provider's refusal drops.**  A refusal is the provider
+        answering no to this request as sent (`vocabulary.provider_refused`),
+        and it is what makes the picture poison: the same request carries the
+        same picture, so every later turn would be refused the same way.  A
+        transient failure — a timeout, a dropped connection, a rate limit, a
+        5xx, a stalled stream — refused nothing, and the picture is what the
+        retry needs, so it stays in the live list.  A failure no provider
+        answered at all (a tool hub that could not be reached, a store that
+        refused the write) is not this either: the picture was never the
+        problem, and dropping it would lose it for a cause that is not its own.
         """
         if not isinstance(exc, Exception):
+            return exc
+        if not provider_refused(exc):
             return exc
         dropped = attachments.drop(loop.messages, kept=loop.kept_images)
         if not dropped:

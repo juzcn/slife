@@ -516,7 +516,8 @@ The live conversation carries the pixels; the turn log keeps the sentence, the
 tool call and answer, and an `[Image:…]` reference to a cabinet copy. A later
 turn calls `attach_image` with the reference's key or the image's URL. A
 provider that refuses an image drops it and says so; that turn's row is
-note-only.
+note-only. A transient failure — a timeout, a dropped connection, a rate limit,
+a 5xx — keeps the picture for the retry.
 
 ## Interactive surfaces (A2UI)
 

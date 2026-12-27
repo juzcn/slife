@@ -52,6 +52,7 @@ from slife2.libs.host.secrets import masked_obj
 from slife2.libs.model.base import Chunk, Finish, ProviderEvent, Streamer, ToolCallDelta
 from slife2.libs.model.wire import encode_chunk
 from slife2.libs.plugin.protocol import house_server, serve_plugin
+from slife2.libs.plugin.vocabulary import PROVIDER_REFUSED
 from slife2.libs.turn.messages import (
     Message,
     StreamChatResult,
@@ -1033,6 +1034,39 @@ def _transport_failure(exc: BaseException) -> bool:
     return any(isinstance(one, httpx2.RequestError) for one in _failure_chain(exc))
 
 
+#: HTTP statuses that ask for a retry rather than refusing the request: the
+#: request timeout, the lock-contention 409 and the rate limit the SDKs retry
+#: themselves.
+_RETRYABLE_STATUSES = frozenset({408, 409, 429})
+
+
+def refusal_status(exc: BaseException) -> int | None:
+    """The HTTP status with which the provider refused the request, or `None`.
+
+    **A refusal is the provider answering no to the request as sent** — a 4xx
+    answer other than the statuses that ask for a retry (`_RETRYABLE_STATUSES`);
+    a 5xx is the provider's own failure and a transport failure never reached
+    it.  It is the one failure an attached image can cause and keep causing:
+    the same request carries the same picture, so a refusal is refused again on
+    every later turn, which is why the agent's `repaired_error` drops the
+    pictures for this failure and no other.
+
+    The status is read from the exception chain, not its text: the SDKs'
+    streaming refusals (`BadRequestError: event:error`) carry no code in the
+    message.
+    """
+    for one in _failure_chain(exc):
+        status = getattr(one, "status_code", None)
+        if not isinstance(status, int) or isinstance(status, bool):
+            continue
+        return (
+            status
+            if 400 <= status < 500 and status not in _RETRYABLE_STATUSES
+            else None
+        )
+    return None
+
+
 def connection_never_opened(exc: BaseException) -> bool:
     """Whether the request never reached the provider.
 
@@ -1156,7 +1190,10 @@ def build_llm_server(*, name: str, streamer: Streamer) -> FastMCP:
             detail = f"{type(exc).__name__}: {exc}"
             if cause_text:
                 detail += f" (cause: {cause_text})"
-            if _transport_failure(exc):
+            refused = refusal_status(exc)
+            if refused is not None:
+                detail += f"; {PROVIDER_REFUSED} (HTTP {refused})"
+            elif _transport_failure(exc):
                 detail += "; the failure carries no HTTP status code"
             # **A `RuntimeError`, not a re-raise**: the MCP boundary wraps a
             # non-`ToolError` with its top-level words only, which is how the

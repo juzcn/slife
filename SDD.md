@@ -1679,12 +1679,14 @@ needs the picture again calls `attach_image` with the reference's key or with th
 URL.
 
 A cabinet refusal fails the turn like a store refusal: a row that names an image
-the cabinet does not hold is a marker that can never be attached again. A failed
-turn drops every live picture — a provider that refuses one refuses every
-request that carries it. **A picture the record already kept leaves its
-`[Image:{…}]` reference**, the same address the row and a restore hold, so the
-model can attach it again; one that was never kept leaves the record's note,
-and the error says so. A turn with no kept picture is therefore text-only.
+the cabinet does not hold is a marker that can never be attached again. A turn
+the provider **refused** drops every live picture — a provider that refuses one
+refuses every request that carries it; a transient failure (the provider never
+answered, or a retryable 408, 409, 429 or 5xx) keeps the pictures for the retry.
+**A picture the record already kept leaves its `[Image:{…}]` reference**, the
+same address the row and a restore hold, so the model can attach it again; one
+that was never kept leaves the record's note, and the error says so. A turn
+with no kept picture is therefore text-only.
 
 **A media-typed tool result follows the same path.** A non-text MCP content
 block — `ImageContent`, `AudioContent` or a blob `EmbeddedResource` — crosses the
@@ -1828,7 +1830,10 @@ rate distinguishes a rebuild from an append. A call that raises logs
 transport cause (`cause=ConnectTimeout`, `cause=RemoteProtocolError`) before the
 error propagates; the cause is carried into the error the caller reads, because
 the SDK's top-level sentence is the same for every member of its family and a
-transport failure has no HTTP status of its own.
+transport failure has no HTTP status of its own. A refusal — a 4xx answer other
+than 408, 409 and 429 — is named as the provider refusing the request; that
+sentence is the one failure the turn repair drops attached pictures for (§5.7),
+and a retryable status or a transport failure names no refusal.
 
 ## 7. Tool system
 
@@ -3965,7 +3970,7 @@ The four shapes an undeclared fallback takes:
 | A selection is heavier than the prompt budget | Cut the oldest turns until it fits | The next rebuild | The pair's `fitted` / `kept N of M` (Agent) |
 | The selection decision fails, answers unreadably, or names an id the view does not offer | Compact nothing; the turn continues on its full view | The next boundary's selector | The `_context_compact` pair (Agent) and a window note |
 | A catalogue hint cannot be asked | The call keeps its generic "unknown tool" sentence, now naming the failed ask | The next call | The Agent's tool result |
-| A turn fails with an image attached | Drop every image from the live list, keeping the note | The next turn | The TUI error, the dropped-image sentence, and `[TURN-FAILED]` |
+| A turn the provider refused with an image attached | Drop every image from the live list, keeping the note; a transient failure keeps them | The next turn | The TUI error, the dropped-image sentence, and `[TURN-FAILED]` |
 | A tunnel liveness or reachability probe cannot answer | Treat the tunnel as alive for the decision; report `reachable: null`, `probe: failed` | The next probe | `tunnel_status`, and the `expose_local_file` caveat |
 | A plugin's declaration refresh fails | Keep the rows from the last refresh | The next refresh | `sources_stale` in `tool_search` / `tool_list` |
 | A trim through `func_tool_unload` cannot load the catalogue | The tool call fails as text | A later load or unload | The tool result the model reads |

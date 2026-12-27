@@ -296,6 +296,42 @@ RESET = "reset"
 
 
 # ═══════════════════════════════════════════════════════════════════════
+# The model servers (`llm`)
+# ═══════════════════════════════════════════════════════════════════════
+
+#: What a failed `stream_chat` says when the provider **refused the request** —
+#: an HTTP 4xx answer other than the statuses that ask for a retry (408, 409,
+#: 429).  It is the one failure an attached image can cause and keep causing:
+#: the same request carries the same picture, so a refusal is refused again on
+#: every later turn, and the agent's `repaired_error` drops the pictures for it.
+#: A transient failure — the provider never answered, or asked for a retry with
+#: a 408, 409, 429 or 5xx — carries no such sentence, and the pictures stay for
+#: the retry.
+PROVIDER_REFUSED = "the provider refused the request"
+
+
+def provider_refused(error: BaseException) -> bool:
+    """Whether *error* is a model server saying the provider refused the request.
+
+    **A refusal is the provider answering no to the request as sent.**  The
+    model server writes the sentence when the SDK exception carries a 4xx status
+    other than the retryable 408, 409 and 429 (`server_common.refusal_status`),
+    and the agent server's `repaired_error` reads it here to decide whether the
+    attached pictures were what the provider refused.  A transport failure has
+    no status at all and a retryable status asks for another try — neither says
+    the sentence, so the pictures are kept.
+
+    **Why a sentence in the tool error**: over MCP a failed tool call arrives
+    as a `ToolError` whose only evidence of what happened is its text — the
+    same reason `refused` above answers from `NO_WINDOW`, and the reason the
+    writer and this reader share one constant.
+    """
+    from fastmcp.exceptions import ToolError
+
+    return isinstance(error, ToolError) and PROVIDER_REFUSED in str(error)
+
+
+# ═══════════════════════════════════════════════════════════════════════
 # The turn log (`context`)
 # ═══════════════════════════════════════════════════════════════════════
 

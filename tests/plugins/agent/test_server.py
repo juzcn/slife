@@ -73,7 +73,7 @@ from slife2.libs.plugin.audience import (
     conversation_key,
     conversation_meta,
 )
-from slife2.libs.plugin.vocabulary import NOTHING_WAITING
+from slife2.libs.plugin.vocabulary import NOTHING_WAITING, PROVIDER_REFUSED
 from slife2.libs.store.db import TurnStore
 from slife2.libs.turn import attachments, plan
 from slife2.libs.turn.context import (
@@ -2323,15 +2323,15 @@ DEAD_PLUGIN = "a plugin is not answering — peer-agent: MCPError: Connection cl
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_a_turn_that_died_before_the_loop_names_the_picture_it_never_attached(
-    hub, tmp_path, monkeypatch
+async def test_a_turn_that_died_before_the_loop_keeps_a_resolved_picture(
+    hub, cabinet, tmp_path, monkeypatch
 ) -> None:
-    """A source the turn never resolved is named, not handed on as a URL.
+    """A hub that cannot answer is no refusal, so the picture stays.
 
-    The turn died before `attachments.resolve` read anything, so an image part
-    would carry the caller's source as its `url` — one no provider can fetch,
-    and the next turn would send it and fail.  The note is the one a failed
-    turn's attachment leaves; the bytes were never this process's to keep.
+    The source was resolved before the hub's tool-list ask failed; the failure
+    is not the provider refusing the request, so the opening keeps its image
+    part and the record keeps the picture the same way any recorded turn does —
+    as the cabinet's `[Image:…]` reference, never as raw image parts.
     """
     from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
     from slife2.plugins.context.server import build_server as build_context
@@ -2345,6 +2345,7 @@ async def test_a_turn_that_died_before_the_loop_names_the_picture_it_never_attac
             default_config(),
             context_client=context_client,
             hub_client=FlakyHub(hub, DEAD_PLUGIN),
+            cabinet_client=cabinet,
             backend=FakeBackend(),
         )
         with pytest.raises(Exception, match="not answering"):
@@ -3081,6 +3082,22 @@ def carries_an_image(messages) -> bool:
     )
 
 
+def provider_refusal(message: str) -> ToolError:
+    """What the agent reads when the model server reports the provider's refusal.
+
+    `slife2.plugins.llm.server_common.stream_chat` composes the detail (the SDK
+    exception's name, its words, and the refusal clause), FastMCP puts its
+    `Error calling tool` prefix on it, and the MCP client raises the text as a
+    `ToolError` — the shape the agent server receives from the real backend.
+    `vocabulary.provider_refused` is the reader of that clause; the LLM server
+    tests hold the writer side.
+    """
+    return ToolError(
+        "Error calling tool 'stream_chat': fake/model failed: "
+        f"BadRequestError: {message}; {PROVIDER_REFUSED} (HTTP 400)"
+    )
+
+
 class RefusesImages(FakeBackend):
     """A provider that answers a request carrying an image with a 400.
 
@@ -3092,7 +3109,7 @@ class RefusesImages(FakeBackend):
     def stream(self, messages, tools) -> Stream:
         if carries_an_image(messages):
             self.calls.append((list(messages), list(tools)))
-            raise RuntimeError("400: You have uploaded an unsupported image")
+            raise provider_refusal("400: You have uploaded an unsupported image")
         return super().stream(messages, tools)
 
 
@@ -3129,28 +3146,77 @@ async def test_a_refused_image_does_not_end_the_conversation(context, hub) -> No
 
 
 @pytest.mark.asyncio
+async def test_a_transient_failure_keeps_the_picture_for_the_retry(
+    context, hub, cabinet
+) -> None:
+    """**A failure the provider never answered is not a refused picture.**
+
+    The repair exists for a picture the provider refuses — re-sent by every
+    request that follows, refused every time.  A timeout (like a dropped
+    connection, a rate limit or a 5xx) refused nothing: the next turn may
+    succeed, and it still needs the picture.  Dropping it here would cost the
+    person their attachment for a blip that was never about the image.
+    """
+
+    class TimesOutOverImages(FakeBackend):
+        """A provider whose first call carrying an image times out."""
+
+        def stream(self, messages, tools) -> Stream:
+            if carries_an_image(messages) and not self.calls:
+                self.calls.append((list(messages), list(tools)))
+                raise ToolError(
+                    "Error calling tool 'stream_chat': fake/model failed: "
+                    "APITimeoutError: Request to example timed out after 5s; "
+                    "the failure carries no HTTP status code"
+                )
+            return super().stream(messages, tools)
+
+    backend = TimesOutOverImages(text_turn("the retry worked"))
+    server = build_server(
+        default_config(),
+        context_client=context,
+        hub_client=hub,
+        cabinet_client=cabinet,
+        backend=backend,
+    )
+
+    with pytest.raises(Exception, match="timed out") as failed:
+        await send(server, "what is this?", images=["data:image/png;base64,AAAA"])
+    assert attachments.DROPPED_IMAGES not in str(failed.value)
+
+    answer = await send(server, "what is this again?")
+
+    assert answer.data["text"] == "the retry worked"
+    retried = next(m for m in backend.calls[-1][0] if m.role == "user")
+    assert retried.content[1] == {
+        "type": "image_url",
+        "image_url": {"url": "data:image/png;base64,AAAA"},
+    }, "the picture is still on the conversation the retry sends"
+
+
+@pytest.mark.asyncio
 async def test_a_later_failure_keeps_a_stored_images_address(
     context, hub, cabinet
 ) -> None:
     """**A picture already in the cabinet comes back as its reference.**
 
     The first turn's image is kept and the row holds `[Image:key]`.  A later
-    turn fails and the repair drops every live picture — including that kept
-    one, whose part is still in the live list.  Replacing it with "not stored"
-    contradicted the row (and a restore) and took away the address the model
-    attaches it from; the reference is what both already hold.
+    turn is refused and the repair drops every live picture — including that
+    kept one, whose part is still in the live list.  Replacing it with "not
+    stored" contradicted the row (and a restore) and took away the address the
+    model attaches it from; the reference is what both already hold.
     """
 
-    class FailsOnTheSecondCall(FakeBackend):
-        """A provider that answers once and then dies, the way a 500 does."""
+    class RefusesOnTheSecondCall(FakeBackend):
+        """A provider that answers once and then refuses the request."""
 
         def stream(self, messages, tools) -> Stream:
             if len(self.calls) == 1:
                 self.calls.append((list(messages), list(tools)))
-                raise RuntimeError("the provider answered 500")
+                raise provider_refusal("400: the request was refused")
             return super().stream(messages, tools)
 
-    backend = FailsOnTheSecondCall(text_turn("kept"), text_turn("after"))
+    backend = RefusesOnTheSecondCall(text_turn("kept"), text_turn("after"))
     server = build_server(
         default_config(),
         context_client=context,
@@ -3160,7 +3226,7 @@ async def test_a_later_failure_keeps_a_stored_images_address(
     )
 
     await send(server, "look", images=["data:image/png;base64,AAAA"])
-    with pytest.raises(Exception, match="500"):
+    with pytest.raises(Exception, match="refused"):
         await send(server, "two")
     answer = await send(server, "three")
 

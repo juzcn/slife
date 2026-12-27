@@ -236,6 +236,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `Config.agent_task` and `SubagentSettings.max_running` are gone; a leftover
   `agent-task:` or `subagent.max_running` is refused as an unknown key.
 
+### Fixed
+
+- A transient model failure no longer drops attached pictures: `repaired_error`
+  drops the live images only when the provider refused the request. The model
+  server marks a refusal — an HTTP 4xx answer other than the retryable 408,
+  409 and 429 — with the vocabulary sentence `PROVIDER_REFUSED`, and
+  `vocabulary.provider_refused` is the agent's reader; a timeout, connection
+  failure, rate limit, 5xx or stalled stream keeps the pictures in the
+  conversation so the retry still carries them.
+
 ## [0.8.0] - 2026-12-25
 
 ### Added
