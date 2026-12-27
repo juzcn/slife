@@ -1,7 +1,8 @@
 """A tool result too large for the conversation: what the turn carries instead.
 
-The mechanism's halves live in three places — the truncation and its rendering
-in `slife2.libs.harness.dumps`, the seam in the loop, and the two calls in this
+The mechanism's halves live in three places — the fitting rule and its rendering
+in the selected `messages.tool_result` kind (`slife2.libs.tool_result.kinds`),
+the seam in the loop, and the two calls in this
 server — and what these tests are about is the third: that the harness reaches
 the cabinet directly (it must, because `dump_save` carries no audience mark and
 the hub has no row to route), that the whole output is written before the
@@ -12,6 +13,7 @@ keep.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from dataclasses import replace
 
@@ -22,7 +24,6 @@ from fastmcp.exceptions import ToolError
 from slife2.libs.harness.dumps import text_size
 from slife2.libs.host.config import (
     DEFAULT_AGENT,
-    ToolResultSettings,
     ToolServerSettings,
     default_config,
 )
@@ -41,6 +42,8 @@ from tests.fakes import (
     plugin_transports,
     upstream_server,
     wait_until_settled,
+    with_tool_load,
+    with_tool_result,
 )
 
 pytestmark = pytest.mark.unit
@@ -82,20 +85,21 @@ def cabinet_stub(
     return server
 
 
-def config_over(size: int):
+def config_over(size: int, *, kind: str = "keep_head_dump"):
     base = default_config()
-    return replace(
-        base,
-        tool_result=ToolResultSettings(bytes=size),
-        # The fake server's tool is on the load list, so the model may call it
-        # without a `func_tool_load` first: this test is about what happens to
-        # the result, and a scripted load would be three lines of somebody
-        # else's subject.
-        tool_load=replace(
-            base.tool_load,
-            autoload=(*base.tool_load.autoload, "fake__echo"),
+    # The fake server's tool is on the load list, so the model may call it
+    # without a `func_tool_load` first: this test is about what happens to
+    # the result, and a scripted load would be three lines of somebody
+    # else's subject.
+    return with_tool_result(
+        with_tool_load(
+            replace(
+                base, mcp={"fake": ToolServerSettings(name="fake", command="in-memory")}
+            ),
+            "fake__echo",
         ),
-        mcp={"fake": ToolServerSettings(name="fake", command="in-memory")},
+        bytes=size,
+        kind=kind,
     )
 
 
@@ -172,7 +176,7 @@ async def test_a_result_past_the_window_becomes_a_head_and_a_file(
 ) -> None:
     """**The whole mechanism, in one turn.**
 
-    A tool answers with more than `tool_result.bytes`; the harness keeps the
+    A tool answers with more than `messages.tool_result.bytes`; the harness keeps the
     whole of it in the cabinet and the conversation carries a fixed head of it,
     the file's size, and the path the rest can be read from.  No model is asked
     what to keep: the turn's two calls are its own, and the head is the tool's
@@ -207,6 +211,47 @@ async def test_a_result_past_the_window_becomes_a_head_and_a_file(
         "the marker carries the call, the file's size and its path — no counts"
     )
 
+    assert len(backend.calls) == 2, "the turn's two calls and no third"
+
+
+@pytest.mark.asyncio
+async def test_the_head_tail_policy_keeps_both_ends_and_still_dumps_the_whole(
+    tmp_path, monkeypatch
+) -> None:
+    """**The selected policy owns the fitting.**  With `keep_head_tail_dump`
+    the conversation carries the output's first and last characters inside
+    the same `bytes` window, the middle says how many were omitted, and the
+    whole output is still the dump the marker addresses."""
+    monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
+    cfg = config_over(WINDOW, kind="keep_head_tail_dump")
+    backend = FakeBackend(
+        calling("fake__echo", {"text": HUGE}),
+        answered("done"),
+    )
+    kept: dict[str, str] = {}
+
+    where = "agents/jack/cabinet/dumps/c1.md"
+    await turn(cfg, backend, kept, path=where)
+
+    results = [
+        message for message in stored_messages() if message.get("role") == "tool"
+    ]
+    assert kept["c1"] == HUGE, "the whole output is still dumped"
+    window = results[-1]["content"]
+    assert window.startswith("[DUMP:")
+    assert where in window and "dump_read" in window and "dump_grep" in window
+    assert "omitted in the middle" in window
+    assert text_size(window) <= WINDOW
+
+    body = window.split("\n\n", 1)[1]
+    found = re.search(r"\n\[\.\.\. (\d+) characters omitted \.\.\.\]\n", body)
+    assert found is not None
+    head, tail = body[: found.start()], body[found.end() :]
+    assert HUGE.startswith(head) and head, "the head is the output's own start"
+    assert HUGE.endswith(tail) and tail, "the tail is the output's own end"
+    assert "line 1 of a tool output" in head
+    assert "line 3000 of a tool output" in tail
+    assert int(found.group(1)) == len(HUGE) - len(head) - len(tail)
     assert len(backend.calls) == 2, "the turn's two calls and no third"
 
 

@@ -702,6 +702,35 @@ class ChatView(VerticalScroll):
         self._streaming = None
         self._streaming_text = ""
 
+    async def clear_all(self) -> None:
+        """Empty the transcript, as a new conversation starts over.
+
+        **Every piece of drawing state goes with the widgets.**  The tool panels
+        are keyed by call id and the live ids by widget: a map kept across a
+        clear addresses widgets that no longer exist, and a hidden set or a
+        parked view from the conversation that ended would hide widgets of the
+        one that replaced it.  The live turn's anchor and the redraw marker go
+        for the same reason — a new turn opens with nothing to anchor above.
+        """
+        self._turn_open = False
+        self._turn_drawn = ""
+        self._streaming = None
+        self._streaming_text = ""
+        self._pending_usage = 0
+        self._pending_text = []
+        self._tools.clear()
+        self._mids.clear()
+        self._live_widgets.clear()
+        self._inactive.clear()
+        self._hidden = set()
+        self._live_anchor = None
+        self._awaiting_anchor = False
+        self._insert_before = None
+        self._recording_live = False
+        self._at_tail = True
+        self._autoscroll = True
+        await self.remove_children()
+
     # --- messages ------------------------------------------------------------
 
     def add_user(
@@ -992,9 +1021,8 @@ class ChatView(VerticalScroll):
         comes back on the awaited call (`slife2.tui.app`), so a turn that has
         streamed no text yet has no block to print the number under.  Holding it
         keeps this turn's bill off the previous turn's block: a turn that ended
-        with nothing to say (a `max_iterations` stop) would otherwise report its
-        own tokens beneath somebody else's words.  :meth:`finish_assistant`
-        places what was held.
+        with nothing to say would otherwise report its own tokens beneath
+        somebody else's words.  :meth:`finish_assistant` places what was held.
         """
         self._pending_usage = tokens
         if self._streaming is not None:
@@ -1008,7 +1036,6 @@ class ChatView(VerticalScroll):
         name: str,
         arguments: dict | None = None,
         iteration: int = 0,
-        max_iterations: int = 0,
         mids: Sequence[str] = (),
     ) -> None:
         # Closes the current text block but not the turn: text may resume after.
@@ -1035,7 +1062,6 @@ class ChatView(VerticalScroll):
             name=name,
             arguments=arguments or {},
             iteration=iteration,
-            max_iterations=max_iterations,
         )
         self._tools[call_id] = widget
         self._mount_widget(widget)
@@ -1279,17 +1305,14 @@ class ToolCallWidget(VerticalScroll):
         name: str,
         arguments: dict,
         iteration: int = 0,
-        max_iterations: int = 0,
     ) -> None:
         super().__init__()
         self.call_id = call_id
         self.tool_name = name
         self.arguments = arguments
-        #: Which iteration of the turn asked for it (1-based) and the cap that
-        #: turn is running under, `0` for no cap — both from the event, and both
+        #: Which iteration of the turn asked for it (1-based), from the event;
         #: 0 for a panel rebuilt from the turn log, which keeps no such column.
         self._iteration = iteration
-        self._max_iterations = max_iterations
         self._collapsed = True
         self._result = ""
         self._result_chars = 0
@@ -1359,18 +1382,11 @@ class ToolCallWidget(VerticalScroll):
         line.append("  ")
         line.append(word, colour)
         if self._iteration > 0:
-            # Which iteration of the turn asked for this, in two spellings:
-            # a bare `(3)` while `max_iterations` is 0 — no cap, so
-            # there is no denominator to write — and `(3/30)` under one.  Either
-            # way a long turn is visibly advancing, which is the whole of what
-            # the counter is for; a panel with no iteration to report (a rebuilt
-            # one) draws nothing rather than `(0)`.
-            counter = (
-                f"({self._iteration}/{self._max_iterations})"
-                if self._max_iterations > 0
-                else f"({self._iteration})"
-            )
-            line.append(f" {counter}", PALETTE["dimmest"])
+            # Which iteration of the turn asked for this — a long turn is
+            # visibly advancing, which is the whole of what the counter is for;
+            # a panel with no iteration to report (a rebuilt one) draws nothing
+            # rather than `(0)`.
+            line.append(f" ({self._iteration})", PALETTE["dimmest"])
         if self._elapsed_ms:
             # How long it took, in the collapsed header rather than in the
             # detail: a tool that hung for four seconds is worth seeing without

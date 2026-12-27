@@ -682,15 +682,11 @@ def build_server(config: Config, *, provider: TunnelProvider | None = None) -> F
 
         Args:
             path: The file on this machine, as an absolute path or one relative
-                to your working directory — the data directory, where your own
-                tools run.
+                to your data directory.
 
         Returns:
-            `url` — the public link to hand to whoever needs the file — its
-            `token`, which is what `unexpose_local_file` takes — and `file`,
-            the name being served. `reachability` is present when the tunnel's
-            liveness probe could not answer: it says the URL is handed out
-            without proof that it is served.
+            `url`, `token` (for `unexpose_local_file`), `file` (the name served), and
+            `reachability` when the liveness probe could not confirm the URL is served.
         """
         if not path.strip():
             raise ToolError("no file was named — pass the path of the file to publish.")
@@ -793,8 +789,7 @@ def build_server(config: Config, *, provider: TunnelProvider | None = None) -> F
                 `https://…/share/xxxx`.
 
         Returns:
-            `token` — the link that was withdrawn, whether it arrived as a bare
-            token or as a whole share URL. From here that URL answers 403.
+            `token` (the withdrawn share link); its URL answers 403 from now on.
         """
         wanted = token.strip().rstrip("/").rsplit("/", 1)[-1]
         if not wanted:

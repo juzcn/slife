@@ -45,6 +45,7 @@ from slife2.libs.plugin.vocabulary import (
     ANSWER_SIGN,
     ATTACH,
     JOIN,
+    RESET,
     TRANSCRIPT,
     Handover,
 )
@@ -191,6 +192,20 @@ class AgentClient(Protocol):
         reading it as empty is a window that shows a blank history or no plan
         and marks itself restored (SDD Appendix C: a value that cannot be read
         is not a value that is absent).
+        """
+        ...
+
+    async def reset(self) -> dict[str, Any]:
+        """Clear this conversation's context on the server.  See `Ctrl+N`.
+
+        Forgets the live loop and replaces the stored live context with the
+        selected kind's fresh state; the turns stay in the log.  A turn in
+        flight is waited for (bounded) and refused with a `ToolError` while it
+        still holds the conversation, which is an answer and not a lost link.
+
+        Returns the server's facts — `reset`, whether there was a live
+        conversation to retire — and a shape this build cannot read raises
+        rather than being read as a clear (SDD Appendix C).
         """
         ...
 
@@ -629,6 +644,22 @@ class MCPAgentClient(_MCPClient):
         except plan.PlanError as exc:
             raise _unreadable("return a plan", payload) from exc
         return Conversation(list(turns), items)
+
+    async def reset(self) -> dict[str, Any]:
+        """Clear the conversation's context on the server.  See `AgentClient.reset`.
+
+        The transport rule is `_call_tool`'s, and the shape check is after it:
+        a `ToolError` is the server refusing to reset a conversation a turn
+        still holds, and leaves the link up; a shape without a bool `reset` is
+        another build's answer, not a cleared conversation.
+        """
+        result = await self._call_tool(
+            RESET, {"agent": self._agent, "subagent": self._subagent}
+        )
+        payload = result.data
+        if not isinstance(payload, dict) or not isinstance(payload.get("reset"), bool):
+            raise _unreadable("answer the reset", payload)
+        return payload
 
     async def models(self) -> list[dict[str, Any]]:
         """Read the models the config defines.  See `AgentClient.models`.
@@ -1081,7 +1112,7 @@ class MCPMeshClient(_MCPClient):
     async def connect(self) -> None:
         """Open the connection, or raise with a message worth showing.
 
-        The named-peer check is the point here too: an `peer_agent:` address pointed at
+        The named-peer check is the point here too: an `a2a_peer_agent:` address pointed at
         something else — a stale port, another plugin — fails by name rather than
         as a window whose agent silently never appears on the mesh
         (`slife2.libs.plugin.protocol.identifies`).

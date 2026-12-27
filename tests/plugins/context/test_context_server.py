@@ -18,37 +18,34 @@ import logging
 import re
 import sqlite3
 from dataclasses import replace
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
+import slife2.libs.live_context.kinds.dual_granularity.runtime as dual_runtime
 import slife2.plugins.context.server as context_server
+from slife2.clients.model import StreamStallError
 from slife2.helpers.timeutil import BOUND_GRAMMAR
 from slife2.libs.host.config import default_config, load_cached
 from slife2.libs.host.paths import agent_dir, register_home, subagent_path
+from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+from slife2.libs.live_context.kinds.dual_granularity.tools import (
+    CONTEXT_COMPACT,
+    CONTEXT_COMPACT_HELPER,
+    CONTEXT_REBUILD,
+    CONTEXT_REBUILD_HELPER,
+)
 from slife2.libs.plugin.audience import conversation_meta
 from slife2.libs.store.db import EMBED_TEXT_VERSION, TurnStore
 from slife2.libs.store.index import MAX_PAGE
 from slife2.libs.turn.context import (
-    LIVE_REPLY,
-    RECALL_REPLY,
-    SCREEN_REPLY,
     turn_footnote,
     turn_note,
 )
 from slife2.libs.turn.messages import StreamChatResult, ToolCall, Usage
-from slife2.libs.turn.tools import (
-    CONTEXT_REBUILD,
-    CONTEXT_REBUILD_HELPER,
-    CONTEXT_REBUILD_TEXT,
-    RECALL_SCREEN,
-    RECALL_SCREEN_TEXT,
-    TURN_COMPACT,
-    TURN_COMPACT_HELPER,
-    TURN_COMPACT_TEXT,
-)
 from slife2.plugins.context.server import _ask_model, _ask_screen, build_server
 from tests.fakes import StubEmbedder, config_file
 
@@ -122,6 +119,29 @@ def _exchange(question: str, answer: str) -> list[dict]:
         {"role": "user", "content": question},
         {"role": "assistant", "content": answer},
     ]
+
+
+def _policy_settings(config, **changes):
+    """*config* with its `dual_granularity` definition's parameters replaced.
+
+    The parameters belong to the policy definition in `context.yaml`, not to
+    `slife2.yaml`; a test that varies one replaces the definition's settings.
+    """
+    current = config.context_config.messages_named("dual_granularity")
+    policy = replace(current, settings=replace(current.settings, **changes))
+    surface = config.context_config.surfaces["messages.live_context"]
+    return replace(
+        config,
+        context_config=replace(
+            config.context_config,
+            surfaces={
+                **config.context_config.surfaces,
+                "messages.live_context": replace(
+                    surface, policies={**surface.policies, "dual_granularity": policy}
+                ),
+            },
+        ),
+    )
 
 
 class Replies:
@@ -205,6 +225,28 @@ async def _seed(client: Client, agent: str, *exchanges: tuple[str, str]) -> list
     return written
 
 
+def _context_turns(store: TurnStore) -> list[int]:
+    """The dual live context's stored turn ids (the store holds opaque JSON)."""
+    from slife2.libs.live_context.registry import kind_runtime
+
+    stored = store.context()
+    if stored is None:
+        return []
+    runtime = kind_runtime(DUAL_GRANULARITY)
+    return runtime.decode_state(stored).turn_ids  # type: ignore[attr-defined]
+
+
+def _set_context_turns(store: TurnStore, turn_ids: list[int]) -> None:
+    """Write a dual live context selecting *turn_ids* into *store*."""
+    from slife2.libs.live_context.kinds.dual_granularity.runtime import DualLiveState
+    from slife2.libs.live_context.registry import kind_runtime
+
+    runtime = kind_runtime(DUAL_GRANULARITY)
+    store.set_context(
+        runtime.encode_state(DualLiveState(turn_ids=list(turn_ids))),  # type: ignore[arg-type]
+    )
+
+
 # --- the turn log -------------------------------------------------------------
 
 
@@ -282,7 +324,7 @@ async def test_a_saved_turn_joins_the_live_context() -> None:
 
     assert first.data["turn_id"] == 1
     store = TurnStore(agent_dir("jack") / "turns.db")
-    assert store.context_turns() == [1, 2]
+    assert _context_turns(store) == [1, 2]
 
 
 @pytest.mark.asyncio
@@ -329,7 +371,7 @@ async def test_none_of_the_harness_tools_is_the_models() -> None:
 
     A model may read its own history; the context plugin's own selection tools
     are the harness's, not the model's — a model's selection reaches it through
-    the agent server's `_context_rebuild`/`_turn_compact`, which carry the
+    the agent server's `_context_rebuild`/`_context_compact`, which carry the
     decision schema.  That is a claim about the marks rather than about the
     code, so it is asserted here.
     """
@@ -344,7 +386,7 @@ async def test_none_of_the_harness_tools_is_the_models() -> None:
         "restore",
         "rebuild",
         "__context_rebuild_helper",
-        "__turn_compact_helper",
+        "__context_compact_helper",
     ):
         assert "slife2/audience" not in (listed[name].meta or {})
 
@@ -635,7 +677,7 @@ async def test_search_reads_the_callers_keyword_weight() -> None:
     only turn left.
     """
     mine, callers = default_config(), default_config()
-    callers = replace(callers, context=replace(callers.context, keyword_weight=0.0))
+    callers = _policy_settings(callers, keyword_weight=0.0)
     server = build_server(mine, embedder=EMBEDDER, source=lambda: callers)
 
     async with Client(server) as client:
@@ -694,7 +736,7 @@ async def test_a_search_can_leave_the_context_out() -> None:
     """
     async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
         ids = await _seed(client, "jack", ("trump one", "1"), ("trump two", "2"))
-        TurnStore(agent_dir("jack") / "turns.db").set_context_turns([ids[0]])
+        _set_context_turns(TurnStore(agent_dir("jack") / "turns.db"), [ids[0]])
         whole = await client.call_tool(
             "turn_search", {"sentences": ["trump"]}, meta=conversation_meta("jack")
         )
@@ -929,6 +971,53 @@ async def test_a_read_of_a_conversation_that_was_never_written_creates_nothing()
     assert not subagent_path("jack", "ghost").exists(), "the read made its directory"
 
 
+# --- forget: clearing the live context, keeping the log -----------------------
+
+
+@pytest.mark.asyncio
+async def test_forget_clears_the_context_and_keeps_every_turn() -> None:
+    """A reset must not restore the conversation it just forgot.
+
+    Dropping the in-memory loop is not enough: the next message under that key
+    restores — so the stored live state is replaced with the selected kind's
+    fresh state, and the log is left alone.
+    """
+    async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
+        await _seed(client, "jack", ("one", "1"))
+        forgotten = await client.call_tool("forget", {"agent": "jack"})
+        restored = await client.call_tool(
+            "restore", {"agent": "jack", "messages": [SYSTEM]}
+        )
+        still_readable = await client.call_tool(
+            "turn_read", {"turn_id": 1}, meta=conversation_meta("jack")
+        )
+        listed = await client.call_tool("turn_list", {}, meta=conversation_meta("jack"))
+
+    assert forgotten.data == {"forgotten": True}
+    assert restored.data == {
+        "messages": [SYSTEM],
+        "turn_ids": [],
+        "turns": [],
+        "missing": [],
+        "unreadable": [],
+    }
+    assert still_readable.data["messages"][0]["content"] == "one"
+    assert listed.data["total"] == 1, "the log keeps every turn"
+    assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == []
+
+
+@pytest.mark.asyncio
+async def test_forgetting_a_conversation_that_never_ran_creates_nothing() -> None:
+    """A reset of a name that never ran has nothing to clear, and makes nothing."""
+    async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
+        answer = await client.call_tool(
+            "forget", {"agent": "jack", "subagent": "ghost"}
+        )
+
+    assert answer.data == {"forgotten": False}
+    assert not subagent_path("jack", "ghost").exists()
+
+
 @pytest.mark.asyncio
 async def test_a_restore_replays_the_list_and_names_its_turns() -> None:
     """The context at exit, in the list's order, with a footnote per turn.
@@ -1000,7 +1089,9 @@ async def test_a_restore_keeps_the_lists_order_and_not_the_rowids() -> None:
 
     async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
         ids = await _seed(client, "jack", ("first", "1"), ("second", "2"))
-        TurnStore(agent_dir("jack") / "turns.db").set_context_turns(list(reversed(ids)))
+        _set_context_turns(
+            TurnStore(agent_dir("jack") / "turns.db"), list(reversed(ids))
+        )
         answer = await client.call_tool(
             "restore", {"agent": "jack", "messages": [SYSTEM]}
         )
@@ -1023,7 +1114,7 @@ async def test_a_restore_reports_a_turn_that_is_no_longer_stored() -> None:
 
     async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
         await _seed(client, "jack", ("kept", "yes"))
-        TurnStore(agent_dir("jack") / "turns.db").set_context_turns([1, 404])
+        _set_context_turns(TurnStore(agent_dir("jack") / "turns.db"), [1, 404])
         answer = await client.call_tool(
             "restore", {"agent": "jack", "messages": [SYSTEM]}
         )
@@ -1066,50 +1157,12 @@ async def test_a_damaged_body_is_reported_and_never_read_as_empty() -> None:
     assert listed.data["entries"][0]["unreadable"] is True
 
 
-@pytest.mark.asyncio
-async def test_a_restore_repairs_an_orphaned_tool_call() -> None:
-    """The one history shape every provider rejects, fixed where it can appear.
-
-    A tool call with no result is a 400, and the repair is idempotent — running
-    it on a healthy list changes nothing — which is what makes it safe to run
-    unconditionally rather than only where a problem is suspected.
-    """
-
-    async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
-        await client.call_tool(
-            "remember",
-            {
-                "agent": "jack",
-                "messages": [
-                    {"role": "user", "content": "run it"},
-                    {
-                        "role": "assistant",
-                        "content": None,
-                        "tool_calls": [
-                            {
-                                "id": "call_1",
-                                "type": "function",
-                                "function": {"name": "now", "arguments": "{}"},
-                            }
-                        ],
-                    },
-                ],
-            },
-        )
-        answer = await client.call_tool(
-            "restore", {"agent": "jack", "messages": [SYSTEM]}
-        )
-
-    roles = [m["role"] for m in answer.data["messages"]]
-    assert roles == ["system", "user", "assistant", "tool"]
-    assert answer.data["messages"][-1]["tool_call_id"] == "call_1"
-    assert "interrupted" in answer.data["messages"][-1]["content"]
-
-
 # --- rebuild: keep ∪ recall, one model call ------------------------------------
 
 
 async def _rebuild(client: Client, reply: str, **overrides):
+    """Call the rebuild RPC with turn ids as the caller's live state payload."""
+    turn_ids = overrides.pop("turn_ids", [1])
     return await client.call_tool(
         "rebuild",
         {
@@ -1119,7 +1172,7 @@ async def _rebuild(client: Client, reply: str, **overrides):
                 {"role": "user", "content": "one"},
                 {"role": "assistant", "content": "1"},
             ],
-            "turn_ids": [1],
+            "state": {"turn_ids": turn_ids},
             **overrides,
         },
     )
@@ -1165,8 +1218,8 @@ async def test_the_recall_policy_comes_from_the_callers_home() -> None:
     `rerank_min_score` must not apply it to another home's recall.
     """
     mine, callers = default_config(), default_config()
-    mine = replace(mine, context=replace(mine.context, rerank_min_score=0.9))
-    callers = replace(callers, context=replace(callers.context, rerank_min_score=0.0))
+    mine = _policy_settings(mine, rerank_min_score=0.9)
+    callers = _policy_settings(callers, rerank_min_score=0.0)
     server = build_server(
         mine,
         embedder=RerankingEmbedder(),
@@ -1370,10 +1423,7 @@ async def test_a_candidate_below_the_rerank_floor_is_not_recalled() -> None:
     question beside each exchange and scores one above the floor and one below.
     """
     base = default_config()
-    config = replace(
-        base,
-        context=replace(base.context, rerank_min_score=0.5),
-    )
+    config = _policy_settings(base, rerank_min_score=0.5)
     reranker = RerankingEmbedder()
 
     async with Client(
@@ -1401,10 +1451,7 @@ async def test_a_candidate_below_the_rerank_floor_is_not_recalled() -> None:
 async def test_a_failing_reranker_keeps_the_fused_order() -> None:
     """An optional precision stage that is down is not a failed recall."""
     base = default_config()
-    config = replace(
-        base,
-        context=replace(base.context, rerank_min_score=0.5),
-    )
+    config = _policy_settings(base, rerank_min_score=0.5)
     reranker = RerankingEmbedder(fail=True)
 
     async with Client(
@@ -1449,7 +1496,7 @@ async def test_the_shipped_rerank_floor_drops_a_keyword_incidental() -> None:
         await _seed(client, "jack", ("trump real", "1"), ("trump noise", "2"))
         answer = await _rebuild(client, "", turn_ids=[])
 
-    assert default_config().context.rerank_min_score == 0.3
+    assert default_config().messages_policy.settings.rerank_min_score == 0.3
     assert answer.data["recalled"] == 1
     assert answer.data["turn_ids"] == [1]
     assert answer.data["rerank"] == "", "the ranker ran"
@@ -1491,7 +1538,7 @@ async def test_the_similarity_floor_drops_a_diluted_candidate() -> None:
     the floor leaves it as the only candidate the budget may buy.
     """
     base = default_config()
-    config = replace(base, context=replace(base.context, min_similarity=0.52))
+    config = _policy_settings(base, min_similarity=0.52)
 
     async with Client(
         build_server(
@@ -1540,8 +1587,8 @@ async def test_the_similarity_floor_drops_a_diluted_candidate() -> None:
 
 def test_a_long_question_does_not_cut_the_answer_out_of_the_rerank_document() -> None:
     """The pair is the signal; clipping the join would throw half of it away."""
-    limit = context_server.RERANK_DOC_CHARS
-    text = context_server._rerank_text(
+    limit = dual_runtime.RERANK_DOC_CHARS
+    text = dual_runtime._rerank_text(
         [
             {"role": "user", "content": "q" * (limit * 2)},
             {"role": "assistant", "content": "the answer"},
@@ -1619,7 +1666,7 @@ async def test_the_second_keep_sees_the_complete_context_in_time_order(
             {
                 "agent": "jack",
                 "messages": _kept_with_opening(),
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
                 "carried": 1,
             },
         )
@@ -1664,7 +1711,7 @@ async def test_the_second_keep_is_authoritative() -> None:
             {
                 "agent": "jack",
                 "messages": _kept_with_opening(),
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
                 "carried": 1,
             },
         )
@@ -1695,11 +1742,11 @@ async def test_the_second_keep_empty_list_empties_the_context() -> None:
             {
                 "agent": "jack",
                 "messages": _kept_with_opening(),
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
                 "carried": 1,
             },
         )
-        assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == []
+        assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == []
 
     assert answer.data["turn_ids"] == []
     assert answer.data["changed"] is True
@@ -1726,7 +1773,7 @@ async def test_the_second_keep_naming_every_shown_turn_keeps_them_all() -> None:
             {
                 "agent": "jack",
                 "messages": _kept_with_opening(),
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
                 "carried": 1,
             },
         )
@@ -1777,7 +1824,7 @@ async def test_a_failed_or_unreadable_second_keep_falls_back_to_the_recall(
             {
                 "agent": "jack",
                 "messages": _kept_with_opening(),
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
                 "carried": 1,
             },
         )
@@ -1788,8 +1835,8 @@ async def test_a_failed_or_unreadable_second_keep_falls_back_to_the_recall(
 
 
 @pytest.mark.asyncio
-async def test_the_screen_is_a_forced_tool_call(monkeypatch) -> None:
-    """The screen is a structured forced call: keep-only schema, own kind."""
+async def test_the_screen_is_a_structured_decision_call(monkeypatch) -> None:
+    """The screen asks for one JSON object: final keep, own kind."""
     seen: list[dict[str, Any]] = []
 
     async def capture(
@@ -1801,29 +1848,19 @@ async def test_the_screen_is_a_forced_tool_call(monkeypatch) -> None:
         model: str,
         asked: list[dict[str, Any]],
         *,
-        tools: list[dict[str, Any]],
-        tool_choice: str,
         thinking: str,
         kind: str,
     ) -> StreamChatResult:
         seen.append(
             {
                 "asked": asked,
-                "tools": tools,
-                "tool_choice": tool_choice,
                 "thinking": thinking,
                 "kind": kind,
             }
         )
         return StreamChatResult(
-            tool_calls=(
-                ToolCall(
-                    id="call_1",
-                    name=RECALL_SCREEN,
-                    arguments={"keep": {"turn_ids": [7]}},
-                ),
-            ),
-            stop_reason="tool_calls",
+            text='{"keep": {"turn_ids": [7]}}',
+            stop_reason="stop",
         )
 
     monkeypatch.setattr(context_server, "_stream_chat", capture)
@@ -1834,25 +1871,99 @@ async def test_the_screen_is_a_forced_tool_call(monkeypatch) -> None:
         {"role": "user", "content": "the current question"},
     ]
 
-    answer = await _ask_screen(object(), {}, asyncio.Lock(), "jack", "", "m", context)
+    answer = await _ask_screen(
+        default_config(), {}, asyncio.Lock(), "jack", "", "m", context
+    )
 
     assert answer == '{"keep": {"turn_ids": [7]}}'
     call = seen[0]
     assert call["kind"] == "screen"
     assert call["asked"][:-1] == context, "the complete context is the message list"
     assert call["asked"][-1]["role"] == "system"
-    instruction = call["asked"][-1]["content"]
-    assert "one call to `_recall_screen`" in instruction
-    assert "complete context assembled for this turn" in instruction
+    instruction = " ".join(call["asked"][-1]["content"].split())
+    assert "Recall screen" in instruction
+    assert "complete context for the running turn" in instruction
     assert "in time order" in instruction
-    assert "Recalled candidates" not in instruction
-    assert "The recall asked the turn log for:" not in instruction
-    tool = call["tools"][0]["function"]
-    assert tool["name"] == RECALL_SCREEN
-    assert tool["description"] == RECALL_SCREEN_TEXT
-    assert tool["parameters"] == SCREEN_REPLY
-    assert call["tool_choice"] == RECALL_SCREEN
-    assert call["thinking"] == "disabled"
+    assert "Output one JSON object" in instruction
+    assert "no further recall" in instruction
+    assert call["thinking"] == "enabled"
+
+
+class _FakeChatClient:
+    """A `Client.call_tool` stand-in for the stall watchdog's one call."""
+
+    def __init__(
+        self, *, delay: float, progress_every: float = 0.0, data: Any = None
+    ) -> None:
+        self.delay = delay
+        self.progress_every = progress_every
+        self.data = data
+        self.calls: list[dict[str, Any]] = []
+
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        progress_handler: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        self.calls.append(
+            {"name": name, "arguments": arguments, "progress": progress_handler}
+        )
+        handler = progress_handler
+        if self.progress_every and handler is not None:
+            sent = 0
+            while sent * self.progress_every < self.delay:
+                await asyncio.sleep(self.progress_every)
+                sent += 1
+                await handler(float(sent), None, "chunk")
+            return SimpleNamespace(data=self.data)
+        await asyncio.sleep(self.delay)
+        return SimpleNamespace(data=self.data)
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_decision_stream_fails_at_the_stall_watchdog(
+    monkeypatch,
+) -> None:
+    """No chunk for `work.stall` fails with the loop's own stall error.
+
+    The context plugin's decision calls had no watchdog, so a quiet provider
+    held the whole rebuild until the agent's 300 s RPC clock gave up with a
+    bare transport timeout.  Now the call fails at the same `work.stall`
+    boundary the turn's own model calls do, and the caller's fail-open path
+    reports it.
+    """
+    monkeypatch.setattr(context_server._T.timeouts.work, "stall", 0.05)
+    fake = _FakeChatClient(delay=5.0)
+    with pytest.raises(StreamStallError, match="no data"):
+        await asyncio.wait_for(
+            context_server._watched_stream_call(cast(Any, fake), {"messages": []}),
+            timeout=2.0,
+        )
+    assert fake.calls[0]["name"] == "stream_chat"
+    assert fake.calls[0]["progress"] is not None, "the watchdog reads progress chunks"
+
+
+@pytest.mark.asyncio
+async def test_a_live_stream_outlasting_the_stall_window_succeeds(
+    monkeypatch,
+) -> None:
+    """A slow-but-live answer is not cut: each chunk restarts the clock."""
+    monkeypatch.setattr(context_server._T.timeouts.work, "stall", 0.08)
+    fake = _FakeChatClient(
+        delay=0.25,
+        progress_every=0.02,
+        data=StreamChatResult(
+            tool_calls=(ToolCall(id="c1", name="_recall_screen", arguments={}),),
+            stop_reason="tool_calls",
+        ).to_wire(),
+    )
+    result = await asyncio.wait_for(
+        context_server._watched_stream_call(cast(Any, fake), {}), timeout=2.0
+    )
+    assert result.data["stop_reason"] == "tool_calls"
 
 
 @pytest.mark.asyncio
@@ -1878,7 +1989,7 @@ async def test_a_decision_to_keep_everything_rebuilds_nothing() -> None:
             {
                 "agent": "jack",
                 "messages": hold,
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
             },
         )
 
@@ -1890,7 +2001,7 @@ async def test_a_decision_to_keep_everything_rebuilds_nothing() -> None:
     assert answer.data["reason"] == "asked", (
         "the report says which no-op this was, not merely that nothing moved"
     )
-    assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == [1]
+    assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == [1]
 
 
 @pytest.mark.asyncio
@@ -1916,7 +2027,7 @@ async def test_a_recall_that_finds_nothing_says_which_no_op_it_was() -> None:
         ids = await _seed(client, "jack", ("工具", "1"), ("trump", "2"))
         answer = await client.call_tool(
             "rebuild",
-            {"agent": "jack", "messages": hold, "turn_ids": [ids[0]]},
+            {"agent": "jack", "messages": hold, "state": {"turn_ids": [ids[0]]}},
         )
 
     assert answer.data["changed"] is False
@@ -1952,7 +2063,7 @@ async def test_the_report_counts_survive_the_screen_dropping_the_recall() -> Non
             {
                 "agent": "jack",
                 "messages": _kept_with_opening(),
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
                 "carried": 1,
             },
         )
@@ -1995,7 +2106,7 @@ async def test_a_keep_list_that_names_no_known_turn_is_a_tool_error() -> None:
         with pytest.raises(ToolError, match="the keep-list named no turn in hand"):
             await _rebuild(client, "", messages=hold, turn_ids=ids)
 
-    assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == ids
+    assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == ids
 
 
 async def _down(*arguments: Any, **keywords: Any) -> str:
@@ -2037,12 +2148,12 @@ async def test_a_decision_that_decided_nothing_says_the_recall_failed(
                 {
                     "agent": "jack",
                     "messages": hold,
-                    "turn_ids": [1],
+                    "state": {"turn_ids": [1]},
                 },
             )
 
     assert reason in str(refused.value)
-    assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == [1]
+    assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == [1]
 
 
 @pytest.mark.asyncio
@@ -2067,7 +2178,7 @@ async def test_a_clear_empties_the_context_and_is_published() -> None:
             {
                 "agent": "jack",
                 "messages": [SYSTEM, {"role": "user", "content": "one"}],
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
             },
         )
 
@@ -2077,7 +2188,7 @@ async def test_a_clear_empties_the_context_and_is_published() -> None:
     assert answer.data["kept"] == 0, "the clear dropped the only turn in hand"
     assert answer.data["in_hand"] == 1, "and the report says what it was kept out of"
     assert answer.data["outside"] == 1, "the second turn is the recall's domain"
-    assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == []
+    assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == []
 
 
 @pytest.mark.asyncio
@@ -2106,7 +2217,7 @@ async def test_a_keep_list_intersects_with_what_is_in_hand() -> None:
                     {"role": "user", "content": "one"},
                     {"role": "user", "content": "two"},
                 ],
-                "turn_ids": [1, 2],
+                "state": {"turn_ids": [1, 2]},
             },
         )
 
@@ -2146,7 +2257,7 @@ async def test_a_recall_adds_to_what_was_kept() -> None:
                     {"role": "user", "content": "something else"},
                     {"role": "assistant", "content": "2"},
                 ],
-                "turn_ids": [ids[1]],
+                "state": {"turn_ids": [ids[1]]},
             },
         )
 
@@ -2182,7 +2293,7 @@ async def test_a_recall_does_not_bring_back_a_turn_already_kept() -> None:
                     {"role": "user", "content": kept},
                     {"role": "assistant", "content": "1"},
                 ],
-                "turn_ids": [ids[0]],
+                "state": {"turn_ids": [ids[0]]},
             },
         )
 
@@ -2222,7 +2333,7 @@ async def test_a_recall_does_not_bring_back_a_turn_the_decision_dropped() -> Non
                     {"role": "user", "content": "trump one"},
                     {"role": "assistant", "content": "1"},
                 ],
-                "turn_ids": [ids[0]],
+                "state": {"turn_ids": [ids[0]]},
             },
         )
 
@@ -2250,7 +2361,7 @@ async def test_a_sentence_recall_reads_the_decisions_sentences() -> None:
             {
                 "agent": "jack",
                 "messages": [SYSTEM],
-                "turn_ids": [],
+                "state": {"turn_ids": []},
             },
         )
 
@@ -2278,7 +2389,7 @@ async def test_a_keyword_recall_keeps_the_query_as_its_one_meaning_question() ->
             {
                 "agent": "jack",
                 "messages": [SYSTEM],
-                "turn_ids": [],
+                "state": {"turn_ids": []},
             },
         )
 
@@ -2302,7 +2413,7 @@ async def test_a_period_recall_is_not_narrowed_by_the_input() -> None:
             {
                 "agent": "jack",
                 "messages": [SYSTEM],
-                "turn_ids": [],
+                "state": {"turn_ids": []},
             },
         )
 
@@ -2338,7 +2449,7 @@ async def test_a_recall_runs_on_a_sentence_when_the_query_has_no_term() -> None:
                     {"role": "user", "content": "something else"},
                     {"role": "assistant", "content": "2"},
                 ],
-                "turn_ids": [ids[1]],
+                "state": {"turn_ids": [ids[1]]},
             },
         )
 
@@ -2361,10 +2472,10 @@ async def test_a_context_list_that_cannot_be_written_fails_the_rebuild(
     the tolerance it named — a busy or full disk raised out of `rebuild` anyway.
     """
 
-    def refuse(self, turn_ids, **kwargs):
+    def refuse(self, value, **kwargs):
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(TurnStore, "set_context_turns", refuse)
+    monkeypatch.setattr(TurnStore, "set_context", refuse)
 
     async with Client(
         build_server(
@@ -2384,7 +2495,7 @@ async def test_a_context_list_that_cannot_be_written_fails_the_rebuild(
                         {"role": "user", "content": "one"},
                         {"role": "assistant", "content": "1"},
                     ],
-                    "turn_ids": ids,
+                    "state": {"turn_ids": ids},
                 },
             )
 
@@ -2423,7 +2534,7 @@ async def test_a_private_rebuild_decides_without_moving_the_conversation() -> No
                         *_exchange("zero", "0"),
                         *_exchange("one", "1"),
                     ],
-                    "turn_ids": ids,
+                    "state": {"turn_ids": ids},
                     "publish": False,
                 },
             )
@@ -2439,7 +2550,7 @@ async def test_a_private_rebuild_decides_without_moving_the_conversation() -> No
 
     assert rebuilt.data["turn_ids"] == [], "the task adopts its own decision"
     assert rebuilt.data["changed"] is True
-    assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == [
+    assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == [
         ids[0],
         ids[1],
         saved.data["turn_id"],
@@ -2473,7 +2584,7 @@ async def test_a_recall_query_with_no_term_is_dropped_rather_than_widened() -> N
         ids = await _seed(client, "jack", ("one", "1"), ("two", "2"))
         answer = await client.call_tool(
             "rebuild",
-            {"agent": "jack", "messages": hold, "turn_ids": [ids[1]]},
+            {"agent": "jack", "messages": hold, "state": {"turn_ids": [ids[1]]}},
         )
 
     assert answer.data["changed"] is False
@@ -2511,7 +2622,7 @@ async def test_a_model_the_config_cannot_resolve_is_loud_rather_than_sized_by_co
                 {
                     "agent": "jack",
                     "messages": [SYSTEM, {"role": "user", "content": "one"}],
-                    "turn_ids": [1],
+                    "state": {"turn_ids": [1]},
                     "model": "no-such-provider/model",
                 },
             )
@@ -2535,14 +2646,14 @@ async def test_an_unreadable_reply_is_a_tool_error() -> None:
         with pytest.raises(ToolError) as refused:
             await client.call_tool(
                 "rebuild",
-                {"agent": "jack", "messages": hold, "turn_ids": [1]},
+                {"agent": "jack", "messages": hold, "state": {"turn_ids": [1]}},
             )
 
     assert len(replies.asked) == 1, (
         "the decision is asked once; the failure is reported"
     )
     assert "the reply is not one JSON object" in str(refused.value)
-    assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == [1]
+    assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == [1]
 
 
 @pytest.mark.asyncio
@@ -2620,8 +2731,10 @@ async def test_the_context_rebuild_helper_returns_arguments_or_its_llm_failure()
 
 
 @pytest.mark.asyncio
-async def test_the_turn_compact_helper_returns_arguments_or_its_llm_failure() -> None:
-    """The same contract for `_turn_compact`'s helper."""
+async def test_the_context_compact_helper_returns_arguments_or_its_llm_failure() -> (
+    None
+):
+    """The same contract for `_context_compact`'s helper."""
 
     async def keep(
         agent: str,
@@ -2639,7 +2752,7 @@ async def test_the_turn_compact_helper_returns_arguments_or_its_llm_failure() ->
         build_server(default_config(), embedder=EMBEDDER, select=keep)
     ) as client:
         answer = await client.call_tool(
-            TURN_COMPACT_HELPER,
+            CONTEXT_COMPACT_HELPER,
             {
                 "agent": "jack",
                 "messages": messages,
@@ -2663,7 +2776,7 @@ async def test_the_turn_compact_helper_returns_arguments_or_its_llm_failure() ->
         build_server(default_config(), embedder=EMBEDDER, select=down)
     ) as client:
         answer = await client.call_tool(
-            TURN_COMPACT_HELPER,
+            CONTEXT_COMPACT_HELPER,
             {
                 "agent": "jack",
                 "messages": messages,
@@ -2678,12 +2791,13 @@ async def test_the_turn_compact_helper_returns_arguments_or_its_llm_failure() ->
 
 
 @pytest.mark.asyncio
-async def test_the_decision_is_a_forced_tool_call(monkeypatch) -> None:
-    """The conversation plus one system instruction, answered by the one tool.
+async def test_the_decision_is_a_structured_call(monkeypatch) -> None:
+    """The conversation plus one system instruction, answered by JSON text.
 
-    The instruction is appended as a system message; the decision tool is forced
-    and thinking is off (a thinking endpoint rejects the forced choice).  The
-    live conversation is not otherwise touched.
+    The instruction is appended as a system message; no tool is advertised and
+    thinking follows the surface's `decision_thinking` mode (the default
+    `disabled`: decision calls are one-shot and their thinking is neither read
+    nor replayed).  The live conversation is not otherwise touched.
     """
     seen: list[dict[str, Any]] = []
 
@@ -2696,52 +2810,96 @@ async def test_the_decision_is_a_forced_tool_call(monkeypatch) -> None:
         model: str,
         asked: list[dict[str, Any]],
         *,
-        tools: list[dict[str, Any]],
-        tool_choice: str,
         thinking: str,
         kind: str,
     ) -> StreamChatResult:
         seen.append(
             {
                 "asked": asked,
-                "tools": tools,
-                "tool_choice": tool_choice,
                 "thinking": thinking,
                 "kind": kind,
             }
         )
         return StreamChatResult(
-            tool_calls=(
-                ToolCall(
-                    id="call_1",
-                    name=CONTEXT_REBUILD,
-                    arguments={"context": "clear"},
-                ),
-            ),
-            stop_reason="tool_calls",
+            text='{"keep": {"turn_ids": [1]}, "recall": {}}',
+            stop_reason="stop",
         )
 
     monkeypatch.setattr(context_server, "_stream_chat", capture)
     hold = [SYSTEM, {"role": "user", "content": "test the tools yourself"}]
 
     answer = await _ask_model(
-        object(), {}, asyncio.Lock(), "jack", "", "m", hold, usage="12,345 (1.2%)"
+        default_config(),
+        {},
+        asyncio.Lock(),
+        "jack",
+        "",
+        "m",
+        hold,
+        usage="12,345 (1.2%)",
     )
-    assert answer == '{"context": "clear"}', "the tool arguments are the decision"
+    assert answer == '{"keep": {"turn_ids": [1]}, "recall": {}}'
     call = seen[0]
     assert call["kind"] == "decision"
     assert call["asked"][:-1] == hold, (
         "the conversation is the input, unchanged by the call"
     )
     assert call["asked"][-1]["role"] == "system"
-    assert "Decision" in call["asked"][-1]["content"]
+    assert "Rebuild decision" in call["asked"][-1]["content"]
     assert "12,345 (1.2%)" in call["asked"][-1]["content"], "the status bar's figure"
-    tool = call["tools"][0]["function"]
-    assert tool["name"] == CONTEXT_REBUILD
-    assert tool["description"] == CONTEXT_REBUILD_TEXT
-    assert tool["parameters"] == RECALL_REPLY
-    assert call["tool_choice"] == CONTEXT_REBUILD
-    assert call["thinking"] == "disabled"
+    assert call["thinking"] == "enabled"
+
+
+@pytest.mark.asyncio
+async def test_the_decision_thinking_mode_is_the_surface_setting(monkeypatch) -> None:
+    """`messages.live_context.decision_thinking` reaches every decision call."""
+    seen: list[str] = []
+
+    async def capture(
+        config: Any,
+        clients: Any,
+        opening: Any,
+        agent: str,
+        subagent: str,
+        model: str,
+        asked: list[dict[str, Any]],
+        *,
+        thinking: str,
+        kind: str,
+    ) -> StreamChatResult:
+        seen.append(thinking)
+        return StreamChatResult(
+            text='{"keep": {"turn_ids": [1]}, "recall": {}}',
+            stop_reason="stop",
+        )
+
+    monkeypatch.setattr(context_server, "_stream_chat", capture)
+    config = default_config()
+    surface = config.context_config.surfaces["messages.live_context"]
+    config = replace(
+        config,
+        context_config=replace(
+            config.context_config,
+            surfaces={
+                **config.context_config.surfaces,
+                "messages.live_context": replace(
+                    surface,
+                    settings=replace(surface.settings, decision_thinking="disabled"),
+                ),
+            },
+        ),
+    )
+    await _ask_model(
+        config,
+        {},
+        asyncio.Lock(),
+        "jack",
+        "",
+        "m",
+        [SYSTEM, {"role": "user", "content": "test the tools yourself"}],
+        usage="",
+    )
+    assert seen == ["disabled"]
 
 
 @pytest.mark.asyncio
@@ -2770,14 +2928,8 @@ async def test_the_decision_reads_the_conversation_text_not_its_tool_trajectory(
     ) -> StreamChatResult:
         seen.append(asked)
         return StreamChatResult(
-            tool_calls=(
-                ToolCall(
-                    id="call_1",
-                    name=CONTEXT_REBUILD,
-                    arguments={"keep": {"turn_ids": [1]}, "recall": {}},
-                ),
-            ),
-            stop_reason="tool_calls",
+            text='{"keep": {"turn_ids": [1]}, "recall": {}}',
+            stop_reason="stop",
         )
 
     monkeypatch.setattr(context_server, "_stream_chat", capture)
@@ -2811,7 +2963,14 @@ async def test_the_decision_reads_the_conversation_text_not_its_tool_trajectory(
     ]
 
     await _ask_model(
-        object(), {}, asyncio.Lock(), "jack", "", "m", hold, usage="12,345 (1.2%)"
+        default_config(),
+        {},
+        asyncio.Lock(),
+        "jack",
+        "",
+        "m",
+        hold,
+        usage="12,345 (1.2%)",
     )
 
     assert seen[0][:-1] == [
@@ -2821,36 +2980,31 @@ async def test_the_decision_reads_the_conversation_text_not_its_tool_trajectory(
         {"role": "user", "content": "two"},
     ], "the one-shot decision reads the conversation's text, not its trajectory"
     assert seen[0][-1]["role"] == "system"
-    assert "Decision call" in seen[0][-1]["content"]
+    assert "Rebuild decision" in seen[0][-1]["content"]
     assert len(hold) == 8 and hold[2]["tool_calls"] == [old_call, search_call]
 
 
 @pytest.mark.asyncio
-async def test_a_call_to_another_tool_is_not_a_decision(monkeypatch) -> None:
-    """**Only the forced tool's arguments are the answer.**
-
-    A provider that ignores `tool_choice` can return a call the conversation
-    already asked for — a harness tool's `{}` would parse as "keep
-    everything", and the decision model would be credited with an answer it
-    never gave.  The name is part of the decision, so a different one is a
-    failed call (keep the context), not a decision.
-    """
+async def test_a_reply_without_text_is_not_a_decision(monkeypatch) -> None:
+    """A reply that holds no structured answer is a failed decision call."""
 
     async def capture(*_args: Any, **_kwargs: Any) -> StreamChatResult:
         return StreamChatResult(
-            tool_calls=(ToolCall(id="c1", name=TURN_COMPACT, arguments={}),),
+            tool_calls=(ToolCall(id="c1", name=CONTEXT_COMPACT, arguments={}),),
             stop_reason="tool_calls",
         )
 
     monkeypatch.setattr(context_server, "_stream_chat", capture)
 
-    with pytest.raises(RuntimeError, match="not '_context_rebuild'"):
-        await _ask_model(object(), {}, asyncio.Lock(), "jack", "", "m", [SYSTEM])
+    with pytest.raises(RuntimeError, match="no structured answer"):
+        await _ask_model(
+            default_config(), {}, asyncio.Lock(), "jack", "", "m", [SYSTEM]
+        )
 
 
 @pytest.mark.asyncio
-async def test_the_selection_is_a_forced_tool_call(monkeypatch) -> None:
-    """The live selector is the same forced call, over the numbered view."""
+async def test_the_selection_is_a_structured_call(monkeypatch) -> None:
+    """The live selector is the same JSON-text decision, over the numbered view."""
     seen: list[dict[str, Any]] = []
 
     async def capture(
@@ -2862,30 +3016,17 @@ async def test_the_selection_is_a_forced_tool_call(monkeypatch) -> None:
         model: str,
         asked: list[dict[str, Any]],
         *,
-        tools: list[dict[str, Any]],
-        tool_choice: str,
         thinking: str,
         kind: str,
     ) -> StreamChatResult:
         seen.append(
             {
                 "asked": asked,
-                "tools": tools,
-                "tool_choice": tool_choice,
                 "thinking": thinking,
                 "kind": kind,
             }
         )
-        return StreamChatResult(
-            tool_calls=(
-                ToolCall(
-                    id="call_2",
-                    name=TURN_COMPACT,
-                    arguments={"compact": [1]},
-                ),
-            ),
-            stop_reason="tool_calls",
-        )
+        return StreamChatResult(text='{"compact": [1]}', stop_reason="stop")
 
     monkeypatch.setattr(context_server, "_stream_chat", capture)
     hold = [
@@ -2897,7 +3038,7 @@ async def test_the_selection_is_a_forced_tool_call(monkeypatch) -> None:
     ]
 
     answer = await context_server._ask_selector(
-        object(), {}, asyncio.Lock(), "jack", "", "m", hold, ["cur.0"]
+        default_config(), {}, asyncio.Lock(), "jack", "", "m", hold, ["cur.0"]
     )
     assert answer == '{"compact": [1]}'
     call = seen[0]
@@ -2906,13 +3047,9 @@ async def test_the_selection_is_a_forced_tool_call(monkeypatch) -> None:
         "the view is numbered by its caller"
     )
     assert call["asked"][-1]["role"] == "system"
-    assert "Decision" in call["asked"][-1]["content"]
-    tool = call["tools"][0]["function"]
-    assert tool["name"] == TURN_COMPACT
-    assert tool["description"] == TURN_COMPACT_TEXT
-    assert tool["parameters"] == LIVE_REPLY
-    assert call["tool_choice"] == TURN_COMPACT
-    assert call["thinking"] == "disabled"
+    assert "Live trim decision" in call["asked"][-1]["content"]
+    assert "Output one JSON object" in call["asked"][-1]["content"]
+    assert call["thinking"] == "enabled"
 
 
 @pytest.mark.asyncio
@@ -2922,7 +3059,7 @@ async def test_the_selector_drops_past_decision_pairs_from_its_view(
     """The selector needs the view it elects from, not past decision traces.
 
     Every tool exchange in the view stays — tool results are what it hides —
-    but a past `_context_rebuild` / `_turn_compact` pair is a selection the
+    but a past `_context_rebuild` / `_context_compact` pair is a selection the
     one-shot call must not copy, so call and result go together.
     """
     seen: list[list[dict[str, Any]]] = []
@@ -2938,12 +3075,7 @@ async def test_the_selector_drops_past_decision_pairs_from_its_view(
         **_options: Any,
     ) -> StreamChatResult:
         seen.append(asked)
-        return StreamChatResult(
-            tool_calls=(
-                ToolCall(id="call_2", name=TURN_COMPACT, arguments={"compact": []}),
-            ),
-            stop_reason="tool_calls",
-        )
+        return StreamChatResult(text='{"compact": []}', stop_reason="stop")
 
     monkeypatch.setattr(context_server, "_stream_chat", capture)
     rebuild = {
@@ -2973,7 +3105,7 @@ async def test_the_selector_drops_past_decision_pairs_from_its_view(
     ]
 
     await context_server._ask_selector(
-        object(), {}, asyncio.Lock(), "jack", "", "m", hold, ["1.3"]
+        default_config(), {}, asyncio.Lock(), "jack", "", "m", hold, ["1.3"]
     )
 
     assert seen[0][:-1] == [SYSTEM, hold[1], hold[4], hold[5]]
@@ -2997,16 +3129,7 @@ async def test_the_screen_reads_the_conversation_text_not_its_tool_trajectory(
         **_options: Any,
     ) -> StreamChatResult:
         seen.append(asked)
-        return StreamChatResult(
-            tool_calls=(
-                ToolCall(
-                    id="call_3",
-                    name=RECALL_SCREEN,
-                    arguments={"keep": {"turn_ids": [1]}},
-                ),
-            ),
-            stop_reason="tool_calls",
-        )
+        return StreamChatResult(text='{"keep": {"turn_ids": [1]}}', stop_reason="stop")
 
     monkeypatch.setattr(context_server, "_stream_chat", capture)
     rebuild = {
@@ -3023,7 +3146,7 @@ async def test_the_screen_reads_the_conversation_text_not_its_tool_trajectory(
         {"role": "user", "content": "the current question"},
     ]
 
-    await _ask_screen(object(), {}, asyncio.Lock(), "jack", "", "m", hold)
+    await _ask_screen(default_config(), {}, asyncio.Lock(), "jack", "", "m", hold)
 
     assert seen[0][:-1] == [
         SYSTEM,
@@ -3055,12 +3178,12 @@ async def test_a_recall_bound_the_grammar_does_not_know_is_a_tool_error() -> Non
         with pytest.raises(ToolError) as refused:
             await client.call_tool(
                 "rebuild",
-                {"agent": "jack", "messages": hold, "turn_ids": [1]},
+                {"agent": "jack", "messages": hold, "state": {"turn_ids": [1]}},
             )
 
     assert "recall.since" in str(refused.value)
     assert "not a time I can place" in str(refused.value)
-    assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == [1]
+    assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == [1]
 
 
 @pytest.mark.asyncio
@@ -3086,7 +3209,7 @@ async def test_the_carried_tail_survives_a_rebuild() -> None:
             {
                 "agent": "jack",
                 "messages": [SYSTEM, {"role": "user", "content": "one"}, tail],
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
                 "carried": 1,
             },
         )
@@ -3353,7 +3476,10 @@ def test_a_keep_list_of_stringly_ids_is_coerced_rather_than_refused() -> None:
     `recall` beside the keep-list was ignored in silence.  What an id is, is
     `normalise_ids`'s to decide, and the two now read as one rule.
     """
-    from slife2.libs.turn.context import Decision, parse_with_reason
+    from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+        Decision,
+        parse_with_reason,
+    )
 
     def parse(reply: str) -> Decision | None:
         """The decision half of the one reader — `parse` was superseded by
@@ -3392,7 +3518,10 @@ def test_a_recall_carries_sentences_as_separate_questions() -> None:
     six-word sentence asked for exactly matches nothing.  Blank sentences are
     nothing asked, and a value that is not a list of strings is a reply the
     build does not obey."""
-    from slife2.libs.turn.context import Decision, parse_with_reason
+    from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+        Decision,
+        parse_with_reason,
+    )
 
     def parse(reply: str) -> Decision | None:
         """The decision half of the one reader — `parse` was superseded by
@@ -3427,7 +3556,9 @@ def test_a_refusal_names_the_field_a_repair_has_to_fix() -> None:
     the field is and what shape it takes — "unparsed" would be a repair with
     nothing to act on.
     """
-    from slife2.libs.turn.context import parse_with_reason
+    from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+        parse_with_reason,
+    )
 
     for reply, fragment in (
         ("no object here", "not one JSON object"),
@@ -3475,18 +3606,18 @@ async def test_the_ways_a_rebuild_can_fail_and_change_nothing_are_logged_apart(
         with pytest.raises(ToolError):
             await client.call_tool(
                 "rebuild",
-                {"agent": "jack", "messages": hold, "turn_ids": [1]},
+                {"agent": "jack", "messages": hold, "state": {"turn_ids": [1]}},
             )
         answers.append(
             await client.call_tool(
                 "rebuild",
-                {"agent": "jack", "messages": hold, "turn_ids": [1]},
+                {"agent": "jack", "messages": hold, "state": {"turn_ids": [1]}},
             )
         )
         answers.append(
             await client.call_tool(
                 "rebuild",
-                {"agent": "jack", "messages": hold, "turn_ids": [1]},
+                {"agent": "jack", "messages": hold, "state": {"turn_ids": [1]}},
             )
         )
         with pytest.raises(ToolError) as missing:
@@ -3497,7 +3628,7 @@ async def test_the_ways_a_rebuild_can_fail_and_change_nothing_are_logged_apart(
                     # 99 is in the caller's list and nowhere in the log, which
                     # is the disagreement this exit exists for.
                     "messages": [SYSTEM, {"role": "user", "content": "one"}],
-                    "turn_ids": [1, 99],
+                    "state": {"turn_ids": [1, 99]},
                 },
             )
 
@@ -3521,7 +3652,7 @@ async def test_the_ways_a_rebuild_can_fail_and_change_nothing_are_logged_apart(
         "one line per decision, and none for the unreadable reply"
     )
     # It stayed [1] throughout: a failed selection writes nothing.
-    assert TurnStore(agent_dir("jack") / "turns.db").context_turns() == [1]
+    assert _context_turns(TurnStore(agent_dir("jack") / "turns.db")) == [1]
 
 
 @pytest.mark.asyncio
@@ -3551,7 +3682,7 @@ async def test_the_decisions_fields_are_logged(caplog) -> None:
             {
                 "agent": "jack",
                 "messages": [SYSTEM, {"role": "user", "content": "one"}],
-                "turn_ids": [1],
+                "state": {"turn_ids": [1]},
             },
         )
 

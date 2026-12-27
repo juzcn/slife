@@ -2,11 +2,21 @@
 
 [中文](README.zh-CN.md) · [Changelog](CHANGELOG.md)
 
-**slife2 is a terminal-based AI agent.** It runs a conversation with a language
-model, exposes tools to that model over the Model Context Protocol (MCP), and
-reaches the outside world through local plugin processes. The terminal window is
-only a client: the agent loop, the tool hub, the model backends, memory, and
-every capability are MCP servers that slife2 starts and shares.
+**slife2 is a terminal-based general-purpose AI agent.** It runs a conversation
+with a language model, exposes tools to that model over the Model Context
+Protocol (MCP), and reaches the outside world through local plugin processes.
+The terminal window is only a client: the agent loop, the tool hub, the model
+backends, memory, and every capability are MCP servers that slife2 starts and
+shares.
+
+It doubles as a **context-engineering research and experimentation platform**.
+Context engineering is a tree of surfaces in `context.yaml` — each surface
+defining and selecting its own policy, with no overall context policy — and
+the `slife2.lab.*` tools make it observable and measurable: rebuild traces,
+offline counterfactual replay, relevance-labeled recall metrics, paired
+statistics, and a live eval matrix over named policies running through the real
+turn pipeline. The lab is the same agent, not a separate mode: experiments use
+the same config surface and the same turn pipeline production runs.
 
 This file is the user manual. The design is in [SDD.md](SDD.md). Every statement
 here is something a reader can act on; an explanation that does not change what
@@ -21,6 +31,7 @@ a reader does belongs in the design document.
 - [Using the terminal UI](#using-the-terminal-ui)
 - [Interactive surfaces (A2UI)](#interactive-surfaces-a2ui)
 - [Configuration](#configuration)
+- [Context engineering lab](#context-engineering-lab)
 - [Capabilities](#capabilities)
 - [Data locations](#data-locations)
 - [Development](#development)
@@ -43,7 +54,7 @@ a reader does belongs in the design document.
 | **Catalogue** | Every tool, playbook, job, and command the model may discover. |
 | **Job** | One Python function in `jobs/`, exposed as the tool `job__<name>`. |
 | **Dump** | A tool output stored whole in the cabinet because it was too large for the conversation. |
-| **Home** | A data directory: configuration, `AGENTS.md`, skills, jobs, agents. |
+| **Home** | A data directory: configuration (`slife2.yaml`, `context.yaml`), `AGENTS.md`, skills, jobs, agents. |
 | **Runtime directory** | The machine-wide records, locks, and logs of the shared servers. |
 
 ## Requirements
@@ -81,7 +92,7 @@ the run prints that line at the end and still succeeds. A `cli:` entry with no
 
 | Program | Named by | Provided by the installer |
 |---|---|---|
-| `mosquitto` | `peer_agent:` / `subagent:` broker | A broker already on `127.0.0.1:1883` is used; otherwise Debian/Ubuntu packages unpack under `~/.local`, macOS uses Homebrew, and Windows uses a running broker or prints the manual command. |
+| `mosquitto` | `a2a_peer_agent:` / `a2a_subagent:` broker | A broker already on `127.0.0.1:1883` is used; otherwise Debian/Ubuntu packages unpack under `~/.local`, macOS uses Homebrew, and Windows uses a running broker or prints the manual command. |
 | `cloudflared` | `file-tunnel.providers.cloudflare` | The official binary in `~/.local/bin` (or `%LOCALAPPDATA%\slife2\tools`); Homebrew on macOS |
 | `ssh` | `file-tunnel.providers.localhost.run` | The system OpenSSH client |
 | `npx` | `mcp:` entries with `command: npx` | The official Node.js LTS archive under `~/.local/lib/nodejs` (or `%LOCALAPPDATA%\slife2\tools\node`); its packages download on first use |
@@ -123,9 +134,10 @@ moves it to a newer patch. The installer seeds the bundled `skills/` and `jobs/`
 into the data directory, **overwriting files of the same name**; a skill or job
 you added under another name stays untouched. `AGENTS.md` is overwritten too —
 it is the system's guide to the model's tools, not a file to edit. `slife2.yaml`
-follows the release: when the shipped copy changes, your current file is renamed
-to `slife2-deprecated.yaml` and the shipped one takes its place. What the
-installer installs is read from the **shipped** `slife2.yaml` and `machine.yaml`,
+and `context.yaml` follow the release: when the shipped copy changes, your
+current file is renamed to `slife2-deprecated.yaml` or `context-deprecated.yaml`
+and the shipped one takes its place. What the installer installs is read from
+the **shipped** `slife2.yaml` (with its `context.yaml`) and `machine.yaml`,
 never your home's file: an upgrade does not depend on your edits. The machine
 config follows the release too: when the shipped copy changes, your current
 file is renamed to `machine-deprecated.yaml` and the shipped one takes its
@@ -180,11 +192,13 @@ uv run credstore set DEEPSEEK_API_KEY
 export DEEPSEEK_API_KEY=...
 ```
 
-`slife2.yaml` is required — there is no built-in configuration. The installer
-seeds the shipped file into a new home; a checkout uses the `slife2.yaml` beside
-its code. `AGENTS.md` is required too; the installer writes it, and a reinstall
-replaces it. The machine-level file `machine.yaml` is seeded beside the default
-home (`~/.slife2/machine.yaml`) only when absent.
+`slife2.yaml` and `context.yaml` beside it are required — there is no built-in
+configuration or context policy. The installer seeds both shipped files into a
+new home; a checkout uses the `slife2.yaml` and `context.yaml` beside its code.
+`AGENTS.md` is required too; the installer writes it, and a reinstall replaces
+it. The machine-level file `machine.yaml` is seeded beside the default home
+(`~/.slife2/machine.yaml`) only when absent; a checkout reads its own
+`machine.yaml`.
 
 ### Docker
 
@@ -279,7 +293,6 @@ Options:
 | `--agent NAME` | Run as `NAME`, or ask `NAME` with `probe`. Default: `slife2`. One live instance per name per machine. |
 | `--model PROVIDER/MODEL` | Start on this model. A bare provider selects its first model. Default: the configuration's `default`. `run` only. |
 | `--url URL` | Connect the window to an agent server at `URL`. |
-| `--a2a-broker HOST:PORT` | Use this broker for the peer-agent network for this run. It overrides `peer_agent.broker` only, never the subagent network's broker. It cannot enable a network with no `peer_agent:` section, and it is refused when the A2A server is already running on another broker. |
 | `--post POST.PROFILE` | Clock this run into a post — `coder.dev` is post `coder` in profile `dev`. Without it the run is classic. The post must exist in the profile; a bare post uses the home's only profile. `run` only. |
 | `--keep-servers` | Leave the shared servers running after this instance exits. |
 | `--headless` | Run the same window, servers, connections, and turns without a display. The agent remains reachable on the peer network. Exit with Ctrl+C. |
@@ -306,7 +319,7 @@ blocking surface is refused at once.
 `slife2 probe --agent NAME --prompt '…'` asks a running agent — headless or an
 open window — one task. `--channel a2a` (the default) is a mock peer: it sends a
 `task_request` on the peer network, the target runs the turn, and the model's
-`task_response` is the answer; it requires a `peer_agent:` section. `--channel
+`task_response` is the answer; it requires a `a2a_peer_agent:` section. `--channel
 agent-task` asks through an agent task, and the task's delivered `agent-task:<name>`
 message is the answer — not the window's assistant text, which answers everything
 folded into its turn. `--channel tui` submits the message to the agent's window
@@ -369,6 +382,7 @@ default 100, `0` disables it, and it is ignored outside mirrored mode.
 | `Shift+Enter` | Insert a line break. |
 | `Esc` | Interrupt the running turn. |
 | `Ctrl+C` | Copy when something is selected; otherwise interrupt; otherwise quit. |
+| `Ctrl+N` | Clear the conversation's context and start a new conversation under the same name. |
 | `Ctrl+S` | Open the model picker. `↑`/`↓` move, `Enter` selects, `Esc` closes. |
 | `Ctrl+O` | Open the picker for subagents and running agent tasks; choosing one opens a read-only view. `Esc` closes it. |
 | `Ctrl+L` | Toggle the display mode between `classic` and `live`; the status bar names the mode and the choice is written to `tui.display:`. |
@@ -391,7 +405,7 @@ the view differs.
   redrawing the window.
 - **`live`** follows the model's live view: a context rebuild that changes the
   context redraws the history from the conversation the turn now runs on, and a
-  turn compaction hides the messages it removed from the view (a rebuild or the
+  context compaction hides the messages it removed from the view (a rebuild or the
   next turn shows them again).
 
 Both modes draw the restored conversation when the window opens. Switching back
@@ -446,7 +460,8 @@ hand-over.
 
 Closing and reopening the window, restarting the servers, or an idle sweep does
 not start a new conversation. The transcript is restored with its timestamps,
-tool calls, and results; reasoning is folded where it was folded live.
+tool calls, and results; reasoning is folded where it was folded live. **`Ctrl+N`**
+is what starts a genuinely new conversation.
 
 The status bar opens with the run's name: `jack`, or `jack.coder.dev` while the
 run holds post `coder` in profile `dev`. It reports the context size left by
@@ -468,6 +483,21 @@ The window reads the hub's own `servers` answer at start-up and after each
 turn, and repeats the read while a server is still connecting — a cold start's
 `2/19` settles to `19/19` rather than waiting for the next turn.
 
+### Clearing the context
+
+`Ctrl+N` clears the current conversation's context without deleting its turns:
+the window empties, the plan strip is cleared, and the next message starts from
+the system prompt alone. The stored live context is cleared too, so a restarted
+window does not bring the old context back. A turn in flight and any messages
+waiting behind it are stopped.
+
+Use it when a conversation has grown past the model's context window and the
+provider answers 400 — every later turn would resend the same overflowing list.
+The turns stay in the turn log: the model can still find them with `turn_list`
+and `turn_search`.
+A reset the server refuses, such as one a turn still holds, leaves the
+transcript up and shows the reason.
+
 ### Images
 
 Name an image file in a sentence:
@@ -486,7 +516,8 @@ The live conversation carries the pixels; the turn log keeps the sentence, the
 tool call and answer, and an `[Image:…]` reference to a cabinet copy. A later
 turn calls `attach_image` with the reference's key or the image's URL. A
 provider that refuses an image drops it and says so; that turn's row is
-note-only.
+note-only. A transient failure — a timeout, a dropped connection, a rate limit,
+a 5xx — keeps the picture for the retry.
 
 ## Interactive surfaces (A2UI)
 
@@ -514,37 +545,61 @@ the model as the tool result.
 
 ### Location
 
-The configuration file is `slife2.yaml` inside the data directory. The data
-directory is the working directory when it is this checkout — its
-`pyproject.toml` names the project — otherwise `~/.slife2`. Use `--data-dir DIR`
-or `SLIFE2_DATA_DIR` to override it.
+The configuration files are `slife2.yaml` and `context.yaml` inside the data
+directory. The data directory is the working directory when it is this checkout
+— its `pyproject.toml` names the project — otherwise `~/.slife2`. Use
+`--data-dir DIR` or `SLIFE2_DATA_DIR` to override it.
 
-The file is required, and it must name at least one provider under `providers:`
-and one embedding provider under `embeddings:`. A missing file stops the start
-with a one-line error naming the directory searched; a file that cannot be loaded
-stops it naming the file and the mistake.
+`slife2.yaml` is required, and it must name at least one provider under
+`providers:` and one embedding provider under `embeddings:`. A missing file
+stops the start with a one-line error naming the directory or file; a file that
+cannot be loaded stops it naming the file and the mistake.
+
+**`context.yaml` sits beside it** and holds the home's context engineering: a
+tree of surfaces, each surface defining its own named policies and selecting
+one. There is no overall context policy. Today `tool_schema` holds `tool_load`
+(the autoload list and cap), and `messages` holds `tool_result` (how an
+oversized tool result keeps its window — head, or head and tail — and is
+dumped to a file) and `live_context`
+(the dual-granularity contract: a turn-granularity rebuild and a
+message-granularity compaction, used together). Each definition is
+a `kind` (an implementation package under that surface's `slife2.libs.<surface>.kinds/`,
+loaded on demand by its registry) plus that surface's parameters; the same kind may be defined twice under different names
+to compare two settings. `context.yaml` is required, seeded by the installer,
+and loaded with `slife2.yaml`; a surface, a selection or a parameter it cannot
+read is refused at load. **Editing `context.yaml` takes a restart**: the file
+is read when slife2 starts, so a policy switch or edit is applied by restarting
+slife2; a running stack keeps the policies it started with (the selected
+policy owns the harness tools and endpoints the servers register, and each
+conversation snapshots its policy when it starts). A leftover `agent:`,
+`agent-task:`, `context:`,
+`tool_load:` or `tool_result:` in `slife2.yaml` is refused as an unknown key. Its optional
+`trace:` (off by default) and `eval:` sections configure the context lab
+described below.
 
 **A machine has one more configuration file**: `machine.yaml` at
-`~/.slife2/machine.yaml` (or the file `SLIFE2_MACHINE_CONFIG` names). It holds
-`servers:`, `file-tunnel:`, `wsl_port_offset:` and the local `broker:` — one set
-of plugin endpoints, one tunnel, one broker for every home on the machine,
-because the plugins are shared by design. A home `slife2.yaml` that writes one of
-those keys is refused by name. The file is optional; its absent sections are the
-built-in defaults.
+`~/.slife2/machine.yaml` (or the file `SLIFE2_MACHINE_CONFIG` names); in the
+development environment — the working directory is this checkout — the
+checkout's own `machine.yaml` is the one read. It holds
+the machine-singleton settings — `servers:`, `file-tunnel:` and
+`wsl_port_offset:` — one set of plugin endpoints, one tunnel, and the port shift
+for every home on the machine, because the plugins are shared by design. A home
+`slife2.yaml` that writes one of those keys is refused by name. The file is
+optional; its absent sections are the built-in defaults.
 
 When an upgrade brings a changed `slife2.yaml`, the installer renames the old
-one to `slife2-deprecated.yaml` and installs the shipped one. slife2 reads only
-`slife2.yaml`. `machine.yaml` follows the release the same way: a changed
-shipped copy replaces the live one, which is kept as `machine-deprecated.yaml`.
+one to `slife2-deprecated.yaml` and installs the shipped one; `context.yaml`
+follows the same rule, the replaced file kept as `context-deprecated.yaml`.
+`machine.yaml` follows the release the same way: a changed shipped copy replaces
+the live one, which is kept as `machine-deprecated.yaml`.
 
 `AGENTS.md` sits beside the configuration and is required as well. It is the
 model's guide to its tools, included in the system prompt every conversation
 opens with. It is the system's deliverable, not a file to edit: a reinstall
-replaces it, and there is no `AGENTS-default.md`. A prompt addition of your own
-belongs in a template named by `agent.system_prompt`.
+replaces it, and there is no `AGENTS-default.md`.
 
-`slife2.yaml` is safe to check in. It should contain no secrets; every credential
-is a `${VAR}` reference resolved at runtime.
+`slife2.yaml` and `context.yaml` are safe to check in. They should contain no
+secrets; every credential is a `${VAR}` reference resolved at runtime.
 
 ### Sections
 
@@ -557,19 +612,13 @@ is a `${VAR}` reference resolved at runtime.
 | `rest-api:` | OpenAPI documents exposed as tools. |
 | `cli:` | Commands already installed on the machine. |
 | `skills:` | Environment for playbooks under `skills/`. |
-| `agent:` | The iteration cap and the system-prompt template. |
-| `context:` | Limits for the context decision. |
 | `tui:` | The window's display mode (`display: classic` or `live`). |
-| `agent-task:` | `max_running`, the number of background tasks per agent. |
-| `subagent:` | `max_running` and the `org` for the local subagent network; its broker and provider are the machine config's. |
-| `peer_agent:` | The remote peer-agent network; its broker is its own and may be global (absent, it defaults to the machine's local broker). |
+| `a2a_subagent:` | The local subagent network: its broker (`provider`, `host`, `port`) and `org`; its presence enables the network. |
+| `a2a_peer_agent:` | The remote peer-agent network: optional broker (`provider`, `host`, `port`), `org` and `unit`; its presence enables the network. |
 | `organization:` | Organizations, one per profile: its optional mesh namespace and its posts with their description, principal and approval rules. Where the profiles come from (`file` or the domain's retained document) and whether this home publishes them. |
-| `tool_load:` | The loaded-tool cap, and the tools that start loaded and are never evicted. |
-| `tool_result:` | Size budget for a single tool result, in UTF-8 bytes. |
 
-`servers:`, `file-tunnel:`, `wsl_port_offset:` and the local `broker:` are not
-sections of this file: they are the machine config's (see
-[Location](#location)).
+`servers:`, `file-tunnel:` and `wsl_port_offset:` are not sections of this file:
+they are the machine config's (see [Location](#location)).
 
 There is no `wechat:`, `cabinet:`, or `schedule:` section. A WeChat login is
 created by scanning a QR code and stored under the agent's directory. The
@@ -598,19 +647,8 @@ policy decides: some servers run keyless, others refuse in their own words.
 ### Example
 
 ```yaml
-agent:
-  max_iterations: 0          # 0 or absent means no cap
-  compact_at: 0.9            # of the prompt budget (window - max_tokens); 0 disables
-
 tui:
   display: classic           # classic | live (Ctrl+L toggles and saves)
-
-context:
-  ceiling: 0.8               # of the same budget
-  recall_page_limit: 80
-  min_similarity: 0.52
-  keyword_weight: 1.0
-  rerank_min_score: 0.3
 
 mcp:
   serper:
@@ -632,8 +670,106 @@ cli:
     install: uv pip install yt-dlp
 ```
 
-The shipped `slife2.yaml` and `machine.yaml` are annotated in place and are the
-reference for every key.
+`context.yaml` is the tree of surfaces. Each leaf surface has `policy:` (the
+selected definition) and `policies:` (named definitions, each a `kind` and that
+surface's parameters). The shipped file:
+
+```yaml
+version: 2
+tool_schema:
+  tool_load:
+    policy: default
+    policies:
+      default:
+        kind: autoload_unload
+        threshold: 100       # loaded-tool cap; past it the LRU are evicted
+        autoload: [tool_search, tool_list, ...]  # start loaded, never evicted
+messages:
+  tool_result:
+    policy: keep_head_tail_dump
+    policies:
+      keep_head_dump:
+        kind: keep_head_dump
+        bytes: 32768         # keep the head only, truncate, dump the whole output
+      keep_head_tail_dump:
+        kind: keep_head_tail_dump
+        bytes: 32768         # keep head and tail evenly, omit the middle, dump all
+  live_context:
+    compact_at: 0.9            # surface-level shared parameter; 0 disables automatic compaction
+    policy: message_granularity
+    policies:
+      dual_granularity:
+        kind: dual_granularity
+        ceiling: 0.8           # of the prompt budget (window - max_tokens)
+        recall_page_limit: 80
+        min_similarity: 0.52
+        keyword_weight: 1.0
+        rerank_min_score: 0.3
+      message_granularity:
+        kind: message_granularity
+        ceiling: 0.8
+        decision_output: 1024
+trace:
+  enabled: false             # true writes one JSONL event per rebuild
+  path: runtime/context-trace
+eval:
+  policies: [dual_granularity, message_granularity] # defaults for slife2.lab.replay and the eval lane
+  ceiling_sweep: []
+  out: runtime/eval-report.json
+```
+
+The shipped `slife2.yaml`, `context.yaml` and `machine.yaml` are annotated in
+place and are the reference for every key.
+
+### Context engineering lab
+
+`context.yaml` is also where context experiments are configured; nothing runs
+unless you turn it on. Production is the general agent and the lab shares its
+config surface rather than a separate mode, so a policy definition measured
+here is the one the agent runs. With `trace.enabled: true`, the context plugin
+writes one JSONL event per rebuild under the trace path — event id, slife2
+version, policy name, kind and settings, the decision, embedding and reranker
+model facts, ranked candidates with similarity and rerank scores, per-turn
+costs, budget arithmetic, selection and rendered estimate — outside `turns.db`.
+
+`python -m slife2.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...]
+[--labels FILE]` replays those events offline through the named `messages`
+definitions — ceiling, `min_similarity`, `rerank_min_score`, cost, fit and
+render (or, for `message_granularity`, the recalled funnel re-gate, closure,
+message budget and budget trim) — and writes
+the report named by `eval.out`: decision counts, the turn-corpus profile and
+composition, per-policy overflow, token, turn, over-budget, headroom and match
+counts with bootstrap intervals, and paired comparisons across policies.
+`keyword_weight` and `recall_page_limit` come from the recorded retrieval and a
+definition that changes them is flagged; an event is replayed only by its own
+kind. `--labels` adds relevance-labeled recall metrics, `--csv` and `--outcomes`
+export summary and per-event tables.
+
+`python -m slife2.lab.eval --home <data> --cases <file> [--policy NAME ...]
+[--repeat N]` runs the eval lane: every case goes through the real turn
+pipeline under each named `messages.live_context` policy, with recorded model calls, rebuild
+traces and per-policy success, context recall and cost metrics. Each condition
+runs that definition's rebuild arithmetic with the `messages.live_context`
+surface's shared `compact_at` compaction threshold — and the report's provenance
+records the definition's settings, the surface settings and the selected
+policies of every surface. A case file is YAML:
+
+```yaml
+version: 1
+cases:
+  - id: recall-the-code
+    history:
+      - user: "the code is 4417"
+        assistant: "noted"
+    context: []              # omitted keeps every history turn in hand
+    turns: ["what was the code?"]
+    expect:
+      contains: ["4417"]
+    relevant: [1]            # history turns the context should hold
+```
+
+The shipped `context.yaml` leaves tracing off. A runnable example case suite is
+`context-eval/eval-cases.yaml`.
 
 ### Editing the configuration
 
@@ -670,15 +806,17 @@ and which to recall from the log (`keep`/`recall`), then runs the turn on those
 selections plus the turn itself. The model can call `_context_rebuild` itself.
 The budget is the prompt budget (the window minus `max_tokens`); the kept turns
 are the conversation's in-hand context and run as chosen, and the recall may
-spend what they leave below `context.ceiling` — when they already use it, no
-recall runs and the report says so.
+spend what they leave below the selected `messages.live_context` policy's `ceiling` (in
+`context.yaml`) — when they already use it, no recall runs and the report says
+so.
 
-A turn over `agent.compact_at` (default 0.9) of that budget hides what it no
-longer needs from its own view with `_turn_compact`; the answer reports the
-view's remaining size as `estimated message tokens ~N (P%)`, the log keeps
-everything, and the next turn starts from the full conversation. The model can
-ask `context_usage` at any point for the last model call's measured token usage
-and the automatic threshold, instead of carrying a figure in every request.
+A turn over the `messages.live_context` surface's shared `compact_at` (default 0.9) of that budget
+hides what it no longer needs from its own view with `_context_compact`; the
+answer reports the view's remaining size as `estimated message tokens ~N (P%)`,
+the log keeps everything, and the next turn starts from the full conversation.
+The model can ask `context_usage` at any point for the last model call's
+measured token usage and the automatic threshold, instead of carrying a figure
+in every request.
 
 `turn_list`, `turn_search`, `turn_read` and `turn_summarize` browse the model's
 own history. `turn_search`, `cabinet_search` and `tool_search` share one answer
@@ -686,9 +824,10 @@ shape: `keywords` and `sentences` in, `results`, `best`, `confidence`, `browsed`
 and `limit` out.
 
 A turn opens with `[TURN-PROMPT:{…}]` (`now`, and `plan` when there is one); a
-rebuilt turn carries a `[TURN:{…}]` footnote. Capitalized markers are harness
-annotations; a word-shaped marker such as `[Wechat:{…}]` was written by the
-sender and is stored with the message.
+rebuilt turn carries a `[TURN:{…}]` footnote. A turn that did not end on its
+answer closes with the harness's `[TURN-FAILED:{…}]` or `[TURN-INTERRUPTED:{…}]`.
+Capitalized markers are harness annotations; a word-shaped marker such as
+`[Wechat:{…}]` was written by the sender and is stored with the message.
 
 ### Tools
 
@@ -704,19 +843,20 @@ The hub serves four set-level tools:
 - `func_tool_load` puts tools into the list shown to the model; loading past
   the cap evicts the least recently used tool(s) and names them in `unloaded`.
 - `func_tool_unload` removes the named tools; `names` is required and a name in
-  `tool_load.autoload` is refused.
+  `tool_load`'s `autoload` is refused.
 
 A model can call any catalogued name without loading it: the harness loads it
 and runs the call in the same turn, so a name it knows from its history still
 works after the budget evicts it. The catalogue row is the authority that the
 tool exists; the tool's own server judges the arguments, and its refusal is the
 answer. Loading keeps the tool — and its current declaration — in the list sent
-with every request. `tool_load.autoload` names the tools that start loaded;
-everything else is discovered on demand.
+with every request. `tool_schema.tool_load`'s `autoload` names the tools that
+start loaded; everything else is discovered on demand.
 
-The loaded set survives a restart. It is bounded by `tool_load.threshold`
-(default 100); over the limit, the least recently used or loaded are unloaded,
-and nothing in `tool_load.autoload` is ever evicted or unloadable by the model.
+The loaded set survives a restart. It is bounded by `tool_schema.tool_load`'s
+`threshold` (default 100); over the limit, the least recently used or loaded are
+unloaded, and nothing in its `autoload` is ever evicted or unloadable by the
+model.
 
 Tool names: an `mcp:` tool is `{server}__{tool}`; a plugin's own tools use bare
 names. Two tools that would present one name are refused.
@@ -872,8 +1012,11 @@ an existing key (naming `_read` and `_update`), `{kind}_read` reads,
 A replacement is the whole document; an omitted tag or period is cleared.
 
 A dump is a tool output too large for the conversation. It is stored whole in its
-file, keyed by the tool call id; the conversation carries a marked head within
-`tool_result.bytes`. `dump_read` reads any part by line or character, and
+file, keyed by the tool call id; the conversation carries a marked window within
+the selected `messages.tool_result` policy's `bytes` — `keep_head_tail_dump`
+(the shipped selection) keeps the head and the tail evenly and omits the middle,
+`keep_head_dump` keeps the head only. `dump_read` reads any
+part by line or character, and
 `dump_grep` finds a literal within one line and answers both addresses.
 
 A saved file is read and searched with the same readers (`file_read`,
@@ -962,13 +1105,6 @@ becomes a turn of the subagent's own conversation. If no window is showing the
 agent when its task stops, the task ends `failed` — the answer is the product
 and is not kept — and the log says why.
 
-```yaml
-agent-task:
-  max_running: 4
-```
-
-`max_running` bounds concurrency, not total work over time.
-
 ### Scheduled tasks
 
 A scheduled task is a name, a description, and a cron expression written by the
@@ -1043,7 +1179,7 @@ remove posts; a home that publishes is the domain's single writer. A file with
 no section has no posts, and every run is classic unless it names one.
 
 An agent's peers are other agents, reached over the published A2A-over-MQTT
-profile (0.1, over A2A v1.0.0). A person writes `peer_agent:` in `slife2.yaml`;
+profile (0.1, over A2A v1.0.0). A person writes `a2a_peer_agent:` in `slife2.yaml`;
 the model sees `peer_agent_*` tools, and the protocol name appears in nothing it
 reads.
 
@@ -1107,19 +1243,19 @@ with the stack only if slife2 started it. `provider: mosquitto` is the only
 supported value.
 
 ```yaml
-peer_agent:
+a2a_peer_agent:
   provider: mosquitto
-  broker:
-    host: localhost
-    port: 1883
+  host: localhost
+  port: 1883
   org: default
   unit: default
 ```
 
-If `broker:` is omitted, the peer network uses the subagent network's broker
-address; omitting `peer_agent:` keeps the machine off the network. A restart
-drops working rounds and paused tasks alike; a peer still waiting sees the task
-in its own `peer_agent_task_list` and can cancel or re-send it.
+If the broker keys are omitted, the peer network uses `a2a_subagent`'s address;
+with neither broker the file is refused. Omitting `a2a_peer_agent:` keeps the
+machine off the network. A restart drops working rounds and paused
+tasks alike; a peer still waiting sees the task in its own
+`peer_agent_task_list` and can cancel or re-send it.
 
 ### Subagents
 
@@ -1156,27 +1292,29 @@ Removing a subagent first tells the local network to release its place, then
 stops its loop, then deletes its directory. If the network notification cannot be
 made, the subagent is left unchanged.
 
-The local network is configured under `subagent:`. It needs a `broker`; a
-`peer_agent:` section with no broker uses the same address. `unit` is always the
-agent's name, and writing one is refused. `org` may be set to group meshes.
+The local network is configured under `a2a_subagent:` — its broker's
+`provider`, `host` and `port` (all required) and `org`, which may be set to group
+meshes. That section's presence enables the network; `unit` is always the
+agent's name, and writing one is refused.
 
 ```yaml
-subagent:
-  max_running: 32
+a2a_subagent:
   provider: mosquitto
-  broker: {host: localhost, port: 1883}
-  # org: subagent
+  host: localhost
+  port: 1883
+  org: subagent
 ```
 
 ## Data locations
 
 A machine's one `machine.yaml` sits beside the default home, not inside one:
-`~/.slife2/machine.yaml`, or the path `SLIFE2_MACHINE_CONFIG` names. A data
-directory (a **home**) contains:
+`~/.slife2/machine.yaml`, or the path `SLIFE2_MACHINE_CONFIG` names; a checkout
+reads its own `machine.yaml` instead. A data directory (a **home**) contains:
 
 ```text
 <data>/
   slife2.yaml                  configuration; required
+  context.yaml                 context surfaces and their policies; required
   AGENTS.md                    the model's guide to its tools; required
   skills/                      <name>/SKILL.md playbooks
   jobs/                        <name>.py code-defined tools
@@ -1222,8 +1360,8 @@ start. An external `mcp:` entry's stdio child writes its own file under `logs/`.
 ### Multiple data directories
 
 A data directory may hold several agents. They share its `slife2.yaml`, its
-`skills/`, and its `agents/tools.db`, so they run on the same tool set. A tool
-loaded by one is loaded for the other.
+`context.yaml`, its `skills/`, and its `agents/tools.db`, so they run on the
+same tool set. A tool loaded by one is loaded for the other.
 
 Agent identity is independent of the directory. `--agent jack --data-dir D` names
 the agent and says where its files go. The name is claimed once per machine, so a
@@ -1269,7 +1407,6 @@ The test lanes, CI matrix, project structure, and the plugin registry are in
   not sandboxed. The top-level tool call is the approval point.
 - There is no approval gate before a configuration edit, including `mcp_set`
   with a `command:` that records a program slife2 will start.
-- `agent-task.max_running` bounds concurrent tasks, not total work over time.
 
 ## License
 

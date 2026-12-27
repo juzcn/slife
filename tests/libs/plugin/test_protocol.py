@@ -38,7 +38,7 @@ from slife2.libs.host import paths
 from slife2.libs.host.config import ConfigError, ServerSettings, default_config
 from slife2.libs.host.runtime import ServerRecord, read_record, write_record
 from slife2.libs.plugin import protocol as protocol_module
-from slife2.libs.plugin.audience import conversation_meta
+from slife2.libs.plugin.audience import FOR_THE_MODEL, conversation_meta
 from slife2.libs.plugin.protocol import (
     UnreadableAnswer,
     close_server,
@@ -173,6 +173,52 @@ async def test_a_real_server_reports_the_name_it_was_built_with() -> None:
         assert client.server_info.version == __version__
         assert await identifies(client, "slife2-context", fallback_tool="remember")
         assert not await identifies(client, "slife2-agent", fallback_tool="remember")
+
+
+@pytest.mark.asyncio
+async def test_a_model_tools_returns_section_reaches_its_description() -> None:
+    """FastMCP strips `Returns:`; the model-facing description gets it back.
+
+    Only the tools marked for the model are changed, and a second listing does
+    not append the same block twice.
+    """
+    mcp: FastMCP = house_server("slife2-test")
+
+    @mcp.tool(meta=FOR_THE_MODEL)
+    async def counted(name: str) -> dict[str, Any]:
+        """Count the letters in a word.
+
+        Args:
+            name: The word to count.
+
+        Returns:
+            `length` — how many letters it has.
+        """
+        return {"length": len(name)}
+
+    @mcp.tool
+    async def internal() -> str:
+        """An internal tool.
+
+        Returns:
+            never shown to the model.
+        """
+        return "no"
+
+    async with Client(mcp) as client:
+        first = {tool.name: tool for tool in await client.list_tools()}
+        second = {tool.name: tool for tool in await client.list_tools()}
+
+    for tools in (first, second):
+        description = tools["counted"].description
+        assert description.startswith("Count the letters in a word.")
+        assert "`length` — how many letters it has." in description
+        assert description.count("`length` — how many letters it has.") == 1
+        assert "Args:" not in description
+        assert tools["counted"].input_schema["properties"]["name"]["description"] == (
+            "The word to count."
+        )
+        assert "never shown to the model" not in tools["internal"].description
 
 
 @pytest.mark.asyncio

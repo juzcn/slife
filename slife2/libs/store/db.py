@@ -80,7 +80,7 @@ import json
 import logging
 import re
 import sqlite3
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -476,9 +476,10 @@ CREATE TABLE IF NOT EXISTS index_meta (
     value TEXT NOT NULL
 );
 
--- The **live context**: which of this file's turns the conversation is
--- currently made of, in order.  It is a selection over the turn log, not a
--- property of any turn, which is why it is a second table and not a column.
+-- The **live context**: an opaque JSON value describing which of this file's
+-- turns (or messages) the conversation is currently made of.  It is a
+-- selection over the turn log, not a property of any turn, which is why it is
+-- a second table and not a column.
 --
 -- **`id` is pinned to 1, and that is the schema saying what a file is.**  There
 -- is one conversation per file (the conversation id *is* the filename), so there is
@@ -486,13 +487,14 @@ CREATE TABLE IF NOT EXISTS index_meta (
 -- permit a second row, and a second row would be a conversation this file is
 -- not.  The `CHECK` makes that a constraint rather than a convention.
 --
--- **The order is the whole of the content.**  Reads replay it as written and
--- never re-sort: the list already encodes what was kept, what was trimmed away
--- and what was recalled, and re-sorting it by rowid would silently undo all
--- three — a rebuild's selection is not always contiguous.
+-- **The store is policy-transparent.**  `turn_ids` holds one JSON value and
+-- this module never reads its shape: the `messages.live_context` kind that
+-- wrote it owns the codec that reads it (and decides what a value from another
+-- kind or from the old shape means).  The column keeps its historical name and
+-- type, so an existing file opens unchanged.
 --
--- An empty file, or one that predates this table, has no row: `turn_ids` reads
--- as `[]`, which is the honest answer for a conversation whose context has
+-- An empty file, or one whose context has never been recorded, has no row: the
+-- reader gets `None`, the honest answer for a conversation whose context has
 -- never been recorded.
 CREATE TABLE IF NOT EXISTS context (
     id       INTEGER PRIMARY KEY CHECK (id = 1),
@@ -537,6 +539,20 @@ class StaleSchema(RuntimeError):
     remedy.  The caller gets the sentence instead, and the operator deletes the
     file, whose rows are then recorded afresh.
     """
+
+
+@dataclass(frozen=True)
+class LiveAppend:
+    """What one save does to the live-context state, in the save's transaction.
+
+    `extend` decodes the stored JSON value (None for a conversation with no row
+    yet) with the kind's codec and answers the new JSON value after *turn_id*
+    joined the conversation with the saved messages.  The store calls it inside
+    the write lock and never looks inside the value, so the turn row and the
+    live context cannot disagree about whether the turn is in the context.
+    """
+
+    extend: Callable[[Any, int, list[dict[str, Any]]], Any]
 
 
 def strip_images(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -959,20 +975,18 @@ class TurnStore:
         columns = {
             str(row["name"]) for row in connection.execute("PRAGMA table_info(turn)")
         }
-        if not columns:  # no `turn` table yet: the schema creates it complete
-            return
-        missing = sorted(_TURN_COLUMNS - columns)
-        if not missing:
-            return
-        message = (
-            f"{self.path} predates this build's `turn` columns (no "
-            f"{', '.join(missing)}); there is no migration — delete the file and "
-            f"its turns are recorded afresh"
-        )
-        if self.path not in _legacy_reported:
-            _legacy_reported.add(self.path)
-            logger.error("%s", message)
-        raise StaleSchema(message)
+        if columns:  # an existing `turn` table is held to the declared columns
+            missing = sorted(_TURN_COLUMNS - columns)
+            if missing:
+                message = (
+                    f"{self.path} predates this build's `turn` columns (no "
+                    f"{', '.join(missing)}); there is no migration — delete the file and "
+                    f"its turns are recorded afresh"
+                )
+                if self.path not in _legacy_reported:
+                    _legacy_reported.add(self.path)
+                    logger.error("%s", message)
+                raise StaleSchema(message)
 
     def _refuse_legacy_file(self, connection: sqlite3.Connection) -> None:
         """Refuse a file that keeps the previous schema's `turns` table.
@@ -1019,6 +1033,7 @@ class TurnStore:
         usage: Usage | None = None,
         created_at: str | None = None,
         completed_at: str | None = None,
+        live: LiveAppend | None = None,
     ) -> int:
         """Append one turn with both of its indexes, in one transaction.
 
@@ -1058,6 +1073,12 @@ class TurnStore:
         worth having: a save that raises stored nothing.  A slow embed on the
         save path would raise an alarm about a row that had in fact been stored —
         the complaint is the ambiguity, and there is none here.
+
+        **`live` advances the stored live-context state in the same
+        transaction.**  The turn row and the live context are written together,
+        so a process that dies mid-save leaves either both or neither; a caller
+        with no live context to advance (a store test, a maintenance write)
+        leaves the row untouched.
         """
         stored = strip_images(messages)
         # **Every text column goes through `storable`, not only the document.**
@@ -1107,9 +1128,15 @@ class TurnStore:
         )
         # The writes are the other way round — blocking, and off the loop.
         await off_loop(self.ensure_indexes, embedder)
-        return await off_loop(self._write_turn, record, vectors)
+        return await off_loop(self._write_turn, record, vectors, stored, live)
 
-    def _write_turn(self, record: _Stored, vectors: list[list[float]]) -> int:
+    def _write_turn(
+        self,
+        record: _Stored,
+        vectors: list[list[float]],
+        messages: list[dict[str, Any]],
+        live: LiveAppend | None,
+    ) -> int:
         """The four writes, in one transaction, on a thread of their own."""
         with self._connect() as connection:
             cursor = connection.execute(
@@ -1137,14 +1164,15 @@ class TurnStore:
                 (turn_id, record.search),
             )
             _write_vectors(connection, turn_id, vectors)
-            # **The live-context list is appended here, in this transaction.**
-            # The reason is the one the writes above already answer to: a
-            # turn that is stored but not in the list is a turn the next restore
-            # silently drops, and the window in which that is true is exactly the
-            # window between two transactions.  One transaction
+            # **The live-context state is advanced here, in this transaction.**
+            # The reason is the one the writes above already answer to: a turn
+            # that is stored but not in the live context is a turn the next
+            # restore silently drops, and the window in which that is true is
+            # exactly the window between two transactions.  One transaction
             # means there is no such window — a process that dies mid-save
             # leaves either both or neither.
-            append_context(connection, turn_id)
+            if live is not None:
+                append_context(connection, live, turn_id, messages)
             return turn_id
 
     def update_summary(
@@ -1274,26 +1302,26 @@ class TurnStore:
 
     # --- the live context -----------------------------------------------------
 
-    def context_turns(self) -> list[int]:
-        """The live-context list: which turns this conversation is made of.
+    def context(self) -> Any | None:
+        """The persisted live-context value (parsed JSON), or None if none was recorded.
 
-        `[]` for a conversation whose context has never been recorded — every
-        file that predates the table — an addition, so such a file opens
-        unchanged and answers honestly rather than needing a migration
-        (`CREATE TABLE IF NOT EXISTS` is what additions need).
+        `None` for a conversation whose context has never been recorded: the
+        honest answer for a fresh file, and the difference from an empty value
+        the reader must keep (`read_context`).  The value's shape is the
+        writing kind's; the store never inspects it.
         """
         with self._connect() as connection:
             return read_context(connection)
 
-    def set_context_turns(self, turn_ids: Sequence[int]) -> list[int]:
-        """Replace the live-context list; answers with what was written.
+    def set_context(self, value: Any) -> Any:
+        """Replace the live-context value; answers with what was written.
 
-        The caller is the party that decided, and `[]` is one of the things it
-        may decide — see `write_context` for why this store does not refuse an
-        empty list.
+        The caller is the party that decided, and any JSON value but `null` is
+        one of the things it may decide — see `write_context` for why this
+        store does not refuse one (and why `None` is refused).
         """
         with self._connect() as connection:
-            return write_context(connection, turn_ids)
+            return write_context(connection, value)
 
     def fetch_turns(
         self, turn_ids: Sequence[int]
@@ -2003,95 +2031,78 @@ def _write_vectors(
 # --- the live context ---------------------------------------------------------
 
 
-def read_context(connection: sqlite3.Connection) -> list[int]:
-    """The persisted live-context list, in the order it was written.
+def read_context(connection: sqlite3.Connection) -> Any | None:
+    """The persisted live-context value, or `None` when none has been recorded.
 
-    **A damaged list is refused rather than read as empty.**  The empty list
-    means something here — "this conversation's context has not been recorded",
-    which is every file predating the table, and one of the three things a
-    rebuild may decide — and a damaged `turn_ids` read as `[]` would be
-    indistinguishable from it.  The difference is not academic: `append_context`
-    reads this list and appends to it, so a damaged list read as `[]` becomes a
-    **one-turn context** on the next save, permanently and without a word.
+    **Policy-transparent.**  The column holds one JSON value; the kind that
+    wrote it owns its shape and its codec, and this module only refuses what
+    does not parse as JSON or is JSON `null`.  A damaged value is refused
+    rather than read as absent: `None` means "this conversation's context has
+    not been recorded", and the append path would turn a damaged value read as
+    `None` into a one-entry context on the next save, permanently and without a
+    word.  A stored `null` is the same damage: it parses, but returning `None`
+    for it would make it indistinguishable from the absent row, so the next
+    save would silently replace the conversation's context with one turn.
     `_structural` is the refusal, and SDD Appendix C is the rule it follows.
-
-    An integer past SQLite's signed 64-bit range is not that kind of damage: no
-    row can have it, the list still says what it says, and the registered answer
-    is to drop the unaddressable id and count it.  It is dropped here so every
-    reader of the list — the restore, a recall's exclusion table — gets ids it
-    can bind.
     """
     row = connection.execute("SELECT turn_ids FROM context WHERE id = 1").fetchone()
     if row is None:
-        return []
+        return None
     parsed = _structural(row["turn_ids"], what="context.turn_ids")
-    # **A parsed value is not yet a list of turn ids.**  `normalise_ids` coerces
-    # whatever it is handed, and two shapes coerce *silently* into plausible
-    # ids: `[true]` becomes `[1]` because `bool` is an `int`, and `{"5": true}`
-    # becomes `[5]` because a mapping iterates its keys.  Both would add a turn
-    # the damage did not name to the live conversation — and `append_context`
-    # writes that list back, making the wrong id permanent.  The writer of this
-    # column produces a list of ints and nothing else, so anything else is
-    # damage for the same reason an unparseable string is.
-    if not isinstance(parsed, list) or any(
-        isinstance(value, bool) or not isinstance(value, int) for value in parsed
-    ):
+    if parsed is None:
         raise ValueError(
-            f"a stored value did not read as turn ids: context.turn_ids ({parsed!r})"
+            "a stored value did not read as a live context: context.turn_ids (None)"
         )
-    # **An id SQLite cannot bind is an id no row has.**  The type check above
-    # accepts any integer, and a value past the signed 64-bit range raises out
-    # of the first query that binds it (`turns_by_ids`, a recall's exclusion
-    # table).  It is dropped and counted here, where the list is read, rather
-    # than left to break every reader — and dropping it also keeps
-    # `append_context` from writing it back.
-    bindable = [value for value in parsed if _row_id(value) is not None]
-    if len(bindable) != len(parsed):
-        logger.warning(
-            "%d of %d live-context id(s) are outside SQLite's integer range and "
-            "were dropped: %s",
-            len(parsed) - len(bindable),
-            len(parsed),
-            [value for value in parsed if _row_id(value) is None],
-        )
-    return normalise_ids(bindable)
+    return parsed
 
 
-def write_context(connection: sqlite3.Connection, turn_ids: Sequence[int]) -> list[int]:
-    """Replace the live-context list, and answer with what was written.
+def write_context(connection: sqlite3.Connection, value: Any) -> Any:
+    """Replace the live-context value, and answer with what was written.
 
-    **One operation, not four.**  The caller already holds the whole list it
-    wants next (a rebuild has the selection), so the operation is "this is the
-    list now"; `set`, `drop`, `clear` and a read-modify-write on the save path
-    would be four spellings of it.  The save's *append* is the one exception,
-    and it lives in `append_context` where the transaction is.
+    **One operation, not four.**  The caller already holds the whole value it
+    wants next (a rebuild has the selection, a save its append), so the
+    operation is "this is the value now"; the save's *append* is the one
+    exception, and it lives in `append_context` where the transaction is.
 
-    **An empty list is a legitimate list.**  A guard protecting a *partial*
+    **Any JSON value but `null` is legitimate.**  A guard protecting a *partial*
     selection from being mistaken for a deliberate one has nothing to protect
-    against here: the caller has already made the decision — "none of them" is
-    one of the three things `context` can say — and a store that second-guessed
-    it would turn the one explicit clear into an error.
+    against here: the caller has already made the decision, and a store that
+    second-guessed it would turn an explicit clear into an error.  The store
+    never reads the value's shape; `null` is refused only because `None` is
+    `read_context`'s "nothing recorded" answer, and a stored `null` would read
+    back as an absent context on the next save.
     """
-    written = normalise_ids(turn_ids)
+    if value is None:
+        raise ValueError(
+            "a live-context value cannot be null: None means no context has "
+            "been recorded (context.turn_ids)"
+        )
+    payload = json.dumps(value, ensure_ascii=False)
     connection.execute(
         "INSERT INTO context (id, turn_ids) VALUES (1, ?)"
         " ON CONFLICT(id) DO UPDATE SET turn_ids = excluded.turn_ids",
-        (json.dumps(written),),
+        (payload,),
     )
-    return written
+    return json.loads(payload)
 
 
-def append_context(connection: sqlite3.Connection, turn_id: int) -> list[int] | None:
-    """Add one turn to the end of the live-context list, read inside the write.
+def append_context(
+    connection: sqlite3.Connection,
+    live: LiveAppend,
+    turn_id: int,
+    messages: list[dict[str, Any]],
+) -> Any:
+    """Advance the live-context value on a save, read inside the write.
 
     Read-modify-write inside the caller's transaction rather than by the caller,
     because the two halves have to be one statement's worth of atomic: a caller
-    that read the list, and then wrote it back, would lose whatever a second
+    that read the value, and then wrote it back, would lose whatever a second
     writer appended in between — and the second writer is the ordinary case, not
     a race, since a queued turn's save can land while the next turn is being
     built.
     """
-    return write_context(connection, [*read_context(connection), int(turn_id)])
+    value = live.extend(read_context(connection), int(turn_id), messages)
+    return write_context(connection, value)
 
 
 def _row_to_record(row: sqlite3.Row) -> TurnRecord:

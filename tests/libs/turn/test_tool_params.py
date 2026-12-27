@@ -46,6 +46,7 @@ from slife2.libs.turn.tools import (
     ToolAnswer,
     ToolFailed,
     ToolRegistry,
+    advertised,
     bind_timeout,
     read_approval,
     read_timeout,
@@ -125,6 +126,21 @@ def empty_registry():
 
 
 # ── `_timeout` ────────────────────────────────────────────────────────────────
+
+
+def test_the_advertised_timeout_schema_requires_a_positive_number() -> None:
+    """The schema carries the lower bound, not only the description's sentence.
+
+    The loop still refuses `0`, negatives and non-numbers before dispatch; the
+    schema states the same bound where the model writes the argument.  The
+    finite half cannot be JSON Schema and stays the loop's check.
+    """
+    assert META_PROPERTIES[TIMEOUT_PARAM]["exclusiveMinimum"] == 0
+    tool = a_tool("anything", None)
+    advertised_tool = advertised(tool.spec)
+    schema = advertised_tool.parameters["properties"][TIMEOUT_PARAM]
+    assert schema["exclusiveMinimum"] == 0
+    assert schema["type"] == "number"
 
 
 @pytest.mark.asyncio

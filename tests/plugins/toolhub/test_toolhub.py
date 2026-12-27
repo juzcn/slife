@@ -37,7 +37,6 @@ from slife2.clients.gateway import (
     sanitise,
 )
 from slife2.libs.host.config import (
-    ToolLoadSettings,
     ToolServerSettings,
     default_config,
     load_cached,
@@ -77,6 +76,7 @@ from tests.fakes import (
     plugin_transports,
     upstream_server,
     wait_until_settled,
+    with_tool_load,
 )
 
 #: The sections every file must have (SDD §4.1).  These homes are read through
@@ -153,7 +153,7 @@ def hub_for(
     search finds.  Only a name nothing here knows falls through to a blank
     plugin.
 
-    **The fake servers' tools are put in `tool_load.autoload`**, which is what a
+    **The fake servers' tools are put in `tool_schema.tool_load.autoload`**, which is what a
     test wants them to be: these are servers whose tools are in the model's
     list, so a test about naming, routing or the sanitiser is about that and not
     about having to load one first.  `load_fake_tools=False` is the opposite —
@@ -190,18 +190,13 @@ def hub_for(
     # The budget is a hundred by default, which is the right number and not a
     # testable one: a trim is how the eviction *order* is observed from outside,
     # and the order is only visible when something is over the cap.
-    config = replace(
+    base_settings = base.tool_load_policy.settings
+    config = with_tool_load(
         config,
-        tool_load=ToolLoadSettings(
-            threshold=threshold if threshold is not None else base.tool_load.threshold,
-            autoload=(
-                (
-                    *(base.tool_load.autoload if required_autoload else ()),
-                    *fake,
-                    *autoload,
-                )
-            ),
-        ),
+        *fake,
+        *autoload,
+        threshold=threshold,
+        autoload=base_settings.autoload if required_autoload else (),
     )
     wired = plugin_transports(config, connected, kwargs.get("client_factory"))
     # The embedder is the hub's own now: the catalogue is a file this process
@@ -1393,7 +1388,7 @@ async def test_a_servers_tools_are_on_demand_until_they_are_loaded() -> None:
 
     What the model is handed is the tools it has *loaded*, not everything
     installed: a server with ninety tools would otherwise cost a prompt on every
-    request.  Only `tool_load.autoload` starts a tool loaded — for a plugin's
+    request.  Only `tool_schema.tool_load.autoload` starts a tool loaded — for a plugin's
     and somebody else's alike — which is what the other tests in this file rely
     on when they put a fake server's names in it.
     """
@@ -1468,6 +1463,51 @@ async def test_a_load_past_the_cap_evicts_the_least_recently_used_tool(
     )
     assert "fake__boom" not in names(listed.data)
     assert {"fake__echo", "fake__read_file"} <= names(listed.data)
+
+
+@pytest.mark.asyncio
+async def test_a_load_past_a_small_cap_can_evict_several_tools_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The budget is the configured `threshold`, not the per-call name cap.
+
+    Loading two names when two old ones already fill a threshold of two evicts
+    both old ones and names both in `unloaded`: a load of several can unload
+    several, and a load that reaches the threshold without passing it evicts
+    none.
+    """
+    when = "2026-01-01T00:00:00+00:00"
+    monkeypatch.setattr("slife2.libs.store.catalogue.now", lambda: when)
+    async with Client(
+        hub_for(
+            connected={
+                "fake": lambda settings: upstream_server(),
+                "more": lambda settings: upstream_server(),
+            },
+            threshold=2,
+            load_fake_tools=False,
+            required_autoload=False,
+        )
+    ) as hub:
+        await hub.call_tool("list_tools", {})
+
+        when = "2026-01-02T00:00:00+00:00"
+        first = await call(
+            hub, "func_tool_load", {"names": ["fake__echo", "fake__boom"]}
+        )
+        when = "2026-01-03T00:00:00+00:00"
+        second = await call(
+            hub, "func_tool_load", {"names": ["more__echo", "more__boom"]}
+        )
+
+    assert first["ok"] is True, first["text"]
+    assert json.loads(first["text"])["unloaded"] == [], (
+        "two names at a threshold of two evict none"
+    )
+    assert second["ok"] is True, second["text"]
+    answer = json.loads(second["text"])
+    assert answer["loaded"] == ["more__echo", "more__boom"]
+    assert sorted(answer["unloaded"]) == ["fake__boom", "fake__echo"]
 
 
 @pytest.mark.asyncio
@@ -2410,7 +2450,7 @@ async def test_servers_does_not_count_a_dead_servers_tools_as_held() -> None:
 async def test_the_harness_trims_the_list_and_says_what_it_took() -> None:
     """`func_tool_unload`, the model's two ways to take tools out.
 
-    **The answer names what went**, and the names in `tool_load.autoload` are
+    **The answer names what went**, and the names in `tool_schema.tool_load.autoload` are
     refused rather than obeyed.  The budget itself is the store's
     (`tests/libs/store/test_toolsdb.py` has the counting); what this checks is
     the hop and the two ways to call it.
@@ -2498,7 +2538,7 @@ async def test_the_four_trim_outcomes_are_four_different_words() -> None:
     one.  The fourth, `no_load_state`, is the document families' and is the
     sibling test above.
 
-    **And `refused` is `tool_load.autoload`, not a set of the hub's own.**  The
+    **And `refused` is `tool_schema.tool_load.autoload`, not a set of the hub's own.**  The
     operator's entry below (`fake__echo`) is refused beside the required
     `tool_search`: the list that starts a tool loaded is the list the model may
     not empty, which is why one name a test loaded by hand still moves.
@@ -3317,7 +3357,9 @@ async def test_a_catalogue_answer_without_tools_fails_the_list(
     refuses to list anything, so the list fails and names what came back
     (SDD Appendix C, "a value that cannot be read is not a value that is absent").
     """
-    monkeypatch.setattr(ToolStore, "injectable", lambda self, sources: {"rows": []})
+    monkeypatch.setattr(
+        ToolStore, "injectable", lambda self, sources, visible=(): {"rows": []}
+    )
 
     async with Client(hub_for()) as hub:
         # **The plugins are waited for, because this test is about the
@@ -3352,7 +3394,9 @@ async def test_a_damaged_schema_fails_the_list_rather_than_reading_as_no_argumen
         "status": "enabled",
         "load_status": "loaded",
     }
-    monkeypatch.setattr(ToolStore, "injectable", lambda self, sources: {"tools": [row]})
+    monkeypatch.setattr(
+        ToolStore, "injectable", lambda self, sources, visible=(): {"tools": [row]}
+    )
 
     async with Client(hub_for()) as hub:
         with pytest.raises(ToolError, match="cannot read"):
@@ -3384,6 +3428,84 @@ async def test_a_catalogue_that_works_again_is_not_still_reported_broken(
 
     assert "turn_read" in names(listed.data)
     assert reported.data["catalogue"] == ""
+
+
+@pytest.mark.asyncio
+async def test_a_catalogue_failure_that_lands_while_the_ask_waits_is_the_one_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """**The catalogue's own failure is still named when the wait is where it landed.**
+
+    `list_tools(wait=True)` checks the catalogue before it waits out a dial
+    that outlived the refresh, and a listing whose merge is still embedding
+    when that check passes can fail during the wait.  The wait's retry then
+    leaves the plugin "connecting", and a check made only before the wait
+    reported that plugin as the one not answering — hiding the recorded
+    catalogue failure, which is the thing that actually went wrong (a cold
+    start whose changed tool descriptions had to be re-embedded).
+
+    The first listing is held until the ask has passed its first catalogue
+    check, so the failure provably lands inside the wait rather than before
+    it; the retry never answers, which is the state the gate below would
+    blame.
+    """
+    monkeypatch.setattr(_T.timeouts.ready, "list_settle", 0.2)
+    merge, _state = a_catalogue_that_cannot_record("agent")
+    monkeypatch.setattr(ToolStore, "merge", merge)
+    release = asyncio.Event()
+    listings = 0
+
+    class BlockedListing(FakeClient):
+        """First listing held across the refresh; the retry never answers."""
+
+        server_info = types.SimpleNamespace(name=plugin("agent").name)
+
+        async def list_tools(self) -> list[Any]:
+            nonlocal listings
+            listings += 1
+            if listings == 1:
+                await release.wait()
+                return [
+                    types.SimpleNamespace(
+                        name="echo",
+                        description="Echo.",
+                        input_schema={"type": "object"},
+                        meta=FOR_THE_MODEL,
+                    )
+                ]
+            await asyncio.Event().wait()
+            return []
+
+    def make(transport: Any, handler: Any) -> Any:
+        if transport is not UNUSED:
+            return make_client(transport, handler)
+        return BlockedListing()
+
+    # The check is read off the property; waiting for its first read is what
+    # tells the test the ask has passed it and is now in the wait.
+    checked = asyncio.Event()
+    original = Catalogue.failure.fget
+
+    def watched(self: Catalogue) -> str:
+        checked.set()
+        assert original is not None
+        return original(self)
+
+    monkeypatch.setattr(Catalogue, "failure", property(watched))
+
+    async with Client(
+        hub_for(connected={"agent": unused}, client_factory=make, autoload=("echo",))
+    ) as hub:
+        asked = asyncio.create_task(hub.call_tool("list_tools", {}))
+        await checked.wait()
+        release.set()
+        with pytest.raises(ToolError) as refused:
+            await asked
+
+    answer = str(refused.value)
+    assert "the tool catalogue is not working" in answer
+    assert "the embedding model is down" in answer
+    assert "a plugin is not answering" not in answer
 
 
 @pytest.mark.asyncio
@@ -3571,7 +3693,7 @@ async def test_a_configured_entry_becomes_a_process_that_answers(tmp_path) -> No
     )
 
     async with Client(hub) as client:
-        # The entry is not in `tool_load.autoload`, so its tool is *not* in the
+        # The entry is not in `tool_schema.tool_load.autoload`, so its tool is *not* in the
         # list yet and the model has to ask for it.  That is the whole of the
         # mechanism, end to end: no per-server flag, so the search-and-load path
         # is what puts a server's tools in front of a model.
@@ -3855,19 +3977,15 @@ async def test_an_edited_autoload_reaches_an_open_store(
     start, and an edit must not empty it behind the model's back.
     """
     monkeypatch.setenv("SLIFE2_DATA_DIR", str(tmp_path / "home"))
-    configs = {
-        "config": replace(
-            default_config(),
-            tool_load=ToolLoadSettings(threshold=100, autoload=()),
-        )
-    }
+    configs = {"config": with_tool_load(default_config(), threshold=100, autoload=())}
 
     def make_store() -> ToolStore:
         theirs = configs["config"]
+        settings = theirs.tool_load_policy.settings
         return ToolStore(
             catalogue_db(),
-            threshold=theirs.tool_load.threshold,
-            autoload=theirs.tool_load.autoload,
+            threshold=settings.threshold,
+            autoload=settings.autoload,
             known=configured_sources(theirs),
         )
 
@@ -3894,17 +4012,13 @@ async def test_an_edited_autoload_reaches_an_open_store(
     await catalogue.merge("toolhub", PLUGIN, [row])
     assert load_status() == UNLOADED
 
-    configs["config"] = replace(
-        configs["config"],
-        tool_load=ToolLoadSettings(threshold=100, autoload=("turn_read",)),
+    configs["config"] = with_tool_load(
+        default_config(), "turn_read", threshold=100, autoload=()
     )
     await catalogue.merge("toolhub", PLUGIN, [row])
     assert load_status() == LOADED
 
-    configs["config"] = replace(
-        configs["config"],
-        tool_load=ToolLoadSettings(threshold=100, autoload=()),
-    )
+    configs["config"] = with_tool_load(default_config(), threshold=100, autoload=())
     await catalogue.store()
     assert load_status() == LOADED, "an edit does not unload; it stops protecting"
 

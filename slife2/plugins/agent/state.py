@@ -15,6 +15,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
+from slife2.libs.live_context.contract import MessagesPolicy
 from slife2.libs.turn.loop import AgentLoop, TurnResult
 from slife2.libs.turn.messages import Message, Usage
 
@@ -218,16 +219,14 @@ class Loop:
     #: (see `accepts_images`): a model switch moves it, and a conversation whose
     #: model left the config keeps the budget it started on.
     prompt_window: int
-    #: **The iteration cap this conversation started on**, read where the model is
-    #: read — at the start, from the config as it was then — and not per turn.
-    #: `AgentCore.loop_for` runs on every turn, so taking it from the live config
-    #: would let an operator's edit change the terms of a turn already in flight.
-    max_iterations: int
-    #: The fraction of the **prompt budget** at which this conversation's turns
-    #: compact themselves, or 0 for manual-only.  Read when the conversation
-    #: starts — the same moment and the same reason as `max_iterations`: an
-    #: operator's edit must not change the terms of a conversation already
-    #: running.
+    #: The context policy this conversation started on.  Its compaction half
+    #: renders the live view, applies the selection and prices the view left.
+    #: Read when the conversation starts — the same moment as the model: an edit
+    #: must not change the terms of a conversation already running.
+    policy: MessagesPolicy
+    #: The `messages.live_context` surface's shared `compact_at`, snapshotted
+    #: with the policy when the conversation starts; the automatic pass fires
+    #: when the last measured call crosses it.
     compact_at: float
     messages: list[Message]
     lock: asyncio.Lock
@@ -248,25 +247,18 @@ class Loop:
     #: is set there), and it is cleared by the same `finally`, so a later turn can
     #: never answer for one this one took.
     injected: list[Pending] = field(default_factory=list)
-    #: The live ids this turn's compaction has hidden from its own later model
-    #: calls.  **Turn-scoped, and never part of the record**: the loop's list,
-    #: the saved row and the store's `covered` are the full conversation; this
-    #: is only the projection the model runs on (`slife2.libs.turn.compact`).
-    #: Ids rather than message objects, so hiding one does not renumber the rest
-    #: and a rebuilt list addresses the same messages.  Cleared when a turn
-    #: starts, so a hidden message cannot outlive the turn that hid it.
-    hidden: set[str] = field(default_factory=set)
-    #: Whether this turn's automatic compaction has stopped asking.  Set when
-    #: the selector keeps everything (`dropped == 0`) or fails: that is a
-    #: decision about the whole context, not something to re-ask on every
-    #: iteration.  A later successful call — the model's own — clears it, and so
-    #: does a new turn.  A compaction that drops something leaves it false, so
-    #: the next crossing of `compact_at` asks again.
-    compact_hold: bool = False
+    #: The selected kind's live state (`slife2.libs.live_context.contract`):
+    #: the saved selection the conversation is made of and the turn-scoped
+    #: working fields (the hidden set, the compaction hold, the rebuild flag,
+    #: the turn's opening).  **Runtime-owned and opaque here** — the kind's
+    #: runtime reads, mutates and encodes it — so a different kind changes no
+    #: field on this loop.  Turn-scoped fields are reset by
+    #: `MessagesRuntime.new_turn` when a turn starts.
+    live_state: Any = None
     #: **Whether this conversation is an organization run**, from the post its
-    #: claim holds.  A term of the conversation like `max_iterations`, but one
-    #: that can move while it runs: `peer_agent_take_post` changes the claim and
-    #: the next turn's `_approve` schema follows (`AgentCore.run_turn_into`).
+    #: claim holds.  A term of the conversation, but one that can move while it
+    #: runs: `peer_agent_take_post` changes the claim and the next turn's
+    #: `_approve` schema follows (`AgentCore.run_turn_into`).
     org_mode: str = "classic"
     #: The post and profile this conversation's **current system prompt** was
     #: rendered with.  The claim is the binding; this pair is how the next turn
@@ -283,58 +275,16 @@ class Loop:
     #: kept so a turn with no post change can stat the snapshot without reading
     #: the config again.
     staffing_mesh: tuple[str, int, str, str] | None = None
-    #: Which turns of the log `messages` is made of, in order — the agent's copy
-    #: of the live-context list the store persists.  Held here rather than read
-    #: per turn because it *is* the in-memory state: `rebuild` is handed it and
-    #: answers with its replacement, and the two must be the same list or a
-    #: keep-list would name turns the messages do not have.
-    turn_ids: list[int] = field(default_factory=list)
-    #: How many of `messages` those ids account for — the system prompt, then
-    #: each turn in the list, in order.  What follows is the **carried tail**:
-    #: messages this conversation holds that no turn in the list covers, which a
-    #: rebuild takes back verbatim rather than reconstructing.
-    #:
-    #: **The ids have to describe a *prefix*, and that is the invariant the whole
-    #: count rests on.**  `_context_rebuild`'s body hands `len(messages) - covered`
-    #: to the store as "how many messages at the end no turn accounts for", and
-    #: the store re-appends `messages[-carried:]` — so an unbacked run that is not
-    #: at the end would be read off the wrong end of the list entirely.
-    #:
-    #: A turn is unbacked only while its write is *pending*: it was interrupted
-    #: (the caller is gone) or its caller was cancelled during the save of a turn
-    #: that had already finished.  `Recorder.settle_record` takes the id up on the next
-    #: turn and the messages become addressable.  **A write that is refused is a
-    #: hard failure**: the turn's messages are rolled back to this prefix, so a
-    #: silent unaddressable run cannot be left behind.  A count is enough here
-    #: because of that rule, and it is what lets a rebuild replace the turns
-    #: without destroying a message that has no turn to be replaced by.
-    covered: int = 0
     #: The write of a turn whose caller could not wait for it, kept until the
     #: turn that follows can take up the id it answered with — see
     #: `Recorder.settle_record`.
     #:
-    #: **The id is what makes the run backed, and the write is where it is.**  The
-    #: write is detached because an interrupted caller cannot await and a
-    #: cancellation would cancel an awaited one at its next checkpoint, so by the
-    #: time the turn ends it has not answered.  Left unclaimed for good, the
-    #: turn's messages would stay in the carried run — and once one turn has left
-    #: a run there, the guard below (`covered == before`) is never true again,
-    #: because a rebuild re-appends the run at the end of a list `covered` does
-    #: not count.  Every later turn would then be unaddressable *and*
-    #: recallable: its id never joins `turn_ids`, so `annotate_turn` never writes
-    #: a footnote the model can name it by, while the row is in the log for a
-    #: query recall to find — and the store would render that turn from its row
-    #: and re-append the same messages verbatim, so the exchange appears twice in
-    #: the list the turn runs on.
-    #:
-    #: Set only when the turn began on a wholly backed list (`covered == began`),
-    #: because that is what makes its id describe the whole of what follows that
-    #: prefix.  A refused write does not leave the run: `Recorder.settle_record` rolls it
-    #: back (a hard failure).
-    #:
-    #: **The outcome and item travel with the task** so that `Recorder.settle_record` can
-    #: write the turn's footnote in the same step that claims its id
-    #: (`PendingRecord` says why the two cannot be separated).
+    #: **The write is detached because an interrupted caller cannot await** (and
+    #: a cancellation would cancel an awaited one at its next checkpoint), so
+    #: by the time the turn ends it has not answered.  The next turn settles the
+    #: task, claims the id and writes the footnote in the same step
+    #: (`address_turn`); a refused write rolls the turn back instead.  **The
+    #: outcome and item travel with the task** so that one step can do both.
     record_pending: PendingRecord | None = None
     #: **Set when this conversation has been removed.**  A message already
     #: queued on the loop is waiting for the lock; when it gets in, this is what
@@ -366,7 +316,7 @@ class Loop:
     #: value guard, because a queued turn may have replaced it first).
     turn_token: str = ""
     #: The loop running this turn, or None when the conversation is idle.  The
-    #: `_turn_compact` handler reads its last measured call — the figure the
+    #: `_context_compact` handler reads its last measured call — the figure the
     #: status bar is showing — and the turn that set it clears it on the way out
     #: under the same value guard `turn_token` uses.
     live: AgentLoop | None = None
@@ -424,18 +374,6 @@ class Loop:
     #: Written by the recorder and pruned to the live list on every record.
     kept_images: dict[str, str] = field(default_factory=dict)
 
-    #: The index in `messages` where this turn's opening sits.  **The record's
-    #: slice, and the prefix rule's boundary**, and the reason it is a field
-    #: rather than the local it used to be: `_context_rebuild` can replace the
-    #: historical prefix under a running turn, which moves the opening.  The
-    #: tool body updates this; `run_turn_into` slices the record from it.
-    turn_opening: int = 0
-    #: Whether this turn's automatic `_context_rebuild` has been tried.  It is
-    #: set at the first boundary *before* the harness's call, because a hub hop
-    #: that fails never reaches the tool's body; the attempt is the turn's one
-    #: automatic rebuild, whether or not it ran, and after it the tool is the
-    #: model's to call.  Reset with `hidden` when a turn starts.
-    rebuilt: bool = False
     #: The last turn's last model call, in tokens — the figure the status bar
     #: shows.  Set from the restored last turn and after every turn; 0 for a
     #: conversation that has not run one.  Not estimated from `messages`: what

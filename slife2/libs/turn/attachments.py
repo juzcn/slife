@@ -41,13 +41,16 @@ saying whether it was attached; a kind the model does not declare is named and
 not sent.  Document and audio parts have no cabinet row: the record keeps a
 note naming what was sent, while images still go through `keep_images`.
 
-**And a turn that dies at the provider drops them.**  A picture a provider
-refuses is refused again on every request that carries it, and a failed turn's
-messages are re-sent by every turn that follows — so one bad attachment would
-otherwise end the conversation, and in a server process that outlives the
-terminal there would be no way back.  The repair is `drop`, and it leaves the
-same sentence in the live list that the row keeps: the two never disagree about
-a picture that is no longer in hand.
+**And a turn the provider refuses drops them.**  A picture a provider refuses is
+refused again on every request that carries it, and a failed turn's messages
+are re-sent by every turn that follows — so one bad attachment would otherwise
+end the conversation, and in a server process that outlives the terminal there
+would be no way back.  The repair is `drop`, and it leaves the same sentence in
+the live list that the row keeps: the two never disagree about a picture that is
+no longer in hand.  **Only a refusal triggers it**: a transient failure — a
+timeout, a dropped connection, a rate limit, a 5xx, a stalled stream — refused
+nothing, so the pictures stay for the retry
+(`slife2.plugins.agent.core.repaired_error`).
 """
 
 from __future__ import annotations
@@ -767,9 +770,10 @@ def cabinet_unreachable(refusal: str, exc: Exception) -> str:
 #: twice *to the model*.  This one is an error line, and it has to say what the
 #: note cannot — that something went wrong, and that nothing is broken.
 DROPPED_IMAGES = (
-    "The turn failed, so the attached image(s) were dropped from the "
-    "conversation — a picture the provider refuses is refused by every turn "
-    "after it. Send the picture again in a new message to attach it again."
+    "The provider refused the request, so the attached image(s) were dropped "
+    "from the conversation — a picture the provider refuses is refused by "
+    "every turn after it. Send the picture again in a new message to attach "
+    "it again."
 )
 
 
@@ -788,13 +792,13 @@ def drop(
     no reference and keeps the note.
 
     **In place, which is the caller's need rather than a convenience.**  This runs
-    when a turn has failed, and what it repairs is the live list the *next* turn
-    runs on — a copy would leave the poisoned parts exactly where they were.  The
-    failure need not be the provider's: a hub or transport failure can take the
-    picture with it, which is the deliberate trade `repaired_error` states.  `slife2.libs.store.db.strip_images` answers the same question for a list on its way
-    to disk and it copies instead, because its caller's conversation may still be
-    reasoning about the picture; that is the whole of the difference between them,
-    and the note they leave is `image_note`.
+    when the provider has refused the turn, and what it repairs is the live list
+    the *next* turn runs on — a copy would leave the poisoned parts exactly
+    where they were.  `slife2.libs.store.db.strip_images` answers the same
+    question for a list on its way to disk and it copies instead, because its
+    caller's conversation may still be reasoning about the picture; that is the
+    whole of the difference between them, and the note they leave is
+    `image_note`.
 
     **The count rather than a boolean, because it is what the caller has to say.**
     A turn that failed with a picture in the conversation has been repaired, and

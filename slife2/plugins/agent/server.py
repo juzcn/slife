@@ -12,8 +12,9 @@ one of its subagents, an agent it made and owns (`subagent_create`, SDD §3.5). 
 caller submits a user message under that key and gets
 that turn's answer back.  The management surface a client uses is
 `send_message`, `transcript` (what a window that has just opened asks
-for), `subagents` (the list a conversation switcher offers), and `watch` (the
-live read of a conversation the caller is not running).  `_check_new_input` is
+for), `reset` (clear the context, the way out of a conversation that outgrew
+its window), `subagents` (the list a conversation switcher offers), and `watch`
+(the live read of a conversation the caller is not running).  `_check_new_input` is
 not part of that surface: it is the name a message arriving mid-turn is
 delivered under, and it is declared here because the pair the harness writes
 into a conversation has to name a tool the request carries.
@@ -92,7 +93,6 @@ from slife2.libs.turn.tools import (
     ATTACH_IMAGE,
     CHECK_NEW_INPUT,
     CONTEXT_USAGE,
-    TURN_COMPACT,
 )
 
 from . import membership, model_tools
@@ -108,7 +108,6 @@ __all__ = [
     "ATTACH_IMAGE",
     "CHECK_NEW_INPUT",
     "CONTEXT_USAGE",
-    "TURN_COMPACT",
     "SUBAGENT_CREATE",
     "SUBAGENT_REMOVE",
     "Pending",
@@ -121,12 +120,10 @@ __all__ = [
 SERVER_NAME = AGENT_SERVER_NAME
 
 #: This server's key in the config's `servers:` table, and so the name the
-#: launcher starts it under.  **The same word as the `agent:` section and not a
-#: coincidence**: that section is this plugin's settings (`AgentSettings`) and
-#: the endpoint in `servers:` is where they are served from, so `PLUGINS` files
-#: one row under the one key both halves are named by.  Declared here like every
-#: other plugin's, because `serve_plugin` takes it and a literal at the call site
-#: is the only other way to say it.
+#: launcher starts it under.  `PLUGINS` files its row under the same key, and
+#: `serve_plugin` takes it.  Declared here like every other plugin's, because
+#: `serve_plugin` takes it and a literal at the call site is the only other way
+#: to say it.
 CONFIG_KEY = "agent"
 
 INSTRUCTIONS = (
@@ -204,7 +201,7 @@ def build_server(
     mcp: FastMCP = house_server(
         SERVER_NAME, instructions=INSTRUCTIONS, lifespan=lifespan
     )
-    core.register_tools(mcp)
+    core.register_tools(mcp, config)
     model_tools.register_tools(mcp, core)
     membership.register_tools(mcp, core, mesh_client=mesh_client)
     return mcp
@@ -218,10 +215,8 @@ def main(argv: list[str] | None = None) -> int:
     other line carries, and it is the thing a person checking "did my `--model`
     take" is looking for.
 
-    The address comes from `config.server("agent")`, which is `config.agent.server`
-    (`AgentSettings.server`): the agent's settings are the `agent:` section and
-    its endpoint is the `servers:` entry of the same name, and `PLUGINS` files
-    both under the second.
+    The address comes from `config.server("agent")`, the `servers:` entry this
+    plugin is named by; `PLUGINS` files it under the same key.
     """
     return serve_plugin(
         argv,

@@ -25,7 +25,6 @@ import re
 import sqlite3
 import threading
 import time
-from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -37,7 +36,7 @@ from fastmcp.exceptions import ToolError
 
 from slife2.helpers.clock import at
 from slife2.libs.harness.dumps import text_size
-from slife2.libs.host.config import ToolResultSettings, load
+from slife2.libs.host.config import load
 from slife2.libs.host.paths import agent_dir, data_dir
 from slife2.libs.plugin.audience import conversation_meta, for_the_model
 from slife2.libs.store import index as store_index
@@ -65,7 +64,7 @@ from slife2.plugins.cabinet.store import (
     slug,
     store_of,
 )
-from tests.fakes import FailingEmbedder, StubEmbedder
+from tests.fakes import FailingEmbedder, StubEmbedder, with_tool_result
 
 pytestmark = pytest.mark.unit
 
@@ -191,6 +190,27 @@ async def test_a_call_that_does_not_say_whose_it_is_gets_nowhere() -> None:
     async with Client(cabinet()) as client:
         with pytest.raises(ToolError, match="did not say which conversation"):
             await ask(client, "note_list", agent="")
+
+
+@pytest.mark.asyncio
+async def test_the_kind_schema_states_the_four_documents() -> None:
+    """The closed kind domain is in the schema, so a bad kind never reaches the body."""
+    async with Client(cabinet()) as client:
+        tools = {tool.name: tool for tool in await client.list_tools()}
+
+    assert tools["cabinet_search"].input_schema["properties"]["kind"]["enum"] == [
+        "",
+        "note",
+        "diary",
+        "file",
+        "report",
+    ]
+    assert tools["cabinet_summarize"].input_schema["properties"]["kind"]["enum"] == [
+        "note",
+        "diary",
+        "file",
+        "report",
+    ]
 
 
 # --- notes: create, replace, delete -------------------------------------------
@@ -1110,7 +1130,7 @@ async def test_an_image_is_stored_once_and_read_back_as_a_data_url() -> None:
         first = await payload(client, "image_save", url="data:image/png;base64,AAAA")
         again = await payload(client, "image_save", url="data:image/png;base64,AAAA")
         read = await payload(client, "image_source", key=first["key"])
-        with pytest.raises(ToolError, match="kind must be one of"):
+        with pytest.raises(ToolError, match="'note', 'diary', 'file' or 'report'"):
             await ask(client, "cabinet_search", kind=IMAGE)
         browsed = await payload(client, "cabinet_search")
 
@@ -1298,7 +1318,7 @@ async def test_a_binary_sniff_beats_a_wrong_guess() -> None:
 async def test_a_saved_file_is_read_in_windows_like_a_dump() -> None:
     """**The same window over a file that `dump_read` gives a dump.**
 
-    The file on disk stays whole; the answer is bounded by `tool_result.bytes`
+    The file on disk stays whole; the answer is bounded by `messages.tool_result.bytes`
     and `next` names the line the following window starts at.
     """
     source = data_dir() / "long.txt"
@@ -2492,7 +2512,7 @@ async def test_dump_save_answers_the_files_size_and_a_relative_path() -> None:
 async def test_a_dump_read_never_returns_more_than_the_budget() -> None:
     """**The property the arrangement rests on**, and not a nicety.
 
-    A reader of ours handing back more than `tool_result.bytes` would be one
+    A reader of ours handing back more than `messages.tool_result.bytes` would be one
     system at both ends of a loop: the harness truncates a result, the model
     reads it back, and the truncation fires again on our own tool's answer.  So
     the bound is on the whole answer — envelope included, which is why the
@@ -2500,7 +2520,7 @@ async def test_a_dump_read_never_returns_more_than_the_budget() -> None:
     """
     body = dump_body()
     await save_dump("call_big", body)
-    tight = replace(load(), tool_result=ToolResultSettings(bytes=2_048))
+    tight = with_tool_result(load(), bytes=2_048)
 
     async with Client(build_server(tight, embedder=StubEmbedder())) as client:
         answer = await ask(client, "dump_read", call="call_big")
@@ -2521,14 +2541,14 @@ async def test_a_dump_read_never_returns_more_than_the_budget() -> None:
 async def test_a_budget_edit_reaches_the_next_dump_read() -> None:
     """**The reader's budget is read per call, not captured at boot.**
 
-    The harness reads `tool_result.bytes` live, and the reader's cap and that
+    The harness reads `messages.tool_result.bytes` live, and the reader's cap and that
     budget are one number.  A cabinet that captured the boot snapshot would
     diverge from it after an operator edit until a restart — the reader handing
     back more (or less) than the budget.  The source seam is what makes the
     reader follow the file on the next call.
     """
     await save_dump("call_live", dump_body())
-    live = replace(load(), tool_result=ToolResultSettings(bytes=2_048))
+    live = with_tool_result(load(), bytes=2_048)
 
     def source() -> Any:
         return live
@@ -2538,7 +2558,7 @@ async def test_a_budget_edit_reaches_the_next_dump_read() -> None:
     ) as client:
         tight = await ask(client, "dump_read", call="call_live")
         # An operator raises the budget; the next read follows without a restart.
-        live = replace(live, tool_result=ToolResultSettings(bytes=8_192))
+        live = with_tool_result(live, bytes=8_192)
         wider = await ask(client, "dump_read", call="call_live")
 
     assert text_size(tight) <= 2_048
@@ -2946,7 +2966,7 @@ async def test_a_long_matched_line_keeps_its_addresses_and_is_marked_cut() -> No
     assert match["text"].startswith("start ")
     assert 0 < len(match["text"]) < len(body)
     assert len(match["text"]) <= len("start ") + cabinet_server.GREP_AFTER_CHARS
-    assert text_size(json.dumps(found)) <= load().tool_result.bytes
+    assert text_size(json.dumps(found)) <= load().tool_result_policy.settings.bytes
 
 
 @pytest.mark.asyncio
@@ -2989,7 +3009,7 @@ async def test_a_mid_line_match_gets_a_window_around_it() -> None:
     assert window["text"] == match["text"], (
         "`text_char` is the address the same window is read back from"
     )
-    assert text_size(json.dumps(found)) <= load().tool_result.bytes
+    assert text_size(json.dumps(found)) <= load().tool_result_policy.settings.bytes
 
 
 @pytest.mark.asyncio
@@ -3035,7 +3055,7 @@ async def test_a_huge_pattern_is_not_quoted_back() -> None:
         )
 
     assert json.loads(answer)["matched"] == 0
-    assert text_size(answer) <= load().tool_result.bytes
+    assert text_size(answer) <= load().tool_result_policy.settings.bytes
 
 
 @pytest.mark.asyncio
@@ -3096,7 +3116,7 @@ async def test_a_dump_is_addressed_by_its_marker_and_never_searched() -> None:
 
     async with Client(cabinet()) as client:
         anywhere = await payload(client, "cabinet_search", keywords=[WORD])
-        with pytest.raises(ToolError, match="kind must be one of"):
+        with pytest.raises(ToolError, match="'note', 'diary', 'file' or 'report'"):
             await ask(client, "cabinet_search", keywords=[WORD], kind=DUMP)
         read = await payload(client, "dump_read", call="call_word")
 

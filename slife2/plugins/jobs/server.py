@@ -390,9 +390,8 @@ def build_server(
             offset: How many jobs to skip — that is how you page.
 
         Returns:
-            `jobs` — one row per job: `name`, `tool`, `description`, `status`
-            (`enabled` or `error`), and `error` when it did not load — plus
-            `total`, `limit` and `offset`.
+            `jobs` (each with `name`, `tool`, `description`, `status`, optional
+            `error`), `total`, `limit` and `offset`.
         """
         # The first ask for a home scans its folder, and a job file's top-level
         # code is model-written and may be slow; the shared loop carries every
@@ -423,8 +422,7 @@ def build_server(
             name: The job's name, bare or as its `tool` row.
 
         Returns:
-            `name`, `code` — the source as written — and `error`, which is
-            empty for a job that loaded.
+            `name`, `code`, and `error` (empty when it loaded).
         """
         job = await off_loop(_refused, name)
         try:
@@ -468,7 +466,7 @@ def build_server(
             code: The job's complete Python source.
 
         Returns:
-            `name`, the `tool` the model calls (`job__<name>`), and `status`.
+            `name`, `tool` (`job__<name>`), and `status`.
         """
         name = name.strip()
         if not name:
@@ -573,7 +571,7 @@ def build_server(
             name: The job's name, bare or as its `tool` row.
 
         Returns:
-            `name` and `removed`, which a success makes true.
+            `name` and `removed` (`true`).
         """
         job = await off_loop(_refused, name)
         try:
@@ -606,9 +604,8 @@ def build_server(
                 function's own parameter names.
 
         Returns:
-            `name`, `ok` — whether the job completed — and `text`, its result or
-            the sentence saying why it failed. An unknown or unloaded job is
-            refused as a failed call, not returned as an `ok` false result.
+            `name`, `ok` (whether the job completed), and `text` (its result or the
+            refusal).
         """
         job = await off_loop(_refused, name)
         if not job.ok:

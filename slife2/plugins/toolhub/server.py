@@ -76,7 +76,7 @@ The list the model gets is not everything
 that exist.**  Three tools find, list and load (`tool_search`, `tool_list`,
 `func_tool_load`), one reads a skill, and everything else arrives on demand: a
 server with ninety tools is a catalogue entry until one of them is wanted, and
-so is a plugin's tool the operator did not put in `tool_load.autoload` — the
+so is a plugin's tool the operator did not put in `tool_schema.tool_load.autoload` — the
 list of names that are wanted every turn, which neither the budget nor the
 model's own unload may take back.  The catalogue is where that state lives, in
 the home's own `agents/tools.db`, so a tool loaded in one conversation is
@@ -84,12 +84,12 @@ loaded for the next, and a tool loaded yesterday is still loaded after a
 restart — the two things a snapshot in this process could never do.
 
 The budget that bounds it is enforced **when a load would pass the cap**: the
-load evicts the least recently used tool(s) over `tool_load.threshold` and
+load evicts the least recently used tool(s) over `tool_schema.tool_load.threshold` and
 names what it took, so the list never grows past the budget between turns.
 `func_tool_unload` is a normal model tool for taking named tools out of the
-list; a name in `tool_load.autoload` is refused.  The machines' own pairs —
-`_check_new_input`, `_turn_compact` and `_context_rebuild` — are still written
-into conversations and declared in the model's list; `tool_load.autoload` is
+list; a name in `tool_schema.tool_load.autoload` is refused.  The machines' own pairs —
+`_check_new_input`, `_context_compact` and `_context_rebuild` — are still written
+into conversations and declared in the model's list; `tool_schema.tool_load.autoload` is
 where they are kept from leaving.
 
 Why the tools are *here* and not in the agent
@@ -248,8 +248,14 @@ from slife2.libs.store.catalogue import (
 )
 from slife2.libs.store.index import Embedder
 from slife2.libs.store.textindex import terms
+from slife2.libs.tool_load.contract import MAX_LOAD_NAMES, ToolLoadTool
 from slife2.libs.turn import attachments
-from slife2.libs.turn.tools import FUNC_TOOL_UNLOAD as _FUNC_TOOL_UNLOAD
+from slife2.libs.turn.tools import (
+    FUNC_TOOL_LOAD as _FUNC_TOOL_LOAD,
+)
+from slife2.libs.turn.tools import (
+    FUNC_TOOL_UNLOAD as _FUNC_TOOL_UNLOAD,
+)
 from slife2.libs.turn.tools import as_tool_text
 
 logger = logging.getLogger(__name__)
@@ -303,7 +309,7 @@ DECLARABLE_CATEGORIES = frozenset({SKILL, CLI, MCP, REST, JOB})
 
 #: The tools this process serves a *model* to read and manage its own tool
 #: list.  Named here because they are also what the operator's
-#: `tool_load.autoload` keeps from leaving: see `Catalogue.autoload`.
+#: `tool_schema.tool_load.autoload` keeps from leaving: see `Catalogue.autoload`.
 #:
 #: **`tool_list` is the browse, and `tool_search` is the other half.**  One
 #: ranks what matches a question; the other pages what exists, in an order the
@@ -312,7 +318,7 @@ DECLARABLE_CATEGORIES = frozenset({SKILL, CLI, MCP, REST, JOB})
 #: answer shape (SDD §7.5).
 TOOL_SEARCH = "tool_search"
 TOOL_LIST = "tool_list"
-FUNC_TOOL_LOAD = "func_tool_load"
+FUNC_TOOL_LOAD = _FUNC_TOOL_LOAD
 
 #: The three **source** names the families file their rows under: `skills` and
 #: `cli` are documents, `job` is callable code.  They are defined in
@@ -364,13 +370,6 @@ INSTRUCTIONS = (
     "are connected. This server is called by the agent, not by a model: the "
     "tools it lists are what the agent offers onwards."
 )
-
-#: How many names one `func_tool_load` may carry.  Each name is its own
-#: catalogue write and its own embedding call — the loop is a `for` over a hop
-#: rather than a batch — and a load evicts what is over the budget, so a list
-#: longer than the budget holds is one the load itself trims at the price of
-#: embedding everything in it.
-MAX_LOAD_NAMES = 50
 
 
 def model_name(server: str, tool: str, category: str) -> str:
@@ -556,10 +555,11 @@ class Catalogue:
                 return found
             if found is not None:
                 if theirs is not None:
+                    settings = theirs.tool_load_policy.settings
                     await off_loop(
                         found.reconfigure,
-                        threshold=theirs.tool_load.threshold,
-                        autoload=theirs.tool_load.autoload,
+                        threshold=settings.threshold,
+                        autoload=settings.autoload,
                         known=configured_sources(theirs),
                     )
                     self._configs[key] = theirs
@@ -587,7 +587,7 @@ class Catalogue:
         machine and takes `remember` instead.
 
         **Nothing about the operator's list travels with a merge.**  Which tools
-        start loaded is `tool_load.autoload`, read where the catalogue is opened
+        start loaded is `tool_schema.tool_load.autoload`, read where the catalogue is opened
         (`ToolStore.autoload`), and a merge only seeds a *new* row from it.  The
         old `autoload` a plugin declared here was a fact about a section; the
         list is about the model's tool names, and those are the hub's own
@@ -864,6 +864,23 @@ class Catalogue:
             for name in await off_loop((await self.store()).forget_source, source)
         ]
 
+    def _visible_harness_tools(self) -> tuple[str, ...]:
+        """The selected live_context policy's model-visible harness tools.
+
+        **Read from the home's config**, because the kind owns its tool names:
+        the two `_`-prefixed pairs a kind writes are names only that kind's
+        policy can pass the catalogue's gate.  A catalogue built without a
+        config callable (a test's fixed store) answers for the shipped policy.
+        """
+        from slife2.libs.live_context import shipped_messages_policy
+
+        policy = (
+            self._config().messages_policy
+            if self._config is not None
+            else shipped_messages_policy()
+        )
+        return policy.model_visible_tools()
+
     async def injectable(self, sources: Sequence[str]) -> dict[str, Any]:
         """The tools the model may be given now.
 
@@ -871,10 +888,14 @@ class Catalogue:
         holding the connections, and a source is live when its tool list is in
         hand.  See `ToolStore.injectable`.
         """
-        return await off_loop((await self.store()).injectable, list(sources))
+        return await off_loop(
+            (await self.store()).injectable,
+            list(sources),
+            self._visible_harness_tools(),
+        )
 
     async def autoload(self) -> frozenset[str]:
-        """The names the model may not unload: this home's `tool_load.autoload`.
+        """The names the model may not unload: this home's `tool_schema.tool_load.autoload`.
 
         **One list, three answers.**  These are the names that start loaded
         (`seed_autoload`), the names the budget may never take (`evict`), and
@@ -887,12 +908,16 @@ class Catalogue:
     async def evict(self, sources: Sequence[str]) -> list[str]:
         """Trim the loaded set to the configured budget; name what it took out.
 
-        The names the budget may never touch come from `tool_load.autoload`, read
+        The names the budget may never touch come from `tool_schema.tool_load.autoload`, read
         once where the store is opened.  Nothing about a *source* is passed here:
         which tools are protected is a fact about the names the model calls, not
         about which server happens to offer them.
         """
-        found = await off_loop((await self.store()).evict, list(sources))
+        found = await off_loop(
+            (await self.store()).evict,
+            list(sources),
+            self._visible_harness_tools(),
+        )
         return [str(name) for name in found]
 
     async def route(self, name: str) -> dict[str, Any] | None:
@@ -1815,7 +1840,8 @@ TOOL_SEARCH_PARAMETERS: dict[str, Any] = {
 TOOL_SEARCH_DESCRIPTION = (
     "Find a tool by what it does, across the whole catalogue — including MCP, "
     "REST API, CLI and SKILL tools. By default it includes tools already in "
-    "your list; `unloaded_only` narrows it to the rest. The answer is the one "
+    "your list; `unloaded_only` narrows it to the rest. Give at least one "
+    "keyword or sentence; both empty is refused. The answer is the one "
     "search answer: `results` (the tools in the order they are meant to be "
     "read — the caller's words first, then by meaning), `best` (the highest "
     "meaning score on the page, `null` when nothing was scored by meaning), "
@@ -1882,60 +1908,14 @@ TOOL_LIST_DESCRIPTION = (
     "not answer."
 )
 
-FUNC_TOOL_LOAD_PARAMETERS: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "names": {
-            "type": "array",
-            "items": {"type": "string"},
-            "description": (
-                "The tool names, as `tool_search` reports them: bare for "
-                "slife2's own tools, '{server}__{tool}' for a server's. One or "
-                "several."
-            ),
-        }
-    },
-    "required": ["names"],
-}
-
-#: What loading is *for*: it is what puts a tool in the list the model is
-#: *shown*.  A name can be called without being loaded — routing looks it up in
-#: the catalogue and never asks `load_status` (`Catalogue.route`).  Loading past
-#: the cap evicts the least recently used tool(s) and names them in `unloaded`.
-FUNC_TOOL_LOAD_DESCRIPTION = (
-    "Put tools into the list you are shown before each request. A name from "
-    "`tool_search` can be called without loading; loading is what keeps it in "
-    "that list. The answer names what was `loaded`, what was `refused` (with a "
-    "reason for each refusal), and what was `unloaded`. Loading past the cap "
-    "automatically evicts the least recently used tool(s)."
-)
-
-FUNC_TOOL_UNLOAD_PARAMETERS: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "names": {
-            "type": "array",
-            "items": {"type": "string"},
-            "description": (
-                "The tools to take out of your list, as `tool_search` reports "
-                "them. One or several."
-            ),
-        }
-    },
-    "required": ["names"],
-}
-
-FUNC_TOOL_UNLOAD_DESCRIPTION = (
-    "Take tools out of your list. Name the ones you are done with; a tool the "
-    "list always starts with is refused. The answer names what went."
-)
-
 
 def local_tools(
     catalogue: Catalogue,
     live_sources: Callable[[], list[str]],
     refresh_declared: Callable[[], Awaitable[None]],
     stale_sources: Callable[[], Mapping[str, str]] | None = None,
+    *,
+    policy_tools: Sequence[ToolLoadTool] = (),
 ) -> list[LocalTool]:
     """What this process serves a model itself: the four it reads and manages
     tools with.
@@ -1943,7 +1923,11 @@ def local_tools(
     **These are the set-level tools, and that is why they are here.**  Which
     tools exist, which of them the model is holding, and what the budget takes
     back are all questions about the *whole* catalogue — so the process that
-    owns the set answers them, and no plugin can.  Everything else a model can
+    owns the set answers them, and no plugin can.  `tool_search` and
+    `tool_list` are the hub's fixed discovery tools; `func_tool_load` and
+    `func_tool_unload` are the selected `tool_schema.tool_load` kind's own
+    descriptors (`policy_tools`), served here by role like every policy's
+    tools.  Everything else a model can
     *call* is served by a plugin: bare-named when it is that plugin's own tool
     (`turn_read`), `{server}__{tool}` when it is an entry under `mcp:`.  What the hub
     kept when `skill_use` moved out to `slife2-skills` is exactly this remainder,
@@ -2084,6 +2068,10 @@ def local_tools(
         # and a name already out of the list is the state the model asked for.
         return _unload_answer(found)
 
+    bodies: dict[str, Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]] = {
+        "load": load,
+        "unload": unload,
+    }
     return [
         LocalTool(
             tool=UpstreamTool(
@@ -2105,25 +2093,18 @@ def local_tools(
             ),
             run=page,
         ),
-        LocalTool(
-            tool=UpstreamTool(
-                name=FUNC_TOOL_LOAD,
-                server=CONFIG_KEY,
-                tool=FUNC_TOOL_LOAD,
-                description=FUNC_TOOL_LOAD_DESCRIPTION,
-                parameters=FUNC_TOOL_LOAD_PARAMETERS,
-            ),
-            run=load,
-        ),
-        LocalTool(
-            tool=UpstreamTool(
-                name=FUNC_TOOL_UNLOAD,
-                server=CONFIG_KEY,
-                tool=FUNC_TOOL_UNLOAD,
-                description=FUNC_TOOL_UNLOAD_DESCRIPTION,
-                parameters=FUNC_TOOL_UNLOAD_PARAMETERS,
-            ),
-            run=unload,
+        *(
+            LocalTool(
+                tool=UpstreamTool(
+                    name=one.name,
+                    server=CONFIG_KEY,
+                    tool=one.name,
+                    description=one.description,
+                    parameters=dict(one.parameters),
+                ),
+                run=bodies[one.role],
+            )
+            for one in policy_tools
         ),
     ]
 
@@ -2143,7 +2124,7 @@ async def load_tools(
     carries the sentence the model acts on.
 
     **Loading past the cap evicts.**  After the names are loaded, the catalogue
-    trims the loaded set to `tool_load.threshold` (least recently used first),
+    trims the loaded set to `tool_schema.tool_load.threshold` (least recently used first),
     and the names it took are returned as `unloaded` — normally one when a
     single load crosses the cap.  `sources` is the caller's because liveness is:
     a tool a server no longer offers is not part of the budget.
@@ -2183,7 +2164,7 @@ async def unload_tools(
     """Take tools out of the model's list — the model's own unload.
 
     The caller names the tools: those go, except for names in
-    `tool_load.autoload`, which the list starts with and the model may not
+    `tool_schema.tool_load.autoload`, which the list starts with and the model may not
     empty.  The budget is not enforced here — loading past the cap evicts on
     its own.
 
@@ -2191,7 +2172,7 @@ async def unload_tools(
     and *what it just lost* is a fact only this side can tell it.
 
     Returns:
-        `unloaded`, `refused` (named and in `tool_load.autoload`),
+        `unloaded`, `refused` (named and in `tool_schema.tool_load.autoload`),
         `no_load_state` (a playbook or an installed command — a row with no
         load state to take away), `unknown` (no row has that name), and
         `not_loaded` (named but already out of the list).
@@ -2381,7 +2362,7 @@ def _record(
 
     `description` is **never cut**.  It is the one thing a model chooses by, and
     `mcp-pandoc`'s is ninety lines against a catalogue median of one — a search
-    answer that outgrows `tool_result.bytes` because of it is the harness's
+    answer that outgrows `messages.tool_result.bytes` because of it is the harness's
     problem (`slife2.plugins.llm`'s dump), and a truncated description would hide
     the problem rather than answer it.
     """
@@ -2878,7 +2859,7 @@ def build_server(
         or it is read as one that has gone — see `configured_sources`, which is
         where that argument is.
 
-        **`autoload` is `tool_load.autoload`**, and it is read here because this
+        **`autoload` is `tool_schema.tool_load.autoload`**, and it is read here because this
         is where one home's file is opened: the names start loaded, the budget
         may not take them, and both halves read the `ToolStore` that holds them.
         The boot pass on the same store applies the list to rows that already
@@ -2891,11 +2872,12 @@ def build_server(
         every test in this suite.
         """
         theirs = current()
+        settings = theirs.tool_load_policy.settings
         store = await asyncio.to_thread(
             ToolStore,
             catalogue_db(),
-            threshold=theirs.tool_load.threshold,
-            autoload=theirs.tool_load.autoload,
+            threshold=settings.threshold,
+            autoload=settings.autoload,
             known=configured_sources(theirs),
         )
         # **Everything the machine already holds goes in before this home is
@@ -3215,7 +3197,7 @@ def build_server(
     #: process knows which sources are answering; `refresh_declared` because a
     #: search is where a plugin's declarations have to be current.  Which tools
     #: the budget may not take, and which the model may not unload, is **not**
-    #: handed in: it is `tool_load.autoload`, read where the catalogue is
+    #: handed in: it is `tool_schema.tool_load.autoload`, read where the catalogue is
     #: opened, so the trim, the seed and the model's own unload read the same
     #: set without a second copy to keep in step.
     local: list[LocalTool] = local_tools(
@@ -3223,6 +3205,7 @@ def build_server(
         live_sources,
         refresh_declared,
         lambda: declarations().stale,
+        policy_tools=config.tool_load_policy.tools(),
     )
 
     def local_route(name: str) -> LocalTool | None:
@@ -3454,17 +3437,22 @@ def build_server(
             await settle()
             refresh_soon()
 
-        # **The catalogue's own failure comes first, and it is first because it
-        # is what made a plugin look broken.**  A listing the catalogue could not
-        # record drops that source's link (`Upstream._listed`), so `missing`
-        # below would name the source as one that is "connecting" — about a
-        # plugin that answered, and for a reason the operator could never see.
-        # The module's third failure rule is the argument: a broken catalogue
-        # fails the list rather than being filed as somebody's server.
-        if catalogue.failure:
-            raise ConnectionError(
-                f"the tool catalogue is not working — {catalogue.failure}"
-            )
+        def refuse_broken_catalogue() -> None:
+            """**The catalogue's own failure comes first, and it is first because
+            it is what made a plugin look broken.**  A listing the catalogue
+            could not record drops that source's link (`Upstream._listed`), so
+            `missing` below would name the source as one that is "connecting" —
+            about a plugin that answered, and for a reason the operator could
+            never see.  The module's third failure rule is the argument: a
+            broken catalogue fails the list rather than being filed as
+            somebody's server.
+            """
+            if catalogue.failure:
+                raise ConnectionError(
+                    f"the tool catalogue is not working — {catalogue.failure}"
+                )
+
+        refuse_broken_catalogue()
 
         # **A required plugin whose dial is still in flight is waited for, and
         # a failed one is asked again — once, and only by the ask that waits.**
@@ -3491,6 +3479,12 @@ def build_server(
                 await asyncio.wait(dialing)
             begin_connecting()
             await settle()
+            # **Checked again after the wait, because the wait is where such a
+            # failure can land.**  A listing whose merge is still embedding
+            # when the first check passed fails while the ask waits its dial
+            # out; a check made only before the wait would let `missing` name
+            # that plugin for a catalogue failure the catalogue has recorded.
+            refuse_broken_catalogue()
 
         missing = [
             row for one in upstreams if not one.usable for row in (one.snapshot(),)

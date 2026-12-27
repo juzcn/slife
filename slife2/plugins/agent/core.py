@@ -4,7 +4,7 @@
 serves: the loops table (one conversation per key, created on first use), the
 lock and inbox that make one turn at a time a fact rather than a rule, and the
 turn machinery around them — `send_message`, `run_turn_into`, and the
-watch/transcript reads.
+watch/transcript reads, with `reset` clearing a conversation's context.
 
 **Three subsystems sit beside it, and they take this module's narrow surface**
 (`loops`, `current()`, `this_home()`) rather than a share of one closure:
@@ -15,8 +15,8 @@ subagent.  SDD §5.1 says what each owns.
 **The removal claim is the loops table's, not each tool's.**  A name whose
 directory is being deleted must not start a conversation — its first turn would
 save into the directory the removal then deletes — so `Conversations` holds the
-claim and refuses it on the path that creates a loop (`start`), and every
-reader of it asks the same object.
+claim and refuses it on the path that creates a loop (`start`) and on `reset`,
+which asks the same object.
 """
 
 from __future__ import annotations
@@ -70,6 +70,13 @@ from slife2.libs.host.config import Config
 from slife2.libs.host.paths import home, subagent_file
 from slife2.libs.host.runtime import STAFFING_ATTENDED, post_of, staffing_of
 from slife2.libs.host.subagents import SubagentSpec, subagent_spec
+from slife2.libs.live_context.contract import (
+    AgentContext,
+    ToolRefusal,
+    measured_tokens,
+    tool_for,
+)
+from slife2.libs.live_context.registry import kind_runtime
 from slife2.libs.plugin.audience import (
     FOR_THE_MODEL,
     ConversationId,
@@ -88,27 +95,30 @@ from slife2.libs.plugin.protocol import (
 )
 from slife2.libs.plugin.vocabulary import (
     NOTHING_WAITING,
+    RESET,
     TRANSCRIPT,
+    provider_refused,
 )
-from slife2.libs.turn import attachments, compact, plan
+from slife2.libs.turn import attachments, plan
 from slife2.libs.turn.context import (
-    LIVE_REPLY,
-    RECALL_REPLY,
+    CONTEXT_USAGE_SCHEMA,
+    CONTEXT_USAGE_TEXT,
+    context_usage_report,
     failure_text,
     turn_failed_note,
+    turn_interrupted_note,
     turn_prompt_lead,
     with_lead,
     without_lead,
 )
 from slife2.libs.turn.events import (
     ApprovalDelegated,
-    ContextRebuilt,
     SurfaceRequested,
     ToolApprovalRequested,
     ToolsCounted,
     TurnEvent,
     TurnObserver,
-    ViewCompacted,
+    coalesce_turn_events,
     emit,
     encode,
 )
@@ -121,19 +131,13 @@ from slife2.libs.turn.prompt import (
 from slife2.libs.turn.runtime import (
     ModelRef,
     TurnRuntime,
-    measured_tokens,
 )
 from slife2.libs.turn.tools import (
     ATTACH_IMAGE,
     CHECK_NEW_INPUT,
-    CONTEXT_REBUILD,
-    CONTEXT_REBUILD_TEXT,
     CONTEXT_USAGE,
-    CONTEXT_USAGE_TEXT,
     META_PROPERTIES,
     META_PROPERTIES_ORG,
-    TURN_COMPACT,
-    TURN_COMPACT_TEXT,
     ApprovalRequest,
     ApprovalVerdict,
     CatalogueAnswer,
@@ -204,9 +208,12 @@ class ProgressObserver:
     handed).  The caller's own notification is sent after it, so a broken
     watcher cannot cost the caller an event.
 
-    This class is also the seam for coalescing.  A fast local model can produce
-    hundreds of notifications a second, and if that ever matters the fix is a
-    small buffer here — one place, not threaded through the loop.
+    **Consecutive text and thinking deltas are coalesced**
+    (`slife2.libs.coalesce.DeltaCoalescer`, window `pacing.delta_coalesce`):
+    the leading delta of a run goes out at once and the rest of it leaves
+    merged; any other event flushes what is held before it is reported, so the
+    display sees the turn in order.  `close()` ends the window when the turn is
+    over.
     """
 
     def __init__(
@@ -218,8 +225,9 @@ class ProgressObserver:
         self._ctx = ctx
         self._publish = publish
         self._count = 0
+        self._coalescer = coalesce_turn_events(self._deliver)
 
-    async def on_event(self, event: TurnEvent) -> None:
+    async def _deliver(self, event: TurnEvent) -> None:
         if self._publish is not None:
             self._publish(event)
         self._count += 1
@@ -228,6 +236,13 @@ class ProgressObserver:
         # client that does not want a stream simply does not get one, and still
         # gets a correct result at the end.
         await self._ctx.report_progress(self._count, None, encode(event))
+
+    async def on_event(self, event: TurnEvent) -> None:
+        await self._coalescer.on_event(event)
+
+    def close(self) -> None:
+        """Stop the coalescer's timer; the turn this observer reported is over."""
+        self._coalescer.close()
 
 
 class _SilentProgress:
@@ -394,10 +409,10 @@ class Conversations:
         """Refuse *key* if its directory is being deleted.
 
         One reader for every path that must not touch a name mid-removal: a
-        message starting a conversation, and a `subagent_create` making it
-        again.  `remake` adds the way back — a removed subagent can
-        be made again — which only a caller that is *creating* one has a use
-        for.
+        message starting a conversation, a reset clearing one, and a
+        `subagent_create` making it again.  `remake` adds the way back — a
+        removed subagent can be made again — which only a caller that is
+        *creating* one has a use for.
         """
         if key not in self._removing:
             return
@@ -641,7 +656,7 @@ class AgentCore:
         included — is a catalogue row the hub advertises.  The two background
         tools are *served* here because the task table is this process's memory
         (`slife2.libs.harness.async_tasks`), but the hub catalogues them and
-        `tool_load.autoload` keeps them loaded like any other model tool; there
+        `tool_schema.tool_load.autoload` keeps them loaded like any other model tool; there
         is no second list beside `found.tools`.
 
         **`observer` is where the catalogue's size goes**, and it is optional
@@ -751,6 +766,7 @@ class AgentCore:
         # while this turn awaited something before reaching here; the turn
         # keeps the backend it started on, and only the next turn reads the
         # loop's current reference.
+        runtime = kind_runtime(loop.policy)
         return await self.runtime.make_loop(
             conversation_id,
             ModelRef(
@@ -761,11 +777,6 @@ class AgentCore:
             ),
             partial(self.registry, conversation_id),
             refresh=partial(self.registry, conversation_id, observer),
-            # The conversation's own, taken from the config it started on
-            # (`Loop.max_iterations`): an iteration cap somebody raises
-            # *because* a turn ran into it reaches the next conversation, which
-            # is the rule the model follows too.
-            max_iterations=loop.max_iterations,
             approve=approve,
             surface=surface,
             deliver=deliver,
@@ -776,9 +787,11 @@ class AgentCore:
             compress=None if compressor is None else compressor(conversation_id),
             media=attach_media,
             # **The projection and the state are both this loop's.**  A turn's
-            # compaction hides messages from `loop.hidden`; the list the loop
-            # advances, the record and the store never see that view.
-            present=lambda messages: compact.view(messages, loop.hidden),
+            # compaction hides messages from the kind's live state; the list the
+            # loop advances, the record and the store never see that view.  The
+            # selected kind's runtime renders the view.
+            present=lambda messages: runtime.present(messages, loop.live_state),
+            live_id=runtime.live_id,
         )
 
     def reap(self) -> None:
@@ -906,11 +919,16 @@ class AgentCore:
                 accepts_documents=settings.accepts_documents,
                 accepts_audio=settings.accepts_audio,
             ),
-            max_iterations=live.agent.max_iterations,
-            # The compaction threshold is a term of the conversation in the same
-            # sense: an edit reaches the next conversation, not a turn already
-            # running under the old number.
-            compact_at=live.agent.compact_at,
+            # The compaction threshold belongs to the live_context surface, not
+            # to a policy definition; it is a term of the conversation in the
+            # same sense as the model: an edit reaches the next conversation,
+            # not a turn already running under the old number.
+            policy=live.messages_policy,
+            compact_at=live.messages_compact_at,
+            # The selected kind's live state: the saved selection and the
+            # turn-scoped working fields (`Loop.live_state`), owned by the kind
+            # whose runtime encodes and decodes it.
+            live_state=kind_runtime(live.messages_policy).fresh_state(),
             # **A run is an organization run when it took a post.**  The claim
             # records the role (`--post coder.dev`), so this is the same moment
             # the prompt's charter is read and the same fact: the tool schema and
@@ -924,9 +942,6 @@ class AgentCore:
             messages=messages,
             lock=asyncio.Lock(),
             last_used=time.monotonic(),
-            # The head is what an empty list covers, so a conversation that
-            # restores nothing carries nothing either.
-            covered=len(messages),
         )
         logger.debug(
             "started %s on %s",
@@ -962,6 +977,109 @@ class AgentCore:
         task.add_done_callback(done)
         return task
 
+    async def forget_context(self, agent: str, subagent: str) -> None:
+        """Clear a conversation's stored live context.
+
+        **A store that is gone fails the reset**, which is this system's rule
+        and not an exception made for tidiness: a reset that quietly did not
+        happen is a conversation that comes back on the next message, which is
+        the one outcome the caller was trying to prevent.  The answer's shape is
+        read strictly for the same reason — a context plugin from another build
+        is unreadable, not a clear.
+        """
+        payload = tool_payload(
+            await (await self.runtime.memory()).call_tool(
+                "forget", {"agent": agent, "subagent": subagent}
+            )
+        )
+        if not isinstance(payload.get("forgotten"), bool):
+            raise unreadable("the context store", "answer the forget", payload)
+
+    async def reset(self, agent: str, subagent: str = "") -> dict[str, Any]:
+        """Clear a conversation's context, and retire its loop.
+
+        **The way out of a conversation that outgrew its context window**: a
+        provider answers 400 and every later turn would resend the same
+        overflowing list.  What is cleared is the context, not the log — the
+        turns stay in the store and `turn_list` still finds them; the
+        conversation simply stops being made of them.
+
+        **The stored live state goes with the loop.**  A key that has just been
+        dropped is a key whose next message *restores*, so dropping the
+        in-memory loop alone would bring the conversation back on the next
+        prompt.  The context plugin's `forget` replaces the stored state with the
+        selected kind's fresh state, and `plan.yaml` is removed with it: a plan
+        is conversation state, not part of the log a reset keeps.
+
+        **An idle loop is retired under the lock, after its interrupted turn
+        finishes recording.**  A cancelled turn's detached write can still be
+        on its way to the store; clearing the stored context before it lands
+        lets the save append the turn back and resurrect the conversation the
+        reset was meant to end.  The loop is marked removed before it leaves
+        the table, so a message that queued behind the lock does not run on it.
+
+        Idempotent: a caller that had nothing to forget is already in the state
+        it asked for, and the stored context is cleared either way.  A name with
+        no subagent record is not a conversation; a name being removed is
+        refused by the loops table's claim.
+
+        Args:
+            agent: Whose conversation.
+            subagent: Which of that agent's conversations; empty for its own.
+
+        Returns:
+            `reset`: whether there was a live conversation there to retire.
+        """
+        if subagent and not subagent_file(agent, subagent).is_file():
+            return {"reset": False}
+        key = conversation_key(agent, subagent)
+        self.conversations.refuse_removal(key, subject=describe((agent, subagent)))
+        loop = self.conversations.get(key)
+        if loop is None:
+            # The remote half goes first for the reason the locked branch gives:
+            # the plan is local and clearing the stored context is a hop that
+            # can fail.  A failed reset is a reset that did not happen.
+            await self.forget_context(agent, subagent)
+            plan.write(agent, subagent, [])
+            self.watching.drop(key)
+            logger.debug("reset: %s was not running", describe((agent, subagent)))
+            return {"reset": False}
+        try:
+            async with asyncio.timeout(_T.timeouts.grace.turn):
+                await loop.lock.acquire()
+        except TimeoutError:
+            raise ToolError(
+                f"{describe((agent, subagent))} is still running a turn; wait for "
+                f"it, then reset the conversation."
+            ) from None
+        try:
+            if self.conversations.get(key) is not loop:
+                raise ToolError(
+                    f"{describe((agent, subagent))} changed while it was being "
+                    f"reset; try again."
+                )
+            pending = loop.record_pending
+            if pending is not None:
+                try:
+                    async with asyncio.timeout(_T.timeouts.grace.drain):
+                        await asyncio.shield(pending.written)
+                except TimeoutError:
+                    raise ToolError(
+                        f"{describe((agent, subagent))} is still recording its "
+                        f"last turn; try again in a moment."
+                    ) from None
+                except Exception:  # noqa: BLE001 - a refused write wrote nothing
+                    pass
+            await self.forget_context(agent, subagent)
+            plan.write(agent, subagent, [])
+            loop.removed = True
+            self.conversations.pop(key)
+            self.watching.drop(key)
+        finally:
+            loop.lock.release()
+        logger.debug("reset: %s forgotten", describe((agent, subagent)))
+        return {"reset": True}
+
     async def restore_into(self, loop: Loop) -> None:
         """Put a conversation back on the context it had when it last stopped.
 
@@ -974,21 +1092,21 @@ class AgentCore:
         context half the runtime's and half the loop's would not be either's.
         """
         restored = await self.runtime.restore(
-            (loop.agent, loop.subagent), loop.messages
+            (loop.agent, loop.subagent), loop.messages, policy=loop.policy
         )
         loop.messages = restored.messages
-        loop.turn_ids = restored.turn_ids
-        loop.covered = restored.covered
+        loop.live_state = restored.state
         # **The status bar's figure, taken from the turn it restored.**  A window
         # that has only restored has run no turn of its own, so `context_tokens`
         # would otherwise be 0 while the bar (which reads the same column,
         # `tui.app.context_of`) shows the last stored turn's size.  A size nobody
         # measured reads 0, the bar's own rule.
         loop.context_tokens = restored.context_tokens
-        if loop.turn_ids:
+        turns = kind_runtime(loop.policy).state_turns(loop.live_state)
+        if turns:
             logger.info(
                 "restored %d turn(s) for %s",
-                len(loop.turn_ids),
+                len(turns),
                 describe((loop.agent, loop.subagent)),
             )
 
@@ -1077,8 +1195,8 @@ class AgentCore:
         below therefore sits in a `finally` of its own, so it runs even as that
         cancellation unwinds past it; otherwise the caller's handler would find
         an empty `outcome.messages`, record nothing, and re-raise — a completed
-        turn with no row, and the loop's `covered`/`turn_ids` out of step with a
-        list the model is still sent.  The `finally` comments say the rest.
+        turn with no row, and the loop's `turn_ids` out of step with a list the
+        model is still sent.  The `finally` comments say the rest.
         """
 
         #: The loop opened for this turn, or None until it is.  Declared here
@@ -1120,14 +1238,8 @@ class AgentCore:
             first.**  A cut-in is a person waiting; a compaction can wait one
             iteration, and the message may be what makes the turn grow anyway.
             """
-            if call := await self.runtime.rebuild_call(
-                (loop.agent, loop.subagent),
-                loop,
-                agent_loop,
-                loop.turn_model,
-                context_tokens=measured_tokens(loop.live, loop.context_tokens),
-                prompt_window=loop.turn_prompt_window,
-            ):
+            runtime = kind_runtime(loop.policy)
+            if call := await runtime.boundary_call(self._context_ctx(loop, agent_loop)):
                 return call
             if loop.inbox:
                 waiting = loop.inbox[0]
@@ -1139,14 +1251,7 @@ class AgentCore:
                         channel=waiting.channel,
                         receipt=waiting.receipt,
                     )
-            return await self.runtime.compact_call(
-                (loop.agent, loop.subagent),
-                loop,
-                agent_loop,
-                loop.turn_model,
-                context_tokens=measured_tokens(loop.live, loop.context_tokens),
-                prompt_window=loop.turn_prompt_window,
-            )
+            return await runtime.trim_call(self._context_ctx(loop, agent_loop))
 
         def injected_count() -> int:
             """How many messages this turn has taken, for the early cut-in."""
@@ -1190,11 +1295,11 @@ class AgentCore:
         # both are needed, and neither can be derived from the other without
         # reading the store's own timestamp format back (see `Outcome.elapsed`).
         started_mono = time.monotonic()
-        # **The opening is the record's boundary, and a field because a rebuild
-        # can move it.**  `_context_rebuild` replaces the historical prefix
-        # under the running turn; the suffix from this index on is the turn's
-        # own and is carried verbatim.
-        loop.turn_opening = len(loop.messages)
+        # **The opening is the record's boundary, and the live state holds it
+        # because a rebuild can move it.**  `_context_rebuild` replaces the
+        # historical prefix under the running turn; the suffix from this index
+        # on is the turn's own and is carried verbatim.
+        kind_runtime(loop.policy).set_opening(loop.live_state, len(loop.messages))
         # **The turn's model facts are taken at the same boundary, as one
         # snapshot and before the first await below.**  A `model_switch`
         # arriving mid-turn moves the conversation for the next one
@@ -1214,10 +1319,9 @@ class AgentCore:
         )
         # **The turn's view starts whole.**  A compaction is the turn's own: a
         # message it hid must not outlive it, and the next turn's rebuild is
-        # what decides that turn's context.
-        loop.hidden.clear()
-        loop.compact_hold = False
-        loop.rebuilt = False
+        # what decides that turn's context.  The kind's runtime resets the
+        # turn-scoped fields of its live state.
+        kind_runtime(loop.policy).new_turn(loop.live_state)
         outcome.started_at = now()
         # **The model is taken here, and that is a turn boundary.**  `loop_for`
         # below resolves the backend from this same snapshot, so the backend
@@ -1590,7 +1694,11 @@ class AgentCore:
                         loop.messages[0] = refreshed[0]
                     else:
                         loop.messages.insert(0, refreshed[0])
-                        loop.covered += 1
+                        _rt = kind_runtime(loop.policy)
+                        _rt.set_opening(
+                            loop.live_state,
+                            _rt.opening(loop.live_state) + 1,
+                        )
         try:
             # **The loop is opened inside the turn's own `try`.**  It is the
             # turn's first step and it asks the hub for the tool list
@@ -1622,7 +1730,7 @@ class AgentCore:
                 surface=ask_surface if item.watched else None,
             )
             # **The running loop, for the one tool that reads its bill.**  A
-            # `_turn_compact` call is answered with the last measured call, which
+            # `_context_compact` call is answered with the last measured call, which
             # is the number the status bar is showing; the field is cleared where
             # `turn_token` is, so an idle conversation never keeps a loop.
             loop.live = agent_loop
@@ -1648,7 +1756,7 @@ class AgentCore:
             # (`Recorder.remember_turn`).  Put in before the snapshot below, so the
             # record, the `[TURN:]` footnote and `roll_back` all see it as the
             # turn's own opening message.
-            if len(loop.messages) == loop.turn_opening:
+            if len(loop.messages) == kind_runtime(loop.policy).opening(loop.live_state):
                 loop.messages.append(Message(role="user", content=user))
             # **What a folded message is owed, settled where the turn
             # ends.**  A turn that produced a result has answered for
@@ -1700,7 +1808,9 @@ class AgentCore:
             loop.injected.clear()
             # The turn's snapshot, taken after the loop settled everything
             # the turn wrote.
-            outcome.messages = list(loop.messages[loop.turn_opening :])
+            outcome.messages = list(
+                loop.messages[kind_runtime(loop.policy).opening(loop.live_state) :]
+            )
             outcome.completed_at = now()
             outcome.elapsed = time.monotonic() - started_mono
             # **The bill is taken from the loop, not from the result.**
@@ -1760,8 +1870,9 @@ class AgentCore:
         provider cannot fetch — so each source becomes the same `image_note` a
         failed turn's attachment leaves, and nothing touches a disk on the way
         out of a failure.  (`run_turn_into`'s own failure path is the other
-        case: there the parts are resolved bytes, and `repaired_error` drops
-        them.)
+        case: there the parts are resolved — bytes or an address — so a
+        non-refusal failure keeps them, and `repaired_error` drops them only
+        when the provider refused the request.)
 
         The clock and the model are taken here for a turn that began before
         `run_turn_into` could take them; the row and the `[TURN:]` footnote are
@@ -1795,8 +1906,8 @@ class AgentCore:
         answered 500 — and it is not what this changes.  What it changes is the
         one part of a failed turn that can make every *later* turn fail the same
         way: an attached image the provider refuses is carried by every request
-        that follows, because a failed turn's messages are left unbacked and ride
-        the next rebuild's carried tail verbatim.  There is then no way forward
+        that follows, because a failed turn's messages stay in the conversation
+        and in the record.  There is then no way forward
         at all — not a retry, not a new terminal, because the loop lives in this
         process — and that is the state this repairs.
 
@@ -1822,16 +1933,20 @@ class AgentCore:
         more: an exit is not a failure either, and both derive straight from
         `BaseException` (`slife2.libs.turn.loop` relies on that for the same purpose).
 
-        **Every other failure drops**, not only a provider's own error — a tool
-        hub that could not be reached would take the picture with it, and the
-        picture was never the problem.  The trade is deliberate and it is the
-        cheap one: what is lost is one attachment the person can send again in a
-        sentence, where the alternative is a conversation that cannot run at all
-        until somebody is told to kill the server.  The repairs that could tell
-        the difference are worth making the day a transient failure can be shown
-        to cost somebody their picture.
+        **Only a provider's refusal drops.**  A refusal is the provider
+        answering no to this request as sent (`vocabulary.provider_refused`),
+        and it is what makes the picture poison: the same request carries the
+        same picture, so every later turn would be refused the same way.  A
+        transient failure — a timeout, a dropped connection, a rate limit, a
+        5xx, a stalled stream — refused nothing, and the picture is what the
+        retry needs, so it stays in the live list.  A failure no provider
+        answered at all (a tool hub that could not be reached, a store that
+        refused the write) is not this either: the picture was never the
+        problem, and dropping it would lose it for a cause that is not its own.
         """
         if not isinstance(exc, Exception):
+            return exc
+        if not provider_refused(exc):
             return exc
         dropped = attachments.drop(loop.messages, kept=loop.kept_images)
         if not dropped:
@@ -1864,9 +1979,11 @@ class AgentCore:
         it again; that is not an error and a caller cannot tell it happened.
 
         Assistant output streams back as `notifications/progress` on this
-        request, one notification per chunk.  The returned `text` is the final
-        answer and is authoritative — a client that ignores the progress stream
-        still gets the whole thing.
+        request: consecutive text and thinking deltas are coalesced over a short
+        window (`pacing.delta_coalesce`), while every other event is one
+        notification.  The returned `text` is the final answer and is
+        authoritative — a client that ignores the progress stream still gets the
+        whole thing.
 
         **A message sent to a busy conversation waits rather than displacing
         anything** — and what it waits *for* is the running turn's next
@@ -1987,6 +2104,9 @@ class AgentCore:
         # never records (a refused write) has none to bind.
         failure: BaseException | None = None
         turn_id: int | None = None
+        #: This turn's observer, once it exists — `close()` ends its coalescing
+        #: window on every way out, before the progress stream can go away.
+        observer: ProgressObserver | None = None
         #: This turn's token and the handle that puts it back when the turn is
         #: over.  Empty and unset until a turn of this message actually starts:
         #: a message folded into a running turn runs no turn of its own and has
@@ -2019,7 +2139,7 @@ class AgentCore:
                 # sees `None` and this message runs its own turn instead of
                 # being handed an answer the conversation no longer holds.  It
                 # also has to precede the restore and rebuild, which read
-                # `turn_ids` and `covered` (`Recorder.settle_record`).
+                # `turn_ids` (`Recorder.settle_record`).
                 await self.recorder.settle_record(loop)
                 # **The turn that just released the lock may have taken this
                 # message with it**, folding it in at one of its iteration
@@ -2066,6 +2186,16 @@ class AgentCore:
                 # announcement, so the handler can tell a turn announced from one
                 # that died before it could be.
                 tap: Tap | None = None
+                # **The opening's index, set before anything in the turn can
+                # fail.**  Before a turn starts every message is backed, so the
+                # backed prefix ends at the list length; a turn that dies
+                # before `run_turn_into` (a restore that cannot be made) still
+                # claims its opening message against this boundary.  A
+                # successful restore replaces the list, so the index is taken
+                # again below.
+                kind_runtime(loop.policy).set_opening(
+                    loop.live_state, len(loop.messages)
+                )
                 try:
                     # **Inside the lock, and here rather than when the loop is
                     # built.**  A restore replaces the message list wholesale, so
@@ -2079,6 +2209,9 @@ class AgentCore:
                     if not loop.restored:
                         await self.restore_into(loop)
                         loop.restored = True
+                        kind_runtime(loop.policy).set_opening(
+                            loop.live_state, len(loop.messages)
+                        )
                     tap = self.watching.start_tap(
                         key, TurnStarted(item.prompt, item.channel)
                     )
@@ -2123,23 +2256,30 @@ class AgentCore:
                     self.keep_opening(
                         loop, item, outcome, time.monotonic() - turn_began
                     )
-                    # **A turn that cannot go on ends with the harness saying
-                    # so.**  A tool's failure is text in the result the model
-                    # reads and the turn carries on; an exception is the turn
-                    # itself stopping, and a conversation that ended on an
-                    # unanswered question with no account of why is one the
-                    # model can only guess about — including after a restart,
-                    # which is why this is a message and not a one-shot note.
-                    # The marker keeps it in the harness's voice: capitals are
-                    # the harness's (`turn_failed_note`), so the model does not
-                    # read it as prose it wrote.  A cancellation is not an error
-                    # — the caller stopped the turn — and there is nothing to
-                    # report.
+                    # **Every turn ends with an assistant message.**  A tool's
+                    # failure is text in the result the model reads and the turn
+                    # carries on; an exception is the turn itself stopping, so
+                    # the harness says so (`[TURN-FAILED]`, with the exception's
+                    # own words).  A cancellation or another BaseException is
+                    # not a failure — the caller stopped the turn, or the
+                    # process is leaving — and it ends with
+                    # `[TURN-INTERRUPTED]` instead, so the record never ends on
+                    # an unanswered question or an interrupted tool batch and
+                    # the model reads why it stopped.  The
+                    # capitals keep both in the harness's voice, so the model
+                    # does not take them for prose it wrote.  A cancellation in
+                    # the closing reports finds the answer already last, and a
+                    # turn that ends on its answer needs no marker.
                     if isinstance(exc, Exception):
-                        ended = Message(
-                            role="assistant",
-                            content=turn_failed_note(failure_text(exc)),
-                        )
+                        closing = turn_failed_note(failure_text(exc))
+                    elif isinstance(exc, asyncio.CancelledError):
+                        closing = turn_interrupted_note("cancelled")
+                    else:
+                        closing = turn_interrupted_note(failure_text(exc), by="harness")
+                    if not (
+                        outcome.messages and outcome.messages[-1].role == "assistant"
+                    ):
+                        ended = Message(role="assistant", content=closing)
                         loop.messages.append(ended)
                         outcome.messages.append(ended)
                     # **Repaired before it is recorded**, so the row and the live
@@ -2163,13 +2303,9 @@ class AgentCore:
                     # before its announcement has no tap to tell.
                     if tap is not None:
                         tap.writing = written
-                    # An id backs a *prefix*, so it can only be claimed when
-                    # this turn began on a wholly backed list — where it began
-                    # being `began`, derived rather than kept because
-                    # `keep_opening` may have put the opening message in here.
-                    # The field is the opening's index, moved by a rebuild's
-                    # prefix replacement.
-                    began = loop.turn_opening
+                    # **The id covers the turn's own messages**: those after
+                    # `turn_opening`, which started at the list end and moved
+                    # with a rebuild's prefix replacement.
                     if isinstance(exc, Exception):
                         # **A failure waits for its own row.**  A store or
                         # cabinet refusal is a hard failure: the turn is
@@ -2181,10 +2317,7 @@ class AgentCore:
                         try:
                             turn_id = await asyncio.shield(written)
                         except asyncio.CancelledError:
-                            if loop.covered == began:
-                                loop.record_pending = PendingRecord(
-                                    written, outcome, item
-                                )
+                            loop.record_pending = PendingRecord(written, outcome, item)
                             raise
                         except Exception as refusal:  # noqa: BLE001 - a refused write is a hard failure
                             logger.warning(
@@ -2198,10 +2331,9 @@ class AgentCore:
                             if tap is not None:
                                 self.watching.drop_if(key, tap)
                         else:
-                            if turn_id is not None and loop.covered == began:
-                                loop.covered += len(loop.messages) - began
+                            if turn_id is not None:
                                 self.recorder.address_turn(loop, outcome, item, turn_id)
-                    elif loop.covered == began:
+                    else:
                         # **An interruption is claimed once its row lands.**
                         # The picture is in the cabinet, so an id no longer
                         # risks the retry image; a refused write is a hard
@@ -2223,11 +2355,9 @@ class AgentCore:
                         turn_id = await asyncio.shield(written)
                     except asyncio.CancelledError:
                         # The turn itself succeeded; its messages stay and the
-                        # row is on its way.  The next turn writes the footnote —
-                        # but only a turn that began on a wholly backed list can
-                        # have its id claimed (the same prefix rule as above).
-                        if loop.covered == loop.turn_opening:
-                            loop.record_pending = PendingRecord(written, outcome, item)
+                        # row is on its way.  The next turn settles the task,
+                        # claims its id and writes the footnote.
+                        loop.record_pending = PendingRecord(written, outcome, item)
                         raise
                     except Exception as refusal:  # noqa: BLE001 - a refused write is a hard failure
                         # **A record that is refused fails the turn.**  Roll the
@@ -2253,45 +2383,19 @@ class AgentCore:
                         raise
                     # The store has this turn now, and `record_into` has put its
                     # id on the tap — where a watcher's snapshot decision reads
-                    # it.  The local `turn_id` is what `covered` and
-                    # `address_turn` below are built from.
-                    # **A turn joins `turn_ids` only when the list it follows is
-                    # wholly accounted for**, and this is the second half of what
-                    # `covered` means.  `covered` is a count from the *start*, so
-                    # the ids it stands for have to describe a prefix of
-                    # `messages` — and an unbacked run in front of this turn (a
-                    # cancelled or failed turn, or one the store refused to
-                    # record) makes that impossible: the id would be counted as
-                    # covering messages that are not its own, and the next
-                    # rebuild's `carried = len(messages) - covered` would then be
-                    # read off the wrong end of the list — silently dropping the
-                    # unbacked messages *and* re-appending this turn's own tail a
-                    # second time.
-                    #
-                    # Such a turn's messages stay in the carried run instead:
-                    # verbatim, in order, and not addressable (a keep-list cannot
-                    # name a turn the loop cannot name either).  The row is still
-                    # written — a turn that happened is recorded however it ended
-                    # (`remember_turn`) — and the rebuild that next changes the
-                    # context carries the whole run back in beside the turns it
-                    # keeps, which is what makes this a delay rather than a loss.
-                    if turn_id is not None and loop.covered == loop.turn_opening:
-                        # **Only what this turn appended is covered.**  Setting
-                        # `covered` to the whole list counted the carried tail
-                        # with it — a cancelled turn's unbacked messages, which
-                        # no id here accounts for — and the next rebuild reads
-                        # `carried = len(messages) - covered`, so its tail came
-                        # out zero and the user's own message was dropped from
-                        # the conversation.  The turn's own messages are exactly
-                        # the ones appended since `before`, and they are the whole
-                        # of the run because the guard above says nothing was
-                        # carried into this turn.
-                        loop.covered += len(loop.messages) - loop.turn_opening
-                        # ...and it is addressable now, which is what the next
-                        # turn's decision needs: a turn it cannot name is
-                        # one a keep-list cannot keep.
+                    # it.  The local `turn_id` is what `address_turn` below is
+                    # built from: claiming makes the turn addressable — a
+                    # keep-list can name it from then on — and its messages are
+                    # the ones after `turn_opening`.
+                    if turn_id is not None:
                         self.recorder.address_turn(loop, outcome, item, turn_id)
         finally:
+            # **The coalescing window ends with the turn.**  A normal ending
+            # already flushed its last deltas before `TurnFinished`; a failure
+            # or cancellation drops what was still held (display only) and
+            # stops the timer so nothing reports to a stream that is closing.
+            if observer is not None:
+                observer.close()
             # On every path, including a cancellation while queued: the turn
             # never started, so there is nothing to record, but the inbox entry
             # must not be left behind.  A no-op when the running turn folded this
@@ -2635,29 +2739,26 @@ class AgentCore:
             "refused": refusals,
         }
 
-    async def write_plan(
-        self, ctx: Context, items: list[dict[str, str]]
-    ) -> dict[str, Any]:
+    async def write_plan(self, ctx: Context, items: plan.PlanInput) -> dict[str, Any]:
         """Write the whole plan for this conversation, replacing the one before.
 
         **Send every item every time.**  The list replaces the previous plan, so
         an omitted item is a dropped item; an empty list clears the plan.  The
         plan is replayed to you at the start of every turn and drawn for the
-        person watching, so keep it to the work in front of you: at most 24
-        items, each one line of at most 200 characters.
+        person watching, so keep it to the work in front of you.
 
         Args:
-            items: Every step, in order.  Each is `{text, status}`, where
-                `status` is `pending` (not started), `active` (being worked on
-                now), `done` (finished), or `blocked` (cannot proceed — put the
-                reason in the text).  No other fields.
+            items: Every step, in order.  Each is `{text, status}`; `status`
+                is `pending` (not started), `active` (being worked on now),
+                `done` (finished), or `blocked` (cannot proceed — put the
+                reason in the text).
 
         Returns:
             `items` as written, `done` (how many are `done`), and `total`.
         """
         agent, subagent = self._plan_conversation(ctx)
         try:
-            written = plan.write(agent, subagent, items)
+            written = plan.write(agent, subagent, [item.model_dump() for item in items])
         except plan.PlanError as exc:
             raise ToolError(str(exc)) from exc
         done = sum(1 for item in written if item["status"] == plan.DONE)
@@ -2712,50 +2813,51 @@ class AgentCore:
             return False
         return bool(loop.inbox[0].images)
 
+    def _context_ctx(
+        self, loop: Loop, agent_loop: AgentLoop | None = None
+    ) -> AgentContext:
+        """What the selected kind's agent-side runtime is handed for this turn.
+
+        One object carries every fact the runtime needs and no fact it owns: the
+        live state and message list are the loop's (mutated in place), the
+        transport is the turn runtime's RPC seam, and the model/window figures
+        are the turn's snapshot.
+        """
+        return AgentContext(
+            identity=(loop.agent, loop.subagent),
+            policy=loop.policy,
+            state=loop.live_state,
+            messages=loop.messages,
+            model=loop.turn_model,
+            prompt_window=loop.turn_prompt_window,
+            compact_at=loop.compact_at,
+            context_tokens=measured_tokens(loop.live, loop.context_tokens),
+            live=agent_loop if agent_loop is not None else loop.live,
+            transport=self.runtime,
+            logger=logger,
+            subject=describe((loop.agent, loop.subagent)),
+        )
+
     async def context_rebuild(
         self,
         ctx: Context,
         keep: Any = None,
         recall: Any = None,
     ) -> str:
-        """Rebuild the conversation's live context — its historical turns.
+        """Apply the selected kind's durable selection tool to this turn's loop.
 
-        **The model-facing description is `CONTEXT_REBUILD_TEXT`** in
-        `slife2.libs.turn.tools` — one text for the model in a turn and for the
-        forced decision call.  This docstring is the code reader's.
+        **The kind owns the body.**  Its runtime's `apply_tool` parses the
+        arguments (`keep`/`recall` or a parameterless trigger), runs the
+        rebuild through the context plugin's RPC, adopts the new state and
+        answers the model-facing report.  This handler owns only the live-loop
+        lookup and the turn-token check; a call from another turn on the same
+        conversation is answered as a sentence, not an error.
 
         **`keep` and `recall` are `Any` at the signature on purpose.**  The
-        model's own call carries whatever the provider decoded, and the automatic
-        call carries the helper's answer as it came; a typed signature would
-        reject a wrong shape at dispatch, before the body could turn it into the
-        tool error the agent reads.  `rebuild_selection` is the one check, and
-        it names the shape the fields take.
-
-        The tool edits the turns the conversation is made of: it may drop some
-        of them and recall others from the turn log. **The turn running is never
-        touched** — it has no turn id yet, so it is carried verbatim while the
-        history around it is rebuilt. The answer reports how many of the turns
-        in hand it kept, how many turns outside the context it recalled, and an
-        estimate of the context this turn runs on from here.
-
-        **`keep` and `recall` are the two halves of the decision, and both are
-        required.** `keep` is one object holding an explicit `turn_ids` list of
-        whole-number turn ids (`[]` keeps none — no action word exists); `recall`
-        is the query condition for the turn log, and `{}` is no recall.  The model's
-        own call passes both; the harness's automatic call carries the arguments
-        `__context_rebuild_helper` assembled.  A call missing either is refused
-        — argument assembly happens before the call, never inside an empty
-        call's body.
-
-        **A turn is named by the id its footnote carries.**  Every turn in the
-        conversation opens with `[TURN:{"turn_id": …}]`, and a keep-list is
-        those ids; kept and recalled turns are joined, so naming a turn on both
-        sides is still one turn.
-
-        **A failure is a tool error that states its state.**  Every refusal
-        names the reason and that nothing was rebuilt and the context in hand is
-        kept; the harness's automatic call and the model's own call answer in the
-        same shape.
+        model's own call carries whatever the provider decoded, and the
+        automatic call carries what the helper or the kind produced; a typed
+        signature would reject a wrong shape at dispatch, before the body could
+        turn it into the tool error the agent reads.
         """
         conversation_id = request_conversation(ctx)
         if not conversation_id:
@@ -2764,86 +2866,29 @@ class AgentCore:
         caller = turn_of(request_meta(ctx))
         if loop is None or (caller and caller != loop.turn_token):
             return "No live turn to rebuild."
-        had_hidden = bool(loop.hidden)
+        runtime = kind_runtime(loop.policy)
+        tool = tool_for(loop.policy, "select")
         try:
-            applied = await self.runtime.apply_rebuild(
-                (loop.agent, loop.subagent),
-                loop,
-                loop.turn_model,
-                publish=True,
-                # **The last LLM call's figure.**  A completed call of this turn
-                # is newer than the previous turn's last call; before the first
-                # call — where the automatic rebuild runs — the saved call
-                # stands.
-                context_tokens=measured_tokens(loop.live, loop.context_tokens),
-                prompt_window=loop.turn_prompt_window,
-                keep=keep,
-                recall=recall,
+            return await runtime.apply_tool(
+                self._context_ctx(loop), tool.name, {"keep": keep, "recall": recall}
             )
-        except ValueError as exc:
+        except ToolRefusal as exc:
             raise ToolError(str(exc)) from None
-        if applied is None:
-            return "This turn has no opening message; nothing to rebuild."
-        loop.turn_opening = applied.opening
-        rebuilt = applied.rebuilt
-        if (rebuilt.changed or had_hidden) and loop.live is not None:
-            # **The view the turn now runs on**, for a display following the
-            # model's live context.  A no-op selection still resets a
-            # compaction's projection, so a cleared view is a change too.
-            loop.live.view_changed(ContextRebuilt(tuple(loop.turn_ids)))
-        logger.info(
-            "context_rebuilt %s changed=%s kept=%d in_hand=%d outside=%d "
-            "recalled=%d rerank=%s screen=%s decision=%s",
-            describe((loop.agent, loop.subagent)),
-            rebuilt.changed,
-            rebuilt.kept,
-            rebuilt.in_hand,
-            rebuilt.outside,
-            rebuilt.recalled,
-            rebuilt.rerank or "-",
-            rebuilt.screen or "-",
-            rebuilt.decision or "-",
-        )
-        return applied.text
 
-    async def turn_compact(self, ctx: Context, compact: Any = None) -> str:
-        """Drop what this turn no longer needs from the view it is running on.
+    async def context_compact(self, ctx: Context, compact: Any = None) -> str:
+        """Apply the selected kind's transient trim tool to this turn's loop.
 
-        **The model-facing description is `TURN_COMPACT_TEXT`** in
-        `slife2.libs.turn.tools` — one text for the model in a turn and for the
-        forced decision call.  This docstring is the code reader's.
+        **The kind owns the body.**  Its runtime's `apply_tool` checks the
+        selection against the live view, hides what it names, updates the
+        turn-scoped state and answers the report.  This handler owns only the
+        live-loop lookup and the turn-token check.
 
-        **The tool, not the decision.**  The selector is the context plugin's
-        (`__turn_compact_helper`), and what this side owns is the live loop: the
-        state a compaction hides (`Loop.hidden`), the list it must never touch,
-        and the answer's voice in the transcript.  The harness calls this when a
-        turn's measured context crosses `agent.compact_at`, and the model may
-        call it itself — the call does the same thing either way.
-
-        **The record is untouched, and the view is the whole list.**  A
-        historical turn's messages are hidden the same transient way a spent
-        tool result is; the candidates are the person's messages and the tool
-        results, which are the ones carrying an id.  Hidden messages stay in
-        `loop.messages`, the turn's saved row and the store's live-context list;
-        only the list the model is sent shrinks (`slife2.libs.turn.compact`).
-        The next turn starts from the full conversation; `_context_rebuild` is
-        the tool that changes the durable live-context list.
-
-        **The arguments are the selection, and a call must carry one.**  The
-        model's own call passes `compact`; the harness's automatic call carries
-        the ids its selector returned.  A call without `compact` is refused —
-        the selector is asked by the harness before the call, never by an empty
-        call's body.  An id is written exactly as its `[MESSAGE:{"id": …}]`
-        annotation shows it; the schema states the fixed two and the exchange
-        rule.  **A half-named exchange stays whole and the rest of the
-        selection applies**; the answer names the pair that stayed.  A selection
-        naming an id the view did not offer is refused with a tool error naming
-        why, so it can be corrected while the view stays whole.
+        **The arguments are the selection, and a call must carry one** for a
+        parameterized kind; a kind whose tool is parameterless ignores the
+        argument and asks its decision inside the body.  The model's own call
+        passes `compact`; the harness's automatic call carries what its helper
+        or the kind returned.
         """
-        # The parameter shadows the module for this body; the view helpers are
-        # this alias, and `compact` is the selection the model named.
-        from slife2.libs.turn import compact as compact_view
-
         conversation_id = request_conversation(ctx)
         if not conversation_id:
             return "No live conversation to compact."
@@ -2855,52 +2900,36 @@ class AgentCore:
         # an untokened call cannot be the other live turn's.
         if loop is None or (caller and caller != loop.turn_token):
             return "No live turn to compact."
-        at = compact_view.opening(loop.messages)
-        if at is None:
-            return "This turn has no opening message; nothing to compact."
+        runtime = kind_runtime(loop.policy)
+        tool = tool_for(loop.policy, "trim")
         try:
-            result = await self.runtime.apply_compaction(
-                conversation_id,
-                loop,
-                loop.turn_model,
-                selection=compact,
-                context_tokens=measured_tokens(loop.live, loop.context_tokens),
-                prompt_window=loop.turn_prompt_window,
+            return await runtime.apply_tool(
+                self._context_ctx(loop), tool.name, {"compact": compact}
             )
-        except compact_view.Refusal as exc:
+        except ToolRefusal as exc:
             raise ToolError(str(exc)) from None
-        if result.dropped and loop.live is not None:
-            # **The whole hidden set**, for a display following the model's
-            # live view; a selection that dropped nothing changed nothing.
-            loop.live.view_changed(ViewCompacted(tuple(sorted(loop.hidden))))
-        logger.info(
-            "turn_compact %s seen=%d dropped=%d held=%d decision=%s hold=%s",
-            describe((loop.agent, loop.subagent)),
-            result.seen,
-            result.dropped,
-            len(result.held),
-            result.decision or "ok",
-            loop.compact_hold,
-        )
-        return compact_view.report(result)
 
     async def context_usage(self, ctx: Context) -> str:
         """How full this turn's context is — the model's own read, on demand.
 
         **The bar's figure is the person's; this is the model's.**  The status
-        bar shows the last measured call and the reports carry an estimate after
-        a rebuild or compaction; between them the model had no way to know how
-        close it was to the automatic threshold.  It asks here instead, and the
-        answer is the last completed call's own `total_tokens` — the same figure
-        the bar shows and `compact.due` compares — plus the threshold it will be
-        compacted at.  **Not an estimate**: a measurement is what the threshold
-        acts on, so the model decides on the same number the harness will.
+        bar shows the last measured call and the reports carry an estimate
+        after a rebuild or compaction; between them the model had no way to
+        know how close it was to the automatic threshold.  It asks here
+        instead, and the answer is the last completed call's own
+        `total_tokens` — the same figure the bar shows and the policy's due
+        check compares — plus the threshold it will be compacted at.  **Not an
+        estimate**: a measurement is what the threshold acts on.
 
         **The same live-turn rule as the other live tools.**  A call from
         another turn on this conversation is not this turn's, and a missing
         conversation has nothing to measure; both are answered as sentences
-        rather than errors, because "there is no live turn" is an answer to the
-        question that was asked.
+        rather than errors, because "there is no live turn" is an answer to
+        the question that was asked.  **The answer is the shared
+        `context_usage_report`'s, not the policy's** — the tool is a fixed
+        harness tool of this server, the same whatever `messages.live_context`
+        kind is selected; only the threshold it names is the
+        `messages.live_context` surface's shared `compact_at`.
         """
         conversation_id = request_conversation(ctx)
         if not conversation_id:
@@ -2910,7 +2939,7 @@ class AgentCore:
         if loop is None or (caller and caller != loop.turn_token):
             return "No live turn to measure."
         last = loop.live.last_usage.total_tokens if loop.live is not None else 0
-        return compact.usage_report(
+        return context_usage_report(
             last,
             loop.turn_prompt_window,
             compact_at=loop.compact_at,
@@ -3066,8 +3095,34 @@ class AgentCore:
         )
         return {"answered": True, "text": ""}
 
-    def register_tools(self, mcp: FastMCP) -> None:
-        """Serve the conversation surface and the tools an agent calls on it."""
+    def register_tools(self, mcp: FastMCP, config: Config) -> None:
+        """Serve the conversation surface and the tools an agent calls on it.
+
+        `config` is the server's startup config: the selected policy's harness
+        tools — their names, descriptions and schemas — are fixed when the
+        server is built, so switching `live_context.policy` takes a restart.
+        """
+        # **The selected policy owns its harness tools.**  Names, descriptions
+        # and schemas come from `MessagesPolicy.tools()`; the hosts dispatch on
+        # the tool's role, not on a name.  The schema is the descriptor's, not
+        # the method signature's, because the model's own call and the automatic
+        # decision answer to one shape.  **`context_usage` is not one of
+        # them**: it is the fixed usage read every kind gets, served here from
+        # `slife2.libs.turn.context`'s one description and schema.
+        context_handlers = {
+            "select": self.context_rebuild,
+            "trim": self.context_compact,
+        }
+        policy_tools = [
+            FunctionTool.from_function(
+                context_handlers[tool.role],
+                name=tool.name,
+                description=tool.description,
+                meta=FOR_THE_MODEL,
+            ).model_copy(update={"parameters": dict(tool.schema)})
+            for tool in config.messages_policy.tools()
+            if tool.model_callable
+        ]
         for tool in (
             FunctionTool.from_function(
                 self.attach_image, name=ATTACH_IMAGE, meta=FOR_THE_MODEL
@@ -3078,28 +3133,13 @@ class AgentCore:
             FunctionTool.from_function(
                 self.check_new_input, name=CHECK_NEW_INPUT, meta=FOR_THE_MODEL
             ),
-            # **The selection schemas, not the signatures.**  The methods take
-            # the fields so the call can carry them; the schema the model reads
-            # is the decision reply's (`RECALL_REPLY`/`LIVE_REPLY`), so the
-            # model's own call and the automatic decision answer to one shape.
-            FunctionTool.from_function(
-                self.context_rebuild,
-                name=CONTEXT_REBUILD,
-                description=CONTEXT_REBUILD_TEXT,
-                meta=FOR_THE_MODEL,
-            ).model_copy(update={"parameters": RECALL_REPLY}),
-            FunctionTool.from_function(
-                self.turn_compact,
-                name=TURN_COMPACT,
-                description=TURN_COMPACT_TEXT,
-                meta=FOR_THE_MODEL,
-            ).model_copy(update={"parameters": LIVE_REPLY}),
             FunctionTool.from_function(
                 self.context_usage,
                 name=CONTEXT_USAGE,
                 description=CONTEXT_USAGE_TEXT,
                 meta=FOR_THE_MODEL,
-            ),
+            ).model_copy(update={"parameters": dict(CONTEXT_USAGE_SCHEMA)}),
+            *policy_tools,
             FunctionTool.from_function(
                 self.check_background_call, name=CHECK_ASYNC, meta=FOR_THE_MODEL
             ),
@@ -3110,6 +3150,7 @@ class AgentCore:
             FunctionTool.from_function(self.answer_surface),
             FunctionTool.from_function(self.send_message),
             FunctionTool.from_function(self.transcript, name=TRANSCRIPT),
+            FunctionTool.from_function(self.reset, name=RESET),
             FunctionTool.from_function(self.watch),
         ):
             mcp.add_tool(tool)

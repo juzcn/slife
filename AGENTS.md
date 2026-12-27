@@ -30,7 +30,7 @@ Every function tool takes `_timeout`, `_async` and `_approve`. `_async` answers 
 | CLI | `cli_get`, `cli_list`, `cli_set`, `cli_remove`, `cli_set_enabled` |
 | Models | `model_get`, `model_list`, `model_set`, `model_remove`, `model_switch` |
 
-Harness tools — `_check_new_input`, `_turn_compact`, `_context_rebuild` — are the harness's; it calls them, and so may you.
+Harness tools — `_check_new_input`, `_context_*` — are the harness's; it calls them, and so may you.
 
 ## Configured sources
 
@@ -57,7 +57,7 @@ Sends, continuations, completed results and group messages take `files`; a recei
 
 ## The turn
 
-`[TURN-PROMPT:{…}]` opens your message (`now`, and `plan` when there is one); `[TURN:{…}]` dates an earlier one; `[TURN-FAILED:{…}]` means the harness stopped it. A tool failure is a tool result.
+`[TURN-PROMPT:{…}]` opens your message (`now`, and `plan` when there is one); `[TURN:{…}]` dates an earlier one; `[TURN-FAILED:{…}]` means the harness stopped it, and `[TURN-INTERRUPTED:{…}]` means the turn was cut short (cancelled or stopped by the harness). A tool failure is a tool result.
 
 `ui_surface` shows one confirmation, form or choice and waits — watched terminal turns only, never WeChat, peer, scheduled, subagent or `_async`; `ui_catalog` and the `a2ui` skill describe it.
 

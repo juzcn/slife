@@ -3,36 +3,40 @@
 The agent server and the agent-task server each own the *edges* of a turn.
 One keeps conversations — a registry, an inbox, a tap and a record; the other
 keeps one detached loop and a hand-over.  What both were building is this
-middle: the model clients, the context, hub and cabinet connections, `restore`,
-`rebuild`, the tool-list trim, the fitting of an oversized result, and
+middle: the model clients, the context, hub and cabinet connections,
+`restore`, the tool-list trim, the fitting of an oversized result, and
 `AgentLoop`'s construction.  It was maintained twice, so a change to the
 rebuild, the dump or the trim could reach one server and not the other; here it
 is once.
 
 **A runtime builds a turn; it does not run one.**  The order `restore` →
 `rebuild` → `make_loop` → `run_turn` → `trim` is the caller's, because the
-edges decide it: the agent server holds its conversation lock across the first
-two and records the last; the task runs them as a clone — it publishes no
-rebuild — and hands the answer over.  What this supplies is the I/O every such
-turn makes, and the strict reading of the context store's answers.
+edges decide it.  What this supplies is the I/O every such turn makes and the
+strict reading of the context store's answers.
 
-**The store is the server's.**  `restore` and `rebuild` take the
-conversation's messages, turn ids and covered count and answer with
-replacements; adopting them is the server's step, because the object that holds
-them is the server's — the agent's `Loop`, or a task's local list.  Nothing
-here knows how a conversation is keyed beyond the `(agent, subagent)` every hop
-carries, and nothing here records or delivers: those are the policies the two
-callers argue for themselves.
+**The context flow is the selected kind's.**  The rebuild and compaction
+pipelines, the decision shaping and the tool bodies live in the kind's own
+package under `slife2.libs.live_context.kinds`; this module is the transport
+(`context_tool`, `helper_reply`) the kind's agent-side half asks through, and
+the `restore` call that dispatches to it.  Nothing here imports a kind: the
+runtime is resolved from `policy.kind` through
+`slife2.libs.live_context.registry`.
+
+**The store is the server's.**  `restore` takes the conversation's messages and
+answers with a replacement; adopting it is the server's step, because the
+object that holds the messages is the server's — the agent's `Loop`, or a
+task's local list.  Nothing here knows how a conversation is keyed beyond the
+`(agent, subagent)` every hop carries, and nothing here records or delivers:
+those are the policies the two callers argue for themselves.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, field, replace
-from typing import Any, Protocol
+from dataclasses import dataclass
+from typing import Any
 
 from fastmcp import Client
 
@@ -51,6 +55,17 @@ from slife2.libs.host.config import (
     Config,
     for_the_call,
 )
+from slife2.libs.live_context.contract import (
+    Applied,
+    HelperArguments,
+    HelperReply,
+    MessagesPolicy,
+    Rebuilt,
+    Restored,
+    measured_tokens,
+    selection_from_arguments,
+)
+from slife2.libs.live_context.registry import kind_runtime
 from slife2.libs.model.base import LLMBackend
 from slife2.libs.plugin.audience import (
     ConversationId,
@@ -63,22 +78,30 @@ from slife2.libs.plugin.protocol import (
     tool_payload,
     unreadable,
 )
-from slife2.libs.turn import compact
-from slife2.libs.turn import context as decisions
-from slife2.libs.turn.loop import AgentLoop, AutoCall
+from slife2.libs.tool_result.contract import ToolResultPolicy
+from slife2.libs.turn.loop import AgentLoop
 from slife2.libs.turn.messages import Message, ToolCall
-from slife2.libs.turn.tokens import estimate_turn_tokens
 from slife2.libs.turn.tools import (
-    CONTEXT_REBUILD,
-    CONTEXT_REBUILD_HELPER,
-    TURN_COMPACT,
-    TURN_COMPACT_HELPER,
     ApprovalRequest,
     ApprovalVerdict,
     ToolRegistry,
 )
 
 logger = logging.getLogger(__name__)
+
+# Re-exported for the tests and servers that imported the shared report shapes
+# from this module before the context flow moved to the kind packages.
+__all__ = [
+    "Applied",
+    "HelperArguments",
+    "HelperReply",
+    "ModelRef",
+    "Rebuilt",
+    "Restored",
+    "TurnRuntime",
+    "measured_tokens",
+    "selection_from_arguments",
+]
 
 
 @dataclass(frozen=True)
@@ -96,334 +119,6 @@ class ModelRef:
     provider: str
     api: str
     model_id: str
-
-
-@dataclass(frozen=True)
-class Restored:
-    """A conversation put back on the context it had when it last stopped.
-
-    `covered` is every message, because a restore carries nothing in front of
-    it: an unbacked tail is a fact about the list the caller held, not about
-    the store's answer.  `context_tokens` is the last restored turn's own
-    figure — the number a status bar would show — or 0 when no size was
-    measured.
-    """
-
-    messages: list[Message]
-    turn_ids: list[int]
-    covered: int
-    context_tokens: int
-
-
-@dataclass(frozen=True)
-class Rebuilt:
-    """What a turn runs on after the decision was made.
-
-    `covered` counts the rebuilt turns; what follows them is the caller's
-    carried tail, which the store re-appended verbatim.  The decision's own
-    counts and statuses travel here rather than as an event: the call is a
-    harness tool's, and the pair it writes is what reports it.
-    """
-
-    messages: list[Message]
-    turn_ids: list[int]
-    covered: int
-    changed: bool
-    #: How many of the caller's turns the final selection kept, and how many
-    #: the caller held before it; `kept` and `recalled` are the final
-    #: selection's two halves and sum to the report's "final keep F".
-    kept: int
-    in_hand: int
-    #: The turns in the log beyond the context — the whole set a recall
-    #: condition filters.  The changed report's "recalled 0/90" is read from this
-    #: figure.
-    outside: int
-    recalled: int
-    #: How many of the caller's turns the first keep kept, and how many turns
-    #: the recall funnel brought in before the screen.  The report's
-    #: "keep in hand K/M" and "recalled R/O" are read from these;
-    #: `kept` and `recalled` above are the final selection's two halves.
-    keep_in_hand: int
-    recalled_pool: int
-    rerank: str
-    #: Why there was no decision: `""` when the model answered, otherwise the
-    #: provider's failure text (`failure_text`) or the parser's refusal.  The
-    #: words ride the pair's report, so a person reads the same reason the log
-    #: carries.
-    decision: str
-    #: Which no-op the answer was, when nothing changed: `"asked"` (the decision
-    #: wants exactly what is in hand), `"recalled"` (a recall ran and found
-    #: nothing), `"unknown"` (a keep-list naming no turn in hand) or
-    #: `"unfetchable"`.  `""` on a changed answer.  The report names it so four
-    #: different facts are not one "unchanged" sentence.
-    reason: str = ""
-    #: Why the recall screen could not judge (`"failed"` / `"unreadable"`), or
-    #: `""` when it ran or there was nothing to screen.  Carried on the answer
-    #: like `rerank`: a screen that fell back to the recalled candidates is a
-    #: fact the report names, not one it silently absorbs.
-    screen: str = ""
-    #: The recall's headroom status: `"none"` when the kept turns already use
-    #: the recall's budget and no recall was run, otherwise `""`.
-    headroom: str = ""
-    #: The turns the recall found but the budget could not add, in the order
-    #: the recall ranked them; the report names them for `turn_read`.
-    over_budget: tuple[int, ...] = ()
-
-
-@dataclass(frozen=True)
-class Applied:
-    """A rebuild already applied to a live view, and the answer it owes.
-
-    `opening` is the running turn's first message in the *new* list — the index
-    the agent server keeps as `turn_opening`, and the one an agent task does not
-    need.  `text` is the model-facing report, built from the list as it stands.
-    """
-
-    rebuilt: Rebuilt
-    opening: int
-    text: str
-
-
-class LiveView(Protocol):
-    """The mutable state a live context edit touches, on either server.
-
-    `Loop` (an agent's conversation) and `Turn` (an agent task's clone) spell the
-    same state; the two tool bodies had a copy of every edit, which is how "a
-    rebuild resets the view" comes to be true on one server and stale on the
-    other.
-    """
-
-    messages: list[Message]
-    turn_ids: list[int]
-    covered: int
-    hidden: set[str]
-    compact_hold: bool
-    compact_at: float
-    rebuilt: bool
-
-
-@dataclass(frozen=True)
-class HelperReply:
-    """One helper's raw answer: the forced call's arguments, or its LLM failure.
-
-    `arguments` is the raw argument text the forced call returned (or the
-    mapping an injected model answered with); `failure` is `""` for an answer,
-    otherwise why the helper's model call produced none.  Nothing is parsed
-    here: what the model returned goes to the harness tool, which is the one
-    check.
-    """
-
-    arguments: Any = ""
-    failure: str = ""
-
-
-@dataclass(frozen=True)
-class HelperArguments:
-    """What the harness passes to a tool after its helper ran.
-
-    `arguments` is the tool call's argument mapping; `failure` is `""` on
-    success, otherwise the pair result the harness writes instead of executing
-    the tool (`argument assembly failed: <reason>; <outcome>`).
-    """
-
-    arguments: dict[str, Any] = field(default_factory=dict)
-    failure: str = ""
-
-
-def _message_list(payload: dict[str, Any]) -> list[Message]:
-    """The messages an answer carries, refused unless every one is a mapping.
-
-    **A list of something else is not a short list.**  `Message.from_wire`
-    reads a mapping; a string or a number in its place used to raise
-    `AttributeError` out of the restore, which is an internal error rather than
-    the sentence a build mismatch earns.  The whole list is checked before any
-    of it is adopted, so a damaged answer cannot half-replace a conversation
-    (`slife2.libs.turn.context.consistent` says the same for a stored one).
-    """
-    raw = payload.get("messages")
-    if not isinstance(raw, list) or not all(isinstance(item, dict) for item in raw):
-        raise unreadable("the context store", "return a message list", payload)
-    try:
-        return [Message.from_wire(item) for item in raw]
-    except (AttributeError, KeyError, TypeError) as exc:
-        # A mapping whose own fields are the wrong shape is the same damage
-        # one level down: the type name is a traceback, not an answer.
-        raise unreadable("the context store", "return a message list", payload) from exc
-
-
-def _context_message(message: Message) -> dict[str, Any]:
-    """One message as the context plugin's `rebuild` hop carries it.
-
-    **The wire plus the two derived fields a rebuild must hand back unchanged.**
-    `channel` is the display metadata a cut-in pair's tool message carries and a
-    rebuilt transcript draws its bubble from; `_mid` is the live id the view
-    annotates and a selection names.  Neither is stored and neither goes to a
-    provider, so `Message.to_wire` omits them and `to_record` keeps only the
-    first.  The rebuild's no-op answer echoes the caller's own messages and its
-    changed one re-appends the carried tail, so a hop that dropped them stripped
-    the live list of its history's ids — a compaction could no longer name a
-    historical message — and of a folded cut-in's channel, which its saved row
-    then lost.
-    """
-    payload = message.to_record()
-    if message.mid:
-        payload["_mid"] = message.mid
-    return payload
-
-
-def _turn_id_list(payload: dict[str, Any]) -> list[int]:
-    """The turn ids an answer carries: whole ints, never bools or text.
-
-    **A damaged id is not a turn.**  `true` is an `int` to `isinstance` and
-    would name turn 1, a string is coerced by `int()`, and a float truncates —
-    each becomes a real id in `Loop.turn_ids`, and the next rebuild that
-    publishes anything writes that id into the stored live-context list.  The
-    two other readers of a store-written id (`Recorder.remember_turn`,
-    `TurnRuntime.turn_compact_helper`) already refuse these; a restore is the same
-    question asked earlier, so it is answered the same way (SDD Appendix C).
-    """
-    raw = payload.get("turn_ids")
-    if not isinstance(raw, list):
-        raise unreadable("the context store", "return a turn-id list", payload)
-    for value in raw:
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise unreadable("the context store", "return a turn-id list", payload)
-    return list(raw)
-
-
-def _count(payload: dict[str, Any], key: str) -> int:
-    """One rebuild count, refused unless it is the int the store writes.
-
-    `True` would read as 1 and `"2"` as 2; both would put a figure nobody
-    reported on the `kept …` line, which is the report's whole content.
-    """
-    value = payload.get(key)
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise unreadable("the context store", "report the rebuild's counts", payload)
-    return value
-
-
-def _compact_value(arguments: Any) -> Any:
-    """The `compact` value in a raw selector answer, **without checking it**.
-
-    A transport conversion, not a legality check: a JSON-object text has its
-    `compact` field taken out, and anything else is handed on as it came.
-    `parse_live` is the one check, and it runs on the result of this for both
-    the selector's answer and the model's own call.
-    """
-    raw = arguments
-    if isinstance(raw, str) and raw:
-        try:
-            raw = json.loads(raw)
-        except ValueError:
-            return raw
-    if isinstance(raw, dict):
-        return raw.get("compact", raw)
-    return raw
-
-
-def selection_from_arguments(arguments: Any, field: str) -> dict[str, Any]:
-    """A decision's raw arguments as a **non-empty** tool-call argument mapping.
-
-    A transport conversion, not a legality check.  A JSON-object text is passed
-    as the object; anything else is wrapped in `field`, so the tool sees the
-    value the decision model gave and answers with its own refusal.  The result
-    is never `{}`: the tool call must carry arguments, and a failure is one of
-    them.
-    """
-    if isinstance(arguments, dict):
-        return (
-            arguments if arguments else {field: "the decision returned an empty object"}
-        )
-    if isinstance(arguments, str) and arguments:
-        try:
-            parsed = json.loads(arguments)
-        except ValueError:
-            parsed = None
-        if isinstance(parsed, dict) and parsed:
-            return parsed
-        if isinstance(parsed, dict):
-            return {field: "the decision returned an empty object"}
-        return {field: arguments}
-    return {field: "the decision returned no arguments"}
-
-
-def _assembled(
-    reply: HelperReply, field: str, keys: tuple[str, ...], outcome: str
-) -> HelperArguments:
-    """One helper reply as the harness tool's arguments, or its failure result.
-
-    **The one mapping from a helper's answer to a tool call**, for both
-    decision tools: a failed assembly becomes the pair result (the tool is not
-    executed), and a successful one is projected onto the tool's own argument
-    names as it came — legality is the tool's check, not this function's.
-    """
-    if reply.failure:
-        return HelperArguments(
-            failure=decisions.assembly_failure(reply.failure, outcome)
-        )
-    selection = selection_from_arguments(reply.arguments, field)
-    return HelperArguments(arguments={key: selection.get(key) for key in keys})
-
-
-def _helper_fields(
-    identity: ConversationId,
-    messages: list[dict[str, Any]],
-    model: str,
-    context_tokens: int,
-    prompt_window: int,
-    *,
-    selectable: list[str] | None = None,
-) -> dict[str, Any]:
-    """The arguments every helper call carries, plus `selectable` when asked."""
-    payload: dict[str, Any] = {
-        "agent": identity[0],
-        "subagent": identity[1],
-        "messages": messages,
-        "model": model,
-        "context_tokens": context_tokens,
-        "prompt_window": prompt_window,
-    }
-    if selectable is not None:
-        payload["selectable"] = selectable
-    return payload
-
-
-def measured_tokens(live: AgentLoop | None, fallback: int) -> int:
-    """The newest measured call's size, or the last saved figure when none measured.
-
-    **One expression for both tools and both servers.**  `AgentLoop.last_usage`
-    is reset to zero when a turn opens, so a turn that has not completed a call
-    yet — or one whose provider reported no usage — has no figure of its own.
-    `fallback` is the conversation's last saved measurement, which is what the
-    status bar shows until a call replaces it.  A decision that showed `0` there
-    would be reading a context the conversation does not have.
-    """
-    if live is not None and live.last_usage.total_tokens:
-        return live.last_usage.total_tokens
-    return fallback
-
-
-def _rebuild_answer(
-    messages: list[Message], rebuilt: Rebuilt, prompt_window: int
-) -> str:
-    """The model-facing report after a rebuild, sized from the list it left."""
-    tokens = decisions.context_usage(
-        estimate_turn_tokens([message.to_record() for message in messages]),
-        prompt_window,
-    )[0]
-    return decisions.rebuild_report(
-        keep_in_hand=rebuilt.keep_in_hand,
-        in_hand=rebuilt.in_hand,
-        recalled_pool=rebuilt.recalled_pool,
-        outside=rebuilt.outside,
-        final_keep=rebuilt.kept + rebuilt.recalled,
-        rerank=rebuilt.rerank,
-        screen=rebuilt.screen,
-        headroom=rebuilt.headroom,
-        over_budget=rebuilt.over_budget,
-        tokens=tokens,
-    )
 
 
 class TurnRuntime:
@@ -457,7 +152,7 @@ class TurnRuntime:
         #: `attach_image` was handed.
         self._cabinet_client = cabinet_client
         #: The peer network is the approval path's, and it is optional: a
-        #: machine without `peer_agent:` has nowhere to delegate.  Injected in
+        #: machine without `a2a_peer_agent:` has nowhere to delegate.  Injected in
         #: tests, opened lazily in production.
         self._a2a_client = a2a_client
         self._a2as: dict[str, Client] = {}
@@ -604,7 +299,7 @@ class TurnRuntime:
     async def a2a(self) -> Client | None:
         """The peer network's plugin, or None when this home is not on it.
 
-        **Optional, unlike the hub.**  A machine without `peer_agent:` has no
+        **Optional, unlike the hub.**  A machine without `a2a_peer_agent:` has no
         post to delegate an approval to, and the caller refuses with the
         sentence that says so rather than opening a connection to nothing.
         An injected client belongs to whoever handed it in and wins.
@@ -626,17 +321,19 @@ class TurnRuntime:
         identity: ConversationId,
         *,
         home: str = "",
-        budget: int | None = None,
+        policy: ToolResultPolicy | None = None,
     ) -> Compress:
         """How one conversation's tool results are fitted into it.
 
-        **A fixed rule, not a model call** (SDD §5.2.4).  Under
-        `tool_result.bytes` the result goes in as it came.  Over it the whole
-        output is saved as a dump — a file, keyed by the call — and the
-        conversation carries the head of it and the address: the `[DUMP:…]`
-        marker, the size of the file, and the readers that open it.  The bound
-        is one UTF-8 byte length, the same number the cabinet's readers cap
-        themselves with; no vocabulary is touched on this path.
+        **A fixed rule, not a model call** (SDD §5.2.4).  Under the selected
+        `messages.tool_result` policy's `bytes` the result goes in as it came.
+        Over it the whole output is saved as a dump — a file, keyed by the
+        call — and the selected policy fits the conversation's window of it:
+        its head (`keep_head_dump`) or its head and tail (`keep_head_tail_dump`),
+        with the address: the `[DUMP:…]` marker, the size of the file, and the
+        readers that open it.  The bound is one UTF-8 byte length, the same
+        number the cabinet's readers cap themselves with; no vocabulary is
+        touched on this path.
 
         **Saving is the one step that must succeed.**  The marker promises a
         file; a conversation carrying a marker whose file is not there would be
@@ -644,14 +341,18 @@ class TurnRuntime:
         that cannot answer fails the turn.  There is no fallback: nothing here
         guesses what went wrong.
 
-        `home` and `budget` are for a caller acting for a turn that outlives
+        `home` and `policy` are for a caller acting for a turn that outlives
         the call that built it: an agent task names its maker's home and the
-        size that home's config stated when the task was built, because the
-        ambient answers afterwards belong to the daemon (`AgentTask.home`).
+        policy (kind and `bytes`) that home's config selected when the task was
+        built, because the ambient answers afterwards belong to the daemon
+        (`AgentTask.home`).
         """
 
         async def compress(call: ToolCall, text: str) -> str:
-            window = budget if budget is not None else self.current().tool_result.bytes
+            selected = (
+                policy if policy is not None else self.current().tool_result_policy
+            )
+            window = selected.settings.bytes
             if dumps.text_size(text) <= window:
                 return text
             client = await self.cabinet()
@@ -677,7 +378,7 @@ class TurnRuntime:
                 raise unreadable(
                     "the cabinet", "return the dump's path and size", payload
                 )
-            return dumps.window(
+            return selected.fit(
                 call=call.id, text=text, where=where, size=size, budget=window
             )
 
@@ -730,90 +431,16 @@ class TurnRuntime:
                     logger.info("model %s via %s", model.reference, url)
         return held.with_key(*identity)
 
-    # ── the context ──────────────────────────────────────────────────────
+    # ── the context transport ───────────────────────────────────────────
 
-    async def restore(
-        self, identity: ConversationId, messages: list[Message]
-    ) -> Restored:
-        """Put a conversation back on the context it had when it last stopped.
+    async def context_tool(
+        self, name: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        """One context-plugin RPC, as its structured answer payload."""
+        payload = tool_payload(await (await self.memory()).call_tool(name, arguments))
+        return payload
 
-        Called once, when the loop is built.  The answer replaces the list
-        wholesale, because a context half this runtime's and half the store's is
-        not a context either of them knows — and the *caller* does the
-        replacing, because the list is the caller's.
-
-        **Every half of the answer is read strictly.**  `messages` and
-        `turn_ids` are one context, so an answer carrying messages and no ids
-        is a list whose turns nothing can name; `turns` is part of the same
-        answer's shape, written even when it is empty, and a hole there is
-        another build.  Reading any of them as absent would make an unreadable
-        answer indistinguishable from a decision (SDD Appendix C).
-        """
-        payload = tool_payload(
-            await (await self.memory()).call_tool(
-                "restore",
-                {
-                    "agent": identity[0],
-                    "subagent": identity[1],
-                    "messages": [message.to_wire() for message in messages],
-                },
-            )
-        )
-        restored = _message_list(payload)
-        turn_ids = _turn_id_list(payload)
-        turns = payload.get("turns")
-        if not isinstance(turns, list):
-            raise unreadable("the context store", "return the stored turns", payload)
-        # **A conversation is not built on a hole.**  The store reports a row
-        # with no turn, or a turn whose body cannot be read, rather than
-        # dropping it or reading it as empty; the live context refuses both.
-        # The window's own transcript reader draws the damage instead, which is
-        # why the report is a value here rather than an error out of the store.
-        missing = payload.get("missing") or []
-        unreadable_rows = payload.get("unreadable") or []
-        if not isinstance(missing, list) or not isinstance(unreadable_rows, list):
-            raise unreadable(
-                "the context store", "report the restore's damage", payload
-            )
-        if missing or unreadable_rows:
-            raise RuntimeError(
-                "the stored conversation cannot be restored: "
-                + (
-                    f"turn(s) {missing} in the live context have no row; "
-                    if missing
-                    else ""
-                )
-                + (
-                    f"the stored body of turn(s) {unreadable_rows} cannot be read; "
-                    if unreadable_rows
-                    else ""
-                )
-                + "repair the turn store (restore a backup, or delete it and "
-                "start afresh)"
-            )
-        # **The status bar's figure, taken from the turn it restored.**  A
-        # conversation that has only restored has run no turn of its own, so
-        # this is the size the bar shows until one does.  A size nobody
-        # measured reads 0 — a value of another type is a stored row's fact and
-        # is read the same way, rather than failing a restore over a display
-        # fact.
-        context_tokens = 0
-        if turns:
-            last = turns[-1]
-            if isinstance(last, dict):
-                found = last.get("context_tokens")
-                if isinstance(found, int) and not isinstance(found, bool):
-                    context_tokens = found
-        return Restored(
-            messages=restored,
-            turn_ids=turn_ids,
-            covered=len(restored),
-            context_tokens=context_tokens,
-        )
-
-    async def _helper_reply(
-        self, helper: str, arguments: dict[str, Any]
-    ) -> HelperReply:
+    async def helper_reply(self, helper: str, arguments: dict[str, Any]) -> HelperReply:
         """One `__<tool>_helper` call: its raw answer, or its LLM failure.
 
         **Only the answer's own shape is read strictly.**  `arguments` is text
@@ -831,573 +458,30 @@ class TurnRuntime:
             raise unreadable("the context store", "return the helper's answer", payload)
         return HelperReply(arguments=answer, failure=failure)
 
-    async def context_rebuild_helper(
+    async def restore(
         self,
         identity: ConversationId,
         messages: list[Message],
-        model: str,
         *,
-        context_tokens: int = 0,
-        prompt_window: int = 0,
-    ) -> HelperReply:
-        """Ask `__context_rebuild_helper` for `_context_rebuild`'s raw arguments.
+        policy: MessagesPolicy | None = None,
+    ) -> Restored:
+        """Put a conversation back on the context it had when it last stopped.
 
-        **The argument-assembly half of the automatic rebuild.**  The agent
-        server's boundary calls this, then calls `_context_rebuild` with what
-        it returned; that call carries the decision's arguments from the start,
-        so the pair is never an empty call.  No store is read and nothing is
-        written here.
+        Called once, when the loop is built.  The answer replaces the list
+        wholesale, because a context half this runtime's and half the store's is
+        not a context either of them knows — and the *caller* does the
+        replacing, because the list is the caller's.
 
-        `context_tokens` and `prompt_window` are the figure the instruction
-        prints — the same one the status bar shows.  An answer this build cannot
-        read is the context store's refusal (`unreadable`), not a decision.
-
-        **The conversation goes as the agent holds it.**  The context plugin
-        shapes the decision model's one-shot input (text only, no past
-        trajectories); the pairs every turn leaves in the conversation are
-        untouched here and in the record.
+        **The kind owns the answer's reading.**  The selected policy's runtime
+        decodes the stored live state and validates the store's answer; this
+        method only resolves the runtime from the policy and calls it.
+        `policy` is the conversation's snapshot; a direct caller that has none
+        uses the live config's selected policy.
         """
-        return await self._helper_reply(
-            CONTEXT_REBUILD_HELPER,
-            _helper_fields(
-                identity,
-                [_context_message(message) for message in messages],
-                model,
-                context_tokens,
-                prompt_window,
-            ),
-        )
-
-    async def rebuild_arguments(
-        self,
-        identity: ConversationId,
-        messages: list[Message],
-        model: str,
-        *,
-        context_tokens: int = 0,
-        prompt_window: int = 0,
-    ) -> HelperArguments:
-        """The first boundary's `_context_rebuild` arguments — asked once.
-
-        **The helper assembles the arguments; the tool checks them.**  What the
-        model returned is mapped to the tool's own argument names and passed on
-        as it came: an answer in another shape, a missing half or a stringified
-        array is the tool's error result when it executes, not a failure of
-        this assembly step.  When the helper's model call itself failed, the
-        result carries the failure sentence the loop writes into the pair, and
-        the tool is not executed.
-
-        **One rule for the agent, its subagents and an agent task.**  The two
-        servers call this instead of each shaping the failure's sentence; a
-        second copy is how one of them ends up saying something the other does
-        not.  A payload this build cannot read is not a provider failure — it is
-        a context store from another build, and it fails the turn
-        (`UnreadableAnswer`, SDD Appendix C).
-        """
-        reply = await self.context_rebuild_helper(
-            identity,
-            messages,
-            model,
-            context_tokens=context_tokens,
-            prompt_window=prompt_window,
-        )
-        return _assembled(
-            reply,
-            "keep",
-            ("keep", "recall"),
-            "nothing was rebuilt, and the context in hand is kept",
-        )
-
-    async def rebuild(
-        self,
-        identity: ConversationId,
-        messages: list[Message],
-        turn_ids: list[int],
-        covered: int,
-        model: str,
-        *,
-        publish: bool = True,
-        context_tokens: int = 0,
-        prompt_window: int = 0,
-        selection: dict[str, Any] | None = None,
-    ) -> Rebuilt:
-        """Decide what this turn runs on: keep ∪ recall.
-
-        **Called after the turn's message is in the list** — at the first
-        boundary, or mid-turn after a cut-in — so there is no prompt to pass
-        beside it: the conversation is the input, and the current turn is the
-        `carried` tail.
-
-        `context_tokens` and `prompt_window` are the figure the status bar
-        shows — the last LLM call's size against the space the prompt has — and
-        are carried so the decision's instruction prints the same one.
-
-        `carried` is what the message list holds beyond the turns in
-        `turn_ids`: the **unbacked run at its end** — a cancelled turn's
-        repair, a failed turn, a turn the store would not record.  It is
-        exactly `len(messages) - covered` because `covered` counts a prefix.
-        The store puts those messages back verbatim, so a rebuild replaces the
-        *turns* without destroying something that has no turn to be replaced by.
-
-        **`publish=False` is the clone an agent task runs on.**  The decision is
-        that turn's own and is not written back: a task records nothing, so its
-        context selection must not move the conversation it stands in for.  The
-        store is not asked for its list and nothing is written.
-
-        **All of the answer is read before the caller adopts any of it.**  An
-        answer that replaced the list but omitted the counts would report
-        `keep in hand 0/0, recalled 0/0, final keep 0` — a decision nobody made;
-        a rerank status and the
-        reason no decision was made are part of the same shape, and an
-        unrecognised one still reaches the window, which is where its words live.
-        """
-        carried = max(len(messages) - covered, 0)
-        arguments: dict[str, Any] = {
-            "agent": identity[0],
-            "subagent": identity[1],
-            "messages": [_context_message(message) for message in messages],
-            "turn_ids": list(turn_ids),
-            "model": model,
-            "carried": carried,
-            "publish": publish,
-            "context_tokens": context_tokens,
-            "prompt_window": prompt_window,
-            # `None` is the decision ("choose for me"); a mapping is the
-            # selection the caller already made (the model's own tool call).
-            "selection": selection,
-        }
-        payload = tool_payload(
-            await (await self.memory()).call_tool("rebuild", arguments)
-        )
-        rebuilt = _message_list(payload)
-        rebuilt_ids = _turn_id_list(payload)
-        changed = payload.get("changed")
-        if not isinstance(changed, bool):
-            raise unreadable(
-                "the context store", "report whether the context changed", payload
-            )
-        kept = _count(payload, "kept")
-        in_hand = _count(payload, "in_hand")
-        outside = _count(payload, "outside")
-        recalled = _count(payload, "recalled")
-        keep_in_hand = _count(payload, "keep_in_hand")
-        recalled_pool = _count(payload, "recalled_pool")
-        rerank = payload.get("rerank")
-        if not isinstance(rerank, str):
-            raise unreadable(
-                "the context store", "report the recall's rerank status", payload
-            )
-        decision = payload.get("decision")
-        if not isinstance(decision, str):
-            raise unreadable(
-                "the context store",
-                "report the decision's status",
-                payload,
-            )
-        reason = payload.get("reason")
-        if not isinstance(reason, str):
-            raise unreadable(
-                "the context store", "report which no-op it chose", payload
-            )
-        screen = payload.get("screen", "")
-        if not isinstance(screen, str):
-            raise unreadable(
-                "the context store", "report the recall screen's status", payload
-            )
-        headroom = payload.get("headroom", "")
-        if not isinstance(headroom, str):
-            raise unreadable(
-                "the context store", "report the recall's headroom", payload
-            )
-        over_budget = payload.get("over_budget", [])
-        if not isinstance(over_budget, list) or any(
-            isinstance(value, bool) or not isinstance(value, int)
-            for value in over_budget
-        ):
-            raise unreadable(
-                "the context store", "report the turns over the budget", payload
-            )
-        return Rebuilt(
-            messages=rebuilt,
-            turn_ids=rebuilt_ids,
-            covered=len(rebuilt) - carried,
-            changed=changed,
-            kept=kept,
-            in_hand=in_hand,
-            outside=outside,
-            recalled=recalled,
-            keep_in_hand=keep_in_hand,
-            recalled_pool=recalled_pool,
-            rerank=rerank,
-            decision=decision,
-            reason=reason,
-            screen=screen,
-            headroom=headroom,
-            over_budget=tuple(over_budget),
-        )
-
-    # ── the turn's own compaction ────────────────────────────────────────
-
-    async def turn_compact_helper(
-        self,
-        identity: ConversationId,
-        messages: list[Message],
-        selectable: list[str],
-        model: str,
-        prompt_window: int,
-        context_tokens: int = 0,
-    ) -> HelperReply:
-        """Ask `__turn_compact_helper` for `_turn_compact`'s raw arguments.
-
-        **The argument-assembly half of the automatic compaction.**  The model
-        reaches compaction through `_turn_compact`, and the harness asks here
-        before its own call.  The answer is the forced tool's raw argument
-        text, not a parsed list: `_turn_compact` (here, `compact_turn`) checks
-        it.  Only the payload's own shapes are refused — `arguments` that is
-        neither text nor a mapping, or a failure that is not text — as a build
-        this one cannot read (`slife2.libs.plugin.protocol.unreadable`).
-
-        The ids are the *live view's* ids — the `[MESSAGE:{"id": …}]` the caller
-        wrote onto each message, not positions: hiding one message does not
-        renumber the rest, and the same id addresses the same message across the
-        turn.  `context_tokens` and `prompt_window` are the figure the status
-        bar shows, carried so the selector's instruction can print the same one.
-
-        **The view goes as the agent holds it.**  The context plugin drops past
-        decision pairs from the selector's one-shot input; the view the tool
-        itself applies a selection to is untouched.
-        """
-        return await self._helper_reply(
-            TURN_COMPACT_HELPER,
-            _helper_fields(
-                identity,
-                [message.to_wire() for message in messages],
-                model,
-                context_tokens,
-                prompt_window,
-                selectable=list(selectable),
-            ),
-        )
-
-    async def compact_arguments(
-        self,
-        identity: ConversationId,
-        view: list[Message],
-        selectable: list[str],
-        model: str,
-        *,
-        context_tokens: int = 0,
-        prompt_window: int = 0,
-    ) -> HelperArguments:
-        """The automatic `_turn_compact` arguments — asked once.
-
-        **The helper assembles the arguments; the tool checks them**, for
-        `rebuild_arguments`' reason: what the model returned is passed on as it
-        came, and a selection the view cannot use is the tool's error result.
-        When the helper's model call itself failed, the result carries the
-        failure sentence the loop writes into the pair, and the tool is not
-        executed.
-
-        `view` is the projection the caller built with `compact.due`, and
-        `selectable` is its candidate set — the ids the selector may name.
-        """
-        reply = await self.turn_compact_helper(
-            identity,
-            view,
-            selectable,
-            model,
-            prompt_window,
-            context_tokens=context_tokens,
-        )
-        return _assembled(
-            reply,
-            "compact",
-            ("compact",),
-            "nothing was compacted, and the turn continues on its full view",
-        )
-
-    async def compact_turn(
-        self,
-        identity: ConversationId,
-        messages: list[Message],
-        hidden: set[str],
-        model: str,
-        prompt_window: int,
-        context_tokens: int = 0,
-        selection: Any = None,
-    ) -> compact.Compacted:
-        """Run one live compaction over a selection, hiding what it names.
-
-        **The selection is the caller's; the harness only checks it.**  Both
-        servers ask the helper before the call and pass its answer here (a
-        failed assembly is the pair the loop writes instead, `compact_arguments`).
-        A direct caller may pass `None`, and then the selector is asked here —
-        the same seam the context plugin's `rebuild` keeps for a caller that has
-        no selection of its own.
-
-        **A selection is read before it is applied, and the exchange rule after
-        that.**  The model's own call writes the same `compact` list the
-        selector writes, so it is read by the same parser
-        (`context.parse_live`); a value of another shape is a refusal the model
-        can correct, not a list to guess at — a string is iterable, so `"12.3"`
-        would otherwise be read as four ids.  An id the view did not offer is
-        refused whole rather than filtered out, because the rest would be a
-        selection the model did not make.  **A tool exchange named in part is
-        kept whole and the rest of the selection is applied**
-        (`compact.split_exchanges`): the pair is the unit the model has to name
-        whole, and that one unstated decision does not discard the ids it did
-        state.  The kept groups are reported in `Compacted.held`.
-
-        `hidden` is the turn's own state and is mutated here; the caller's
-        `present` callback reads it, and the turn's saved row never does.
-        """
-        at = compact.opening(messages)
-        if at is None:
-            return compact.Compacted(seen=0, dropped=0)
-        view = compact.view(messages, hidden)
-        at_view = compact.opening(view)
-        opening_mid = view[at_view].mid if at_view is not None else ""
-        candidates = compact.selectable(view, opening_mid)
-        if not candidates:
-            return compact.Compacted(seen=len(view), dropped=0)
-        if selection is None:
-            reply = await self.turn_compact_helper(
-                identity,
-                view,
-                candidates,
-                model,
-                prompt_window,
-                context_tokens=context_tokens,
-            )
-            if reply.failure:
-                return compact.Compacted(
-                    seen=len(view), dropped=0, decision=reply.failure
-                )
-            selection = _compact_value(reply.arguments)
-        # **One parser for both callers.**  The selector's raw answer and the
-        # model's own call go through the same `parse_live`; the tool reports a
-        # refusal as its error result, and no repair is attempted.
-        drop, refusal = decisions.parse_live(
-            json.dumps({"compact": selection}, ensure_ascii=False)
-        )
-        if drop is None:
-            return compact.Compacted(
-                seen=len(view),
-                dropped=0,
-                refused=f"the selection could not be read: {refusal}",
-            )
-        unknown = compact.unknown_ids(candidates, drop, hidden)
-        if unknown:
-            return compact.Compacted(
-                seen=len(view),
-                dropped=0,
-                refused=(
-                    "the selection named "
-                    + ", ".join(repr(mid) for mid in unknown)
-                    + ", which this turn's view does not offer — the system "
-                    "prompt and the opening message are fixed, and every other "
-                    "id is one its [MESSAGE:…] annotation shows or a tool "
-                    "exchange's assistant message"
-                ),
-            )
-        # **The pair is filtered, not the selection.**  A half-named exchange is
-        # the one thing the model left unstated; the ids it did name are its
-        # decision and are applied.  Refusing the whole list here would make one
-        # missed member discard every valid drop in the same answer.
-        held = compact.split_exchanges(view, drop)
-        if held:
-            kept = {mid for group in held for mid in group}
-            drop = [mid for mid in drop if mid not in kept]
-        applied = [mid for mid in drop if mid not in hidden]
-        hidden.update(applied)
-        return compact.Compacted(seen=len(view), dropped=len(applied), held=held)
-
-    async def rebuild_call(
-        self,
-        identity: ConversationId,
-        view: LiveView,
-        live: AgentLoop | None,
-        model: str,
-        *,
-        context_tokens: int,
-        prompt_window: int,
-    ) -> AutoCall | None:
-        """The once-per-turn `_context_rebuild` call, or `None` when not due.
-
-        **The decision is asked here, before the call**, so the pair the loop
-        writes carries its selection from the start rather than starting empty
-        and being rewritten.  A hub that does not advertise the tool is a build
-        that predates it; the turn then runs on the context it has instead of
-        writing an error pair at every boundary, and the attempt is not repeated
-        (`rebuilt` is set before the declaration is read).
-        """
-        if view.rebuilt or live is None:
-            return None
-        view.rebuilt = True
-        if not live.declares(CONTEXT_REBUILD):
-            return None
-        selection = await self.rebuild_arguments(
-            identity,
-            view.messages,
-            model,
-            context_tokens=context_tokens,
-            prompt_window=prompt_window,
-        )
-        return AutoCall(
-            CONTEXT_REBUILD, arguments=selection.arguments, failure=selection.failure
-        )
-
-    async def compact_call(
-        self,
-        identity: ConversationId,
-        view: LiveView,
-        live: AgentLoop | None,
-        model: str,
-        *,
-        context_tokens: int,
-        prompt_window: int,
-    ) -> AutoCall | None:
-        """The `_turn_compact` call when the threshold is due, or `None`.
-
-        **One threshold rule and one decision call for both servers** — a task
-        runs one turn and has no next turn to recover on, so the same rule is
-        what keeps it alive.  The guard on the tool being declared keeps a hub
-        from a build that predates it from paying a decision call at every
-        boundary.
-        """
-        asked = (
-            compact.due(
-                view.messages,
-                view.hidden,
-                last_tokens=live.last_usage.total_tokens,
-                prompt_window=prompt_window,
-                compact_at=view.compact_at,
-                held=view.compact_hold,
-            )
-            if live is not None and live.declares(TURN_COMPACT)
-            else None
-        )
-        if asked is None:
-            return None
-        shown, selectable = asked
-        selection = await self.compact_arguments(
-            identity,
-            shown,
-            selectable,
-            model,
-            context_tokens=context_tokens,
-            prompt_window=prompt_window,
-        )
-        if selection.failure:
-            # **A failed assembly is a decision about the whole view**, like a
-            # keep-all: without this the threshold stays crossed and every
-            # later boundary would pay the same failing model call again.
-            view.compact_hold = True
-        return AutoCall(
-            TURN_COMPACT, arguments=selection.arguments, failure=selection.failure
-        )
-
-    async def apply_compaction(
-        self,
-        identity: ConversationId,
-        view: LiveView,
-        model: str,
-        *,
-        selection: Any,
-        context_tokens: int,
-        prompt_window: int,
-    ) -> compact.Compacted:
-        """The shared body of `_turn_compact`: refuse, apply, and hold the pass.
-
-        **The arguments are the selection, and a call must carry one.**  The
-        servers word the refusal in their own exception type; `compact.Refusal`
-        is how this hands over the sentence without importing either.  A string
-        is a malformed selection and is a decision about the whole view, so it
-        stops the automatic pass; a decision to keep everything stops it for the
-        same reason — re-asking would pay for an answer already given — and a
-        drop leaves it live.
-
-        **A half-named exchange is not a refusal**: the pair stays in the view
-        and the other ids the model named are applied, so one missed member does
-        not discard the rest of its answer.  The report names the pair, and the
-        automatic pass stays live when something else dropped.
-
-        **The returned figure is the view this leaves**, estimated after the
-        hiding, not the last call's measurement: the selection changes what the
-        next request carries and nothing has run yet to measure it.  The report
-        marks the figure `~` (`compact.view_usage`).
-        """
-        if selection is None:
-            raise compact.Refusal(compact.NO_SELECTION)
-        if isinstance(selection, str):
-            view.compact_hold = True
-            raise compact.Refusal(compact.unreadable_selection(selection))
-        result = await self.compact_turn(
-            identity,
-            view.messages,
-            view.hidden,
-            model,
-            context_tokens=context_tokens,
-            prompt_window=prompt_window,
-            selection=selection,
-        )
-        if result.refused:
-            view.compact_hold = True
-            raise compact.Refusal(result.refused)
-        view.compact_hold = result.dropped == 0 or bool(result.decision)
-        return replace(
-            result,
-            tokens=compact.view_usage(view.messages, view.hidden, prompt_window),
-        )
-
-    async def apply_rebuild(
-        self,
-        identity: ConversationId,
-        view: LiveView,
-        model: str,
-        *,
-        publish: bool,
-        context_tokens: int,
-        prompt_window: int,
-        keep: Any,
-        recall: Any,
-    ) -> Applied | None:
-        """The shared body of `_context_rebuild`; `None` for a view with no opening.
-
-        **`keep` and `recall` are the decision's two halves**, parsed by
-        `rebuild_selection` here because both servers must refuse the same
-        shapes.  The list the view is made of moves in place, the opening's new
-        index is returned for the agent server to keep, and the compaction view
-        starts over — a history edit is the moment a per-turn projection ends.
-        """
-        at = compact.opening(view.messages)
-        if at is None:
-            return None
-        selection = decisions.rebuild_selection(keep, recall)
-        rebuilt = await self.rebuild(
-            identity,
-            view.messages,
-            view.turn_ids,
-            view.covered,
-            model,
-            publish=publish,
-            context_tokens=context_tokens,
-            prompt_window=prompt_window,
-            selection=selection,
-        )
-        # **The prefix moves; the suffix does not.**  `carried` is everything
-        # from the opening on, and its length is what the new index preserves.
-        carried = len(view.messages) - at
-        view.messages[:] = rebuilt.messages
-        view.turn_ids = rebuilt.turn_ids
-        view.covered = rebuilt.covered
-        view.hidden.clear()
-        view.compact_hold = False
-        return Applied(
-            rebuilt=rebuilt,
-            opening=len(rebuilt.messages) - carried,
-            text=_rebuild_answer(view.messages, rebuilt, prompt_window),
-        )
+        if policy is None:
+            policy = self.current().messages_policy
+        runtime = kind_runtime(policy)
+        return await runtime.restore(self, identity, messages)
 
     # ── the turn boundary ────────────────────────────────────────────────
 
@@ -1408,7 +492,6 @@ class TurnRuntime:
         tools: Callable[[], Awaitable[ToolRegistry]],
         *,
         refresh: Callable[[], Awaitable[ToolRegistry]] | None = None,
-        max_iterations: int,
         approve: Callable[[ToolCall, ApprovalRequest], Awaitable[ApprovalVerdict]]
         | None = None,
         surface: Callable[[ToolCall, dict[str, Any]], Awaitable[tuple[str, bool]]]
@@ -1420,6 +503,7 @@ class TurnRuntime:
         ]
         | None = None,
         present: Callable[[list[Message]], list[Message]] | None = None,
+        live_id: Callable[[Sequence[Message], int], str] | None = None,
         background: bool = True,
     ) -> AgentLoop:
         """Build the loop a turn runs in.
@@ -1442,7 +526,6 @@ class TurnRuntime:
         return AgentLoop(
             backend,
             await tools(),
-            max_iterations=max_iterations,
             refresh=refresh,
             approve=approve,
             surface=surface,
@@ -1450,6 +533,9 @@ class TurnRuntime:
             compress=compress,
             media=media,
             present=present,
+            # The same policy's message-id scheme the view annotates with, so
+            # an event names the message a compaction would hide.
+            live_id=live_id,
             # **The conversation, for the two async tools.**  A task id is not
             # a capability: a model that learns another conversation's id must
             # not be able to poll or cancel that call (`Task.scope`).  Taken

@@ -187,12 +187,9 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
             offset: How many entries to skip — that is how you page.
 
         Returns:
-            `servers` — one row per entry, each with `name`, `state` (`ready`,
-            `connecting`, `failed`, `idle`, `off` or `not held`), `description`
-            when the file has one, `tools` or `error` when the link has one,
-            and `unresolved` when an `env`/`headers` reference resolves to
-            nothing yet — and `total`, `limit` and `offset`, so
-            `offset + len(servers) < total` says whether more remain.
+            `servers` (each with `name`, `state`, optional `description`, `tools` or
+            `error`, optional `unresolved`), `total`, `limit` and `offset`. `state` is
+            `ready`, `connecting`, `failed`, `idle`, `off` or `not held`.
         """
         return await list_entries(
             homes.current(), limit, offset, words=WORDS, extra=_unresolved_row
@@ -277,8 +274,7 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
             name: The server to remove — the key it is written under.
 
         Returns:
-            `name` and `removed` — true, because a name in neither the file nor
-            a live link is refused rather than answered.
+            `name` and `removed` (`true`).
         """
         return await remove_entry(homes.current(), name, words=WORDS, logger=logger)
 
@@ -293,9 +289,7 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
             enabled: True connects it; False stops it and keeps the entry.
 
         Returns:
-            `name`, `enabled`, `state`, and `tools` or `error` when the link has
-            one of them. Unlike `mcp_set` there is no `config`: this call changes
-            only the switch.
+            `name`, `enabled`, `state`, and `tools` or `error` when present.
         """
         return await switch_entry(homes.current(), name, enabled, words=WORDS)
 

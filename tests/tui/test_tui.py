@@ -30,8 +30,9 @@ import slife2.helpers.timeouts as _T
 from slife2.clients.toolclient import ServerCounts, ToolCounts
 from slife2.libs.host import configfile
 from slife2.libs.host.config import load
+from slife2.libs.live_context.kinds.dual_granularity.tools import CONTEXT_COMPACT
 from slife2.libs.plugin.vocabulary import NOTE, Handover
-from slife2.libs.turn.context import turn_failed_note
+from slife2.libs.turn.context import turn_failed_note, turn_interrupted_note
 from slife2.libs.turn.events import (
     PREVIEW_CHARS,
     ContextRebuilt,
@@ -51,7 +52,6 @@ from slife2.libs.turn.tools import (
     CHECK_NEW_INPUT,
     FUNC_TOOL_UNLOAD,
     HARNESS_CALL_PREFIX,
-    TURN_COMPACT,
 )
 from slife2.libs.turn.watch import Closed, Snapshot, TaskBrief, TurnStarted
 from slife2.tui.app import SlifeApp, TurnEventMessage
@@ -297,14 +297,14 @@ async def test_a_turn_with_nothing_to_say_leaves_nothing_behind() -> None:
                 )
             )
             return "hello"
-        # A turn that hit the iteration cap having said nothing: no deltas, no text.
+        # A turn that ended having said nothing: no deltas, no text.
         on_event(
             TurnFinished(
                 text="",
                 usage=Usage(completion_tokens=99),
                 last_usage=Usage(completion_tokens=99),
                 iterations=8,
-                stop_reason="max_iterations",
+                stop_reason="stop",
             )
         )
         return ""
@@ -504,8 +504,8 @@ async def test_a_compaction_note_is_drawn_mid_turn() -> None:
     def respond(prompt: str, on_event):
         on_event(
             ToolCallFinished(
-                call_id=f"{HARNESS_CALL_PREFIX}turn_compact_test",
-                name=TURN_COMPACT,
+                call_id=f"{HARNESS_CALL_PREFIX}context_compact_test",
+                name=CONTEXT_COMPACT,
                 ok=True,
                 result_preview=report,
                 result_chars=len(report),
@@ -525,7 +525,7 @@ async def test_a_compaction_note_is_drawn_mid_turn() -> None:
 
 
 async def test_a_model_called_compaction_is_a_panel_not_a_note() -> None:
-    """The model may call `_turn_compact`; that call is the model's tool use.
+    """The model may call `_context_compact`; that call is the model's tool use.
 
     A panel is the ordinary shape for a call the model made; the machinery's
     own call is the note.  The transcript shows the panel and no note.
@@ -533,11 +533,11 @@ async def test_a_model_called_compaction_is_a_panel_not_a_note() -> None:
     report = "Dropped 2 message(s) from this turn's model context."
 
     def respond(prompt: str, on_event):
-        on_event(ToolCallStarted(call_id="c1", name=TURN_COMPACT, arguments={}))
+        on_event(ToolCallStarted(call_id="c1", name=CONTEXT_COMPACT, arguments={}))
         on_event(
             ToolCallFinished(
                 call_id="c1",
-                name=TURN_COMPACT,
+                name=CONTEXT_COMPACT,
                 ok=True,
                 result_preview=report,
                 result_chars=len(report),
@@ -554,7 +554,7 @@ async def test_a_model_called_compaction_is_a_panel_not_a_note() -> None:
         notes = [str(widget.render()) for widget in app.query(".system-message")]
         panels = [panel.tool_name for panel in app.query(ToolCallWidget)]
 
-    assert panels == [TURN_COMPACT], "a model's own call is an ordinary panel"
+    assert panels == [CONTEXT_COMPACT], "a model's own call is an ordinary panel"
     assert not any(report in text for text in notes)
 
 
@@ -874,18 +874,14 @@ async def test_a_tool_call_is_a_panel_showing_what_it_ran() -> None:
 async def test_a_tool_panel_says_which_step_of_the_turn_it_is() -> None:
     """**The turn's counter**, on the row a reader already has in front of them.
 
-    Three spellings, and each is a different answer to "how far into this turn
-    are we": `(2/30)` while the turn is capped — the iteration over the cap —
-    a bare `(3)` when it is not (`max_iterations` of 0 means no cap, so there is no
-    denominator to write), and nothing at all for a call that arrived without a
-    iteration: a rebuilt transcript keeps no such column, and `(0)` would be an iteration
-    the turn never had.
+    Two spellings, and each is a different answer to "how far into this turn
+    are we": a bare `(2)` for an iteration, and nothing at all for a call that
+    arrived without one: a rebuilt transcript keeps no such column, and `(0)`
+    would be an iteration the turn never had.
     """
 
     def respond(prompt: str, on_event):
-        on_event(
-            ToolCallStarted("c1", "calc", {"e": "1"}, iteration=2, max_iterations=30)
-        )
+        on_event(ToolCallStarted("c1", "calc", {"e": "1"}, iteration=2))
         on_event(ToolCallStarted("c2", "calc", {"e": "1"}, iteration=3))
         on_event(ToolCallStarted("c3", "calc", {"e": "1"}))
         return ""
@@ -895,7 +891,7 @@ async def test_a_tool_panel_says_which_step_of_the_turn_it_is() -> None:
         await submit(pilot, "go")
         rows = [panel.plain_text() for panel in app.query(ToolCallWidget)]
 
-    assert "(2/30)" in rows[0]
+    assert "(2)" in rows[0]
     assert "(3)" in rows[1]
     assert "(" not in rows[2], "nobody said is not `(0)`"
 
@@ -1907,6 +1903,34 @@ async def test_a_restored_failed_turn_reads_as_the_harness_line_not_an_answer() 
     assert "jack> [TURN-FAILED" not in text, "the harness's line is not the model's"
 
 
+async def test_a_restored_interrupted_turn_reads_as_the_harness_line_not_an_answer() -> (
+    None
+):
+    """A cancelled turn's marker is the harness's line, not the model's words.
+
+    The record closes every turn with an assistant message; a turn cut short
+    closes with `[TURN-INTERRUPTED:…]` and its reason.  Drawing that as an
+    answer would show the model saying something it never said, so the restored
+    transcript draws the same kind of line as `[interrupted]`.
+    """
+    client = answering_with(
+        stored(
+            Message(role="user", content="one"),
+            Message(role="assistant", content=turn_interrupted_note("cancelled")),
+        )
+    )
+    app = window(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await restored(pilot, app)
+        text = shown(app)
+
+    assert "You> one" in text
+    assert "turn interrupted: cancelled" in text
+    assert "jack> [TURN-INTERRUPTED" not in text, (
+        "the harness's line is not the model's"
+    )
+
+
 async def test_an_unload_note_is_drawn_mid_turn() -> None:
     """The trim is a machinery call; its five lists become the names that left."""
     answer = json.dumps(
@@ -1959,20 +1983,20 @@ async def test_a_restored_compaction_reads_as_the_tools_own_output() -> None:
                 content=None,
                 tool_calls=[
                     ToolCall(
-                        id=f"{HARNESS_CALL_PREFIX}turn_compact_test",
-                        name=TURN_COMPACT,
+                        id=f"{HARNESS_CALL_PREFIX}context_compact_test",
+                        name=CONTEXT_COMPACT,
                     )
                 ],
             ),
             Message(
                 role="tool",
                 content=report,
-                tool_call_id=f"{HARNESS_CALL_PREFIX}turn_compact_test",
+                tool_call_id=f"{HARNESS_CALL_PREFIX}context_compact_test",
             ),
             Message(
                 role="assistant",
                 content=None,
-                tool_calls=[ToolCall(id="c1", name=TURN_COMPACT)],
+                tool_calls=[ToolCall(id="c1", name=CONTEXT_COMPACT)],
             ),
             Message(role="tool", content=own, tool_call_id="c1"),
             Message(role="assistant", content="done"),
@@ -1986,7 +2010,7 @@ async def test_a_restored_compaction_reads_as_the_tools_own_output() -> None:
 
     assert f"[{report}]" in text
     assert f"[{own}]" not in text, "the model's own call is not a note"
-    assert [panel.tool_name for panel in panels] == [TURN_COMPACT], (
+    assert [panel.tool_name for panel in panels] == [CONTEXT_COMPACT], (
         "a model's own call is an ordinary panel"
     )
 
@@ -3961,6 +3985,196 @@ async def test_escape_cancels_and_stops_there() -> None:
         assert app.is_running
 
 
+# --- clearing the conversation (Ctrl+N) ---------------------------------------
+
+
+async def test_ctrl_n_clears_the_transcript_and_tells_the_server() -> None:
+    """`Ctrl+N` empties the window and asks the server to forget the context.
+
+    The next message starts a fresh transcript; nothing of the conversation that
+    was cleared is drawn under it, and the status bar's context figure resets
+    with it.
+    """
+    client = FakeAgentClient(answering("ok", tokens=42))
+    app = window(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "hi")
+        assert "You> hi" in shown(app)
+        assert "42" in status(app)
+
+        await pilot.press("ctrl+n")
+        assert await settled(pilot, lambda: not app._resetting)
+
+        assert client.resets == 1
+        assert shown(app) == ""
+        assert "42" not in status(app), "the context figure reset with the context"
+
+        await submit(pilot, "again")
+        text = shown(app)
+        assert "You> again" in text
+        assert "hi" not in text, "the cleared conversation came back"
+
+
+async def test_ctrl_n_empties_the_restored_history_and_plan() -> None:
+    """A restored conversation is cleared like a live one: turns, plan and all."""
+    client = answering_with(*CONVERSATION)
+    client.plan = [{"text": "step one", "status": "active"}]
+    app = window(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await restored(pilot, app)
+        assert "You> what is 6*7?" in shown(app)
+        assert app.query_one(PlanView).display is True
+
+        await pilot.press("ctrl+n")
+        assert await settled(pilot, lambda: not app._resetting)
+
+        assert shown(app) == ""
+        assert app.query_one(PlanView).display is False
+        assert client.resets == 1
+
+
+async def test_ctrl_n_stops_the_running_turn_and_drops_what_waited() -> None:
+    """The running turn and every submission behind it are cancelled.
+
+    The window is emptied rather than given `[interrupted]`: the turn being
+    stopped belonged to the conversation that ends here.  A message sent after
+    the clear runs on its own, in an empty transcript.
+    """
+    started = asyncio.Event()
+    calls: list[str] = []
+
+    async def run_turn(prompt, on_event, *, channel="tui", images=None, receipt=""):
+        calls.append(prompt)
+        if prompt != "after":
+            if prompt == "one":
+                started.set()
+            await asyncio.sleep(30)
+        on_event(TextDelta(f"reply {prompt}"))
+        return TurnReply(f"reply {prompt}")
+
+    client = FakeAgentClient(answering("unused"))
+    client.run_turn = run_turn  # type: ignore[method-assign]
+    app = window(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "one")
+        await asyncio.wait_for(
+            started.wait(),
+            timeout=2,  # timeouts: the value this test is built around, not a budget
+        )
+        await submit(pilot, "two")
+        assert await settled(pilot, lambda: len(calls) == 2)
+
+        await pilot.press("ctrl+n")
+        assert await settled(pilot, lambda: not app._resetting)
+
+        assert client.resets == 1
+        assert shown(app) == ""
+        assert not app._order and not app._submissions
+        assert "interrupted" not in shown(app)
+
+        await submit(pilot, "after")
+        await settle(pilot, app)
+        text = shown(app)
+        assert "You> after" in text
+        assert "reply after" in text
+        assert "one" not in text and "two" not in text
+
+
+async def test_ctrl_n_survives_a_reset_that_fails() -> None:
+    """A key binding that raises takes the whole app down with it.
+
+    Textual's message pump turns an exception out of an action into a fatal
+    error, so `Ctrl+N` against a server that has just died would close the
+    window — the one outcome a window built to survive a dead server must not
+    have.  The bar goes offline like a turn's, and the window is still there.
+    """
+    client = FakeAgentClient(answering("ok"))
+
+    async def refuse():
+        raise ConnectionError("the server died")
+
+    client.reset = refuse  # type: ignore[method-assign]
+    app = SlifeApp(
+        "http://test/mcp",
+        client_factory=lambda: client,
+        model_label="deepseek/deepseek-flash",
+        agent="jack",
+    )
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        assert await settled(pilot, lambda: app._connected)
+        await pilot.press("ctrl+n")
+        assert await settled(pilot, lambda: not app._resetting)
+
+        assert app.is_running, "the window closed on a failed reset"
+        assert "disconnected" in status(app), "and it says why"
+
+
+async def test_ctrl_n_keeps_the_conversation_when_the_server_refuses() -> None:
+    """A reset the server refuses did not happen, and the window does not pretend.
+
+    `ToolError` leaves the link up, so the transcript stays and the refusal is
+    drawn as its error — the link does not go offline, unlike a transport
+    failure.
+    """
+    client = FakeAgentClient(answering("ok"))
+    app = window(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "hi")
+        assert "You> hi" in shown(app)
+
+        async def refuse():
+            raise ToolError(
+                "jack is still running a turn; wait for it, then reset the conversation."
+            )
+
+        client.reset = refuse  # type: ignore[method-assign]
+        await pilot.press("ctrl+n")
+        assert await settled(pilot, lambda: not app._resetting)
+
+        text = shown(app)
+        assert "You> hi" in text, "the transcript was cleared by a refused reset"
+        assert "context was not cleared" in text
+        assert "still running a turn" in text
+        assert app._connected
+        assert "disconnected" not in status(app)
+
+
+async def test_a_message_typed_during_ctrl_n_waits_for_the_clear() -> None:
+    """The reset is a boundary: a prompt sent while it runs belongs after it."""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    client = FakeAgentClient(answering("ok"))
+
+    async def slow_reset() -> dict:
+        entered.set()
+        await release.wait()
+        client.resets += 1
+        return {"reset": True}
+
+    client.reset = slow_reset  # type: ignore[method-assign]
+    app = window(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        assert await settled(pilot, lambda: app._connected)
+        await pilot.press("ctrl+n")
+        await asyncio.wait_for(
+            entered.wait(),
+            timeout=2,  # timeouts: the value this test is built around, not a budget
+        )
+
+        await submit(pilot, "hello")
+        await pilot.pause()
+        assert client.prompts == [], "the call reached the conversation being cleared"
+        assert shown(app) == "", "the new block opened in the emptied transcript"
+
+        release.set()
+        await settle(pilot, app)
+        assert await settled(pilot, lambda: "You> hello" in shown(app))
+        assert client.resets == 1
+        assert client.prompts == ["hello"]
+
+
 # --- the approval row ---------------------------------------------------------
 
 
@@ -4013,6 +4227,29 @@ async def test_a_keystroke_while_a_call_awaits_an_answer_does_not_refuse_it() ->
 
     assert client.answers == [], "an answer was sent for a call nobody decided"
     assert typed == "a", "the keystroke went to the draft, which is where it was aimed"
+
+
+async def test_ctrl_n_clears_an_approval_question_with_the_conversation() -> None:
+    """The approval row belongs to the turn being stopped.
+
+    The clear denies the future so its worker ends, and the conversation epoch
+    keeps that worker from sending an answer or drawing a note into the
+    conversation that replaced it.
+    """
+    client = FakeAgentClient(asking())
+    app = SlifeApp("http://test/mcp", client_factory=lambda: client, agent="jack")
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "do it")
+        await pilot.pause()
+        assert app._approval is not None
+
+        await pilot.press("ctrl+n")
+        assert await settled(pilot, lambda: not app._resetting)
+
+        assert shown(app) == ""
+        assert app._approval is None
+        assert client.answers == [], "the old question's answer reached the server"
+        assert client.resets == 1
 
 
 async def test_a_turn_that_fails_under_an_approval_settles_the_question() -> None:

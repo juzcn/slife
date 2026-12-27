@@ -332,13 +332,6 @@ skills:
     env:
       BAIDU_API_KEY: ${BAIDU_API_KEY}
 
-# How a turn runs; 0 iterations means no cap, 0 compact_at disables it.
-agent:
-  max_iterations: 0
-  compact_at: 0.9
-  # A Jinja2 template beside this file; omit for the shipped one.
-  # system_prompt: prompts/jack.j2
-
 # How the terminal window displays the conversation: `classic` draws events as
 # they arrive and leaves rebuilds and compactions to the model's view; `live`
 # redraws the history after a rebuild and hides what a compaction hides.
@@ -377,60 +370,18 @@ a2ui:
   catalog: terminal
   max_bytes: 32768
 
-# Limits for the context decision.
-context:
-  ceiling: 0.8
-  recall_page_limit: 80
-  min_similarity: 0.52
-  keyword_weight: 1.0
-  rerank_min_score: 0.3
-
-# Background tasks running at once per agent.
-agent-task:
-  max_running: 4
-
-# Subagents' local network.  Its broker and provider are the machine's
-# (`broker:` in machine.yaml); one local broker serves every home here.
-subagent:
-  max_running: 32
-
-# The peer-agent network; its broker is its own and may be global.  Left out,
-# it defaults to the machine's local broker.
-peer_agent:
+# Subagents' local network: its broker and `org`, and this section enables it.
+a2a_subagent:
   provider: mosquitto
-  # broker: {host: localhost, port: 1883}
+  host: localhost
+  port: 1883
+  org: subagent
+
+# The peer-agent network; its broker is its own and may be global.  Broker keys
+# left out use `a2a_subagent`'s address; `org`/`unit` name the remote mesh.
+a2a_peer_agent:
+  provider: mosquitto
+  host: localhost
+  port: 1883
   org: default
   unit: default
-
-# The loaded tool set and its cap.
-tool_load:
-  threshold: 100
-  autoload:
-    - tool_search
-    - tool_list
-    - func_tool_load
-    - func_tool_unload
-    - _check_new_input
-    - _turn_compact
-    - _context_rebuild
-    - context_usage
-    - skill_use
-    - check_async
-    - cancel_async
-    - turn_search
-    - turn_read
-    - turn_list
-    - cabinet_search
-    - note_write
-    - diary_write
-    - report_write
-    - plan_write
-    - attach_image
-    - ui_catalog
-    - ui_surface
-    - serper__google_search
-    - baidu-search__chatCompletions
-
-# Size budget for one tool result, in UTF-8 bytes (minimum 2048).
-tool_result:
-  bytes: 32768

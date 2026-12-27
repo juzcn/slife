@@ -91,6 +91,7 @@ from slife2.plugins.llm.openai_server import (
 from slife2.plugins.llm.server_common import (
     ToolCallAccumulator,
     build_llm_server,
+    honor_strict,
     sdk_client_factory,
     sdk_streamer,
     stream_chat_impl,
@@ -100,6 +101,21 @@ pytestmark = pytest.mark.unit
 
 
 # --- OpenAI adapter ----------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _home_context(tmp_path) -> None:
+    """Give every test's home the `context.yaml` a shipped home has.
+
+    These modules build `slife2.yaml` files by hand in `tmp_path`; a home
+    without `context.yaml` is refused at load, and a test about something else
+    is not meant to be a test about that refusal.
+    """
+    from tests.fakes import A_HOME_CONTEXT
+
+    context = tmp_path / "context.yaml"
+    if not context.exists():
+        context.write_text(A_HOME_CONTEXT, encoding="utf-8")
 
 
 def _oa(**chunk: Any) -> ChatCompletionChunk:
@@ -776,6 +792,49 @@ def test_tools_use_input_schema() -> None:
     assert tools == [
         {"name": "calc", "description": "maths", "input_schema": {"type": "object"}}
     ]
+
+
+def test_strict_is_asked_only_by_the_tools_that_want_it() -> None:
+    """Decision tools carry the wire's strict flag; ordinary tools are unchanged.
+
+    `compat.strict: omit` is the gateway escape hatch: the field is dropped
+    everywhere, the decision tools included.
+    """
+    calc = ToolSpec(name="calc", description="maths", parameters={"type": "object"})
+    strict = ToolSpec(
+        name="_message_select",
+        description="decide",
+        parameters={"type": "object"},
+        strict=True,
+    )
+    assert calc.to_wire() == {
+        "type": "function",
+        "function": {
+            "name": "calc",
+            "description": "maths",
+            "parameters": {"type": "object"},
+        },
+    }
+    wire = strict.to_wire()
+    assert wire["function"]["strict"] is True
+    assert ToolSpec.from_wire(wire) == strict, "strict survives the stream_chat hop"
+    assert ToolSpec.from_wire(calc.to_wire()) == calc
+
+    assert to_anthropic_tools([strict])[0]["strict"] is True
+    assert "strict" not in to_anthropic_tools([calc])[0]
+    assert to_responses_tools([strict])[0]["strict"] is True
+    assert "strict" not in to_responses_tools([calc])[0]
+
+    openai = openai_build_request([], [strict], ModelSettings(model="m"))
+    assert openai["tools"][0]["function"]["strict"] is True
+
+    omitted = ModelSettings(model="m", strict="omit")
+    assert "strict" not in to_anthropic_tools(honor_strict([strict], omitted))[0]
+    assert "strict" not in to_responses_tools(honor_strict([strict], omitted))[0]
+    assert (
+        "strict"
+        not in openai_build_request([], [strict], omitted)["tools"][0]["function"]
+    )
 
 
 # --- Responses adapter -------------------------------------------------------
@@ -1844,6 +1903,32 @@ async def test_stream_chat_returns_the_assembled_text() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_burst_of_text_chunks_is_coalesced() -> None:
+    """Consecutive text deltas leave as the leading chunk plus a merged run.
+
+    A fast local model streams a token at a time; the model server sends the
+    leading delta at once and holds the rest of the run for the coalescing
+    window.  The assembled result is the whole text either way.
+    """
+    server = build_llm_server(
+        name="t",
+        streamer=scripted(
+            Chunk(text="a"),
+            Chunk(text="b"),
+            Chunk(text="c"),
+            Chunk(text="d"),
+            Finish("stop"),
+        ),
+    )
+    result, chunks = await call_stream_chat(
+        server, messages=[{"role": "user", "content": "hi"}], tools=[], model="m"
+    )
+
+    assert result.data["text"] == "abcd"
+    assert [c.text for c in chunks] == ["a", "bcd"]
+
+
+@pytest.mark.asyncio
 async def test_a_split_surrogate_pair_reaches_the_result_whole() -> None:
     """**The progress channel escapes; the result is UTF-8.**  A provider that
     splits one emoji across two chunks left two lone surrogates, and FastMCP's
@@ -2031,6 +2116,75 @@ async def test_a_connect_timeout_names_what_never_left_the_machine(caplog) -> No
     assert any(
         "cause=ConnectTimeout" in record.getMessage() for record in caplog.records
     )
+
+
+@pytest.mark.asyncio
+async def test_a_4xx_answer_is_named_as_the_provider_refusing_the_request() -> None:
+    """**A refusal is the provider answering no to the request as sent.**
+
+    It is the one failure an attached image can cause and keep causing, so the
+    model server states it and the agent's `repaired_error` reads that sentence
+    through `vocabulary.provider_refused` to decide whether the pictures were
+    what was refused.  The status is read from the exception, not its message:
+    the SDKs' streaming refusals say `event:error` and carry no code in the
+    text.
+    """
+    import httpx2
+    from anthropic import BadRequestError
+    from fastmcp.exceptions import ToolError
+
+    from slife2.libs.plugin.vocabulary import PROVIDER_REFUSED, provider_refused
+
+    response = httpx2.Response(400, request=_post_request())
+    error = BadRequestError("event:error", response=response, body=None)
+    server = build_llm_server(name="t", streamer=failing(error))
+
+    with pytest.raises(ToolError) as raised:
+        await call_stream_chat(
+            server,
+            messages=[{"role": "user", "content": "hi"}],
+            tools=[],
+            model="m",
+        )
+
+    text = str(raised.value)
+    assert f"{PROVIDER_REFUSED} (HTTP 400)" in text
+    assert provider_refused(raised.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [408, 409, 429, 500, 503])
+async def test_a_retryable_status_is_not_marked_as_a_refusal(status: int) -> None:
+    """A status that asks for a retry refused nothing — the pictures stay.
+
+    The retryable set is the SDKs' own: the request timeout 408, the lock
+    contention 409, the rate limit 429 and every 5xx.  None of them says the
+    request was unacceptable, so the error names no refusal and the agent
+    keeps the picture for the retry.
+    """
+    import httpx2
+    from fastmcp.exceptions import ToolError
+    from openai import APIStatusError
+
+    from slife2.libs.plugin.vocabulary import PROVIDER_REFUSED, provider_refused
+
+    response = httpx2.Response(status, request=_post_request())
+    error = APIStatusError(
+        f"Error code: {status} - try again", response=response, body=None
+    )
+    server = build_llm_server(name="t", streamer=failing(error))
+
+    with pytest.raises(ToolError) as raised:
+        await call_stream_chat(
+            server,
+            messages=[{"role": "user", "content": "hi"}],
+            tools=[],
+            model="m",
+        )
+
+    text = str(raised.value)
+    assert PROVIDER_REFUSED not in text
+    assert not provider_refused(raised.value)
 
 
 @pytest.mark.asyncio
@@ -2400,7 +2554,13 @@ def test_the_thinking_override_covers_an_explicit_compat_thinking() -> None:
 
 
 def test_anthropic_and_responses_map_the_forced_choice() -> None:
-    """The same two options, in each wire's own spelling."""
+    """The same two options, in each wire's own spelling.
+
+    A disabled override is each protocol's explicit "no thinking": omitting the
+    field leaves the model's own default (which may be thinking on), so the
+    decision call sends `thinking: {"type": "disabled"}` on the Anthropic wire
+    and `reasoning: {"effort": "none"}` on the Responses wire.
+    """
     tool = ToolSpec(
         name="_context_rebuild", description="d", parameters={"type": "object"}
     )
@@ -2412,7 +2572,7 @@ def test_anthropic_and_responses_map_the_forced_choice() -> None:
         thinking="disabled",
     )
     assert anthropic["tool_choice"] == {"type": "tool", "name": "_context_rebuild"}
-    assert "thinking" not in anthropic, "the override suppresses the configured block"
+    assert anthropic["thinking"] == {"type": "disabled"}
 
     responses = responses_build_request(
         [],
@@ -2425,7 +2585,48 @@ def test_anthropic_and_responses_map_the_forced_choice() -> None:
         "type": "function",
         "name": "_context_rebuild",
     }
-    assert "reasoning" not in responses
+    assert responses["reasoning"] == {"effort": "none"}
+
+
+def test_anthropic_disabled_keeps_sampling_and_drops_reasoning_blocks() -> None:
+    """`disabled` asks for no thinking, so it is nothing like the enabled block.
+
+    The enabled block is what the endpoint refuses alongside sampling, and the
+    only reason a signed reasoning block is replayed.  An explicit disabled
+    call must keep the decision's `temperature: 0` and must not replay another
+    call's thinking blocks.
+    """
+    assistant = Message(
+        role="assistant",
+        content="answer",
+        reasoning={
+            "model": "m",
+            "blocks": [{"type": "thinking", "thinking": "hmm", "signature": "sig-1"}],
+        },
+    )
+    request = anthropic_build_request(
+        [assistant],
+        [],
+        ModelSettings(model="m", reasoning=True, max_tokens=8000),
+        thinking="disabled",
+        temperature=0.0,
+    )
+    assert request["thinking"] == {"type": "disabled"}
+    assert request["extra_body"] == {"temperature": 0.0}
+    assert [block["type"] for block in request["messages"][0]["content"]] == ["text"]
+
+    # The operator's `omit` is the gateway escape hatch and is not reopened by
+    # a per-call override.
+    omitted = anthropic_build_request(
+        [],
+        [ToolSpec(name="_message_select", description="d", parameters={})],
+        ModelSettings(model="m", reasoning=True, thinking="omit", max_tokens=8000),
+        tool_choice="_message_select",
+        thinking="disabled",
+        temperature=0.0,
+    )
+    assert "thinking" not in omitted
+    assert omitted["extra_body"] == {"temperature": 0.0}
 
 
 def test_thinking_enabled_without_a_cap_is_refused() -> None:
@@ -2797,6 +2998,13 @@ def test_anthropic_replays_reasoning_only_when_thinking_was_asked_for() -> None:
     request = anthropic_build_request([assistant], [], omitted)
     assert [block["type"] for block in request["messages"][0]["content"]] == ["text"]
 
+    disabled = ModelSettings(
+        model="m", reasoning=True, thinking="disabled", max_tokens=2000
+    )
+    request = anthropic_build_request([assistant], [], disabled)
+    assert request["thinking"] == {"type": "disabled"}
+    assert [block["type"] for block in request["messages"][0]["content"]] == ["text"]
+
 
 def test_anthropic_replays_unsigned_thinking_as_a_thinking_block() -> None:
     """A gateway that signs nothing still gets the model's own reasoning back.
@@ -2996,7 +3204,8 @@ def test_the_responses_request_only_names_arguments_the_sdk_has() -> None:
 def test_responses_thinking_is_opt_in() -> None:
     """`reasoning: true` asks for a summary; the model reasons natively
     otherwise, and a model the config does not claim reasons is not sent a
-    parameter it has no use for."""
+    parameter it has no use for.  `disabled` is the explicit `effort: none`,
+    and `omit` is the gateway escape hatch that sends nothing."""
     plain = ModelSettings(model="m")
     assert "reasoning" not in responses_build_request([], [], plain)
 
@@ -3005,11 +3214,33 @@ def test_responses_thinking_is_opt_in() -> None:
         "summary": "auto"
     }
 
-    # ...but a gateway that rejects the field can still say so, as on the other
-    # two backends — the gateways that need the escape hatch are the same ones.
-    for setting in ("omit", "disabled"):
-        refused = ModelSettings(model="m", reasoning=True, thinking=setting)
-        assert "reasoning" not in responses_build_request([], [], refused), setting
+    disabled = ModelSettings(model="m", reasoning=True, thinking="disabled")
+    assert responses_build_request([], [], disabled)["reasoning"] == {"effort": "none"}
+
+    omitted = ModelSettings(model="m", reasoning=True, thinking="omit")
+    assert "reasoning" not in responses_build_request([], [], omitted)
+
+
+def test_responses_disabled_does_not_replay_reasoning_items() -> None:
+    """A call with `effort: none` is sent no reasoning item back and asks for
+    no encrypted content, even with `store: false`."""
+    assistant = Message(
+        role="assistant",
+        content="answer",
+        reasoning={
+            "model": "m",
+            "blocks": [{"type": "reasoning", "id": "rs_1", "summary": []}],
+        },
+    )
+    request = responses_build_request(
+        [assistant],
+        [],
+        ModelSettings(model="m", reasoning=True, thinking="disabled", store=False),
+        temperature=0.0,
+    )
+    assert request["reasoning"] == {"effort": "none"}
+    assert all(item.get("type") != "reasoning" for item in request["input"])
+    assert "include" not in request
 
 
 def test_responses_store_is_absent_unless_the_config_asks() -> None:

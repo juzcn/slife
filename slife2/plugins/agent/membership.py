@@ -85,7 +85,7 @@ async def leave_the_mesh(
     (`slife2.libs.host.launcher` starts every one of them), so the only way
     this cannot be reached is the whole stack being wrong.
 
-    A machine with no `subagent:` section has no such network and nothing to
+    A machine with no `a2a_subagent:` section has no such network and nothing to
     tell: `configured` is that section's presence, and it is the one case this
     returns without a call.
 
@@ -289,13 +289,6 @@ def register_tools(
                 f"`subagents/` that is not a subagent — a half-removed one, or one "
                 f"made by hand. Pick a name that is free, or remove that "
                 f"directory yourself."
-            )
-        limit = core.current().subagent.max_running
-        if created and len(held) >= limit:
-            raise ToolError(
-                f"{maker} already has {len(held)} subagents (the `subagent: "
-                f"max_running` cap); remove one with {SUBAGENT_REMOVE}, or raise "
-                f"it in the config."
             )
         made_at = now()
         if created:

@@ -317,66 +317,167 @@ async def test_a_summary_update_takes_the_write_lock_before_it_reads(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "damaged",
-    [
-        # `bool` is an `int`, so this coerces to turn 1.
-        "[true]",
-        # A mapping iterates its keys, so this coerces to turn 5.
-        '{"5": true}',
-        # A float truncates to a plausible id.
-        "[1.5]",
-        # A numeric string is not what this column's writer writes.
-        '["7"]',
-    ],
-)
-async def test_a_damaged_live_context_is_refused_rather_than_coerced(
-    tmp_path, damaged
-) -> None:
-    """A parsed value is not yet a list of turn ids.
-
-    `normalise_ids` coerces whatever it is handed, and the coercions that
-    produce a *plausible* id are the dangerous ones: `[true]` becomes `[1]` and
-    `{"5": true}` becomes `[5]`, so a damaged list silently adds a turn nobody
-    named to the live conversation — and `append_context` writes it back, making
-    the wrong id permanent.  The writer of this column only ever writes a list
-    of ints, so anything else is structural damage and is refused.
-    """
-    path = tmp_path / "jack.turn.db"
-    store = TurnStore(path)
-    with sqlite3.connect(path) as connection:
-        connection.execute(
-            "INSERT INTO context (id, turn_ids) VALUES (1, ?)"
-            " ON CONFLICT(id) DO UPDATE SET turn_ids = excluded.turn_ids",
-            (damaged,),
-        )
-
-    with pytest.raises(ValueError, match="context.turn_ids"):
-        store.context_turns()
+async def test_the_live_context_is_opaque_json_that_round_trips(tmp_path) -> None:
+    """The store keeps the value and never reads its shape — any JSON value."""
+    store = TurnStore(tmp_path / "jack.turn.db")
+    assert store.context() is None, "a fresh file has no live context recorded"
+    for value in (
+        {"kind": "any_kind", "state": {"anything": [1, 2]}},
+        [3, 1],
+        [],
+        {"nested": {"a": True}},
+    ):
+        assert store.set_context(value) == value
+        assert store.context() == value
 
 
 @pytest.mark.asyncio
-async def test_a_live_context_id_no_row_can_have_is_dropped(tmp_path) -> None:
-    """An integer past SQLite's range is not a turn id, and it used to raise.
+async def test_a_saved_turn_advances_the_live_state_in_the_save(tmp_path) -> None:
+    """The on-save hook runs inside the save's transaction with the stored value."""
+    path = tmp_path / "jack.turn.db"
+    store = TurnStore(path)
+    seen: list[tuple[object, int, list[dict]]] = []
 
-    The type check accepts any int, so `turns_by_ids` was the first reader to
-    bind it and `OverflowError` came out of restore, a recall's exclusion
-    table, and `turn_search`.  No row can hold the id, so it is the registered
-    drop-and-count case — and dropping it in the one reader keeps
-    `append_context` from writing it back.
+    def extend(payload, turn_id, messages):
+        seen.append((payload, turn_id, messages))
+        base = list(payload or [])
+        return [*base, turn_id]
+
+    from slife2.libs.store.db import LiveAppend
+
+    live = LiveAppend(extend=extend)
+    first = await store.save_turn(
+        messages=[{"role": "user", "content": "hi"}],
+        embedder=EMBEDDER,
+        live=live,
+    )
+    second = await store.save_turn(
+        messages=[{"role": "user", "content": "again"}],
+        embedder=EMBEDDER,
+        live=live,
+    )
+    assert store.context() == [first, second]
+    assert seen[0][0] is None, "a fresh conversation's first save builds the state"
+    assert seen[1][0] == [first], "the next save extends it"
+    assert seen[0][1] == first
+    assert seen[1][2] == [{"role": "user", "content": "again"}]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_live_append_rolls_the_save_back(tmp_path) -> None:
+    """The turn row, its index and the live value are one transaction.
+
+    An extend hook that refuses (a damaged state, a kind mismatch) stores
+    nothing: no turn row and the live value as it was.
+    """
+    from slife2.libs.store.db import LiveAppend
+
+    path = tmp_path / "jack.turn.db"
+    store = TurnStore(path)
+    await store.save_turn(
+        messages=[{"role": "user", "content": "hi"}], embedder=EMBEDDER
+    )
+    store.set_context({"kept": "as it was"})
+
+    def refuse(payload, turn_id, messages):
+        raise ValueError("the live context was written by another kind")
+
+    with pytest.raises(ValueError, match="another kind"):
+        await store.save_turn(
+            messages=[{"role": "user", "content": "again"}],
+            embedder=EMBEDDER,
+            live=LiveAppend(extend=refuse),
+        )
+    assert store.context() == {"kept": "as it was"}
+    assert store.count() == 1, "the refused save stored no turn"
+
+
+@pytest.mark.asyncio
+async def test_a_save_without_a_live_hook_leaves_the_context_untouched(
+    tmp_path,
+) -> None:
+    """A direct store write with no kind hook records no live context."""
+    store = TurnStore(tmp_path / "jack.turn.db")
+    await store.save_turn(
+        messages=[{"role": "user", "content": "hi"}], embedder=EMBEDDER
+    )
+    assert store.context() is None
+
+
+def test_a_legacy_turn_ids_row_reads_back_as_the_stored_json(tmp_path) -> None:
+    """The schema is unchanged: an old bare `turn_ids` list is read as JSON.
+
+    The store is policy-transparent — it returns the bare list as it was
+    written; the kind's codec is what reads it as that kind's state, so an
+    existing file opens with no migration and nothing is deleted.
     """
     path = tmp_path / "jack.turn.db"
     store = TurnStore(path)
-    await _turn(store, "the question", "the answer", at=now())
     with sqlite3.connect(path) as connection:
-        connection.execute(
-            "INSERT INTO context (id, turn_ids) VALUES (1, ?)"
-            " ON CONFLICT(id) DO UPDATE SET turn_ids = excluded.turn_ids",
-            ("[1, 9223372036854775808]",),
-        )
+        connection.execute("INSERT INTO context (id, turn_ids) VALUES (1, '[1, 2]')")
+    assert store.context() == [1, 2]
 
-    assert store.context_turns() == [1]
-    assert [record.turn_id for record in store.turns_by_ids([1])] == [1]
+    store.set_context({"kind": "dual_granularity", "state": {"turn_ids": [2]}})
+    with sqlite3.connect(path) as connection:
+        raw = connection.execute(
+            "SELECT turn_ids FROM context WHERE id = 1"
+        ).fetchone()[0]
+    assert json.loads(raw) == {
+        "kind": "dual_granularity",
+        "state": {"turn_ids": [2]},
+    }, "the same column now holds the kind-stamped value the codec wrote"
+
+
+def test_a_damaged_context_value_is_refused_not_read_as_absent(tmp_path) -> None:
+    """A value that is not JSON is damage, not an unrecorded context."""
+    path = tmp_path / "jack.turn.db"
+    store = TurnStore(path)
+    with sqlite3.connect(path) as connection:
+        connection.execute("INSERT INTO context (id, turn_ids) VALUES (1, 'not json')")
+    with pytest.raises(ValueError, match="context.turn_ids"):
+        store.context()
+
+
+def test_a_null_context_value_is_refused_not_read_as_absent(tmp_path) -> None:
+    """JSON `null` is damage too: `None` is the store's "nothing recorded" sentinel.
+
+    Reading a stored `null` as `None` would make a damaged row look like a
+    fresh conversation — the next save's append hook would receive `None` and
+    replace the context with a one-turn list, silently and permanently.
+    """
+    path = tmp_path / "jack.turn.db"
+    store = TurnStore(path)
+    with sqlite3.connect(path) as connection:
+        connection.execute("INSERT INTO context (id, turn_ids) VALUES (1, 'null')")
+    with pytest.raises(ValueError, match="context.turn_ids"):
+        store.context()
+    with pytest.raises(ValueError, match="cannot be null"):
+        store.set_context(None)
+
+
+@pytest.mark.asyncio
+async def test_a_save_over_a_null_context_rolls_back(tmp_path) -> None:
+    """The append hook never sees a stored `null` as an absent context."""
+    from slife2.libs.store.db import LiveAppend
+
+    path = tmp_path / "jack.turn.db"
+    store = TurnStore(path)
+    with sqlite3.connect(path) as connection:
+        connection.execute("INSERT INTO context (id, turn_ids) VALUES (1, 'null')")
+    seen: list[object] = []
+
+    def extend(payload, turn_id, messages):
+        seen.append(payload)
+        return [payload, turn_id]
+
+    with pytest.raises(ValueError, match="context.turn_ids"):
+        await store.save_turn(
+            messages=[{"role": "user", "content": "hi"}],
+            embedder=EMBEDDER,
+            live=LiveAppend(extend=extend),
+        )
+    assert seen == [], "the hook never ran on the damaged row"
+    assert store.count() == 0, "the refused save stored no turn"
 
 
 @pytest.mark.asyncio

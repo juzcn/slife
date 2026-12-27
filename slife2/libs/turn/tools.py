@@ -29,10 +29,11 @@ that varies about it, which is who calls it:
   machinery calls it on the model's behalf, at a moment the machinery decides,
   and it would be called whether or not the model ever chose it.  *LLM-visible*
   is why there are so few: the call is written into the conversation as a pair,
-  and a pair has to name a tool the request declares.  **There are three**,
-  `_check_new_input`, `_turn_compact` and `_context_rebuild`, and that is the
-  whole class.  The last two are the ones whose model call is *wanted* as well
-  as harmless: a turn that sees its own context filling may ask for the same
+  and a pair has to name a tool the request declares.  **The fixed one is
+  `_check_new_input`**; the other two are the selected `messages.live_context`
+  policy's own tools (`MessagesPolicy.tools()`; the shipped kind names them
+  `_context_compact` and `_context_rebuild`), and that is the whole class.  The
+  policy's two are the ones whose model call is *wanted* as well as harmless: a turn that sees its own context filling may ask for the same
   compaction the harness would have asked for at the next threshold, and a turn
   that sees an unrelated message arrive may ask for the history to be rebuilt
   around it.
@@ -52,7 +53,7 @@ arrive.  What the design guarantees is only that the unwanted call is not a
 damaging one:
 `_check_new_input` hands over a message the next boundary would have handed over
 anyway, so a call from the model is the same thing sooner rather than something
-new.  `_turn_compact` and `_context_rebuild` are the cases where the model's
+new.  `_context_compact` and `_context_rebuild` are the cases where the model's
 call is the point: there is no boundary the harness alone knows better, and each
 edits a view the record keeps.  The compaction hides messages from the rest of the turn; the rebuild
 changes only the historical selection, never the turn running (it has no id
@@ -82,7 +83,7 @@ answer to the other three:
 * **who calls it** — :data:`HARNESS_PREFIX`;
 * **may the model be given it** — `slife2.libs.plugin.audience` for ours, and the operator's
   config for everybody else's;
-* **may the model unload it** — `tool_load.autoload`;
+* **may the model unload it** — `tool_schema.tool_load.autoload`;
 * **does a screen draw it** — `slife2.tui.restore`.
 
 The middle two do line up with the mark for the tools the harness writes *pairs*
@@ -119,7 +120,7 @@ from __future__ import annotations
 import json
 import logging
 import math
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -215,7 +216,7 @@ def as_tool_text(answer: Any) -> str:
     **`ensure_ascii=False`, and then a real UTF-8 encode.**  `True` would escape
     every character outside ASCII — a note written in Chinese would reach the
     model as six characters per word, and be *counted* that way against
-    `tool_result.bytes`, which is a bound this system spends on purpose and not
+    `messages.tool_result.bytes`, which is a bound this system spends on purpose and not
     on escapes.  The `backslashreplace` is the half that keeps the choice safe:
     a lone surrogate becomes the `\\uXXXX` escape it would have been, which is
     text the model reads and a request that is still sendable.
@@ -231,11 +232,13 @@ def as_tool_text(answer: Any) -> str:
 #: module docstring is where the four questions it does *not* answer are listed.
 HARNESS_PREFIX = "_"
 
-#: The unload tool, by name.  A normal model tool beside `func_tool_load`: it
-#: takes tools out of the model's list by name, and with no names trims the
-#: list to its cap.  The hub serves it (`slife2.plugins.toolhub.server`), and
-#: the name is spelled here because the hub's tools and the catalogue's
-#: row share it.
+#: The load and unload tools, by name.  A normal model tool pair: `func_tool_load`
+#: puts tools into the model's list (evicting past the cap), and
+#: `func_tool_unload` takes named tools out (refusing the protected `autoload`
+#: names).  The hub serves both from the selected `tool_schema.tool_load`
+#: policy's descriptors (`slife2.libs.tool_load`); the names are spelled here
+#: because the hub's tools, the catalogue's rows and the TUI's notes share them.
+FUNC_TOOL_LOAD = "func_tool_load"
 FUNC_TOOL_UNLOAD = "func_tool_unload"
 
 #: The cut-in's tool, by name.
@@ -252,128 +255,27 @@ CHECK_NEW_INPUT = "_check_new_input"
 #: names that act on a live conversation are spelled in one place.
 ATTACH_IMAGE = "attach_image"
 
-#: The turn's own compaction, by name.
-#:
-#: **One of the two harness tools whose model call is a second trigger rather
-#: than an accident.**  The agent server calls it when a turn's measured context
-#: crosses `agent.compact_at`, and the model may call it itself: the tool is
-#: declared, a provider can hand us the call, and the call does exactly what the
-#: harness's would have done.  Spelled once for `CHECK_NEW_INPUT`'s reason — the
-#: agent server serves it, the task serves its own body, and the loop writes the
-#: pair under it.
-#:
-#: **And one of the two tools a decision call is made for.**  The harness asks
-#: its helper (`TURN_COMPACT_HELPER`) for the selection — the same tool, forced,
-#: over the live view — and calls `_turn_compact` with it; the tool body asks
-#: nothing.  The decision call costs a second model call, logged by the model
-#: server under `kind=compactor` and not added to the turn's own bill;
-#: `_context_rebuild`'s decision is the same arrangement under `kind=decision`.
-TURN_COMPACT = "_turn_compact"
-
-#: The two argument-assembly helpers: the harness's way of asking the decision
-#: model for a parameterized harness tool's arguments.
-#:
-#: **`__` marks a helper as agent-invisible.**  A helper is not a harness tool:
-#: the agent never sees it in its tool list (the audience gate keeps an
-#: unmarked tool off the model's side — see `slife2.libs.plugin.audience`), no
-#: pair is written under its name, and its instruction never enters the
-#: conversation.  The harness calls it before the automatic call to assemble
-#: `_context_rebuild`'s `keep`/`recall` or `_turn_compact`'s `compact`, and
-#: writes the tool's own pair with what it returned.
-#:
-#: **A helper's only failure is its own LLM call failing.**  When that happens
-#: the harness still writes the tool's pair — the failure counts against the
-#: tool the agent knows — and its result is `argument assembly failed:
-#: <reason>`; the tool is not executed.  Arguments the model did return are
-#: passed to the tool as they are: a selection the tool cannot read is the
-#: tool's error, where the model's own call is checked too.
-CONTEXT_REBUILD_HELPER = "__context_rebuild_helper"
-TURN_COMPACT_HELPER = "__turn_compact_helper"
-
-#: The model-facing description of `_turn_compact`, and the decision call's
-#: tool description — **one text for both callers**, for `CONTEXT_REBUILD_TEXT`'s
-#: reason.  **The rules are the schema's** (`slife2.libs.turn.context.LIVE_REPLY`):
-#: the model's own call sees this description and the parameters, never the
-#: template.
-TURN_COMPACT_TEXT = (
-    "Drop messages from the view the turn running's later calls are sent. The "
-    "answer says how many left the view and the view's estimated `message "
-    "tokens`; the record and the live list keep every one, and the next turn "
-    "starts from the full conversation. `_context_rebuild` edits the durable "
-    "context instead."
-)
-
-#: The durable counterpart of `_turn_compact`: the tool that edits the
-#: **historical turns** the conversation is made of.  `_turn_compact` hides
-#: messages from the turn's view — historical or current — and forgets them at
-#: the turn's end; this drops and recalls turns in the live context itself, and
-#: the selection is what the conversation comes back to.  The turn running is
-#: never touched — it has no id yet — so it is carried verbatim while the
-#: history is rebuilt.
-CONTEXT_REBUILD = "_context_rebuild"
-
-#: The model-facing description of `_context_rebuild`, **one text for both
-#: callers**: the model in a turn (which may call it with a selection of its
-#: own) and the decision call (which is forced to fill the same selection).
-#: A call with no selection is refused in both cases; the task, the decision
-#: order and the field rules are the schema's (`slife2.libs.turn.context.RECALL_REPLY`).
-CONTEXT_REBUILD_TEXT = (
-    "Rebuild the conversation's live context — the historical turns this turn "
-    "runs on. The answer reports `keep in hand K/M`, `recalled R/O`, "
-    "`final keep F` and the context's estimated `message tokens`; a selection "
-    "that cannot be applied is the tool's error, with its reason."
-)
-
-#: The recall screen's forced tool: **not a tool of the agent's turn.**  It is
-#: not declared in the tool list the agent runs with and the agent never calls
-#: it; the decision model sees its name, description and schema only in the
-#: screen call's forced tool spec, as the provider's forced choice requires.
-#: It is the internal structured call `_context_rebuild` makes after the recall
-#: funnel — the second keep over the complete context (the turns kept in hand
-#: and the recalled ones, in time order), answering an explicit `keep.turn_ids`
-#: list (`[]` keeps none); that keep is authoritative.  Its call is consumed
-#: inside the context plugin (nothing is written into the conversation), so it
-#: needs
-#: no audience mark, no place in the agent's list and no pair; the name,
-#: description and schema exist to make the provider's forced call structured.
-RECALL_SCREEN = "_recall_screen"
-
-#: The description of the recall screen's forced call; the field rules are the
-#: schema's (`slife2.libs.turn.context.SCREEN_REPLY`).
-RECALL_SCREEN_TEXT = (
-    "Keep the turns the current work truly needs from the complete context — "
-    "the turns kept in hand and the recalled ones, in time order. The answer "
-    "is the final keep: a turn it does not name is left out."
-)
-
-#: The model's own read of how full its view is, and the threshold it will be
-#: compacted at.  **A read, not a decision tool**: nothing calls it but the
-#: model, it has no automatic pass, and its answer writes nothing.  The figure
-#: is the provider's own measurement, the one the status bar and the automatic
-#: pass read; the reports' `~` figures cover the views no call has measured.
+#: The usage read's name.  **A fixed harness tool, the same for every
+#: `messages.live_context` kind**: its description, schema and answer are
+#: `slife2.libs.turn.context`'s, and the agent servers serve it beside
+#: `_check_new_input` and `attach_image`, not from the policy's tools.  A read,
+#: not a decision tool: nothing calls it but the model, it has no automatic
+#: pass, and its answer writes nothing.
 CONTEXT_USAGE = "context_usage"
 
-#: The model-facing description of `context_usage`: when to ask.  A call takes
-#: no arguments, so the description is the whole of its interface.
-CONTEXT_USAGE_TEXT = (
-    "Report the last model call's measured token usage — the whole request, "
-    "tool schemas included — its share of the prompt budget, and the fraction "
-    "at which the harness compacts automatically. Call it when deciding "
-    "whether to run `_turn_compact` early."
-)
 
-#: **The tools that act on a live turn's own message list.**  They are the five
+#: **The tools that act on a live turn's own message list.**  They are the ones
 #: the agent server serves against its loop: the cut-in takes a queued message,
-#: the attachment injects a part into the turn's last user message, the
-#: compaction hides messages from the view the rest of the turn runs on, the
-#: rebuild edits the historical turns around the turn, and the usage read
-#: reports the view's estimate against the turn's own budget.  A server that
-#: runs a turn of its own on the same conversation id — an agent task — must
-#: serve them against *its* list instead, because the id alone cannot tell the
-#: two loops apart (`slife2.plugins.agent_task.server`).
-LIVE_CONVERSATION_TOOLS = frozenset(
-    {CHECK_NEW_INPUT, ATTACH_IMAGE, TURN_COMPACT, CONTEXT_REBUILD, CONTEXT_USAGE}
-)
+#: the attachment injects a part into the turn's last user message, the usage
+#: read reports the view's estimate against the turn's own budget, and the
+#: selected live_context policy adds its own tools (`MessagesPolicy.tools()`).
+#: A server that runs a turn of its own on the same conversation id — an agent
+#: task — must serve them against *its* list instead, because the id alone
+#: cannot tell the two loops apart (`slife2.plugins.agent_task.server`).
+def live_conversation_tools(policy_tools: Iterable[str] = ()) -> frozenset[str]:
+    """The names served against a live turn: the fixed three plus the policy's."""
+    return frozenset({CHECK_NEW_INPUT, ATTACH_IMAGE, CONTEXT_USAGE, *policy_tools})
+
 
 #: The post-failure state each LLM-facing harness tool's error result carries,
 #: as `(confirmed, unconfirmed)`: what is true when the tool itself refused a
@@ -422,12 +324,11 @@ def with_failure_state(name: str, reason: str, *, confirmed: bool) -> str:
 
 
 #: What a tool call that never produced an answer is recorded as.  **One
-#: spelling, two producers**: the loop completes a batch an interruption cut
-#: short with it (`AgentLoop.run_turn`), and a rebuilt list repairs an orphaned
-#: call with it (`slife2.libs.turn.context.consistent`).  The model reads it as
-#: the call's answer, so the two must not describe one interruption two ways.
-#: It is written as a plain sentence, because a person reads this transcript
-#: too.
+#: spelling, one writer**: the loop completes a batch an interruption cut
+#: short with it (`AgentLoop.run_turn`).  A stored turn is one row and every
+#: batch is written complete, so a rebuilt list has no unanswered call to
+#: repair.  It is written as a plain sentence, because a person reads this
+#: transcript too.
 INTERRUPTED = "(Tool execution interrupted)"
 
 
@@ -504,13 +405,13 @@ META_PARAMS = (TIMEOUT_PARAM, BACKGROUND_PARAM, APPROVE_PARAM)
 #: repeated text a request carries; the prompt's tool guide carries the
 #: cross-tool semantics, and each schema keeps only what a reader of that tool's
 #: arguments needs.  They still state what a call can trip on — a positive,
-#: finite number of seconds, the task id a background call answers with —
-#: because an operator's own `system_prompt` may not include the guide.  The
-#: three are optional everywhere, so nothing a tool declares has to change, and
-#: the loop strips all three before dispatch (`split_meta`).
+#: finite number of seconds, the task id a background call answers with.
+#: The three are optional everywhere, so nothing a tool declares has to change,
+#: and the loop strips all three before dispatch (`split_meta`).
 META_PROPERTIES: dict[str, Any] = {
     TIMEOUT_PARAM: {
         "type": "number",
+        "exclusiveMinimum": 0,
         "description": "Seconds this call may take; a positive, finite number.",
     },
     BACKGROUND_PARAM: {
@@ -571,7 +472,7 @@ def advertised(
     `META_PROPERTIES_ORG`, whose `_approve` also names a post and a class.
     """
     # **A harness tool takes none of the three.**  The machinery calls these
-    # (`_check_new_input`, `_turn_compact`, `_context_rebuild`) and the design
+    # (`_check_new_input`, `_context_compact`, `_context_rebuild`) and the design
     # says a harness tool's meta-parameters do nothing; advertising them invited
     # a model to background `_check_new_input`, which took a message outside any
     # foreground call and let whichever call happened to be running wear its

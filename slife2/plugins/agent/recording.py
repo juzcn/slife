@@ -213,7 +213,7 @@ class Recorder:
 
         **The answer is the live address.**  It maps each part's source URL to
         the `[Image:…]` reference the row now holds, and the caller keeps it on
-        the loop: a later failed turn's repair replaces that live part with the
+        the loop: a later refused turn's repair replaces that live part with the
         same reference rather than claiming the picture was never stored
         (`slife2.libs.turn.attachments.drop`).
 
@@ -369,22 +369,19 @@ class Recorder:
     async def settle_record(self, loop: Loop) -> None:
         """Take up the id of a turn whose write the caller could not wait for.
 
-        **The step that turns an unbacked run back into a turn**, and it is here
-        — at the start of the next turn, inside the lock — because the record of
-        an interrupted turn is detached (`AgentCore.send_message`'s handler says
-        why), so its id is only knowable once somebody can wait for that write.
-        A loop that never takes it up is a loop whose `covered` can never advance
-        again: the turn's messages stay in the carried run, and the rebuild that
-        re-appends that run leaves every later turn's id unclaimed too, since
-        the ids have to describe a prefix of `messages` and a carried run in
-        front of them is not one.
+        **The step that turns an interrupted turn's pending write into a
+        claimed id**, and it is here — at the start of the next turn, inside
+        the lock — because the record of an interrupted turn is detached
+        (`AgentCore.send_message`'s handler says why), so its id is only
+        knowable once somebody can wait for that write.  The interrupted
+        turn's messages are the tail its opening began, so claiming the id
+        addresses them before restore, rebuild or the model read the list.
 
-        Nothing appends to `messages` between the turn and this, so the id
-        covers the whole of what follows `covered`.  **A refused write is a hard
-        failure**: the turn was not recorded, so its messages are rolled back to
-        the backed prefix and any caller it had already answered is un-answered
-        (`roll_back`).  That is the same rule `record`'s callers apply when they
-        are still there to see the refusal.
+        Nothing appends to `messages` between the turn and this.  **A refused
+        write is a hard failure**: the turn was not recorded, so its messages
+        are rolled back to the backed prefix and any caller it had already
+        answered is un-answered (`roll_back`).  That is the same rule
+        `record`'s callers apply when they are still there to see the refusal.
 
         **And it writes the footnote the interrupted turn could not have.**  The
         turn ended before its id existed, so `annotate_turn` had nothing to
@@ -413,7 +410,6 @@ class Recorder:
             self.roll_back(loop, pending.outcome)
             return
         self.address_turn(loop, pending.outcome, pending.item, turn_id)
-        loop.covered = len(loop.messages)
 
     def address_turn(
         self, loop: Loop, outcome: Outcome, item: Pending, turn_id: int
@@ -433,16 +429,20 @@ class Recorder:
         **The live ids go with them**, because the two readers answer the same
         question from two sides: the decision model names a turn by its
         `[TURN:…]` footnote, and a compaction names one message by its
-        `[MESSAGE:{"id": …}]` annotation.  The ids are what
-        `messages_from_turns` derives from a row, assigned here in the same
-        order and with the same `{turn_id}.{index}` spelling, so the live list
+        `[MESSAGE:{"id": …}]` annotation.  The ids are the policy's scheme
+        (`loop.policy.turn_message_id`), the same one `messages_from_turns`
+        derives from a row, assigned here in the same order, so the live list
         and a rebuilt one address every message identically — without this the
         newest turns were the only ones a compaction could not reach.
         """
-        loop.turn_ids.append(turn_id)
+        from slife2.libs.live_context.registry import kind_runtime
+
+        kind_runtime(loop.policy).on_turn_saved(
+            loop.live_state, turn_id, outcome.messages
+        )
         annotate_turn(outcome, item, turn_id)
         for index, message in enumerate(outcome.messages):
-            message.mid = f"{turn_id}.{index}"
+            message.mid = loop.policy.turn_message_id(turn_id, index)
 
 
 def unanswer_folded(outcome: Outcome) -> None:

@@ -270,14 +270,18 @@ class Message:
     #: keeps it in the turn log.  Empty for every message that did not cut in,
     #: which is every message a model or a person wrote.
     channel: str = ""
-    #: The message's id in the live view: `{turn_id}.{index}` for a historical
-    #: turn's message, `cur.{index}` for one of the turn running.  **Derived and
-    #: never stored**, like the `[TURN:]` footnote: `messages_from_turns` sets it
-    #: from the row, `compact.view` derives the running turn's from its offset,
-    #: and the view that annotates a message recomputes it.  `to_wire` and
-    #: `to_record` both omit it; the model sees the `[MESSAGE:{"id": …}]` prefix
-    #: the view writes into the content, which is the same id in the one place
-    #: the model reads.  Empty for the system prompt, which is not addressable.
+    #: The message's id in the live view, in the selected `messages.live_context`
+    #: policy's scheme (`MessagesPolicy.turn_message_id` / `live_id`; the
+    #: shipped kind spells a saved turn's `{turn_id}.{index}` and the running
+    #: turn's `cur.{index}`).  **Derived and never stored**, like the `[TURN:]`
+    #: footnote: a rebuilt row's ids are set from the row, a live turn's are
+    #: assigned when its id arrives, and the view derives the running turn's
+    #: from its offset and recomputes the rest.  `to_wire` and `to_record` both
+    #: omit it; the model sees the `[MESSAGE:{"id": …}]` annotation the view
+    #: appends — into a tool result's content, or into an assistant message's
+    #: thinking — which is the same id in the one place the model reads.  A
+    #: user message and an assistant answer's content carry none.  Empty for
+    #: the system prompt, which is not addressable.
     mid: str = ""
 
     def to_wire(self) -> dict[str, Any]:
@@ -397,22 +401,29 @@ class ToolSpec:
 
     `parameters` is JSON Schema.  It is authored once, in :mod:`slife2.libs.turn.tools`,
     and both providers derive their own encoding from it.
+
+    `strict` asks the provider to enforce the schema on the call's input (the
+    wires' strict tool use).  The decision tools set it; ordinary agent tools
+    leave it off, so their wire stays exactly what it was.  A provider that
+    refuses the field is told to omit it by the model's `compat.strict: omit`
+    (the adapters drop it), not by the tool.
     """
 
     name: str
     description: str
     parameters: dict[str, Any]
+    strict: bool = False
 
     def to_wire(self) -> dict[str, Any]:
         """Render as the OpenAI tool object (the shape `stream_chat` accepts)."""
-        return {
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description,
-                "parameters": self.parameters,
-            },
+        function: dict[str, Any] = {
+            "name": self.name,
+            "description": self.description,
+            "parameters": self.parameters,
         }
+        if self.strict:
+            function["strict"] = True
+        return {"type": "function", "function": function}
 
     @classmethod
     def from_wire(cls, raw: dict[str, Any]) -> ToolSpec:
@@ -422,6 +433,7 @@ class ToolSpec:
             name=str(function.get("name") or ""),
             description=str(function.get("description") or ""),
             parameters=function.get("parameters") or {},
+            strict=bool(function.get("strict")),
         )
 
 

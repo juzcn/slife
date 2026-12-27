@@ -174,7 +174,7 @@ RUNS_MAX = 200
 #: is therefore a page rather than a wall for the same reason the run listing
 #: is — a model that has scheduled for a year is a model whose `schedule_list`
 #: would otherwise be truncated by the harness and read back through `dump_read`
-#: or `dump_grep` (`tool_result.bytes`).
+#: or `dump_grep` (`messages.tool_result.bytes`).
 TASKS_LIMIT = 50
 TASKS_MAX = 200
 
@@ -1335,9 +1335,9 @@ def build_server(
 
         The clock runs it — not you, and not the person. When it comes due the
         clock starts it as an agent task of your own, with this description as
-        the task; no turn is opened. Say in `description` what to do and what
-        "done" looks like, because it is the whole of what that task is given and
-        nobody can answer a question it raises.
+        the task. Say in `description` what to do and what "done" looks like,
+        because it is the whole of what that task is given and nobody can
+        answer a question it raises.
 
         `cron` is the usual five fields — `minute hour day-of-month month
         day-of-week` — and `0 9 * * *` is every morning at nine. `timezone` is an
@@ -1501,27 +1501,20 @@ def build_server(
     ) -> dict[str, Any]:
         """Start a scheduled run's work now, or backfill one that was missed.
 
-        **A run that came due while the agent had no window is `missed`**, and
-        this is how it is answered once the instance is up: call it with that
-        run's `due_at` to re-open the same run and start the work as a
-        background task of yours. It returns at once; do not wait for it and do
-        not follow it up — the answer arrives on its own, and **the run closes
-        itself on the next poll after that task ends**, so nothing here has to
-        be remembered later.
+        A run that came due while no instance was running is `missed`; call this
+        with its `due_at` to re-open that run and start it as a background task
+        of yours. It returns at once: do not wait or follow it up — the answer
+        arrives on its own, and the run closes itself on the next poll after
+        that task ends.
 
-        `due_at` names the run — the moment it was due, as the ledger holds it.
-        Any spelling of that moment will do; a value that is not a moment is
-        refused rather than answered with "no such run".
-
-        With no `due_at` it is a new run due at this moment, for work somebody
-        wants done early. With the `due_at` of a run that was **missed** or that
-        failed to start, it re-opens *that* run — the same run, the same due time
-        — which is how a gap is answered.
+        `due_at` names the run by its due moment; any spelling works, and a
+        value that is not a moment is refused. With no `due_at` it starts a new
+        run due now, for work wanted early.
 
         The answer is the run's row, with the background task's id on it; a
-        `pending` row means the work is in flight. A run that cannot be started
-        or followed, or whose answer cannot be delivered, is a tool error naming
-        why — its ledger row is `failed`, and `schedule_runs` reads it back.
+        `pending` row means the work is in flight. A run that cannot start,
+        follow or deliver its answer is a tool error naming why — its row is
+        `failed`, which `schedule_runs` shows.
 
         Args:
             name: The scheduled task, by name.
@@ -1599,23 +1592,15 @@ def build_server(
     ) -> dict[str, Any]:
         """Close a run that is not going to happen, and say why.
 
-        The run by its due time — any spelling of that moment will do — or the
-        newest one still open; and the opposite ending. A skipped run is an
-        answer rather than a gap: the ledger says the task came due, that nobody
-        did it, and what the reason was.
+        Name the run by its due time — any spelling of that moment will do — or
+        leave `due_at` empty to close the newest open run. A skipped run stays
+        in the ledger as `skipped`, with `note` saying why: the task came due,
+        nobody did it, and that is the answer rather than a gap.
 
-        **A run that has come due is not yours to decline** — the fire starts
-        it, or records it `missed` when the instance is not there. This is for
-        the runs that *did not happen*: one that could not be started, one whose
-        moment passed while no instance was running, where doing it late is the
-        other answer, and a run that sits open with nothing doing it until
-        somebody says so.
-
-        **And a run that is *being* done is not one of those.** `pending` with an
-        `agent_task_id` means the work is happening now, and its answer is on its
-        way to you however this call goes — so skipping it is refused, naming
-        the task that is running it. A run closes itself when that task ends;
-        `schedule_runs` says which run is which.
+        Use `schedule_run_now` instead to do a missed or failed run late. A run
+        that is being done (`pending` with an `agent_task_id`) is refused,
+        naming the task that is running it: its answer is on its way to you, and
+        the run closes itself when that task ends.
 
         Args:
             name: The scheduled task, by name.

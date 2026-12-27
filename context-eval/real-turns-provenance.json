@@ -1,0 +1,539 @@
+[
+  {
+    "case": "real-cua-driver-version",
+    "source_turns": [
+      337,
+      338,
+      339,
+      340,
+      341,
+      342,
+      343,
+      344,
+      345,
+      346,
+      347,
+      348,
+      349,
+      350,
+      351
+    ],
+    "source_window": [
+      337,
+      351
+    ],
+    "target_turn_id": 344,
+    "target_created_at": "2026-12-15T09:37:27+08:00",
+    "relevant_index": 8,
+    "history_size": 15,
+    "question": "之前你帮我安装 cua-driver 时，装的版本号是多少？",
+    "task": "之前你帮我安装 cua-driver 时，装的版本号是多少？ 请只根据我们之前的对话回答，不要调用工具或重新检索。",
+    "expect": {
+      "contains": [
+        "0.73.7"
+      ]
+    },
+    "tags": [
+      "real-turn",
+      "recall",
+      "archived",
+      "cua-driver"
+    ]
+  },
+  {
+    "case": "real-cua-push-range",
+    "source_turns": [
+      337,
+      338,
+      339,
+      340,
+      341,
+      342,
+      343,
+      344,
+      345,
+      346,
+      347,
+      348,
+      349,
+      350,
+      351
+    ],
+    "source_window": [
+      337,
+      351
+    ],
+    "target_turn_id": 346,
+    "target_created_at": "2026-12-15T09:41:58+08:00",
+    "relevant_index": 10,
+    "history_size": 15,
+    "question": "改完 cua-driver 的安装脚本并 push 后，你报告的提交范围是什么？",
+    "task": "改完 cua-driver 的安装脚本并 push 后，你报告的提交范围是什么？ 请只根据我们之前的对话回答，不要调用工具或重新检索。",
+    "expect": {
+      "contains": [
+        "6186e93"
+      ]
+    },
+    "tags": [
+      "real-turn",
+      "recall",
+      "archived",
+      "cua-driver"
+    ]
+  },
+  {
+    "case": "real-deepseek-tb-score",
+    "source_turns": [
+      337,
+      338,
+      339,
+      340,
+      341,
+      342,
+      343,
+      344,
+      345,
+      346,
+      347,
+      348,
+      349,
+      350,
+      351
+    ],
+    "source_window": [
+      337,
+      351
+    ],
+    "target_turn_id": 348,
+    "target_created_at": "2026-12-15T12:58:29+08:00",
+    "relevant_index": 12,
+    "history_size": 15,
+    "question": "DeepSeek V4.1-Flash-1214 的 Terminal Bench 4.1 分数是多少？",
+    "task": "DeepSeek V4.1-Flash-1214 的 Terminal Bench 4.1 分数是多少？ 请只根据我们之前的对话回答，不要调用工具或重新检索。",
+    "expect": {
+      "contains": [
+        "61.1"
+      ]
+    },
+    "tags": [
+      "real-turn",
+      "recall",
+      "archived",
+      "deepseek"
+    ]
+  },
+  {
+    "case": "real-deepseek-official-mcp",
+    "source_turns": [
+      353,
+      354,
+      355,
+      356,
+      357,
+      358,
+      359,
+      360,
+      361,
+      362,
+      363,
+      364,
+      365,
+      367,
+      368,
+      369
+    ],
+    "source_window": [
+      353,
+      369
+    ],
+    "target_turn_id": 356,
+    "target_created_at": "2026-12-15T15:51:54+08:00",
+    "relevant_index": 4,
+    "history_size": 16,
+    "question": "DeepSeek 官方唯一的 MCP 是哪一个（需要装 dsh 才能跑）？",
+    "task": "DeepSeek 官方唯一的 MCP 是哪一个（需要装 dsh 才能跑）？ 请只根据我们之前的对话回答，不要调用工具或重新检索。",
+    "expect": {
+      "contains": [
+        "dsh-cua-mcp"
+      ]
+    },
+    "tags": [
+      "real-turn",
+      "recall",
+      "archived",
+      "mcp"
+    ]
+  },
+  {
+    "case": "real-deepseek-tools-repo",
+    "source_turns": [
+      353,
+      354,
+      355,
+      356,
+      357,
+      358,
+      359,
+      360,
+      361,
+      362,
+      363,
+      364,
+      365,
+      367,
+      368,
+      369
+    ],
+    "source_window": [
+      353,
+      369
+    ],
+    "target_turn_id": 359,
+    "target_created_at": "2026-12-15T16:00:00+08:00",
+    "relevant_index": 7,
+    "history_size": 16,
+    "question": "社区版 deepseek-tools MCP 的 GitHub 仓库名是什么？",
+    "task": "社区版 deepseek-tools MCP 的 GitHub 仓库名是什么？ 请只根据我们之前的对话回答，不要调用工具或重新检索。",
+    "expect": {
+      "contains": [
+        "wuzhechen"
+      ]
+    },
+    "tags": [
+      "real-turn",
+      "recall",
+      "archived",
+      "mcp"
+    ]
+  },
+  {
+    "case": "real-mcp-registry-count",
+    "source_turns": [
+      353,
+      354,
+      355,
+      356,
+      357,
+      358,
+      359,
+      360,
+      361,
+      362,
+      363,
+      364,
+      365,
+      367,
+      368,
+      369
+    ],
+    "source_window": [
+      353,
+      369
+    ],
+    "target_turn_id": 367,
+    "target_created_at": "2026-12-17T10:55:31+08:00",
+    "relevant_index": 14,
+    "history_size": 16,
+    "question": "你查 MCP registry 时，2026-11-01 之后有更新的 latest server 一共有多少个？",
+    "task": "你查 MCP registry 时，2026-11-01 之后有更新的 latest server 一共有多少个？ 请只根据我们之前的对话回答，不要调用工具或重新检索。",
+    "expect": {
+      "regex": "3[,，]?932"
+    },
+    "tags": [
+      "real-turn",
+      "recall",
+      "archived",
+      "mcp"
+    ]
+  },
+  {
+    "case": "real-zhejiang-pop-2014",
+    "source_turns": [
+      373,
+      374,
+      375,
+      376,
+      377,
+      378,
+      379,
+      380,
+      381,
+      382,
+      383,
+      384,
+      385,
+      386,
+      387,
+      388
+    ],
+    "source_window": [
+      373,
+      388
+    ],
+    "target_turn_id": 374,
+    "target_created_at": "2026-12-19T10:28:59+08:00",
+    "relevant_index": 2,
+    "history_size": 16,
+    "question": "之前你算浙江人口时，2014 年浙江的常住人口是多少万人？",
+    "task": "之前你算浙江人口时，2014 年浙江的常住人口是多少万人？ 请只根据我们之前的对话回答，不要调用工具或重新检索。",
+    "expect": {
+      "regex": "5[,，]?890"
+    },
+    "tags": [
+      "real-turn",
+      "recall",
+      "archived",
+      "eps"
+    ]
+  },
+  {
+    "case": "real-decision-model-input",
+    "source_turns": [
+      373,
+      374,
+      375,
+      376,
+      377,
+      378,
+      379,
+      380,
+      381,
+      382,
+      383,
+      384,
+      385,
+      386,
+      387,
+      388
+    ],
+    "source_window": [
+      373,
+      388
+    ],
+    "target_turn_id": 378,
+    "target_created_at": "2026-12-19T10:51:52+08:00",
+    "relevant_index": 6,
+    "history_size": 16,
+    "question": "阿里云百炼 decision-model 正式版的最大输入长度是多少 token？",
+    "task": "阿里云百炼 decision-model 正式版的最大输入长度是多少 token？ 请只根据我们之前的对话回答，不要调用工具或重新检索。",
+    "expect": {
+      "regex": "268[,，]?288"
+    },
+    "tags": [
+      "real-turn",
+      "recall",
+      "archived",
+      "bailian"
+    ]
+  },
+  {
+    "case": "real-license-commit",
+    "source_turns": [
+      373,
+      374,
+      375,
+      376,
+      377,
+      378,
+      379,
+      380,
+      381,
+      382,
+      383,
+      384,
+      385,
+      386,
+      387,
+      388
+    ],
+    "source_window": [
+      373,
+      388
+    ],
+    "target_turn_id": 385,
+    "target_created_at": "2026-12-20T10:10:33+08:00",
+    "relevant_index": 13,
+    "history_size": 16,
+    "question": "把协议改成 MIT + NO CLAUDE 并 push 到 main 后，你报告的 commit hash 是什么？",
+    "task": "把协议改成 MIT + NO CLAUDE 并 push 到 main 后，你报告的 commit hash 是什么？ 请只根据我们之前的对话回答，不要调用工具或重新检索。",
+    "expect": {
+      "contains": [
+        "958dcf2"
+      ]
+    },
+    "tags": [
+      "real-turn",
+      "recall",
+      "archived",
+      "git"
+    ]
+  },
+  {
+    "case": "real-linyin-retire-year",
+    "source_turns": [
+      389,
+      390,
+      391,
+      392,
+      393,
+      395,
+      396,
+      397,
+      398,
+      399,
+      400,
+      401,
+      402,
+      403,
+      404,
+      405,
+      407
+    ],
+    "source_window": [
+      389,
+      407
+    ],
+    "target_turn_id": 392,
+    "target_created_at": "2026-12-21T14:35:35+08:00",
+    "relevant_index": 4,
+    "history_size": 17,
+    "question": "你之前推断林寅老师从首都经济贸易大学退休的年份是哪一年？",
+    "task": "你之前推断林寅老师从首都经济贸易大学退休的年份是哪一年？ 请只根据我们之前的对话回答，不要调用工具或重新检索。",
+    "expect": {
+      "contains": [
+        "2008"
+      ]
+    },
+    "tags": [
+      "real-turn",
+      "recall",
+      "archived",
+      "research"
+    ]
+  },
+  {
+    "case": "real-braille-report-refs",
+    "source_turns": [
+      389,
+      390,
+      391,
+      392,
+      393,
+      395,
+      396,
+      397,
+      398,
+      399,
+      400,
+      401,
+      402,
+      403,
+      404,
+      405,
+      407
+    ],
+    "source_window": [
+      389,
+      407
+    ],
+    "target_turn_id": 393,
+    "target_created_at": "2026-12-21T15:30:35+08:00",
+    "relevant_index": 5,
+    "history_size": 17,
+    "question": "你做的家用盲文打印设备调研报告，PDF 里列了多少条带链接的参考资料？",
+    "task": "你做的家用盲文打印设备调研报告，PDF 里列了多少条带链接的参考资料？ 请只根据我们之前的对话回答，不要调用工具或重新检索。",
+    "expect": {
+      "regex": "64\\s*条"
+    },
+    "tags": [
+      "real-turn",
+      "recall",
+      "archived",
+      "report"
+    ]
+  },
+  {
+    "case": "real-cxdc-platform",
+    "source_turns": [
+      389,
+      390,
+      391,
+      392,
+      393,
+      395,
+      396,
+      397,
+      398,
+      399,
+      400,
+      401,
+      402,
+      403,
+      404,
+      405,
+      407
+    ],
+    "source_window": [
+      389,
+      407
+    ],
+    "target_turn_id": 407,
+    "target_created_at": "2026-12-27T07:47:09+08:00",
+    "relevant_index": 17,
+    "history_size": 17,
+    "question": "我之前发给你的 cxdc 链接，你打开后说它是什么平台的登录页？",
+    "task": "我之前发给你的 cxdc 链接，你打开后说它是什么平台的登录页？ 请只根据我们之前的对话回答，不要调用工具或重新检索。",
+    "expect": {
+      "contains": [
+        "全国博士学位论文"
+      ]
+    },
+    "tags": [
+      "real-turn",
+      "recall",
+      "archived",
+      "browser"
+    ]
+  },
+  {
+    "case": "real-context-compact-token",
+    "source_turns": [
+      389,
+      390,
+      391,
+      392,
+      393,
+      395,
+      396,
+      397,
+      398,
+      399,
+      400,
+      401,
+      402,
+      403,
+      404,
+      405,
+      407
+    ],
+    "source_window": [
+      389,
+      407
+    ],
+    "target_turn_id": 405,
+    "target_created_at": "2026-12-26T13:28:55+08:00",
+    "relevant_index": 16,
+    "history_size": 17,
+    "question": "你上次用 `_context_compact` 压缩对话后，实测的上下文 token 降到了多少？",
+    "task": "你上次用 `_context_compact` 压缩对话后，实测的上下文 token 降到了多少？ 请只根据我们之前的对话回答，不要调用工具或重新检索。",
+    "expect": {
+      "regex": "77[,，]?718"
+    },
+    "tags": [
+      "real-turn",
+      "recall",
+      "archived",
+      "context"
+    ]
+  }
+]

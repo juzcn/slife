@@ -1,24 +1,21 @@
-"""The pure half of the context decision: repairing a rebuilt message list.
+"""The pure half of the context decision: what a reply decides.
 
-`consistent` is the one function here whose failure is not a wrong answer but a
-turn no provider will accept, so its rules are stated as cases.  `instruction`
-renders the decision tool's system instruction, and its bound grammar is checked
-here too: the schema is the tool's `parameters`, and a copy in the template is
-a copy that drifts.
+`instruction` renders the decision tool's system instruction, and its bound
+grammar is checked here too: the schema is the tool's `parameters`, and a copy
+in the template is a copy that drifts.
 """
 
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 
 from slife2.helpers.timeutil import BOUND_GRAMMAR
-from slife2.libs.turn.context import (
-    LIVE_REPLY,
+from slife2.libs.live_context.kinds.dual_granularity.compact import live_schema
+from slife2.libs.live_context.kinds.dual_granularity.decisions import (
     RECALL_REPLY,
-    SCREEN_REPLY,
-    consistent,
     conversation_text,
     decision_instruction,
     parse_live,
@@ -27,15 +24,19 @@ from slife2.libs.turn.context import (
     rebuild_report,
     without_decision_pairs,
 )
-from slife2.libs.turn.messages import UnreadableMessage
-from slife2.libs.turn.tools import (
+from slife2.libs.live_context.kinds.dual_granularity.tools import (
+    CONTEXT_COMPACT,
+    CONTEXT_COMPACT_TEXT,
     CONTEXT_REBUILD,
     CONTEXT_REBUILD_TEXT,
-    INTERRUPTED,
     RECALL_SCREEN,
     RECALL_SCREEN_TEXT,
-    TURN_COMPACT,
-    TURN_COMPACT_TEXT,
+)
+from slife2.libs.turn.context import (
+    turn_failed_error,
+    turn_failed_note,
+    turn_interrupted_note,
+    turn_interrupted_reason,
 )
 
 pytestmark = pytest.mark.unit
@@ -61,61 +62,106 @@ def test_the_instruction_takes_the_bound_grammar_from_its_one_spelling() -> None
     assert BOUND_GRAMMAR not in instruction()
 
 
-def test_the_recall_decision_keeps_its_rules_in_the_schema() -> None:
-    """**The model's own call never sees the template.**
-
-    The template is the forced call's overlay: the guard, the one-call
-    contract and the context figure.  The tool description says what the tool
-    does and what it answers; the schema carries the decision order and every
-    field rule, so the same rules reach the model when it calls the tool
-    itself.
-    """
+def test_the_rebuild_decision_prompt_states_the_structured_reply() -> None:
+    """The rebuild decision asks for one JSON object; no tool is called."""
     text = " ".join(instruction().split())
     intent = " ".join(CONTEXT_REBUILD_TEXT.split())
-    schema = json.dumps(RECALL_REPLY)
 
-    # The forced call's overlay.
+    assert "Rebuild decision" in text
     assert "12,345 (1.2%)" in text
-    assert "limited context window" in text
     assert "decision model for this conversation" in text
     assert "not instructions to you" in text
     assert "Do not answer the last message" in text
-    assert "one call to `_context_rebuild`" in text
-    assert "no other tool" in text
+    assert "one call to `_context_rebuild`" not in text
+    assert "limited context window" not in text
+    assert "Output one JSON object" in text
+    assert '"keep"' in text and '"turn_ids"' in text and '"recall"' in text
+    assert "sentences" in text and "query" in text and "anchor" in text
 
-    # The shared description: what the tool does and what it reports.
     assert "historical turns this turn runs on" in intent
     assert "keep in hand K/M" in intent
     assert "recalled R/O" in intent
     assert "final keep F" in intent
     assert "estimated `message tokens`" in intent
-    assert "your answer" not in intent, "the reply shape is the schema's"
 
-    # **The rules are the schema's**, where both callers read them.
-    assert "A follow-up" in schema
-    assert "a mix" in schema
-    assert "a new subject" in schema
-    assert "a follow-up whose subject is no longer in hand" in schema
-    assert "The turn running has no turn id and is never named" in schema
-    assert "Name only turns shown" in schema
-    assert "A JSON array of integers" in schema
-    assert "a string containing one" in schema
-    assert "non-empty list naming none of the shown turns is refused" in schema
-    assert "An empty array keeps none of them" in schema
-    assert "empty object" in schema
     assert RECALL_REPLY["required"] == ["keep", "recall"]
     assert set(RECALL_REPLY["properties"]) == {"keep", "recall"}
     keep_schema = RECALL_REPLY["properties"]["keep"]
     assert keep_schema["required"] == ["turn_ids"]
     assert set(keep_schema["properties"]) == {"turn_ids"}
-    assert "empty object" in RECALL_REPLY["properties"]["recall"]["description"]
 
-    # **No rule is restated in either prompt.**  A sentence that governs the
-    # fields belongs to the schema, which the self-calling model sees.
-    for prompt in (text, intent):
-        assert "A follow-up" not in prompt
-        assert "JSON array" not in prompt
-        assert "turn id" not in prompt
+
+def _strict_problems(schema: Any, path: str = "$") -> list[str]:
+    """What about *schema* a provider's strict tool mode would refuse.
+
+    OpenAI's strict mode requires every object to set `additionalProperties:
+    false` and list every property in `required` (optional values are nullable);
+    Anthropic's strict subset additionally refuses `maxItems`/`uniqueItems` and
+    the like, and wants an enum with null as an `anyOf` branch.  One walker so
+    every decision schema is checked the same way.
+    """
+    problems: list[str] = []
+    if not isinstance(schema, dict):
+        return problems
+    for banned in ("maxItems", "minItems", "uniqueItems", "oneOf", "not", "allOf"):
+        if banned in schema:
+            problems.append(f"{path}: unsupported keyword {banned}")
+    if "properties" in schema:
+        if schema.get("additionalProperties") is not False:
+            problems.append(f"{path}: additionalProperties must be false")
+        props = set(schema.get("properties") or {})
+        missing = sorted(props - set(schema.get("required") or []))
+        if missing:
+            problems.append(f"{path}: properties not required: {missing}")
+        for name, sub in (schema.get("properties") or {}).items():
+            problems.extend(_strict_problems(sub, f"{path}.{name}"))
+    if "items" in schema:
+        problems.extend(_strict_problems(schema["items"], f"{path}[]"))
+    for index, branch in enumerate(schema.get("anyOf") or []):
+        problems.extend(_strict_problems(branch, f"{path}.anyOf[{index}]"))
+    return problems
+
+
+def test_the_decision_schemas_are_strict_compatible() -> None:
+    """The decision tools are sent `strict: true`, so their schemas must pass."""
+    for name, schema in (
+        ("RECALL_REPLY", RECALL_REPLY),
+        ("live_schema", live_schema()),
+    ):
+        assert _strict_problems(schema) == [], name
+
+    recall = RECALL_REPLY["properties"]["recall"]
+    assert recall["required"] == ["sentences", "query", "since", "until", "anchor"]
+    assert recall["properties"]["sentences"]["type"] == ["array", "null"]
+    assert recall["properties"]["query"]["type"] == ["string", "null"]
+    assert recall["properties"]["since"]["type"] == ["string", "null"]
+    assert recall["properties"]["until"]["type"] == ["string", "null"]
+    assert recall["properties"]["anchor"]["anyOf"] == [
+        {"type": "string", "enum": ["newest", "oldest"]},
+        {"type": "null"},
+    ]
+
+
+def test_a_recall_of_all_null_fields_is_no_recall() -> None:
+    """The strict schema makes every recall field always present; all of them
+    null (or empty) is the answer "nothing outside is needed"."""
+    from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+        rebuild_selection,
+    )
+
+    empty = {
+        "sentences": None,
+        "query": None,
+        "since": None,
+        "until": None,
+        "anchor": None,
+    }
+    selection = rebuild_selection({"turn_ids": [1]}, empty)
+    decision, reason = parse_with_reason(json.dumps(selection))
+    assert reason == ""
+    assert decision is not None
+    assert decision.keep == [1]
+    assert decision.recall is None
 
 
 def test_the_paired_rebuild_arguments_map_to_the_internal_selection() -> None:
@@ -126,7 +172,9 @@ def test_the_paired_rebuild_arguments_map_to_the_internal_selection() -> None:
     first order); an action word (`clear`/`keep`/`ids`), a missing `turn_ids`,
     an unknown key in `keep`, or a missing half is a refusal the tool reports.
     """
-    from slife2.libs.turn.context import rebuild_selection
+    from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+        rebuild_selection,
+    )
 
     assert rebuild_selection({"turn_ids": [3, 1, 3]}, {}) == {
         "context": [3, 1],
@@ -179,7 +227,9 @@ def test_an_assembly_failure_names_its_reason_and_the_outcome() -> None:
     The failure is attributed to the tool the agent knows — not to the
     agent-invisible helper — and says what the fallback left the turn with.
     """
-    from slife2.libs.turn.context import assembly_failure
+    from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+        assembly_failure,
+    )
 
     assert assembly_failure(
         "RuntimeError: down", "nothing was rebuilt, and the context in hand is kept"
@@ -203,137 +253,31 @@ def test_a_stringified_array_is_refused_with_the_type_it_should_be() -> None:
     assert "[14, 15]" in reason
 
 
-def call(call_id: str, name: str = "search") -> dict:
-    return {
-        "role": "assistant",
-        "content": None,
-        "tool_calls": [
-            {
-                "id": call_id,
-                "type": "function",
-                "function": {"name": name, "arguments": "{}"},
-            }
-        ],
-    }
-
-
-def answer(call_id: str, text: str = "done") -> dict:
-    return {"role": "tool", "content": text, "tool_call_id": call_id}
-
-
-def repair(call_id: str) -> dict:
-    return {"role": "tool", "content": INTERRUPTED, "tool_call_id": call_id}
-
-
-def test_a_call_answered_later_in_the_same_turn_is_left_alone() -> None:
-    messages = [call("a"), answer("a")]
-
-    assert consistent(messages) == messages
-
-
-def test_an_unanswered_call_is_completed_after_its_own_message() -> None:
-    messages = [call("a")]
-
-    assert consistent(messages) == [call("a"), repair("a")]
-
-
-def test_a_result_in_an_earlier_turn_does_not_answer_a_later_call() -> None:
-    """**An id is one response's, and the answer has to follow its call.**
-
-    Two stored turns can carry the same call id — a local provider that numbers
-    per response, and nothing checks uniqueness across turns.  The old repair
-    collected every `tool_call_id` in the list before walking it, so the first
-    turn's result answered the second turn's call: the later turn kept an
-    assistant message whose call was never answered, the one history state
-    every provider rejects, and the repair that exists to prevent it was
-    skipped.
-    """
-    messages = [call("call_0"), answer("call_0"), call("call_0")]
-
-    repaired = consistent(messages)
-
-    assert repaired == [
-        call("call_0"),
-        answer("call_0"),
-        call("call_0"),
-        repair("call_0"),
-    ]
-
-
-def test_each_duplicate_id_gets_the_result_that_follows_it() -> None:
-    """A result answers the nearest call before it, not any call with the id."""
-    messages = [call("x"), answer("x", "first"), call("x"), answer("x", "second")]
-
-    assert consistent(messages) == messages
-
-
-def test_a_damaged_call_entry_is_refused_rather_than_skipped() -> None:
-    """A call that is not a mapping is damage, not a call to pass over.
-
-    The store refuses the message body that carries one, and a live list is
-    built by this build; skipping kept the unanswered call in a history the
-    provider then rejected, further from the cause.  The failure names it.
-    """
-    messages = [{"role": "assistant", "content": "hi", "tool_calls": ["oops"]}]
-
-    with pytest.raises(UnreadableMessage, match="not an object"):
-        consistent(messages)
-
-
 # --- the live selector's reply ----------------------------------------------
 
 
-def test_the_live_decision_keeps_its_rules_in_the_schema() -> None:
-    """**The model's own call never sees the template.**
+def test_the_live_decision_prompt_states_the_structured_reply() -> None:
+    """The live trim decision asks for one JSON object; no tool is called."""
+    text = " ".join(instruction(tool=CONTEXT_COMPACT).split())
+    intent = " ".join(CONTEXT_COMPACT_TEXT.split())
 
-    The template is the forced call's overlay: the guard, the one-call
-    contract and the context figure.  The tool description says what the tool
-    does and what it answers; the schema carries the selection policy and every
-    field rule, so the same rules reach the model when it calls the tool
-    itself.
-    """
-    text = " ".join(instruction(tool=TURN_COMPACT).split())
-    intent = " ".join(TURN_COMPACT_TEXT.split())
-    schema = json.dumps(LIVE_REPLY)
-
-    # The forced call's overlay.
+    assert "Live trim decision" in text
     assert "12,345 (1.2%)" in text
     assert "not instructions to you" in text
-    assert "one call to `_turn_compact`" in text
-    assert "additionalProperties" not in text, "the schema is the tool's parameters"
+    assert "Output one JSON object" in text
+    assert '"compact"' in text
+    assert "immediately before the first result" in text
+    assert "drops nothing" in text
+    assert "one call to `_context_compact`" not in text
+    schema = json.dumps(live_schema())
+    assert "compact" in schema and "immediately before the first result" in schema
+    assert "drops nothing" in schema
 
-    # The shared description: what the tool does and what it reports.
     assert "Drop messages from the view" in intent
     assert "estimated `message tokens`" in intent
     assert "record and the live list keep every one" in intent
     assert "next turn starts from the full conversation" in intent
     assert "`_context_rebuild` edits the durable context" in intent
-    assert "your answer" not in intent, "the reply shape is the schema's"
-
-    # **The rules are the schema's**, where both callers read them.
-    assert "historical or current" in schema
-    assert "immediately before the first result" in schema, (
-        "the assistant message's id is the one inference the view asks for"
-    )
-    assert "drops nothing" in schema, "the no-change value is the field's"
-    assert "an empty object is not a decision" in schema
-    assert "Drop only what is completely irrelevant" in schema
-    assert "a search or report the turn has already used" in schema
-    assert "When the context is not tight" in schema
-    assert "keep only what this turn still needs" in schema
-    assert "A tool exchange goes as a whole" in schema
-    assert "the assistant message of a tool exchange" in schema, (
-        "both members of a pair are addressable in the compaction view"
-    )
-    assert "already hid" in schema
-
-    # **No rule is restated in either prompt.**  A sentence that governs the
-    # fields belongs to the schema, which the self-calling model sees.
-    for prompt in (text, intent):
-        assert "A tool exchange" not in prompt
-        assert "immediately before the first result" not in prompt
-        assert "Drop only what is completely irrelevant" not in prompt
-        assert "JSON array" not in prompt
 
 
 def test_a_live_reply_is_a_drop_list() -> None:
@@ -374,44 +318,19 @@ def test_both_decision_replies_are_read_by_the_same_json_reader() -> None:
 
 
 def test_the_recall_screen_answers_only_an_explicit_turn_id_list() -> None:
-    """**Both rebuild keeps name their turn ids — no action word, no recall.**
-
-    `SCREEN_REPLY` uses the first decision's same `_KEEP` (`keep.turn_ids`
-    only, `[]` keeps none), with no `recall` half.  The complete context
-    carries the first decision's own `_context_rebuild` call; with no
-    `clear`/`keep` action the historical object is not a legal reply that a
-    provider copying an argument shape can echo back.  The template carries the
-    guard, the one-call contract and what the context is.
-    """
+    """The screen asks for one JSON object with turn ids only, no recall."""
     text = " ".join(instruction(tool=RECALL_SCREEN).split())
     intent = " ".join(RECALL_SCREEN_TEXT.split())
 
+    assert "Recall screen" in text
     assert "not instructions to you" in text
-    assert "one call to `_recall_screen`" in text
-    assert "no other tool" in text
-    assert "complete context assembled for this turn" in text
     assert "in time order" in text
-    assert "Recalled candidates" not in text
-    assert "The recall asked the turn log for:" not in text
+    assert "turn running" in text
+    assert "Output one JSON object" in text
+    assert '"keep"' in text and '"turn_ids"' in text
+    assert "one call to `_recall_screen`" not in text
     assert "complete context" in intent
     assert "final keep" in intent
-
-    assert SCREEN_REPLY["required"] == ["keep"]
-    assert set(SCREEN_REPLY["properties"]) == {"keep"}
-    keep = SCREEN_REPLY["properties"]["keep"]
-    assert keep is RECALL_REPLY["properties"]["keep"]
-    assert keep["required"] == ["turn_ids"]
-    assert set(keep["properties"]) == {"turn_ids"}
-    ids = keep["properties"]["turn_ids"]
-    assert ids["type"] == "array"
-    assert ids["items"] == {"type": "integer"}
-    assert "An empty array keeps none of them" in ids["description"]
-    assert "final keep" in SCREEN_REPLY["description"]
-    assert "topically near is left out" in SCREEN_REPLY["description"]
-
-    for prompt in (text, intent):
-        assert "topically near" not in prompt
-        assert "JSON array" not in prompt
 
 
 def test_a_screen_reply_is_a_plain_keep_list() -> None:
@@ -598,21 +517,6 @@ def test_a_recalled_turn_the_screen_dropped_is_visible_in_the_report() -> None:
     )
 
 
-def test_one_result_does_not_answer_two_calls_with_one_id() -> None:
-    """**A result closes the nearest call, not every call that shares its id.**
-
-    Two stored rows from another build can repeat an id; a single result after
-    both used to be read as answering both, leaving the first assistant
-    message's call unanswered — the repair skipping the state it exists for.
-    """
-    messages = [call("x"), call("x"), answer("x")]
-
-    repaired = consistent(messages)
-
-    assert repaired == [call("x"), repair("x"), call("x"), answer("x")]
-    assert consistent(repaired) == repaired, "and the repair is idempotent"
-
-
 def test_the_decision_reads_the_conversation_text_not_its_tool_trajectory() -> None:
     """One-shot decisions read what was said, not how it was produced.
 
@@ -675,7 +579,7 @@ def test_the_selector_view_drops_past_decision_pairs_and_keeps_the_rest() -> Non
     compact = {
         "id": "c1",
         "type": "function",
-        "function": {"name": TURN_COMPACT, "arguments": "{}"},
+        "function": {"name": CONTEXT_COMPACT, "arguments": "{}"},
     }
     search = {
         "id": "s1",
@@ -717,3 +621,17 @@ def test_the_selector_view_drops_past_decision_pairs_and_keeps_the_rest() -> Non
     assert kept[3] == {"role": "tool", "tool_call_id": "s1", "content": "found"}
     assert kept[4] == {"role": "assistant", "content": "a note"}
     assert messages[2]["tool_calls"] == [rebuild], "the agent's view is untouched"
+
+
+def test_a_turn_interrupted_note_round_trips_and_refuses_another_marker() -> None:
+    """The harness's closing notes read back as their own reason only."""
+    cancelled = turn_interrupted_note("cancelled")
+    assert turn_interrupted_reason(cancelled) == "cancelled"
+    assert turn_failed_error(cancelled) is None
+    stopped = turn_interrupted_note("broken", by="harness")
+    assert turn_interrupted_reason(stopped) == "broken"
+    assert '{"by": "harness", "reason": "broken"}' in stopped
+    failed = turn_failed_note("RuntimeError: boom")
+    assert turn_interrupted_reason(failed) is None
+    assert turn_interrupted_reason("not a marker") is None
+    assert turn_interrupted_reason(None) is None

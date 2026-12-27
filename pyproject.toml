@@ -1,6 +1,6 @@
 [project]
 name = "slife2"
-version = "0.7.0"
+version = "0.9.1"
 description = "Terminal-based AI agent"
 readme = "README.md"
 license = "LicenseRef-MITNC-1.0"
@@ -114,6 +114,7 @@ include = [
     "/LICENSE",
     "/pyproject.toml",
     "/slife2.yaml",
+    "/context.yaml",
     "/machine.yaml",
     "/AGENTS.md",
 ]
@@ -162,8 +163,8 @@ markers = [
 line-length = 88
 target-version = "py313"
 # Content, not project source: skills and jobs are somebody else's playbooks and
-# the home's own code, and tools/ is what the model composes for one job.
-extend-exclude = ["skills", "jobs", "tools"]
+# the home's own code.
+extend-exclude = ["skills", "jobs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "C4", "BLE"]

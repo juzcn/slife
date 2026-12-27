@@ -18,14 +18,12 @@ import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
-from itertools import count
 from typing import Any
 
 from slife2.libs.harness.async_tasks import Deliver, schedule, started
 from slife2.libs.harness.dumps import Compress
 from slife2.libs.model.base import Chunk, LLMBackend
 from slife2.libs.plugin.audience import ConversationKey
-from slife2.libs.turn import compact
 from slife2.libs.turn.events import (
     NULL_OBSERVER,
     MessageCutIn,
@@ -80,23 +78,6 @@ def timed_out(name: str, bound: float) -> str:
     return f"Error: Tool '{name}' timed out ({bound}s)."
 
 
-def live_id(messages: Sequence[Message], index: int) -> str:
-    """The live view id of the message at *index*, including one not appended yet.
-
-    **One spelling with `compact.view`**: a message carrying a historical id
-    keeps it, and a message of the turn running is `cur.{index - opening}`.
-    Future indices — an assistant answer and its tool results are appended as
-    one batch after the calls return — count the same way, so the event can
-    name the message a compaction will later hide.
-    """
-    at = compact.opening(messages)
-    if at is None or index < at:
-        return ""
-    if index < len(messages) and messages[index].mid:
-        return messages[index].mid
-    return f"cur.{index - at}"
-
-
 def harness_call(name: str, arguments: dict[str, Any] | None = None) -> ToolCall:
     """A call the harness makes on the model's behalf, marked as one.
 
@@ -140,9 +121,8 @@ def interrupted_results(
     in hand, and saying it was interrupted would be false.  It goes in
     **unfitted**, because a fit is an await and the interruption is in flight;
     the long result is the true one, and `_fit` is a size decision rather than a
-    truth one.  Every call that produced nothing says `INTERRUPTED`, the same
-    sentence a rebuilt list uses for an orphan
-    (`slife2.libs.turn.context.consistent`).
+    truth one.  Every call that produced nothing says `INTERRUPTED` — the one
+    sentence the loop writes for a call that never answered.
 
     `returned` belongs to `calls[0]`, because the loop hands over the tail that
     starts at the call it was working on.
@@ -168,7 +148,7 @@ class AutoCall:
     how it is written down.  `name` is the tool; the loop runs it out of the
     registry the last request advertised, so the answer in the pair is the
     tool's own.  **`arguments` is the call's arguments, filled before it runs**:
-    a parameterized tool (`_context_rebuild`, `_turn_compact`) has its
+    a parameterized tool (`_context_rebuild`, `_context_compact`) has its
     arguments assembled by its helper here, and the tool is executed with what
     the helper returned — never with an empty call that is rewritten afterwards.
 
@@ -204,10 +184,6 @@ class TurnResult:
     #: `usage`, which is a sum over calls and so cannot say how big any one of
     #: them was.  Last, and with no default, so a four-argument construction
     #: fails loudly rather than binding something else.
-    #:
-    #: A turn cut off at the iteration limit is the one place this is not quite
-    #: the next request's size: the final batch of tool results was appended
-    #: after that call, so those tokens are not in it.
     last_usage: Usage
 
 
@@ -230,7 +206,6 @@ class AgentLoop:
         backend: LLMBackend,
         tools: ToolRegistry,
         *,
-        max_iterations: int = 0,
         refresh: Callable[[], Awaitable[ToolRegistry]] | None = None,
         approve: Callable[[ToolCall, ApprovalRequest], Awaitable[ApprovalVerdict]]
         | None = None,
@@ -243,6 +218,7 @@ class AgentLoop:
         ]
         | None = None,
         present: Callable[[list[Message]], list[Message]] | None = None,
+        live_id: Callable[[Sequence[Message], int], str] | None = None,
         background_scope: ConversationKey | None = None,
         background: bool = True,
     ) -> None:
@@ -321,12 +297,14 @@ class AgentLoop:
         #: later calls is the server's state (`slife2.libs.turn.compact`).  None
         #: means nothing was hidden, which is the ordinary turn.
         self._present = present
-        #: Model calls allowed in one turn before it is cut off, or **0 for no
-        #: cap at all**.  A cap is something somebody asks for: an absent key is
-        #: the same 0 (`config.AgentSettings.max_iterations`), and a turn runs
-        #: until the model stops asking for tools.  Where a cap exists it
-        #: produces an ordinary result, not an exception.
-        self._max_iterations = max_iterations
+        #: The live message-id scheme the loop's events name messages with, or
+        #: None for a loop with none.  **Handed in for `present`'s reason and
+        #: one further**: the view a compaction hides is the selected policy's
+        #: (`messages.live_context`), and an event's `mid` must be the id that
+        #: view annotates and a selection names.  The servers pass their
+        #: conversation policy's `live_id`; a bare loop (a test) names none and
+        #: its events carry no mid.
+        self._live_id = live_id
         #: The bill for the turn in flight, and the last completed call's own.
         #: Kept on the loop because **a cancellation has no return value to
         #: carry them**: `run_turn` updates these after each model call and
@@ -349,6 +327,12 @@ class AgentLoop:
         #: task, so its event rides this list and the loop emits it in the task
         #: that holds the observer (`view_changed`).
         self._view_events: list[TurnEvent] = []
+
+    def _mid(self, messages: Sequence[Message], index: int) -> str:
+        """The live id the policy gives the message at *index*, or `""`."""
+        if self._live_id is None:
+            return ""
+        return self._live_id(messages, index)
 
     def view_changed(self, event: TurnEvent) -> None:
         """Queue a live-view change for this turn's observer.
@@ -423,7 +407,7 @@ class AgentLoop:
         mechanism at an iteration boundary.
 
         **The arguments are built before the call, and the pair is that call.**
-        A parameterized tool — `_context_rebuild`, `_turn_compact` — has its
+        A parameterized tool — `_context_rebuild`, `_context_compact` — has its
         arguments assembled by its helper inside `auto`, and the `AutoCall`
         carries them.  The tool executes on those arguments, and the pair
         carries the same arguments; there is no empty call to rewrite after the
@@ -502,16 +486,13 @@ class AgentLoop:
         messages.append(Message(role="user", content=user))
 
         total_usage = Usage()
-        last_text = ""
         last_usage = Usage()
 
-        # The iterator is the whole of what "no cap" changes here: a positive
-        # number bounds the iterations, and zero counts forever — the turn still
-        # ends the way it always did, when the model stops asking for tools.
-        iterations = (
-            range(1, self._max_iterations + 1) if self._max_iterations > 0 else count(1)
-        )
-        for iteration in iterations:
+        # The turn ends when the model stops asking for tools; the counter only
+        # numbers the calls for the events and the result.
+        iteration = 0
+        while True:
+            iteration += 1
             # **The call is made before either half is written**, because the
             # pair's text *is* the tool's answer — there is nothing to write
             # until it has answered.  Putting the one `await` in front of both
@@ -590,8 +571,8 @@ class AgentLoop:
                     )
                 )
                 pair_mids = (
-                    live_id(messages, len(messages) - 2),
-                    live_id(messages, len(messages) - 1),
+                    self._mid(messages, len(messages) - 2),
+                    self._mid(messages, len(messages) - 1),
                 )
                 if took and folded_commit is not None:
                     folded_commit(injected() if injected is not None else 0)
@@ -627,8 +608,8 @@ class AgentLoop:
             await self._retool()
             # **The projection is the model's, the list is the record's.**  A
             # turn that compacted hides messages here and nowhere else; the
-            # list the loop appends to, the turn's saved row and the store's
-            # `covered` are all the same list they were before.
+            # list the loop appends to and the turn's saved row are all the
+            # same list they were before.
             stream = self._backend.stream(
                 messages if self._present is None else self._present(messages),
                 self._tools.specs,
@@ -657,7 +638,6 @@ class AgentLoop:
             # cancellation after this call still reports what the call cost.
             self.usage = total_usage
             self.last_usage = result.usage
-            last_text = result.text
             last_usage = result.usage
             answer = Message(
                 role="assistant",
@@ -770,8 +750,8 @@ class AgentLoop:
                 # **The live ids the exchange will carry once the batch is
                 # appended.**  The suffix is preserved across a rebuild, so the
                 # offset from the opening stays the same while the calls run.
-                assistant_mid = live_id(messages, len(messages))
-                result_mid = live_id(messages, len(messages) + 1 + index)
+                assistant_mid = self._mid(messages, len(messages))
+                result_mid = self._mid(messages, len(messages) + 1 + index)
                 try:
                     text, _ok = await self._one(
                         call,
@@ -881,30 +861,6 @@ class AgentLoop:
                     ),
                 )
 
-        # Only a capped turn ever gets here: with no cap the iterator does not
-        # end, so the only way out of the loop is the return above.
-        logger.warning("turn hit the %d-iteration limit", self._max_iterations)
-        final = TurnResult(
-            text=last_text,
-            usage=total_usage,
-            last_usage=last_usage,
-            iterations=self._max_iterations,
-            stop_reason="max_iterations",
-        )
-        # Held before the report, for the reason the ordinary ending gives.
-        self.result = final
-        await emit(
-            observer,
-            TurnFinished(
-                text=last_text,
-                usage=total_usage,
-                last_usage=last_usage,
-                iterations=self._max_iterations,
-                stop_reason="max_iterations",
-            ),
-        )
-        return final
-
     async def _one(
         self,
         call: ToolCall,
@@ -924,8 +880,8 @@ class AgentLoop:
 
         `iteration` is the loop's own counter, and it is here for the same
         reason: the event that opens the call carries it so the panel can say
-        which iteration of the turn this is (shown as `(3/30)` in the panel),
-        and this is the only place that knows both the call and the iteration it
+        which iteration of the turn this is (shown as `(3)` in the panel), and
+        this is the only place that knows both the call and the iteration it
         was made in.
 
         * **Nothing is announced before the gate answers.**  A call the operator
@@ -1020,10 +976,6 @@ class AgentLoop:
                 call.name,
                 call.arguments,
                 iteration=iteration,
-                # A whole number for a turn that has a cap, and 0 for one that
-                # does not — the panel's two spellings of the counter come from
-                # this, so it is sent rather than left for the reader to guess.
-                max_iterations=self._max_iterations,
                 mid=mid,
             ),
         )
@@ -1100,11 +1052,11 @@ class AgentLoop:
         return text, ok
 
     async def _fit(self, call: ToolCall, text: str) -> str:
-        """What the conversation carries for one result: the result, or its head.
+        """What the conversation carries for one result: the result, or its window.
 
         **The harness's move and not the tool's**, which is why it is a callback
         the caller injects rather than anything this module decides: the bound
-        is `tool_result.bytes`, and the party that writes the dump and knows
+        is `messages.tool_result.bytes`, and the party that writes the dump and knows
         where it went is the agent server.  The loop hands over the call and the
         text and takes back what to append.  A loop with no callback hands the
         result on unchanged: the same None-means-nobody-said rule `approve` and

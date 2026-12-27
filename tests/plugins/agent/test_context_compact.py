@@ -1,4 +1,4 @@
-"""`_turn_compact`: the view a turn's later calls run on, and the record.
+"""`_context_compact`: the view a turn's later calls run on, and the record.
 
 The mechanism is a projection, so the two things worth proving are the two
 lists: the model's last call is missing what the selector dropped, and the
@@ -24,6 +24,10 @@ from slife2.libs.host.config import (
     default_config,
 )
 from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
+from slife2.libs.live_context.kinds.dual_granularity.tools import (
+    CONTEXT_COMPACT,
+    CONTEXT_REBUILD,
+)
 from slife2.libs.model.base import StreamChatResult
 from slife2.libs.turn.context import context_usage
 from slife2.libs.turn.events import (
@@ -33,7 +37,7 @@ from slife2.libs.turn.events import (
     decode,
 )
 from slife2.libs.turn.messages import ToolCall, Usage
-from slife2.libs.turn.tools import CONTEXT_REBUILD, CONTEXT_USAGE, TURN_COMPACT
+from slife2.libs.turn.tools import CONTEXT_USAGE
 from slife2.plugins.agent.server import build_server
 from slife2.plugins.context.server import build_server as build_context
 from slife2.plugins.toolhub.server import build_server as build_hub
@@ -46,6 +50,8 @@ from tests.fakes import (
     plugin_transports,
     upstream_server,
     wait_until_settled,
+    with_compact_at,
+    with_tool_load,
 )
 
 pytestmark = pytest.mark.unit
@@ -68,18 +74,36 @@ def without_id(content: Any) -> str:
     return LIVE_ID.sub("", str(content or ""))
 
 
+def before_id(mid: str) -> str:
+    """The id immediately before *mid* in the same numbering.
+
+    The schema's one inference: an exchange's assistant message without a
+    thinking annotation is named as the first result's id minus one.
+    """
+    prefix, dot, last = mid.rpartition(".")
+    if not dot or not last.isdigit() or int(last) <= 0:
+        return ""
+    return f"{prefix}.{int(last) - 1}"
+
+
 def view_id(message: dict) -> str:
-    """The live id the view wrote onto a message, or `""` for the system prompt."""
+    """The live id the view wrote onto a message, or `""` when unannotated."""
     content = message.get("content")
     if isinstance(content, str):
         found = LIVE_ID.search(content)
-        return found.group(1) if found else ""
+        if found:
+            return found.group(1)
     if isinstance(content, list):
         for part in reversed(content):
             if isinstance(part, dict) and part.get("type") == "text":
                 found = LIVE_ID.search(str(part.get("text") or ""))
                 if found:
                     return found.group(1)
+    thinking = message.get("thinking")
+    if isinstance(thinking, str):
+        found = LIVE_ID.search(thinking)
+        if found:
+            return found.group(1)
     return ""
 
 
@@ -88,7 +112,10 @@ def drop_echo(messages: list[dict], selectable: list[str]) -> list[str]:
 
     The turn now opens with `_context_rebuild`'s harness pair, so "drop
     everything selectable" would take that too; the mechanism under test is the
-    echo exchange and its result.
+    echo exchange and its result.  The selector reads the same annotated view
+    the model does: an assistant message with thinking carries its id in its
+    thinking, and one without is inferred from the result's id by the schema's
+    one-before rule.
     """
     ids = [view_id(message) for message in messages]
     wanted: list[str] = []
@@ -99,13 +126,10 @@ def drop_echo(messages: list[dict], selectable: list[str]) -> list[str]:
             continue
         if ids[index] and ids[index] in selectable:
             wanted.append(ids[index])
-        if (
-            index
-            and messages[index - 1].get("role") == "assistant"
-            and ids[index - 1]
-            and ids[index - 1] in selectable
-        ):
-            wanted.append(ids[index - 1])
+        if index and messages[index - 1].get("role") == "assistant":
+            leader = ids[index - 1] or before_id(ids[index])
+            if leader and leader in selectable:
+                wanted.append(leader)
     return sorted(dict.fromkeys(wanted))
 
 
@@ -142,21 +166,17 @@ async def no_drop(*_args: Any, **_kwargs: Any) -> str:
 
 def config_over(*, compact_at: float = 0.9):
     base = default_config()
-    return replace(
-        base,
-        agent=replace(base.agent, compact_at=compact_at),
-        tool_load=replace(
-            base.tool_load,
-            autoload=(*base.tool_load.autoload, "fake__echo"),
-        ),
+    config = replace(
+        with_compact_at(base, compact_at),
         mcp={"fake": ToolServerSettings(name="fake", command="in-memory")},
     )
+    return with_tool_load(config, "fake__echo")
 
 
 def cabinet_stub() -> FastMCP:
     """A cabinet with just the write the harness makes for a fitted result.
 
-    This turn makes none — the result is well under `tool_result.bytes` — so the
+    This turn makes none — the result is well under `messages.tool_result.bytes` — so the
     server is here to be a reachable peer rather than to be called.
     """
     server = FastMCP("cabinet-stub")
@@ -219,7 +239,7 @@ async def run_turn(
 
     **The hub has to reach the very agent server under test**, because the
     harness tools are declared by that server and are in the model's list
-    through the hub's catalogue (`_turn_compact` is in `REQUIRED_AUTOLOAD`).
+    through the hub's catalogue (`_context_compact` is in `REQUIRED_AUTOLOAD`).
     `holder` is filled after the server exists and before the hub connects —
     the transport factory is called then, not at construction.
     """
@@ -306,7 +326,7 @@ async def test_a_turn_drops_from_its_view_and_keeps_its_record(
 ) -> None:
     """**The whole mechanism, in one turn.**
 
-    The model reads a tool result, then calls `_turn_compact` with the exchange
+    The model reads a tool result, then calls `_context_compact` with the exchange
     that produced it; the tool drops it from the view; the model's next call is
     missing it.  The turn's saved row has the user's message, both calls, both
     results and the answer — the record is the conversation, not the view.
@@ -315,7 +335,7 @@ async def test_a_turn_drops_from_its_view_and_keeps_its_record(
     cfg = config_over()
     backend = FakeBackend(
         calling("fake__echo", {"text": OLD}, "c1"),
-        calling("_turn_compact", {"compact": ["cur.3", "cur.4"]}, "c2"),
+        calling("_context_compact", {"compact": ["cur.3", "cur.4"]}, "c2"),
         answered("done"),
     )
     seen: list[list[dict]] = []
@@ -350,7 +370,7 @@ async def test_a_turn_drops_from_its_view_and_keeps_its_record(
     finished = [
         event
         for event in events
-        if isinstance(event, ToolCallFinished) and event.name == TURN_COMPACT
+        if isinstance(event, ToolCallFinished) and event.name == CONTEXT_COMPACT
     ]
     assert finished, "the tool's output reaches the turn's stream"
     assert [event for event in events if isinstance(event, ViewCompacted)] == [
@@ -379,7 +399,7 @@ async def test_a_turn_drops_from_its_view_and_keeps_its_record(
         message.get("role") == "tool" and without_id(message.get("content")) == OLD
         for message in rows
     ), "the record kept the dropped result"
-    assert any("_turn_compact" in json.dumps(message) for message in rows), (
+    assert any("_context_compact" in json.dumps(message) for message in rows), (
         "the pair is part of the turn"
     )
     report = [
@@ -410,7 +430,7 @@ async def test_the_model_fills_the_compaction_itself(tmp_path, monkeypatch) -> N
         def stream(self, messages: list[Any], tools: list[Any]) -> Any:
             if len(self.calls) == 1:
                 self._turns[0] = calling(
-                    TURN_COMPACT, {"compact": pair_ids(messages)}, "c2"
+                    CONTEXT_COMPACT, {"compact": pair_ids(messages)}, "c2"
                 )
             return super().stream(messages, tools)
 
@@ -443,12 +463,61 @@ async def test_the_model_fills_the_compaction_itself(tmp_path, monkeypatch) -> N
         message
         for message in rows
         if message.get("tool_calls")
-        and message["tool_calls"][0]["function"]["name"] == TURN_COMPACT
+        and message["tool_calls"][0]["function"]["name"] == CONTEXT_COMPACT
     ]
     assert pair, "the model's call is in the turn"
     assert json.loads(pair[0]["tool_calls"][0]["function"]["arguments"]).get(
         "compact"
     ), "the pair carries the ids the model named"
+
+
+@pytest.mark.asyncio
+async def test_the_model_names_a_thinking_exchange_from_its_own_view(
+    tmp_path, monkeypatch
+) -> None:
+    """**The thinking annotation is what makes the exchange droppable.**
+
+    The model reads the exchange's assistant id in its own previous thinking
+    and the tool result's in its content; naming both drops the whole exchange
+    from its next call, and its own answer text stayed untouched.  Without the
+    annotation the assistant's id was only inferable, and the model's selection
+    of the result alone left the exchange in the view.
+    """
+    monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
+    cfg = config_over()
+    base = calling("fake__echo", {"text": OLD}, "c1")
+    first = replace(base, result=replace(base.result, thinking="I should echo"))
+    backend = FakeBackend(
+        first,
+        # The turn opens with the automatic `_context_rebuild` pair (cur.1,
+        # cur.2), so the echo exchange the model names is cur.3 and cur.4.
+        calling("_context_compact", {"compact": ["cur.3", "cur.4"]}, "c2"),
+        answered("done"),
+    )
+
+    answer = await run_turn(cfg, backend, no_drop)
+
+    assert answer.data["text"] == "done"
+    asked = [
+        message
+        for message in backend.calls[1][0]
+        if message.role == "assistant"
+        and message.tool_calls
+        and any(call.name == "fake__echo" for call in message.tool_calls)
+    ]
+    assert asked, "the echo exchange is in the model's second request"
+    assert asked[0].thinking == 'I should echo [MESSAGE:{"id": "cur.3"}]'
+    assert asked[0].content is None, "the model's own words are not annotated"
+    final = backend.calls[-1][0]
+    assert not any(
+        message.role == "tool" and without_id(message.content) == OLD
+        for message in final
+    ), "the whole exchange left the view"
+    assert not any(
+        message.role == "assistant"
+        and any(call.name == "fake__echo" for call in message.tool_calls)
+        for message in final
+    ), "the thinking message left with its result"
 
 
 @pytest.mark.asyncio
@@ -606,7 +675,7 @@ async def test_a_half_named_exchange_stays_and_the_rest_applies(
                     if message.role == "tool" and OLD in without_id(message.content)
                 )
                 self._turns[0] = calling(
-                    TURN_COMPACT, {"compact": [half, *second]}, "c4"
+                    CONTEXT_COMPACT, {"compact": [half, *second]}, "c4"
                 )
             return super().stream(messages, tools)
 
@@ -694,7 +763,7 @@ async def test_an_automatic_selection_names_both_members_of_the_exchange(
 async def test_the_harness_asks_at_the_measured_threshold(
     tmp_path, monkeypatch
 ) -> None:
-    """**The automatic half**: the measured bill crosses `agent.compact_at`.
+    """**The automatic half**: the measured bill crosses the live_context `compact_at`.
 
     The model never asks; the harness writes the pair at the iteration boundary,
     and the selector is told the same figure the status bar is showing.
@@ -748,14 +817,14 @@ async def test_the_harness_asks_at_the_measured_threshold(
         for call in (message.get("tool_calls") or [])
     ]
     assert any(
-        call["function"]["name"] == "_turn_compact"
-        and call["id"].startswith("_harness_turn_compact_")
+        call["function"]["name"] == "_context_compact"
+        and call["id"].startswith("_harness_context_compact_")
         for call in calls
     ), "the harness minted the pair, not the model"
     arguments = [
         json.loads(call["function"]["arguments"])
         for call in calls
-        if call["function"]["name"] == "_turn_compact"
+        if call["function"]["name"] == "_context_compact"
     ]
     assert arguments and arguments[0].get("compact"), (
         "the harness pair carries the selector's ids"
@@ -803,7 +872,7 @@ async def test_a_successful_compaction_can_be_asked_again(
         for message in rows
         if message.get("role") == "assistant"
         for call in (message.get("tool_calls") or [])
-        if call["function"]["name"] == "_turn_compact"
+        if call["function"]["name"] == "_context_compact"
     ]
     assert len(pairs) == 2, "both asks are in the record"
 
@@ -846,7 +915,7 @@ async def test_a_keep_all_decision_stops_the_automatic_pass(
         for message in rows
         if message.get("role") == "assistant"
         for call in (message.get("tool_calls") or [])
-        if call["function"]["name"] == "_turn_compact"
+        if call["function"]["name"] == "_context_compact"
     ]
     assert len(pairs) == 1
     assert any(
@@ -865,7 +934,7 @@ async def test_a_selector_that_keeps_everything_drops_nothing(
     cfg = config_over()
     backend = FakeBackend(
         calling("fake__echo", {"text": OLD}, "c1"),
-        calling("_turn_compact", {"compact": []}, "c2"),
+        calling("_context_compact", {"compact": []}, "c2"),
         answered("done"),
     )
 
@@ -927,7 +996,7 @@ async def test_a_later_turn_can_drop_a_historical_exchange(
         def stream(self, messages: list[Any], tools: list[Any]) -> Any:
             if len(self.calls) == 0:
                 self._turns[0] = calling(
-                    TURN_COMPACT, {"compact": pair_ids(messages)}, "c2"
+                    CONTEXT_COMPACT, {"compact": pair_ids(messages)}, "c2"
                 )
             return super().stream(messages, tools)
 
@@ -965,7 +1034,7 @@ async def test_a_selection_naming_an_id_the_view_does_not_offer_is_refused(
     cfg = config_over()
     backend = FakeBackend(
         calling("fake__echo", {"text": OLD}, "c1"),
-        calling(TURN_COMPACT, {"compact": ["99.9"]}, "c2"),
+        calling(CONTEXT_COMPACT, {"compact": ["99.9"]}, "c2"),
         answered("done"),
     )
 
@@ -1005,7 +1074,7 @@ async def test_a_malformed_selection_is_a_tool_error_not_a_silent_no_op(
     cfg = config_over()
     backend = FakeBackend(
         calling("fake__echo", {"text": OLD}, "c1"),
-        calling(TURN_COMPACT, {"compact": "cur.1"}, "c2"),
+        calling(CONTEXT_COMPACT, {"compact": "cur.1"}, "c2"),
         answered("done"),
     )
 
@@ -1115,7 +1184,7 @@ async def test_a_failed_selector_is_not_asked_again_this_turn(
         for message in rows
         if message.get("role") == "assistant"
         for call in (message.get("tool_calls") or [])
-        if call["function"]["name"] == TURN_COMPACT
+        if call["function"]["name"] == CONTEXT_COMPACT
     ]
     assert len(pairs) == 1, "one pair, carrying the failure"
 

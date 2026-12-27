@@ -35,7 +35,7 @@ from collections.abc import (
     Iterable,
     Mapping,
 )
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import httpx2
@@ -44,14 +44,16 @@ from fastmcp import Context, FastMCP
 from slife2.helpers.text import encodable
 from slife2.libs.host.config import (
     Config,
+    ModelSettings,
     ProviderSettings,
     load_cached,
     unresolved_reference,
 )
 from slife2.libs.host.secrets import masked_obj
 from slife2.libs.model.base import Chunk, Finish, ProviderEvent, Streamer, ToolCallDelta
-from slife2.libs.model.wire import encode_chunk
+from slife2.libs.model.wire import coalesce_chunks, encode_chunk
 from slife2.libs.plugin.protocol import house_server, serve_plugin
+from slife2.libs.plugin.vocabulary import PROVIDER_REFUSED
 from slife2.libs.turn.messages import (
     Message,
     StreamChatResult,
@@ -292,6 +294,20 @@ def forced_tool(tools: list[ToolSpec], tool_choice: str) -> None:
         )
 
 
+def honor_strict(tools: list[ToolSpec], settings: ModelSettings) -> list[ToolSpec]:
+    """The tools with `strict` as this model's endpoint can take it.
+
+    `compat.strict: omit` is the escape hatch for a gateway that refuses the
+    field (the same quirk an operator names for `thinking` or `stream_usage`):
+    the request carries no strict flag at all.  An absent `compat.strict` sends
+    it on every tool that asks for it, which is the decision tools only — every
+    ordinary agent tool has `ToolSpec.strict` false and its wire is unchanged.
+    """
+    if settings.strict != "omit":
+        return tools
+    return [replace(tool, strict=False) if tool.strict else tool for tool in tools]
+
+
 def wire_safe(value: Any) -> Any:
     """Every string in *value* as UTF-8 can carry it.
 
@@ -360,28 +376,43 @@ async def stream_chat_impl(
     **The two per-call options are forwarded only when set** (`call_options`):
     `tool_choice` forces the one tool the decision calls must use, and
     `thinking` overrides the model's configured value for this call.
+
+    **Display deltas are coalesced on the way out** (`pacing.delta_coalesce`):
+    a fast local model streams a token every few milliseconds, and the display
+    needs the text, not one notification per token.  The leading delta of a run
+    goes at once; the rest leave merged, and the held tail is flushed before
+    the result returns.  The result is the answer either way — the progress
+    stream is display only.
     """
     builder = _TurnBuilder()
     reported = 0
 
-    async with contextlib.aclosing(
-        streamer(
-            provider,
-            [Message.from_wire(m) for m in messages],
-            [ToolSpec.from_wire(t) for t in tools],
-            model,
-            **call_options(tool_choice, thinking, temperature),
-        )
-    ) as events:
-        async for event in events:
-            chunk = builder.absorb(event)
-            if chunk is None:
-                continue
-            reported += 1
-            # A no-op when the client sent no progress token, which is the intended
-            # behaviour: a caller that does not want a stream should not pay for
-            # one, and gets the same result at the end.  See `slife2.libs.turn.events`.
-            await ctx.report_progress(reported, None, encode_chunk(chunk))
+    async def report(chunk: Chunk) -> None:
+        nonlocal reported
+        reported += 1
+        # A no-op when the client sent no progress token, which is the intended
+        # behaviour: a caller that does not want a stream should not pay for
+        # one, and gets the same result at the end.  See `slife2.libs.turn.events`.
+        await ctx.report_progress(reported, None, encode_chunk(chunk))
+
+    coalescer = coalesce_chunks(report)
+    try:
+        async with contextlib.aclosing(
+            streamer(
+                provider,
+                [Message.from_wire(m) for m in messages],
+                [ToolSpec.from_wire(t) for t in tools],
+                model,
+                **call_options(tool_choice, thinking, temperature),
+            )
+        ) as events:
+            async for event in events:
+                chunk = builder.absorb(event)
+                if chunk is not None:
+                    await coalescer.on_event(chunk)
+        await coalescer.flush()
+    finally:
+        coalescer.close()
 
     if not builder.finished:
         raise RuntimeError(
@@ -1033,6 +1064,39 @@ def _transport_failure(exc: BaseException) -> bool:
     return any(isinstance(one, httpx2.RequestError) for one in _failure_chain(exc))
 
 
+#: HTTP statuses that ask for a retry rather than refusing the request: the
+#: request timeout, the lock-contention 409 and the rate limit the SDKs retry
+#: themselves.
+_RETRYABLE_STATUSES = frozenset({408, 409, 429})
+
+
+def refusal_status(exc: BaseException) -> int | None:
+    """The HTTP status with which the provider refused the request, or `None`.
+
+    **A refusal is the provider answering no to the request as sent** — a 4xx
+    answer other than the statuses that ask for a retry (`_RETRYABLE_STATUSES`);
+    a 5xx is the provider's own failure and a transport failure never reached
+    it.  It is the one failure an attached image can cause and keep causing:
+    the same request carries the same picture, so a refusal is refused again on
+    every later turn, which is why the agent's `repaired_error` drops the
+    pictures for this failure and no other.
+
+    The status is read from the exception chain, not its text: the SDKs'
+    streaming refusals (`BadRequestError: event:error`) carry no code in the
+    message.
+    """
+    for one in _failure_chain(exc):
+        status = getattr(one, "status_code", None)
+        if not isinstance(status, int) or isinstance(status, bool):
+            continue
+        return (
+            status
+            if 400 <= status < 500 and status not in _RETRYABLE_STATUSES
+            else None
+        )
+    return None
+
+
 def connection_never_opened(exc: BaseException) -> bool:
     """Whether the request never reached the provider.
 
@@ -1070,9 +1134,11 @@ def build_llm_server(*, name: str, streamer: Streamer) -> FastMCP:
         """Stream one chat completion.
 
         Provider output arrives as `notifications/progress` on the calling
-        request, one notification per chunk.  The return value is the complete
-        assistant message and is authoritative: a client that ignores the
-        progress stream still gets the whole answer.
+        request: consecutive text and thinking deltas are coalesced over a short
+        window (`pacing.delta_coalesce`), while a chunk carrying tool-call
+        fragments, usage or reasoning is one notification of its own.  The
+        return value is the complete assistant message and is authoritative: a
+        client that ignores the progress stream still gets the whole answer.
 
         Args:
             provider: Which configured provider to call.  One process serves
@@ -1104,11 +1170,12 @@ def build_llm_server(*, name: str, streamer: Streamer) -> FastMCP:
                 leaves the choice to the model; the decision calls name their
                 single decision tool, because a model left free in a tool-heavy
                 conversation continues the conversation instead of deciding.
-            thinking: `enabled` or `disabled` to override the model's configured
-                `compat.thinking` for this call only; empty uses the config.
-                The decision calls disable it — a thinking endpoint rejects a
-                forced `tool_choice`, and the structured call is what makes the
-                decision readable.
+            thinking: `enabled`, `disabled` or `omit` to override the model's
+                configured `compat.thinking` for this call only; empty uses the
+                config.  `omit` sends no thinking field (the model's own
+                default); the decision calls pass the surface's
+                `decision_thinking` mode.  A thinking endpoint may reject a
+                forced `tool_choice`, which is why `disabled` exists.
             temperature: A sampling temperature to use for this call only;
                 omitted uses the model's configured value. The decision calls
                 send 0, because a selection should not vary between runs.
@@ -1156,7 +1223,10 @@ def build_llm_server(*, name: str, streamer: Streamer) -> FastMCP:
             detail = f"{type(exc).__name__}: {exc}"
             if cause_text:
                 detail += f" (cause: {cause_text})"
-            if _transport_failure(exc):
+            refused = refusal_status(exc)
+            if refused is not None:
+                detail += f"; {PROVIDER_REFUSED} (HTTP {refused})"
+            elif _transport_failure(exc):
                 detail += "; the failure carries no HTTP status code"
             # **A `RuntimeError`, not a re-raise**: the MCP boundary wraps a
             # non-`ToolError` with its top-level words only, which is how the

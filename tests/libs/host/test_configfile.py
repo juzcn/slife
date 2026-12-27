@@ -74,6 +74,21 @@ cli:
 """
 
 
+@pytest.fixture(autouse=True)
+def _home_context(tmp_path) -> None:
+    """Give every test's home the `context.yaml` a shipped home has.
+
+    These modules build `slife2.yaml` files by hand in `tmp_path`; a home
+    without `context.yaml` is refused at load, and a test about something else
+    is not meant to be a test about that refusal.
+    """
+    from tests.fakes import A_HOME_CONTEXT
+
+    context = tmp_path / "context.yaml"
+    if not context.exists():
+        context.write_text(A_HOME_CONTEXT, encoding="utf-8")
+
+
 def added(path, name: str, section: str = "mcp") -> str:
     """The lines a new entry occupies, so a test can read the entry it wrote.
 
@@ -861,8 +876,39 @@ def test_a_falsy_file_that_is_not_a_mapping_is_refused(tmp_path, text: str):
     """The `or {}` that made an empty file convenient also made a top level of
     `[]`, `""`, `false` or `0` answer `{}` — so a listing said a file has no
     sections instead of refusing the file."""
-    with pytest.raises(ConfigError, match="not a mapping"):
+    with pytest.raises(ConfigError, match="expected a mapping at the top level"):
         read_section("mcp", path=write(tmp_path, text))
+
+
+def test_the_loader_the_reader_and_the_editor_refuse_a_broken_file_alike(tmp_path):
+    """One broken file, one sentence — whichever reader reports it.
+
+    The loader judges `slife2.yaml` at start and on every reload; the readers
+    here judge it for a listing or an edit.  A person who saw one refusal must
+    recognise the next one as the same problem.
+    """
+    path = write(tmp_path, "- one\n- two\n")
+    with pytest.raises(ConfigError) as loader:
+        load(path)
+    with pytest.raises(ConfigError) as reader:
+        read_section("mcp", path=path)
+    with pytest.raises(ConfigError) as editor:
+        upsert("mcp", "new", {"command": "x"}, path=path)
+    assert str(loader.value) == f"{path}: expected a mapping at the top level"
+    assert str(reader.value) == str(loader.value)
+    assert str(editor.value) == str(loader.value)
+
+    broken = write(tmp_path, "providers: [unclosed\n")
+    with pytest.raises(ConfigError) as loader:
+        load(broken)
+    with pytest.raises(ConfigError) as reader:
+        read_section("mcp", path=broken)
+    with pytest.raises(ConfigError) as editor:
+        upsert("mcp", "new", {"command": "x"}, path=broken)
+    for raised in (loader, reader, editor):
+        assert str(raised.value).startswith(f"cannot read {broken}: "), str(
+            raised.value
+        )
 
 
 def test_an_entry_that_is_not_a_mapping_is_refused_not_dropped(tmp_path):
@@ -1008,7 +1054,7 @@ def test_organization_creation_is_one_write_and_switches_the_source(tmp_path) ->
     path = tmp_path / "slife2.yaml"
     path.write_text(
         REQUIRED
-        + "peer_agent: {org: acme, unit: eng}\n"
+        + "a2a_peer_agent: {provider: mosquitto, host: localhost, port: 1883, org: acme, unit: eng}\n"
         + "organization:\n"
         + "  active: old\n"
         + "  source: broker\n",

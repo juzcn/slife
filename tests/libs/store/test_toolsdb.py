@@ -49,7 +49,7 @@ EMBEDDER = StubEmbedder()
 def store_at(tmp_path, **kwargs) -> ToolStore:
     """A catalogue with the defaults these tests want: room to hold everything.
 
-    `autoload` is the operator's `tool_load.autoload`: the tool names that start
+    `autoload` is the operator's `tool_schema.tool_load.autoload`: the tool names that start
     loaded and that the budget may not take.  It is a construction argument for
     the same reason `threshold` is — the two are one section of one config, read
     where the catalogue is opened — and it is a list of *names*, not of sources,
@@ -913,6 +913,34 @@ def test_a_harness_tool_is_injected_only_by_name(tmp_path) -> None:
     assert injected == ["_check_new_input", "func_tool_unload", "tool_search"]
 
 
+def test_a_policy_tool_is_injected_only_for_the_kind_that_names_it(tmp_path) -> None:
+    """**The kind owns its harness pair, so only its policy opens the gate.**
+
+    `_context_rebuild` and `_context_compact` are written as tool pairs by the
+    `dual_granularity` kind; a different kind names its own tools.  The fixed
+    base (`_check_new_input`) stays visible to every kind, and the selected
+    policy's `model_visible_tools()` is passed in as `visible` — without it the
+    kind's own pair stays out of the model's list, which is the bug this gate
+    exists to prevent.
+    """
+    store = store_at(tmp_path, autoload=("_check_new_input",))
+    merge(
+        store,
+        "agent",
+        "plugin",
+        [tool("_check_new_input"), tool("_context_rebuild"), tool("_other_kind")],
+    )
+    store.set_load("_context_rebuild", LOADED)
+    store.set_load("_other_kind", LOADED)
+
+    plain = [row["name"] for row in store.injectable(["agent"])["tools"]]
+    assert plain == ["_check_new_input"]
+
+    visible = ("_context_rebuild",)
+    injected = [row["name"] for row in store.injectable(["agent"], visible)["tools"]]
+    assert injected == ["_check_new_input", "_context_rebuild"]
+
+
 def test_a_document_row_is_findable_and_never_injected(tmp_path) -> None:
     """A skill and a `cli:` entry are rows, and they are not tools.
 
@@ -1181,7 +1209,7 @@ def stamps(store: ToolStore, name: str) -> tuple[str, str]:
 
 
 def test_the_budget_takes_the_least_recently_used_and_spares_the_list(tmp_path) -> None:
-    """The names on `tool_load.autoload` are the only ones the budget may not take.
+    """The names on `tool_schema.tool_load.autoload` are the only ones the budget may not take.
 
     **A plugin's tools used to be exempt by category**, which is what made the
     budget unable to meet its own cap once the plugins grew: the count included

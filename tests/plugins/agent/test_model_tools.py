@@ -165,6 +165,7 @@ def model_config(
                 "stream_usage": None,
                 "store": None,
                 "cache_control": None,
+                "strict": None,
                 **({} if compat is None else compat),
             },
         },
@@ -406,6 +407,7 @@ async def test_get_shows_the_whole_entry_and_never_the_secret(
         "stream_usage": None,
         "store": None,
         "cache_control": None,
+        "strict": None,
     }
     assert answer["default"] is True
     assert "sk-live-do-not-print-me" not in dumped(answer)
@@ -558,6 +560,7 @@ async def test_the_set_schema_is_the_prompt(isolated_runtime) -> None:
         "stream_usage",
         "store",
         "cache_control",
+        "strict",
     ]
     assert compat["properties"]["thinking"]["anyOf"][0]["enum"] == [
         "enabled",

@@ -49,7 +49,7 @@ has no inbox and no harness cut-in, so it answers "nothing waiting" and never
 touches the maker's queue.  `attach_image` injects into the task's own single
 user message — the rendered description — because that message *is* the turn's
 request, and the cabinet key route is asked of the cabinet directly, as the
-agent server asks it.  `_turn_compact` and `_context_rebuild` act on the task's
+agent server asks it.  `_context_compact` and `_context_rebuild` act on the task's
 own list and its clone of the history, and `context_usage` reads the task's own
 view and budget.  A by-name call reaches the same five bodies; none is left to
 fall through to the hub.
@@ -73,8 +73,9 @@ than because it was left out:
   result that arrives later — from a background tool call or from another task —
   has nowhere to land.  The opening template tells the model not to use
   `_async` or start another task; the hub's catalogue is unchanged.  The
-  registry is **flat** — no parents, no depth — and `agent-task: max_running`
-  bounds concurrency; SDD §14.2 holds the one it does not bound.
+  registry is **flat** — no parents, no depth — and there is no cap on tasks
+  started; `agent_task_list` and `agent_task_cancel` make them visible and
+  stoppable.
 
 The answer goes back to the conversation that asked for it.  The agent's own
 task hands it to the agent's window through `slife2-tui`'s `submit` (SDD §5.4);
@@ -117,6 +118,14 @@ from slife2.libs.host.config import (
 from slife2.libs.host.paths import home_key, subagent_file
 from slife2.libs.host.runtime import post_of
 from slife2.libs.host.subagents import subagent_spec
+from slife2.libs.live_context.contract import (
+    AgentContext,
+    MessagesPolicy,
+    ToolRefusal,
+    measured_tokens,
+    tool_for,
+)
+from slife2.libs.live_context.registry import kind_runtime
 from slife2.libs.model.base import LLMBackend
 from slife2.libs.plugin.audience import (
     FOR_THE_MODEL,
@@ -148,17 +157,17 @@ from slife2.libs.plugin.vocabulary import (
 from slife2.libs.plugin.vocabulary import (
     AGENT_TASK_MARKER as MARKER_PREFIX,
 )
-from slife2.libs.turn import attachments, compact, plan
+from slife2.libs.turn import attachments, plan
 from slife2.libs.turn.context import (
+    context_usage_report,
     failure_text,
     turn_prompt_lead,
     with_lead,
 )
 from slife2.libs.turn.events import (
-    ContextRebuilt,
     TurnEvent,
     TurnObserver,
-    ViewCompacted,
+    coalesce_turn_events,
 )
 from slife2.libs.turn.loop import AgentLoop, AutoCall, TurnResult
 from slife2.libs.turn.messages import Message, ToolCall
@@ -166,17 +175,13 @@ from slife2.libs.turn.prompt import opening_messages, render_instruction
 from slife2.libs.turn.runtime import (
     ModelRef,
     TurnRuntime,
-    measured_tokens,
 )
 from slife2.libs.turn.tools import (
     ATTACH_IMAGE,
     CHECK_NEW_INPUT,
-    CONTEXT_REBUILD,
     CONTEXT_USAGE,
-    LIVE_CONVERSATION_TOOLS,
     META_PROPERTIES,
     META_PROPERTIES_ORG,
-    TURN_COMPACT,
     ApprovalRequest,
     ApprovalVerdict,
     CatalogueAnswer,
@@ -184,6 +189,7 @@ from slife2.libs.turn.tools import (
     ToolFailed,
     ToolFunc,
     ToolRegistry,
+    live_conversation_tools,
 )
 from slife2.libs.turn.watch import Closed, Snapshot, TaskBrief, WatchItem
 from slife2.libs.turn.watch import encode as encode_watch
@@ -239,13 +245,25 @@ class WatchPublisher:
     is waiting on it, so the one reader it can have is a watcher.  `publish` is
     synchronous by the hub's contract; `on_event` is async because a turn's
     observer is.
+
+    **Deltas are coalesced before they are published** (`DeltaCoalescer`,
+    window `pacing.delta_coalesce`), so a watcher is spared the one
+    notification per streamed token the caller's observer also batches.
     """
 
     def __init__(self, publish: Callable[[TurnEvent], None]) -> None:
         self._publish = publish
+        self._coalescer = coalesce_turn_events(self._deliver)
+
+    async def _deliver(self, event: TurnEvent) -> None:
+        self._publish(event)
 
     async def on_event(self, event: TurnEvent) -> None:
-        self._publish(event)
+        await self._coalescer.on_event(event)
+
+    def close(self) -> None:
+        """Stop the coalescer's timer; the task's turn is over."""
+        self._coalescer.close()
 
 
 @dataclass
@@ -417,33 +435,25 @@ class TaskTurn:
     #: against what a request can actually carry.  Required: the config entry
     #: states a window.
     prompt_window: int
+    #: The context policy this task started on, read from the selected
+    #: definition when the task starts — the same snapshot the agent server's
+    #: conversations take.  Its compaction half renders the view, applies the
+    #: selection and prices the view left.  A task is one turn and records
+    #: nothing, so a turn that overflows has no next turn to recover on: the
+    #: threshold is the bound that keeps it alive.
+    policy: MessagesPolicy
+    #: The `messages.live_context` surface's shared `compact_at`, snapshotted
+    #: when the task starts — the threshold the automatic pass compares.
+    compact_at: float
     #: The rest of what it declares it reads, beside images.  A tool-result
     #: media part is gated on these the same way `attach_image` is.
     accepts_documents: bool = False
     accepts_audio: bool = False
-    #: The turns `messages` is made of, and how many of them the prefix accounts
-    #: for.  The restored live-context list; a private `_context_rebuild`
-    #: replaces them, and the opening after `covered` is the carried tail.
-    turn_ids: list[int] = field(default_factory=list)
-    covered: int = 0
-    #: Whether this task's one automatic `_context_rebuild` has been tried —
-    #: set before the call, because a failed hub hop never reaches the body.
-    rebuilt: bool = False
-    #: The live ids this task's own compaction has hidden from its later model
-    #: calls.  The same turn-scoped projection the agent server keeps: the list
-    #: `run_turn` advances is the task's whole exchange, and only the view the
-    #: model is sent shrinks (`slife2.libs.turn.compact`).
-    hidden: set[str] = field(default_factory=set)
-    #: The fraction at which this task's own turn compacts itself, read from the
-    #: live config when the task starts — the same `agent.compact_at` the agent
-    #: server's conversations use.  A task is one turn and records nothing, so a
-    #: turn that overflows has no next turn to recover on: this is the bound
-    #: that keeps it alive.
-    compact_at: float = 0.0
-    #: Whether the automatic pass has stopped asking: a selector that kept
-    #: everything or failed has made a decision about the whole context.  A
-    #: later successful call — the model's own — resumes the pass.
-    compact_hold: bool = False
+    #: The selected kind's live state for this task's clone — the restored
+    #: selection and the turn-scoped working fields (the hidden set, the
+    #: compaction hold, the rebuild flag, the opening).  Runtime-owned and
+    #: opaque here, like the agent server's `Loop.live_state`.
+    state: Any = None
     #: The figure the last saved turn measured, read back with the list.  The
     #: task's own rebuild runs before its first call, so this is the context
     #: usage the decision is shown until one of the task's own calls completes.
@@ -642,7 +652,9 @@ def build_server(
 
         async def catalogue_acquire(name: str) -> Tool | None:
             """The same name, made runnable when the catalogue holds it."""
-            if name in LIVE_CONVERSATION_TOOLS:
+            if name in live_conversation_tools(
+                tool.name for tool in turn.policy.tools()
+            ):
                 # **A by-name call is this turn's, not the hub's.**  The
                 # registry would otherwise fetch the agent server's version,
                 # which acts on the conversation's other live turn — the exact
@@ -683,6 +695,31 @@ def build_server(
             for name, body in bodies.items()
             if name in declared
         }
+
+    def task_context(task: AgentTask, turn: TaskTurn) -> AgentContext:
+        """What the selected kind's agent-side runtime is handed for this task's turn.
+
+        **The task's own state and list, and `publish=False`.**  A task records
+        nothing, so its rebuild must not move the conversation it stands in for;
+        the runtime receives the clone's live state, its messages and the turn
+        runtime's RPC seam, and reports as a task (`recorded=False`).
+        """
+        return AgentContext(
+            identity=task.identity,
+            policy=turn.policy,
+            state=turn.state,
+            messages=turn.messages,
+            model=turn.model,
+            prompt_window=turn.prompt_window,
+            compact_at=turn.compact_at,
+            context_tokens=measured_tokens(turn.live, turn.context_tokens),
+            live=turn.live,
+            transport=runtime,
+            logger=logger,
+            subject=f"agent task {task.name}",
+            publish=False,
+            recorded=False,
+        )
 
     def live_bodies(task: AgentTask, turn: TaskTurn) -> dict[str, ToolFunc]:
         """The bodies behind `LIVE_CONVERSATION_TOOLS`, for **this task's own
@@ -772,8 +809,18 @@ def build_server(
                 "refused": refusals,
             }
 
-        async def turn_compact(arguments: dict[str, Any]) -> str:
-            """Drop what this task no longer needs from its own model context.
+        async def context_body(tool_name: str, arguments: dict[str, Any]) -> str:
+            """Apply one kind-owned harness tool to this task's own clone."""
+            kind = kind_runtime(turn.policy)
+            try:
+                return await kind.apply_tool(
+                    task_context(task, turn), tool_name, arguments
+                )
+            except ToolRefusal as exc:
+                raise ToolFailed(str(exc)) from None
+
+        async def context_compact(arguments: dict[str, Any]) -> str:
+            """Apply the selected kind's transient trim tool to this task's clone.
 
             **The task's own list and the task's own state.**  The agent
             server's version resolves a loop by the conversation id, which is
@@ -783,30 +830,10 @@ def build_server(
             compaction here is a projection of `turn.messages` and touches no
             record at all.
             """
-            try:
-                result = await runtime.apply_compaction(
-                    task.identity,
-                    turn,
-                    turn.model,
-                    selection=arguments.get("compact"),
-                    context_tokens=measured_tokens(turn.live, turn.context_tokens),
-                    prompt_window=turn.prompt_window,
-                )
-            except compact.Refusal as exc:
-                raise ToolFailed(str(exc)) from None
-            if result.dropped and turn.live is not None:
-                turn.live.view_changed(ViewCompacted(tuple(sorted(turn.hidden))))
-            logger.info(
-                "agent task %s: turn_compact seen=%d dropped=%d held=%d "
-                "decision=%s hold=%s",
-                task.name,
-                result.seen,
-                result.dropped,
-                len(result.held),
-                result.decision or "ok",
-                turn.compact_hold,
+            return await context_body(
+                tool_for(turn.policy, "trim").name,
+                {"compact": arguments.get("compact")},
             )
-            return compact.report(result, recorded=False)
 
         async def context_usage(_arguments: dict[str, Any]) -> str:
             """The task's own last measured call, never the maker's conversation.
@@ -814,69 +841,37 @@ def build_server(
             The figure is this loop's own `total_tokens` — the number the task's
             automatic threshold compares — and it is a measurement, not an
             estimate; the agent server's body would read the maker's loop, the
-            other live turn on the same conversation id.
+            other live turn on the same conversation id.  The answer is the
+            shared `context_usage_report`'s: the tool is the same fixed harness
+            tool for every kind.
             """
-            last = turn.live.last_usage.total_tokens if turn.live is not None else 0
-            return compact.usage_report(
+            ctx = task_context(task, turn)
+            last = ctx.live.last_usage.total_tokens if ctx.live is not None else 0
+            return context_usage_report(
                 last,
-                turn.prompt_window,
-                compact_at=turn.compact_at,
+                ctx.prompt_window,
+                compact_at=ctx.compact_at,
             )
 
         async def context_rebuild(arguments: dict[str, Any]) -> str:
-            """Rebuild this task's own clone of the conversation's history.
+            """Apply the selected kind's durable selection tool to this task's clone.
 
             **The task's clone, and `publish=False`.**  The task records
             nothing, so its context decision must not move the conversation it
-            stands in for; the restored list is the snapshot and the rebuild
+            stands in for; the restored state is the snapshot and the rebuild
             replaces its historical prefix only.  The turn running is carried
-            verbatim, exactly as on the agent server, and the decision is made
-            from the live context — the task's own opening is in it.  A failure
-            is a tool error naming the reason and that nothing was rebuilt and
-            the context in hand is kept, in the same shape the agent server
-            returns.
+            verbatim, exactly as on the agent server.
             """
-            had_hidden = bool(turn.hidden)
-            try:
-                applied = await runtime.apply_rebuild(
-                    task.identity,
-                    turn,
-                    turn.model,
-                    publish=False,
-                    # The last LLM call: this task's own completed call when one
-                    # returned, otherwise the restored turn's last call.
-                    context_tokens=measured_tokens(turn.live, turn.context_tokens),
-                    prompt_window=turn.prompt_window,
-                    keep=arguments.get("keep"),
-                    recall=arguments.get("recall"),
-                )
-            except ValueError as exc:
-                raise ToolFailed(str(exc)) from None
-            if applied is None:
-                return "This task has no opening message; nothing to rebuild."
-            rebuilt = applied.rebuilt
-            if (rebuilt.changed or had_hidden) and turn.live is not None:
-                turn.live.view_changed(ContextRebuilt(tuple(turn.turn_ids)))
-            logger.info(
-                "agent task %s: context_rebuild changed=%s kept=%d in_hand=%d "
-                "outside=%d recalled=%d rerank=%s screen=%s decision=%s",
-                task.name,
-                rebuilt.changed,
-                rebuilt.kept,
-                rebuilt.in_hand,
-                rebuilt.outside,
-                rebuilt.recalled,
-                rebuilt.rerank or "-",
-                rebuilt.screen or "-",
-                rebuilt.decision or "-",
+            return await context_body(
+                tool_for(turn.policy, "select").name,
+                {"keep": arguments.get("keep"), "recall": arguments.get("recall")},
             )
-            return applied.text
 
         return {
             CHECK_NEW_INPUT: nothing_waiting,
             ATTACH_IMAGE: attach_image,
-            TURN_COMPACT: turn_compact,
-            CONTEXT_REBUILD: context_rebuild,
+            tool_for(turn.policy, "trim").name: context_compact,
+            tool_for(turn.policy, "select").name: context_rebuild,
             CONTEXT_USAGE: context_usage,
         }
 
@@ -896,7 +891,7 @@ def build_server(
 
         **The head and the model are the maker's, not the agent's.**  A task
         stands in for the conversation that asked for it, so an agent's task
-        runs on the operator's `agent.system_prompt` and the default model, and
+        runs on the agent's shipped system prompt and the default model, and
         a subagent's task runs on `subagent.j2` and the model its own record
         names.  The two are the same choice the agent server makes when it opens
         that conversation, and they are read from `subagent_spec` — the library
@@ -965,7 +960,9 @@ def build_server(
         # records nothing, and a turn that leaves no record must not change what
         # the conversation comes back to.  No lock is needed: a read and a
         # private decision have no write to interleave.
-        restored = await runtime.restore(task.identity, head)
+        restored = await runtime.restore(
+            task.identity, head, policy=current.messages_policy
+        )
 
         # **The live half of the turn**, made before the loop because the list a
         # tool mutates is the one the rebuild decides on.  The registry closes
@@ -978,9 +975,9 @@ def build_server(
             accepts_documents=settings.accepts_documents,
             accepts_audio=settings.accepts_audio,
             prompt_window=settings.prompt_window,
-            compact_at=current.agent.compact_at,
-            turn_ids=restored.turn_ids,
-            covered=restored.covered,
+            policy=current.messages_policy,
+            compact_at=current.messages_compact_at,
+            state=restored.state,
             context_tokens=restored.context_tokens,
         )
 
@@ -1032,6 +1029,7 @@ def build_server(
                 model=turn.model,
             )
 
+        kind = kind_runtime(turn.policy)
         loop = await runtime.make_loop(
             task.identity,
             model,
@@ -1040,18 +1038,21 @@ def build_server(
             # a tool loaded mid-task is in the next call's list rather than
             # nowhere.
             refresh=partial(registry, task, turn, org=org),
-            max_iterations=current.agent.max_iterations,
             # A task's `_approve` is the task's own: a local request is granted
             # (there is no window), and a post target is the peer path.
             approve=approve,
             # **A task's results are fitted exactly as its maker's are**, and
             # the cabinet is the same one: a task stands in for the conversation
             # that started it — agent or subagent — so an oversized result is
-            # dumped there and read back with `dump_read`/`dump_grep`.  The home
-            # and the size are the ones read when the task was built, because
-            # the loop outlives the call (`AgentTask.home`).
+            # dumped there and the selected `messages.tool_result` policy fits
+            # its window with the `[DUMP:…]` address, readable with `dump_read`
+            # and `dump_grep`.  The home and the policy (kind and `bytes`) are
+            # the ones read when the task was built, because the loop outlives
+            # the call (`AgentTask.home`).
             compress=runtime.compress_for(
-                task.identity, home=task.home, budget=current.tool_result.bytes
+                task.identity,
+                home=task.home,
+                policy=current.tool_result_policy,
             ),
             media=attach_media,
             # **No `deliver` and no background calls.**  A task is one turn, so
@@ -1063,15 +1064,17 @@ def build_server(
             # instead of stranding work in this process.  `agent_task_start` is
             # in the list too — the prompt is what tells the model not to start
             # another task.
-            # **The task's own view.**  A `_turn_compact` call hides messages
+            # **The task's own view.**  A `_context_compact` call hides messages
             # from `turn.hidden`; the list `run_turn` advances is the task's
             # whole exchange, and the answer the task hands back is its own.
-            present=lambda messages: compact.view(messages, turn.hidden),
+            # The task's policy snapshot renders the view.
+            present=lambda messages: kind.present(messages, turn.state),
+            live_id=kind.live_id,
             background=False,
         )
         # **The loop, for the one tool that reads its bill.**  The registry was
         # built above and closes over `turn`, so the body sees this the moment a
-        # `_turn_compact` call arrives.
+        # `_context_compact` call arrives.
         turn.live = loop
 
         async def auto_invoke() -> AutoCall | None:
@@ -1083,29 +1086,15 @@ def build_server(
             helpers assemble the call's arguments here, before the call, so the
             pair never starts as an empty call.  The threshold rule and the two
             failure sentences are the agent server's
-            (`slife2.libs.turn.compact.due`, `TurnRuntime.compact_arguments`):
-            a task is one turn, so the same rule has to keep it alive.
+            (`policy.compact_due`, `TurnRuntime.compact_arguments`): a task is
+            one turn, so the same rule has to keep it alive.
             """
-            if call := await runtime.rebuild_call(
-                task.identity,
-                turn,
-                turn.live,
-                turn.model,
-                context_tokens=measured_tokens(turn.live, turn.context_tokens),
-                prompt_window=turn.prompt_window,
-            ):
+            if call := await kind.boundary_call(task_context(task, turn)):
                 return call
             # **A task is one turn and records nothing**, so a turn that
             # overflows has no next turn to recover on: the same threshold rule
             # as the agent server's is the bound that keeps it alive.
-            return await runtime.compact_call(
-                task.identity,
-                turn,
-                turn.live,
-                turn.model,
-                context_tokens=measured_tokens(turn.live, turn.context_tokens),
-                prompt_window=turn.prompt_window,
-            )
+            return await kind.trim_call(task_context(task, turn))
 
         # **The task's prompt marker, and no strip after it.**  A task's messages
         # are not recorded — the answer is what the conversation gains — so
@@ -1165,6 +1154,7 @@ def build_server(
         remembered it.  A task that has stopped holds nothing.
         """
         outcome = FAILED
+        publisher = WatchPublisher(partial(watching.publish, task.key))
         try:
             outcome = FINISHED
             # **One token for one task turn.**  A task runs a turn of the
@@ -1176,10 +1166,7 @@ def build_server(
             # of the turn that delivery starts.
             with logcontext.turning(logcontext.new_turn()):
                 try:
-                    result = await run_loop(
-                        task,
-                        WatchPublisher(partial(watching.publish, task.key)),
-                    )
+                    result = await run_loop(task, publisher)
                     task.text = (
                         result.text.strip()
                         or "(the task stopped without saying anything)"
@@ -1222,6 +1209,10 @@ def build_server(
             if outcome == FINISHED:
                 task.status = FINISHED if delivered else FAILED
         finally:
+            # **The coalescing window ends with the task's turn**, before the
+            # watchers are closed: a failed or cancelled turn drops what was
+            # still held and stops the timer.
+            publisher.close()
             # **A watcher is told how it ended, and the tap goes with the task.**
             # The sentence is kept on the object first: a watch that arrives
             # after this frame has no events to replay, and the status alone
@@ -1371,29 +1362,6 @@ def build_server(
         "conversation whose task it could be", "a task"
     )
 
-    def running(agent: str) -> int:
-        """How many of **this home's** tasks for `agent` are still going.
-
-        **Home-scoped as well as agent-scoped, because the registry is.**  A task
-        is keyed by `(home, agent, subagent, name)` and `find` looks it up by
-        that whole key — so a count that matched on the agent name alone would
-        cap a start in one home on tasks running in another, which is a refusal
-        neither the caller nor the operator could explain.  The home is read
-        here, inside the call, which is the one place it is the caller's
-        (`AgentTask.home` says why the objects keep their own).
-
-        **The cap is the agent's, counting its own and its subagents' tasks**:
-        `agent-task.max_running` bounds how many background turns one agent
-        runs at once (§9.3), and a subagent is part of that agent.
-        """
-        return sum(
-            1
-            for task in tasks.values()
-            if task.agent == agent
-            and task.home == home_key()
-            and task.status == RUNNING
-        )
-
     def find(agent: str, subagent: str, name: str) -> AgentTask | None:
         """The task under this home's `(agent, subagent, name)` handle, or None.
 
@@ -1433,28 +1401,20 @@ def build_server(
     ) -> dict[str, Any]:
         """Start an agent task: one background turn that runs as you.
 
-        For work that would hold you — long, or waiting on the home. The call
-        returns at once and the answer reaches this conversation on its own: do
-        not wait for it, and do not poll. **An agent's own task ends `failed` if
-        no window is showing its conversation when it stops** — the answer is
-        the product and it is not kept, so there is nothing to fetch later.
+        For work that would hold you — long, or waiting on the home. It returns
+        at once and the answer reaches this conversation on its own: do not wait
+        or poll. **An agent's own task ends `failed` if no window is showing its
+        conversation when it stops** — the answer is the product and is not kept.
 
-        A task is one turn: inside it, do not use `_async` or start another
-        task, because there is no later turn to receive their result.
+        The task is one turn: inside it, do not use `_async` or start another
+        task, because there is no later turn to receive their result. It starts
+        from this conversation's stored turns, so **the turn you are answering is
+        not among them** — include what it needs from the last exchange. It runs
+        with your prompt, tools and model, and nobody can answer its questions.
 
-        `description` is the task itself. It starts from this conversation's
-        stored turns, so **the turn you are answering is not among them** — put
-        in what the task needs from the last exchange, and let it read everything
-        older for itself. It runs with your prompt, your tools and the model
-        your config names for you, and nobody can answer a question it raises:
-        what it sends when it stops is the whole of what comes back.
-
-        A subagent's task runs as that subagent and its answer comes back to the
-        subagent's own conversation as a new turn, because it has no window of
-        its own.
-
-        `name` is the handle — how the task is asked about and stopped. This is
-        not a way to run a program in the background.
+        A subagent's task runs as that subagent and its answer returns to the
+        subagent's conversation as a new turn. `name` is the handle for status
+        and cancel; this is not a way to run a program in the background.
 
         Args:
             name: What to call the task — how it is asked about and stopped.
@@ -1479,24 +1439,6 @@ def build_server(
             raise ToolError(
                 f"an agent task named {name!r} is already running; stop it with "
                 f"{AGENT_TASK_CANCEL} or wait for its answer."
-            )
-
-        # **The live config, and the two halves of this have to be read the same
-        # way.**  The count below is *this home's* — `running` matches on the
-        # `(home, agent, name)` key — so the number it is compared against has to
-        # be this home's too, or a second home is bounded by a limit an operator
-        # wrote in somebody else's file.  `current()` is the same read the model
-        # is taken with and the iteration cap with (`run_loop`), and
-        # `AgentTaskSettings.max_running` is written for it: the section this key
-        # lives in is read by the plugin that enforces it, because the value is a
-        # property of the home the caller is in and of the file as it is now —
-        # the boot config is a snapshot of the daemon's own directory.
-        limit = current().agent_task.max_running
-        if running(agent) >= limit:
-            raise ToolError(
-                f"{limit} agent tasks are already running for this agent "
-                f"(the `agent-task: max_running` cap); wait for one to finish, "
-                f"or stop one with {AGENT_TASK_CANCEL}."
             )
 
         task = AgentTask(

@@ -21,7 +21,7 @@ import operator
 import re
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +32,8 @@ from fastmcp.tools import Tool
 from slife2.libs.host.config import Config, plugin
 from slife2.libs.model.base import Chunk, Stream
 from slife2.libs.plugin.vocabulary import NOTE, Handover
+from slife2.libs.tool_load.kinds.autoload_unload import AutoloadUnloadPolicy
+from slife2.libs.tool_result import build_tool_result_policy
 from slife2.libs.turn.events import TurnEvent
 from slife2.libs.turn.messages import Message, StreamChatResult, ToolSpec
 from slife2.libs.turn.watch import WatchItem
@@ -195,6 +197,9 @@ class FakeAgentClient:
         #: How many times the history was read, so a test can prove a window
         #: reads it once rather than once per connection.
         self.reads = 0
+        #: How many times `reset` was called, so a test can prove Ctrl+N reached
+        #: the server rather than only emptying the window.
+        self.resets = 0
         #: What `answer_approval` was called with, in order — the half of the
         #: `_approve` handshake that leaves the window (`slife2.tui.app`).
         self.answers: list[tuple[str, bool]] = []
@@ -219,6 +224,13 @@ class FakeAgentClient:
             raise ConnectionError("not connected")
         self.reads += 1
         return Conversation(list(self.turns), [dict(item) for item in self.plan])
+
+    async def reset(self) -> dict[str, Any]:
+        """Clear the conversation, as the real client asks the agent server."""
+        if not self.connected:
+            raise ConnectionError("not connected")
+        self.resets += 1
+        return {"reset": True}
 
     async def close(self) -> None:
         self.connected = False
@@ -686,13 +698,124 @@ embeddings:
 A_HOME_AGENTS = "# Using your tools\n\nThe stub guide to this home's tools.\n"
 
 
+#: The `context.yaml` every test home starts with: the shipped `dual_granularity`
+#: definition, in the same shape the installer seeds.  A home without one is
+#: refused at load (`slife2.libs.host.context_config`), so a test that is about
+#: that refusal removes the file.
+A_HOME_CONTEXT = """\
+version: 2
+tool_schema:
+  tool_load:
+    policy: default
+    policies:
+      default:
+        kind: autoload_unload
+messages:
+  tool_result:
+    policy: keep_head_tail_dump
+    policies:
+      keep_head_dump:
+        kind: keep_head_dump
+      keep_head_tail_dump:
+        kind: keep_head_tail_dump
+  live_context:
+    compact_at: 0.9
+    policy: dual_granularity
+    policies:
+      dual_granularity:
+        kind: dual_granularity
+        ceiling: 0.8
+        recall_page_limit: 80
+        min_similarity: 0.52
+        keyword_weight: 1.0
+        rerank_min_score: 0.3
+trace:
+  enabled: false
+  path: runtime/context-trace
+eval:
+  policies: [dual_granularity]
+  ceiling_sweep: []
+  out: runtime/eval-report.json
+"""
+
+
+def _select_surface(config: Config, path: str, policy: Any) -> Config:
+    """*config* with surface *path* selecting *policy* (added if it is new)."""
+    surface = config.context_config.surfaces[path]
+    surfaces = {
+        **config.context_config.surfaces,
+        path: replace(
+            surface,
+            selected=policy.name,
+            policies={**surface.policies, policy.name: policy},
+        ),
+    }
+    return replace(
+        config, context_config=replace(config.context_config, surfaces=surfaces)
+    )
+
+
+def with_tool_load(
+    config: Config,
+    *names: str,
+    threshold: int | None = None,
+    autoload: tuple[str, ...] | None = None,
+) -> Config:
+    """*config* with *names* added to the selected tool_load policy's autoload.
+
+    `autoload` replaces the base list (an injected Config skips the loader's
+    required-names check); default keeps the selected policy's own list.
+    """
+    policy = config.tool_load_policy
+    base = policy.settings.autoload if autoload is None else autoload
+    settings = replace(
+        policy.settings,
+        autoload=(*base, *names),
+        threshold=threshold if threshold is not None else policy.settings.threshold,
+    )
+    updated = AutoloadUnloadPolicy(name=policy.name, settings=settings)
+    return _select_surface(config, "tool_schema.tool_load", updated)
+
+
+def with_tool_result(config: Config, *, bytes: int, kind: str | None = None) -> Config:
+    """*config* with the selected tool_result policy's `bytes` replaced.
+
+    *kind* switches the definition to another `messages.tool_result` kind
+    (`keep_head_dump` or `keep_head_tail_dump`) under the same name.
+    """
+    policy = config.tool_result_policy
+    settings = replace(policy.settings, bytes=bytes)
+    chosen = policy.kind if kind is None else kind
+    updated = build_tool_result_policy(policy.name, chosen, settings)
+    return _select_surface(config, "messages.tool_result", updated)
+
+
+def with_compact_at(config: Config, compact_at: float) -> Config:
+    """*config* with the live_context surface's shared `compact_at` replaced."""
+    surface = config.context_config.surfaces["messages.live_context"]
+    return replace(
+        config,
+        context_config=replace(
+            config.context_config,
+            surfaces={
+                **config.context_config.surfaces,
+                "messages.live_context": replace(
+                    surface,
+                    settings=replace(surface.settings, compact_at=compact_at),
+                ),
+            },
+        ),
+    )
+
+
 def home_config(data_dir: Path) -> Path:
     """Write the files a home must have, and answer the config's path.
 
-    **Both required documents**, because a home without either is refused where
-    it is used: `slife2.yaml` at load, and `AGENTS.md` when the first system
-    prompt is rendered.  A test that is about one of those refusals removes the
-    file; every other test starts from the same home a running slife2 has.
+    **The required documents**, because a home without any of them is refused
+    where it is used: `slife2.yaml` and `context.yaml` at load, and `AGENTS.md`
+    when the first system prompt is rendered.  A test that is about one of
+    those refusals removes the file; every other test starts from the same home
+    a running slife2 has.
     """
     return config_file(data_dir, A_HOME_CONFIG)
 
@@ -727,6 +850,9 @@ def config_file(data_dir: Path, text: str) -> Path:
     a_home(data_dir)
     path = data_dir / "slife2.yaml"
     path.write_text(text, encoding="utf-8")
+    context = data_dir / "context.yaml"
+    if not context.exists():
+        context.write_text(A_HOME_CONTEXT, encoding="utf-8")
     return path
 
 

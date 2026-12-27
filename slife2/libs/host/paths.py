@@ -73,8 +73,11 @@ that is this checkout is the development environment and keeps its data beside
 itself, so the checked-in `slife2.yaml` is the one in use and the databases are
 directories you can open; every other working directory is production and keeps
 its home at `~/.slife2`, per-user and independent of wherever it was started
-from.  See `data_dir`.  The machine's runtime is `~/.slife2/runtime` either way,
-because a checkout and an installation on one machine share one set of daemons.
+from.  See `data_dir`.  The machine config follows the home too
+(`machine_config_path`): a home that is a checkout reads the checkout's own
+`machine.yaml`, so a checkout never loads an older installation's copy.  The
+machine's runtime is `~/.slife2/runtime` either way, and a checkout and an
+installation on one machine share one set of daemons.
 
 **The homes are listed, and that list is how a shared daemon finds them.**  No
 server holds a registry of agents: the schedule plugin finds a home's ledgers by
@@ -291,6 +294,10 @@ def runtime_dir() -> Path:
 #: only to move the file.
 MACHINE_ENV_VAR = "SLIFE2_MACHINE_CONFIG"
 
+#: The file's name: the shipped template, the seeded machine file, and the
+#: checkout's own in the development environment.
+MACHINE_CONFIG_NAME = "machine.yaml"
+
 
 def machine_config_path() -> Path:
     """The machine config: one file for the plugin endpoints and the one tunnel.
@@ -298,11 +305,27 @@ def machine_config_path() -> Path:
     **Not under a home**, because the plugins are one set per machine
     (`slife2.libs.host.launcher._reuse` shares them by endpoint): `servers:`,
     `file-tunnel:` and `wsl_port_offset` are facts about the machine, and a copy
-    per home is the disagreement the split exists to prevent.  A missing file is
-    the built-in defaults; this never creates it.
+    per home is the disagreement the split exists to prevent.
+
+    **In the development environment it is the checkout's own `machine.yaml`**,
+    by the same `checkout_root` test as `data_dir` — asked of the **home**
+    rather than of the process's working directory.  That is one answer for the
+    client and the servers it spawns: a daemon's working directory is the
+    runtime directory, and its home reaches it as `--data-dir`.  The file
+    checked in beside `slife2.yaml` moves with the code that reads it; read from
+    `~/.slife2` instead, a checkout that renamed or dropped a machine key would
+    load the copy an older installation had seeded and be refused at startup.
+
+    `SLIFE2_MACHINE_CONFIG` overrides both.  A missing file is the built-in
+    defaults; this never creates it.
     """
     override = os.environ.get(MACHINE_ENV_VAR)
-    return Path(override) if override else Path.home() / ".slife2" / "machine.yaml"
+    if override:
+        return Path(override)
+    home_root = data_dir()
+    if checkout_root(home_root):
+        return home_root / MACHINE_CONFIG_NAME
+    return Path.home() / ".slife2" / MACHINE_CONFIG_NAME
 
 
 #: The data directory the files being resolved belong to, when a call named one.
@@ -956,8 +979,7 @@ def subagent_dirs(agent: str) -> list[Path]:
     A walk of `<agent>/subagents/*/` for the file `subagent_file` writes, which
     is `schedule_dbs`' shape and its reason: what belongs to an agent is found by
     looking, because nothing keeps a list of it.  Sorted, so a caller that
-    answers a model with this — the count against `subagent.max_running`, a
-    roster — says the same thing twice running.
+    answers a model with this — a roster — says the same thing twice running.
 
     **One agent's, not every home's**, because the only readers are that agent's
     own tools: a maker counting its subagents and a removal proving its target.
@@ -987,10 +1009,9 @@ def agents_doc() -> Path:
     system prompt every conversation opens with carries it, so a person can read
     what the model is told about its tools — but editing it is not supported:
     the installer ships the file with the project and a reinstall replaces it,
-    as it replaces `skills/` and `jobs/`.  A prompt of one's own is a template
-    named by `agent.system_prompt`, never an edit here.  It sits beside
-    `slife2.yaml` rather than inside the package so it is visible in the home
-    and the installer can replace it without a build.
+    as it replaces `skills/` and `jobs/`.  It sits beside `slife2.yaml` rather
+    than inside the package so it is visible in the home and the installer can
+    replace it without a build.
 
     The home's, not the process's, for the config's reason
     (`slife2.libs.host.config.find_config_path`): a shared agent server renders a

@@ -18,13 +18,10 @@ import yaml
 import slife2.libs.host.config
 from slife2.libs.host import organization_doc
 from slife2.libs.host.config import (
-    A2A_BROKER_ENV_VAR,
     API_BACKENDS,
     APPROVAL_HUMAN,
     APPROVAL_MACHINE,
-    DEFAULT_TOOL_RESULT_BYTES,
     LOCAL,
-    MIN_TOOL_RESULT_BYTES,
     PLUGINS,
     REMOTE,
     ConfigError,
@@ -41,7 +38,7 @@ from slife2.libs.host.config import (
     post_refusal,
     resolve_secret,
 )
-from slife2.libs.host.paths import DATA_ENV_VAR, machine_config_path
+from slife2.libs.host.paths import DATA_ENV_VAR, MACHINE_ENV_VAR, machine_config_path
 
 #: The real WSL mode reader, captured at import: the autouse `isolated_runtime`
 #: fixture replaces the module attribute with `lambda: False`, and the tests
@@ -92,6 +89,34 @@ embeddings:
       model: test-emb
 """
 
+#: The context surfaces every test home gets beside its `slife2.yaml`.
+A_MINIMAL_CONTEXT = """\
+version: 2
+tool_schema:
+  tool_load:
+    policy: default
+    policies:
+      default:
+        kind: autoload_unload
+messages:
+  tool_result:
+    policy: keep_head_dump
+    policies:
+      keep_head_dump:
+        kind: keep_head_dump
+  live_context:
+    compact_at: 0.9
+    policy: dual_granularity
+    policies:
+      dual_granularity:
+        kind: dual_granularity
+        ceiling: 0.8
+        recall_page_limit: 80
+        min_similarity: 0.52
+        keyword_weight: 1.0
+        rerank_min_score: 0.3
+"""
+
 
 def _dump(mapping: dict) -> str:
     return yaml.safe_dump(mapping, sort_keys=False)
@@ -106,12 +131,9 @@ def write(tmp_path, text: str, *, required: bool = True, machine: bool = True):
     the absence of a section, or the shape of the top level.
 
     **Machine-level sections are written to the machine config**, because that
-    is where they live now: `servers:`, `file-tunnel:`, `wsl_port_offset:` and
-    the local `broker:` are one set per machine, not a home's.  A `broker:`
-    nested under `subagent:` moves there too; `peer_agent.broker:` stays in the
-    home file, because the global mesh may meet somewhere else.  Pass
-    `machine=False` to leave everything in the home file, which is what the
-    refusal tests assert.
+    is where they live: `servers:`, `file-tunnel:` and `wsl_port_offset:` are
+    one set per machine, not a home's.  Pass `machine=False` to leave
+    everything in the home file, which is what the refusal tests assert.
     """
     if required:
         if not re.search(r"^providers:", text, re.MULTILINE):
@@ -125,17 +147,9 @@ def write(tmp_path, text: str, *, required: bool = True, machine: bool = True):
             parsed = None
         if isinstance(parsed, dict):
             moved: dict = {}
-            for key in ("servers", "file-tunnel", "wsl_port_offset", "broker"):
+            for key in ("servers", "file-tunnel", "wsl_port_offset"):
                 if key in parsed:
                     moved[key] = parsed.pop(key)
-            subagent = parsed.get("subagent")
-            if isinstance(subagent, dict):
-                if "broker" in subagent:
-                    moved["broker"] = subagent.pop("broker")
-                if "provider" in subagent:
-                    broker = moved.setdefault("broker", {})
-                    if isinstance(broker, dict):
-                        broker["provider"] = subagent.pop("provider")
             machine_path = machine_config_path()
             if moved:
                 machine_path.parent.mkdir(parents=True, exist_ok=True)
@@ -147,6 +161,9 @@ def write(tmp_path, text: str, *, required: bool = True, machine: bool = True):
                 machine_path.unlink(missing_ok=True)
     path = tmp_path / "slife2.yaml"
     path.write_text(text, encoding="utf-8")
+    context = tmp_path / "context.yaml"
+    if not context.exists():
+        context.write_text(A_MINIMAL_CONTEXT, encoding="utf-8")
     return path
 
 
@@ -244,7 +261,7 @@ def test_a_name_the_model_may_not_unload_is_spelled_on_both_sides() -> None:
     """`skill_use` is served by a plugin and kept in the list by the config.
 
     The name crosses a process boundary — `slife2-skills` serves the tool, and
-    `slife2.libs.host.config.REQUIRED_AUTOLOAD` names it in the list that starts
+    `slife2.libs.tool_load.REQUIRED_AUTOLOAD` names it in the list that starts
     loaded and that the model may not empty, because the playbooks are what
     every session is meant to reach for — so it is written twice.  This is what
     notices when one side is renamed and the other is not, and the failure it
@@ -252,7 +269,7 @@ def test_a_name_the_model_may_not_unload_is_spelled_on_both_sides() -> None:
     serves protects nothing, and a server renamed out from under the list hands
     the model a tool it can throw away.
     """
-    from slife2.libs.host.config import REQUIRED_AUTOLOAD
+    from slife2.libs.tool_load import REQUIRED_AUTOLOAD
     from slife2.plugins.skills import playbooks as skills
     from slife2.plugins.skills.server import CONFIG_KEY, SOURCE
 
@@ -299,7 +316,7 @@ def test_the_cut_in_name_is_spelled_on_all_four_sides() -> None:
     is read back by the model:
 
     * `slife2.plugins.agent.server` declares it and writes the call,
-    * `slife2.libs.host.config.REQUIRED_AUTOLOAD` keeps it on the list the model
+    * `slife2.libs.tool_load.REQUIRED_AUTOLOAD` keeps it on the list the model
       cannot unload,
     * `slife2.libs.store.db` is the gate that lets a `_`-prefixed name through at all, and
     * the request's `tools` array has to carry it, or the Responses and Messages
@@ -310,8 +327,8 @@ def test_the_cut_in_name_is_spelled_on_all_four_sides() -> None:
     one turn later — so the spellings are held together here rather than left to
     a comment.
     """
-    from slife2.libs.host.config import REQUIRED_AUTOLOAD
     from slife2.libs.store.catalogue import MODEL_VISIBLE_HARNESS_TOOLS
+    from slife2.libs.tool_load import REQUIRED_AUTOLOAD
     from slife2.plugins.agent.server import CHECK_NEW_INPUT
 
     assert CHECK_NEW_INPUT == "_check_new_input"
@@ -319,8 +336,8 @@ def test_the_cut_in_name_is_spelled_on_all_four_sides() -> None:
     assert CHECK_NEW_INPUT in MODEL_VISIBLE_HARNESS_TOOLS
 
 
-def test_turn_compact_is_held_together_across_the_same_boundaries() -> None:
-    """`_turn_compact` is written into a conversation, so the same four agree.
+def test_context_compact_is_held_together_across_the_same_boundaries() -> None:
+    """`_context_compact` is written into a conversation, so the same four agree.
 
     It is the third harness pair: the server declares it and writes the call,
     the autoload keeps it in the model's list, the store's gate lets the
@@ -328,24 +345,39 @@ def test_turn_compact_is_held_together_across_the_same_boundaries() -> None:
     it.  A rename or a missing gate is a 400 one turn later, with nothing naming
     the tool.
     """
-    from slife2.libs.host.config import REQUIRED_AUTOLOAD
-    from slife2.libs.store.catalogue import MODEL_VISIBLE_HARNESS_TOOLS
-    from slife2.plugins.agent.server import TURN_COMPACT
+    from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+    from slife2.libs.live_context.kinds.dual_granularity.tools import CONTEXT_COMPACT
+    from slife2.libs.tool_load import required_autoload
 
-    assert TURN_COMPACT == "_turn_compact"
-    assert TURN_COMPACT in REQUIRED_AUTOLOAD
-    assert TURN_COMPACT in MODEL_VISIBLE_HARNESS_TOOLS
+    assert CONTEXT_COMPACT == "_context_compact"
+    assert CONTEXT_COMPACT in required_autoload(DUAL_GRANULARITY)
+    assert CONTEXT_COMPACT in DUAL_GRANULARITY.model_visible_tools()
 
 
 def test_context_usage_is_loaded_because_the_compaction_reads_it() -> None:
     """The status read is the only way the model sees how close it is to the
     automatic pass.  A load step between the question and the answer is the turn
-    model not asking, so the reader starts in the list."""
-    from slife2.libs.host.config import REQUIRED_AUTOLOAD
+    model not asking, so the reader starts in the list — and it is the same
+    fixed tool for every policy, not a kind's own."""
+    from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+    from slife2.libs.tool_load import REQUIRED_AUTOLOAD, required_autoload
     from slife2.plugins.agent.server import CONTEXT_USAGE
 
     assert CONTEXT_USAGE == "context_usage"
     assert CONTEXT_USAGE in REQUIRED_AUTOLOAD
+    assert CONTEXT_USAGE not in DUAL_GRANULARITY.required_tools()
+    assert CONTEXT_USAGE in required_autoload(DUAL_GRANULARITY)
+
+
+def test_the_message_granularity_tools_are_held_together_too() -> None:
+    """The message-unit kind's two parameterless tools follow the same rule."""
+    from slife2.libs.live_context.kinds.message_granularity import MESSAGE_GRANULARITY
+    from slife2.libs.tool_load import required_autoload
+
+    for name in ("_context_select", "_context_trim"):
+        assert name in required_autoload(MESSAGE_GRANULARITY)
+        assert name in MESSAGE_GRANULARITY.model_visible_tools()
+    assert "context_usage" in required_autoload(MESSAGE_GRANULARITY)
 
 
 # --- providers and models ----------------------------------------------------
@@ -618,28 +650,8 @@ def test_a_required_entry_key_written_empty_is_a_refusal_not_a_traceback(
         load(path)
 
 
-def test_an_explicit_zero_is_not_read_as_absent(tmp_path) -> None:
-    """`int(x or default)` reads a written `0` as "not given".
-
-    Two settings fail visibly when that happens: a threshold of zero is the
-    configuration the guard exists to refuse, and was silently replaced by the
-    default instead; and `port: 0` is a server bound somewhere the launcher
-    will never look for it.  `max_iterations: 0` used to fail too — it was read as
-    sixteen — and is the one that changed sides: a written zero is now the
-    config's "no cap", so this reader keeping it is what makes the setting mean
-    what it says.
-    """
-    path = write(tmp_path, "tool_load:\n  threshold: 0\n")
-    with pytest.raises(ConfigError, match="would evict every tool"):
-        load(path)
-
-    path = write(tmp_path, "tool_load:\n  threshold: -5\n")
-    with pytest.raises(ConfigError, match="would evict every tool"):
-        load(path)
-
-    path = write(tmp_path, "agent:\n  max_iterations: 0\n")
-    assert load(path).agent.max_iterations == 0, "a written zero is a written zero"
-
+def test_a_written_zero_port_is_refused(tmp_path) -> None:
+    """`port: 0` is a server bound somewhere the launcher will never look for it."""
     path = write(tmp_path, "servers:\n  context:\n    port: 0\n")
     with pytest.raises(ConfigError, match="is not a port"):
         load(path)
@@ -651,59 +663,6 @@ def test_the_tui_display_mode_defaults_to_classic_and_reads_live(tmp_path) -> No
     assert load(write(tmp_path, "tui:\n  display: live\n")).tui.display == "live"
     with pytest.raises(ConfigError, match="not a display mode"):
         load(write(tmp_path, "tui:\n  display: fancy\n"))
-
-
-def test_the_autoload_list_defaults_to_the_names_the_system_works_by(
-    tmp_path,
-) -> None:
-    """Without a list, the shipped default is the required set — no tools of ours.
-
-    `tool_load.autoload` names the tools that start in the model's list, and a
-    plugin's tools are not there by default any more.  What must be there is the
-    set the system works by; a config that leaves one out is refused here rather
-    than at the first turn whose harness pair names a tool the request does not
-    declare.
-    """
-    from slife2.libs.host.config import REQUIRED_AUTOLOAD
-
-    config = load(write(tmp_path, "tool_load:\n  threshold: 50\n"))
-    assert config.tool_load.autoload == REQUIRED_AUTOLOAD
-    assert config.tool_load.threshold == 50
-
-    mine = (*REQUIRED_AUTOLOAD, "turn_read", "serper__search")
-    text = "tool_load:\n  autoload:\n" + "".join(f"    - {name}\n" for name in mine)
-    config = load(write(tmp_path, text))
-    assert config.tool_load.autoload == mine, "the operator's names are kept"
-
-    path = write(
-        tmp_path,
-        "tool_load:\n  autoload:\n    - turn_read\n",
-    )
-    with pytest.raises(ConfigError, match="missing .*tool_search"):
-        load(path)
-
-    path = write(tmp_path, "tool_load:\n  autoload:\n    - ''\n")
-    with pytest.raises(ConfigError, match="cannot be blank"):
-        load(path)
-
-
-def test_no_cap_is_spelt_zero_or_not_at_all(tmp_path) -> None:
-    """**A cap is something asked for**, so a config that does not ask for one
-    does not have one: an absent key and a written `0` are one statement, and
-    the loop is handed the same 0 either way.
-
-    A negative is the other side of that.  It is not a number of iterations, and the
-    one direction it could be read in — "no cap" — is the setting that never
-    stops, so a config that missed a keystroke would get the most expensive of
-    the three meanings rather than the one line every other bad value produces.
-    """
-    assert load(write(tmp_path, "agent: {}\n")).agent.max_iterations == 0
-    assert (
-        load(write(tmp_path, "agent:\n  max_iterations: 0\n")).agent.max_iterations == 0
-    )
-
-    with pytest.raises(ConfigError, match="is not an iteration count"):
-        load(write(tmp_path, "agent:\n  max_iterations: -1\n"))
 
 
 def test_a_server_path_that_is_not_a_path_is_refused(tmp_path) -> None:
@@ -794,25 +753,21 @@ def test_a_server_host_beyond_loopback_is_refused(tmp_path) -> None:
 def test_a_value_that_is_not_a_number_is_a_config_error(tmp_path) -> None:
     """**A typo has to read like every other typo.**
 
-    The numeric readers were a bare `int()`/`float()`, so `max_iterations: many`
+    The numeric readers were a bare `int()`/`float()`, so `max_bytes: many`
     raised `ValueError` — which nothing above catches, since the whole load path
     reports `ConfigError` and the CLI's one handler is for that.  The user got a
     traceback out of the `slife2` console script instead of the one line naming
     the field.
     """
     for text, expected in [
-        ("agent:\n  max_iterations: many\n", "agent.max_iterations"),
-        ("tool_load:\n  threshold: lots\n", "tool_load.threshold"),
-        ("tool_result:\n  bytes: lots\n", "tool_result.bytes"),
-        ("context:\n  ceiling: high\n", "context.ceiling"),
+        ("a2ui:\n  max_bytes: many\n", "a2ui.max_bytes"),
         ("servers:\n  context:\n    port: eight\n", "servers.context.port"),
         # **A value that is a number and not the setting's number is a typo
         # too.**  `int(inf)` raised `OverflowError` past every handler, and
         # `int(2.9)` truncated a count nobody wrote.
-        ("agent:\n  max_iterations: .inf\n", "agent.max_iterations"),
-        ("agent:\n  max_iterations: 2.9\n", "agent.max_iterations"),
+        ("a2ui:\n  max_bytes: .inf\n", "a2ui.max_bytes"),
+        ("a2ui:\n  max_bytes: 2.9\n", "a2ui.max_bytes"),
         ("servers:\n  context:\n    port: true\n", "servers.context.port"),
-        ("context:\n  ceiling: .nan\n", "context.ceiling"),
     ]:
         with pytest.raises(ConfigError, match=expected):
             load(write(tmp_path, text))
@@ -853,49 +808,27 @@ providers:
         )
 
 
-def test_the_ceiling_is_bounded(tmp_path) -> None:
-    """The ceiling is a window fraction, and the one budget the two halves share.
+def test_context_engineering_sections_live_in_context_yaml(tmp_path) -> None:
+    """`slife2.yaml` carries no context engineering: every surface is in context.yaml.
 
-    **A key this reader does not take is refused**, not ignored: `floor` and
-    `recall_limit` are spellings a previous build said and this one does not, and
-    a silent ignore is how an operator's edit means nothing while looking
-    applied.  The config module's own rule (its `ConfigError` docstring) is that
-    silently ignoring a value is the worst of the behaviours.
+    A leftover `agent:`, `context:`, `tool_load:` or `tool_result:` is refused
+    as an unknown key.
     """
-    for ceiling in ("0", "1.5"):
-        with pytest.raises(ConfigError, match="context.ceiling"):
-            load(write(tmp_path, f"context:\n  ceiling: {ceiling}\n"))
+    config = load(write(tmp_path, ""))
+    assert config.messages_policy.name == "dual_granularity"
+    assert config.messages_policy.settings.ceiling == 0.8
+    assert config.messages_compact_at == 0.9
+    assert config.messages_decision_thinking == "enabled"
+    assert config.tool_load_policy.name == "default"
+    assert config.tool_result_policy.name == "keep_head_dump"
 
-    with pytest.raises(ConfigError, match="unknown key"):
-        load(
-            write(
-                tmp_path,
-                "context:\n  ceiling: 0.6\n  floor: 0.2\n  recall_limit: 40\n",
-            )
-        )
-    assert load(write(tmp_path, "context:\n  ceiling: 0.6\n")).context.ceiling == 0.6
-
-
-def test_the_hybrid_search_knobs_are_read_and_bounded(tmp_path) -> None:
-    """The selectivity, weight and rerank numbers are one policy, one section."""
-    path = write(
-        tmp_path,
-        "context:\n"
-        "  keyword_weight: 2.0\n"
-        "  rerank_min_score: 0.3\n"
-        "  recall_page_limit: 120\n",
-    )
-    context = load(path).context
-    assert context.keyword_weight == 2.0
-    assert context.rerank_min_score == 0.3
-    assert context.recall_page_limit == 120
-
-    for text, expected in [
-        ("context:\n  keyword_weight: -1\n", "context.keyword_weight"),
-        ("context:\n  rerank_min_score: 2\n", "context.rerank_min_score"),
-        ("context:\n  recall_page_limit: 0\n", "context.recall_page_limit"),
+    for key, text in [
+        ("context", "context:\n  policy: dual_granularity\n"),
+        ("tool_load", "tool_load:\n  threshold: 100\n"),
+        ("tool_result", "tool_result:\n  bytes: 32768\n"),
+        ("agent", "agent:\n  system_prompt: x.j2\n"),
     ]:
-        with pytest.raises(ConfigError, match=expected):
+        with pytest.raises(ConfigError, match=f"unknown key.*{key}"):
             load(write(tmp_path, text))
 
 
@@ -913,52 +846,6 @@ def test_an_embedding_provider_may_name_a_rerank_model(tmp_path) -> None:
     )
     assert load(path).embeddings.active_provider().rerank_model == (
         "BAAI/bge-reranker-v2-m3"
-    )
-
-
-def test_the_window_is_one_number_for_both_sides(tmp_path) -> None:
-    """A reader and the shortening it must not out-run share one setting.
-
-    Two numbers would be two answers to "how much fits", and the failure they
-    produce is a loop with this system's machinery at both ends: a tool of ours
-    handing the harness's own shortening more than it shortened away, which the
-    harness then shortens again.  So it is a section, and zero is refused for the
-    reason `tool_load.threshold: 0` is — a window that holds nothing is not a
-    configuration, it is a reader that answers nothing and a shortening that
-    keeps nothing.
-    """
-    assert load(write(tmp_path, "")).tool_result.bytes == DEFAULT_TOOL_RESULT_BYTES
-    stated = load(write(tmp_path, "tool_result:\n  bytes: 4000\n")).tool_result
-    assert stated.bytes == 4000
-
-    path = write(tmp_path, "tool_result:\n  bytes: 0\n")
-    with pytest.raises(ConfigError, match="smaller than the window's own address"):
-        load(path)
-
-    # The old spelling is refused with the rename, not read as a missing key.
-    with pytest.raises(ConfigError, match="tool_result.bytes"):
-        load(write(tmp_path, "tool_result:\n  tokens: 8000\n"))
-
-
-def test_a_window_smaller_than_its_own_address_is_refused(tmp_path) -> None:
-    """**Refused where it is written, not at the turn it would ruin.**
-
-    A window over a shortened result opens with the marker and the sentence
-    that say where the whole of it is, and that address costs about 400 bytes
-    for the call ids the providers emit and the home-relative path — more than
-    a small budget has in total.  `dumps.window` refuses to hand back a window whose
-    address it had to cut, so such a budget can only ever fail a turn; the
-    config is where that is worth saying, which is the argument this section
-    already makes about zero.
-    """
-    with pytest.raises(ConfigError, match="smaller than the window's own address"):
-        load(write(tmp_path, f"tool_result:\n  bytes: {MIN_TOOL_RESULT_BYTES - 1}\n"))
-
-    assert (
-        load(
-            write(tmp_path, f"tool_result:\n  bytes: {MIN_TOOL_RESULT_BYTES}\n")
-        ).tool_result.bytes
-        == MIN_TOOL_RESULT_BYTES
     )
 
 
@@ -1284,10 +1171,10 @@ def test_an_empty_document_is_a_file_with_no_sections(tmp_path) -> None:
 
 def test_partial_file_keeps_the_other_defaults(tmp_path) -> None:
     """A file that sets one thing must not blank everything else."""
-    config = load(write(tmp_path, "agent:\n  max_iterations: 5\n"))
-    assert config.agent.max_iterations == 5
+    config = load(write(tmp_path, "tui:\n  display: live\n"))
+    assert config.tui.display == "live"
     assert config.providers  # the provider table survived
-    assert config.agent.server.port == default_config().agent.server.port
+    assert config.server("agent").port == default_config().server("agent").port
 
 
 # --- secrets -----------------------------------------------------------------
@@ -1476,10 +1363,16 @@ def test_an_entry_with_a_url_is_http(tmp_path) -> None:
 
 
 NETWORKS = """
-subagent:
-  broker: {host: localhost, port: 1883}
-peer_agent:
+a2a_subagent:
   provider: mosquitto
+  host: localhost
+  port: 1883
+a2a_peer_agent:
+  provider: mosquitto
+  host: localhost
+  port: 1883
+  org: default
+  unit: default
 """
 
 
@@ -1519,7 +1412,7 @@ def test_wsl_mirrored_networking_moves_every_server_port(
 
     assert config.port_offset == 100
     assert config.server("agent").port == 24100
-    assert config.agent.server.url == "http://127.0.0.1:24100/mcp", (
+    assert config.server("agent").url == "http://127.0.0.1:24100/mcp", (
         "the window connects to the same shifted agent the launcher starts"
     )
     assert config.server("toolhub").port == 24120
@@ -2298,21 +2191,21 @@ def test_load_cached_answers_the_same_object_until_the_file_moves(tmp_path) -> N
 def test_load_cached_rebuilds_when_the_machine_file_changes(tmp_path) -> None:
     """**The machine file is in the staleness stamp.**
 
-    It is optional, but an edit to an endpoint, the tunnel or the broker must
-    reach the next call — otherwise a shared plugin keeps serving the old
-    address until restart.
+    It is optional, but an edit to an endpoint or the tunnel must reach the next
+    call — otherwise a shared plugin keeps serving the old address until
+    restart.
     """
-    path = write(tmp_path, "agent:\n  max_iterations: 3\n")
+    path = write(tmp_path, "tui:\n  display: live\n")
     first = load_cached(str(path))
-    assert first.subagent.network.broker_port == 1883
+    assert first.server("context").port == 24010
 
     machine_config_path().write_text(
-        "broker: {host: 127.0.0.1, port: 2883}\n", encoding="utf-8"
+        "servers:\n  context:\n    port: 24111\n", encoding="utf-8"
     )
     second = load_cached(str(path))
 
     assert second is not first
-    assert second.subagent.network.broker_port == 2883
+    assert second.server("context").port == 24111
 
 
 def test_load_cached_keys_by_the_canonical_path(tmp_path) -> None:
@@ -2336,6 +2229,7 @@ def test_load_cached_does_not_answer_one_file_for_another(tmp_path) -> None:
     second = tmp_path / "elsewhere" / "slife2.yaml"
     second.parent.mkdir()
     second.write_text(A_PROVIDER.replace("local/small", "local/big"), encoding="utf-8")
+    (second.parent / "context.yaml").write_text(A_MINIMAL_CONTEXT, encoding="utf-8")
 
     assert load_cached(str(first)).default == "local/small"
     assert load_cached(str(second)).default == "local/big"
@@ -2362,6 +2256,7 @@ def test_two_homes_keep_two_cached_configs(
         (root / "slife2.yaml").write_text(
             A_PROVIDER.replace("local/small", model), encoding="utf-8"
         )
+        (root / "context.yaml").write_text(A_MINIMAL_CONTEXT, encoding="utf-8")
     monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
 
     with in_home(theirs):
@@ -2425,75 +2320,31 @@ def test_a_named_config_that_is_not_there_is_refused(tmp_path) -> None:
 
 # --- the broker on the command line ------------------------------------------
 
-#: A config that is on the peer network: the `peer_agent:` section is what
+#: A config that is on the peer network: the `a2a_peer_agent:` section is what
 #: being on one means.
 A_MESH = (
     A_PROVIDER
     + """
-peer_agent:
-  broker:
-    host: localhost
-    port: 1883
+a2a_peer_agent:
+  provider: mosquitto
+  host: localhost
+  port: 1883
   org: an-org
   unit: a-unit
 """
 )
 
 
-def test_the_broker_flag_overrides_the_address_and_nothing_else(
-    tmp_path, monkeypatch
-) -> None:
-    """`--a2a-broker` wins over the file it is an override of — over its address.
-
-    Which network this is stays the section's: `org` and `unit` name the topic
-    namespace, and the flag names a broker to join rather than a mesh to be on.
-    """
-    monkeypatch.setenv(A2A_BROKER_ENV_VAR, "broker.example:2883")
-    config = load(write(tmp_path, A_MESH))
-
-    assert config.peer_agent.address == "broker.example:2883"
-    assert config.peer_agent.overridden
-    assert (config.peer_agent.org, config.peer_agent.unit) == ("an-org", "a-unit")
-
-
 A_MESH_AND_LOCAL = (
     A_MESH
     + """
-subagent:
-  broker:
-    host: localhost
-    port: 1884
+a2a_subagent:
+  provider: mosquitto
+  host: localhost
+  port: 1884
   org: a-local-org
 """
 )
-
-
-def test_the_broker_flag_leaves_the_local_network_alone(tmp_path, monkeypatch) -> None:
-    """**The flag names somebody else's broker, and a subagent has no business
-    on one.**
-
-    `--a2a-broker` is an override of the *remote* section only
-    (`Net`/`_a2a`'s `override`), and the local network's broker is this
-    machine's own and the file's to say.  When the flag reached both, the local
-    mesh was dialled at the remote address under its per-maker namespace — and
-    since `slife2.plugins.a2a.broker.ensure` never starts a broker that is not
-    this machine's, the local one stopped being brought up at all.
-    """
-    monkeypatch.setenv(A2A_BROKER_ENV_VAR, "somebody-elses.example:2883")
-    config = load(write(tmp_path, A_MESH_AND_LOCAL))
-
-    assert config.peer_agent.address == "somebody-elses.example:2883"
-    assert config.peer_agent.overridden
-    assert config.subagent.network.address == "localhost:1884"
-    assert not config.subagent.network.overridden
-
-
-def test_without_the_flag_the_file_is_the_answer(tmp_path, monkeypatch) -> None:
-    monkeypatch.delenv(A2A_BROKER_ENV_VAR, raising=False)
-    config = load(write(tmp_path, A_MESH))
-
-    assert config.peer_agent.address == "localhost:1883"
-    assert not config.peer_agent.overridden
 
 
 #: A remote section that says nothing about where to meet, and a subagent
@@ -2502,14 +2353,14 @@ def test_without_the_flag_the_file_is_the_answer(tmp_path, monkeypatch) -> None:
 A_MESH_WITHOUT_A_BROKER = (
     A_PROVIDER
     + """
-peer_agent:
+a2a_peer_agent:
   org: an-org
   unit: a-unit
 
-subagent:
-  broker:
-    host: 10.0.0.5
-    port: 2883
+a2a_subagent:
+  provider: mosquitto
+  host: 10.0.0.5
+  port: 2883
 """
 )
 
@@ -2517,17 +2368,15 @@ subagent:
 def test_a_remote_mesh_with_no_broker_meets_where_the_subagent_network_does(
     tmp_path, monkeypatch
 ) -> None:
-    """**One machine, one broker by default, and `subagent:` is where it is said.**
+    """**Omitted broker keys share the local network's address.**
 
-    The subagent network is this machine's own, so the file has to say where it
-    is; a remote mesh that names no broker meets *there* rather than at the
-    built-in address, because the two networks are two namespaces on one address
-    and a file made to write the same `host:port` twice could write two different
-    ones by accident.  Only the address is inherited — the topic namespace stays
+    A remote mesh that names no broker of its own meets where `a2a_subagent:`
+    says, because the two networks are two namespaces on one address and a file
+    made to write the same `host:port` twice could write two different ones by
+    accident.  Only the address is inherited — the topic namespace stays
     each network's own, which is what keeps two subagents named `researcher`
     apart from each other and from a remote peer.
     """
-    monkeypatch.delenv(A2A_BROKER_ENV_VAR, raising=False)
     config = load(write(tmp_path, A_MESH_WITHOUT_A_BROKER))
 
     assert config.subagent.network.address == "10.0.0.5:2883"
@@ -2545,7 +2394,6 @@ def test_a_subagent_network_is_one_mesh_per_agent(tmp_path, monkeypatch) -> None
     group meshes (SDD §4.5.5), so the namespace reads the org the settings hold
     rather than a constant that ignores the override.
     """
-    monkeypatch.delenv(A2A_BROKER_ENV_VAR, raising=False)
     config = load(write(tmp_path, A_MESH_AND_LOCAL))
 
     local = net_settings(config, LOCAL)
@@ -2570,16 +2418,15 @@ def test_the_default_org_says_which_network_it_is(tmp_path, monkeypatch) -> None
     name matched a peer's unit — the two networks are allowed to share one
     broker, and this word is the whole of what keeps their meshes apart.
     """
-    monkeypatch.delenv(A2A_BROKER_ENV_VAR, raising=False)
     config = load(
         write(
             tmp_path,
             A_PROVIDER
             + """
-subagent:
-  broker:
-    host: localhost
-    port: 1884
+a2a_subagent:
+  provider: mosquitto
+  host: localhost
+  port: 1884
 """,
         )
     )
@@ -2595,161 +2442,165 @@ def test_a_broker_the_remote_section_names_is_its_own(tmp_path, monkeypatch) -> 
     """The subagent network's address is a *default*, not a rule.
 
     Two networks may meet at two addresses — a team broker for the remote peers
-    and this machine's own for its subagents (`subagent:` says pointing it
-    elsewhere is supported rather than encouraged) — and the file that names the
+    and this machine's own for its subagents — and the file that names the
     remote one keeps it.
     """
-    monkeypatch.delenv(A2A_BROKER_ENV_VAR, raising=False)
     config = load(write(tmp_path, A_MESH_AND_LOCAL))
 
     assert config.peer_agent.address == "localhost:1883"
     assert config.subagent.network.address == "localhost:1884"
 
 
-def test_the_broker_flag_cannot_turn_the_mesh_on(tmp_path, monkeypatch) -> None:
-    """The section's presence is the switch, and the flag is not a second one.
-
-    A machine with no `peer_agent:` is a machine that is not on that network —
-    that is the design's whole off switch (`A2ASettings`).  The *loader* leaves
-    the flag alone for such a file: the environment variable is process-wide,
-    and a shared daemon loads other homes' configs, so raising here refused a
-    file the flag does not describe.  The command that owns the flag refuses it
-    against its own config (`slife2.main`), which is the file the operator asked
-    about.
-    """
-    monkeypatch.setenv(A2A_BROKER_ENV_VAR, "broker.example:2883")
-
+def test_an_absent_peer_section_is_off(tmp_path) -> None:
     loaded = load(write(tmp_path, A_PROVIDER))
-
     assert loaded.peer_agent.configured is False
-    assert loaded.peer_agent.overridden is False
 
 
-@pytest.mark.parametrize(
-    "written",
-    ["nonsense", "host:notaport", ":1883", "host:0", "host:70000"],
-)
-def test_a_broker_address_that_is_not_one_is_refused(
-    tmp_path, monkeypatch, written: str
-) -> None:
-    """Refused where it is written, naming the flag — not dialled and found out.
+def test_a_broker_port_in_the_file_is_refused(tmp_path) -> None:
+    """A broker's `port: 0` is refused where it is written, not dialled.
 
-    A port the operating system cannot have is a config mistake, and the failure
-    it would otherwise produce is a connect that hangs and says nothing.
+    Nothing binds this end of a broker connection, so `port: 0` loaded and the
+    mesh dialled `localhost:0` at every start: the dial hangs until its timeout
+    instead of failing on the line that named it.  Both broker sections are
+    checked.
     """
-    monkeypatch.setenv(A2A_BROKER_ENV_VAR, written)
-
-    with pytest.raises(ConfigError, match="a2a-broker"):
-        load(write(tmp_path, A_MESH))
-
-
-def test_a_broker_port_in_the_file_is_refused_like_the_one_on_the_flag(
-    tmp_path, monkeypatch
-) -> None:
-    """**`--a2a-broker host:0` was refused and `broker: {port: 0}` was not.**
-
-    The flag's port goes through `broker_address`, which insists on 1-65535, and
-    the section the flag is an override *of* is written in the same shape — but
-    its `port:` was read straight through, so `port: 0` loaded and the mesh
-    dialled `localhost:0` at every start.  That is a port no process can hold
-    (nothing binds this end of a broker connection), so the dial hangs until its
-    timeout instead of failing on the line that named it — the same failure the
-    flag's own refusal exists to prevent.  Both brokers are checked: the remote
-    one is its own (`peer_agent.broker`), the local one moved to the machine
-    file (`broker:` there, because every home shares it).
-    """
-    monkeypatch.delenv(A2A_BROKER_ENV_VAR, raising=False)
-
-    for section, where in (
-        ("peer_agent", "peer_agent.broker.port"),
-        ("subagent", "broker.port"),
-    ):
+    for section in ("a2a_peer_agent", "a2a_subagent"):
         for written in ("0", "70000"):
-            text = f"{section}:\n  broker:\n    host: localhost\n    port: {written}\n"
+            text = (
+                f"{section}:\n"
+                "  provider: mosquitto\n"
+                "  host: localhost\n"
+                f"  port: {written}\n"
+            )
             with pytest.raises(ConfigError) as raised:
                 load(write(tmp_path, text))
-            assert where in str(raised.value)
+            assert f"{section}.port" in str(raised.value)
             assert "is not a port" in str(raised.value)
 
 
 def test_a_home_file_refuses_a_machine_level_section(tmp_path) -> None:
     """**The plugins are one set per machine, so their facts are the machine's.**
 
-    `servers:`, `file-tunnel:`, `wsl_port_offset:` and the local `broker:` are
-    refused in a home file by name, with the file that owns them — a home that
-    wrote its own copy could only disagree with the shared plugins.
+    `servers:`, `file-tunnel:` and `wsl_port_offset:` are refused in a home file
+    by name, with the file that owns them — a home that wrote its own copy could
+    only disagree with the shared plugins.
     """
-    for key in ("servers", "file-tunnel", "wsl_port_offset", "broker"):
+    for key in ("servers", "file-tunnel", "wsl_port_offset"):
         with pytest.raises(ConfigError, match="machine-level") as refused:
             load(write(tmp_path, f"{key}: {{}}\n", machine=False))
         assert "machine.yaml" in str(refused.value)
+    path = write(tmp_path, A_PROVIDER)
+    machine_config_path().write_text("broker: {}\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="unknown key.*broker"):
+        load(path)
 
 
-def test_a_home_subagent_broker_is_refused(tmp_path) -> None:
-    """The local broker is the machine's; `peer_agent.broker:` is not this key."""
-    with pytest.raises(ConfigError, match="machine-level") as refused:
-        load(
-            write(
-                tmp_path,
-                "subagent:\n  broker: {host: localhost, port: 1883}\n",
-                machine=False,
-            )
-        )
-    assert "peer_agent" in str(refused.value), "the message says which key stays"
-
-
-def test_the_local_broker_is_the_machines_and_the_global_one_is_the_homes(
-    tmp_path,
+def test_a_checkout_reads_its_own_machine_file_not_the_machines_stale_copy(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """**A checkout is never paired with an installation's stale machine file.**
+
+    Reading `~/.slife2/machine.yaml` from a checkout refused the next
+    checkout's keys at startup when an older installation had seeded a section
+    the code had since dropped (`broker:`, for one); the development
+    environment reads the checkout's own `machine.yaml` instead.
+    """
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    (checkout / "pyproject.toml").write_text(
+        '[project]\nname = "slife2"\n', encoding="utf-8"
+    )
+    path = write(checkout, A_PROVIDER, machine=False)
+    (checkout / "machine.yaml").write_text(
+        "servers:\n  context:\n    port: 24111\n", encoding="utf-8"
+    )
+    stale = tmp_path / "home" / ".slife2"
+    stale.mkdir(parents=True)
+    (stale / "machine.yaml").write_text("broker: {}\n", encoding="utf-8")
+    monkeypatch.chdir(checkout)
+    monkeypatch.delenv(DATA_ENV_VAR, raising=False)
+    monkeypatch.delenv(MACHINE_ENV_VAR, raising=False)
+    monkeypatch.setattr("pathlib.Path.home", classmethod(lambda cls: tmp_path / "home"))
+
+    config = load(path)
+
+    assert config.server("context").port == 24111
+
+
+def test_the_old_subagent_section_is_refused(tmp_path) -> None:
+    """The local network's config is one `a2a_subagent:` section."""
+    with pytest.raises(ConfigError, match="unknown key.*subagent"):
+        load(write(tmp_path, "subagent:\n  org: x\n"))
+
+
+def test_a_broker_section_requires_provider_host_and_port(tmp_path) -> None:
+    """A broker is explicitly defined; a missing key is refused, not defaulted."""
+    full = {"provider": "mosquitto", "host": "localhost", "port": "1883"}
+    for missing in ("provider", "host", "port"):
+        entry = {key: value for key, value in full.items() if key != missing}
+        text = "a2a_subagent:\n" + "".join(
+            f"  {key}: {value}\n" for key, value in entry.items()
+        )
+        with pytest.raises(ConfigError, match=f"needs `{missing}`"):
+            load(write(tmp_path, text))
+
+
+def test_each_network_has_its_own_a2a_section(tmp_path) -> None:
     config = load(
         write(
             tmp_path,
-            "subagent:\n"
+            "a2a_subagent:\n"
             "  provider: mosquitto\n"
-            "peer_agent:\n"
+            "  host: 127.0.0.1\n"
+            "  port: 1883\n"
+            "  org: a-local-org\n"
+            "a2a_peer_agent:\n"
             "  provider: mosquitto\n"
-            "  broker: {host: global.example, port: 2883}\n",
+            "  host: global.example\n"
+            "  port: 2883\n"
+            "  org: default\n"
+            "  unit: default\n",
         )
     )
 
-    # The local network is on the machine's default broker; the remote one is
-    # on the address its own home named.
+    assert config.subagent.network.configured is True
+    assert config.subagent.network.broker_host == "127.0.0.1"
     assert config.subagent.network.broker_port == 1883
+    assert config.subagent.network.org == "a-local-org"
+    assert config.peer_agent.configured is True
     assert config.peer_agent.broker_host == "global.example"
     assert config.peer_agent.broker_port == 2883
 
 
-def test_the_machine_broker_reaches_both_networks(tmp_path) -> None:
-    path = write(
-        tmp_path,
-        "subagent:\n  provider: mosquitto\npeer_agent:\n  provider: mosquitto\n",
-    )
-    machine_config_path().write_text(
-        "broker: {host: 127.0.0.1, port: 2883}\n", encoding="utf-8"
-    )
-
-    config = load(path)
-
-    assert config.subagent.network.broker_host == "127.0.0.1"
-    assert config.subagent.network.broker_port == 2883
-    assert config.peer_agent.broker_host == "127.0.0.1"
-    assert config.peer_agent.broker_port == 2883
+def test_a_remote_mesh_with_no_broker_anywhere_is_refused(
+    tmp_path, monkeypatch
+) -> None:
+    """Neither a broker nor a local network to share: there is no address."""
+    with pytest.raises(ConfigError, match="a2a_peer_agent: needs a broker"):
+        load(write(tmp_path, "a2a_peer_agent:\n  org: a\n  unit: b\n"))
 
 
-def test_an_ipv6_broker_address_is_split_from_the_right(tmp_path, monkeypatch) -> None:
+def test_an_ipv6_broker_address_is_split_from_the_right(tmp_path) -> None:
     """`:1883` is the port even when the host is full of colons.
 
-    Splitting from the left would read `::1:1883` as a host called `::1:1883`,
-    which is not a host — and `::1` is one of the three addresses this machine
-    answers to (`slife2.plugins.a2a.broker.LOCAL_HOSTS`).
+    `::1` is one of the three addresses this machine answers to
+    (`slife2.plugins.a2a.broker.LOCAL_HOSTS`), and the URL every record, log
+    and lock is named by must be one `urlsplit` can read.
     """
-    monkeypatch.setenv(A2A_BROKER_ENV_VAR, "::1:2883")
-    settings = load(write(tmp_path, A_MESH)).peer_agent
+    settings = load(
+        write(
+            tmp_path,
+            A_PROVIDER
+            + """
+a2a_peer_agent:
+  provider: mosquitto
+  host: "::1"
+  port: 2883
+""",
+        )
+    ).peer_agent
 
     assert settings.address == "::1:2883"
-    # The URL every record, log and lock is named by must be one `urlsplit` can
-    # read: an unbracketed IPv6 host made `.port` raise, so the broker could not
-    # start and `status`/`down` crashed on the address `LOCAL_HOSTS` accepts.
     from slife2.libs.host.runtime import endpoint_key
     from slife2.plugins.a2a.broker import log_url
 
@@ -2782,13 +2633,9 @@ def test_a_hand_written_section_refuses_a_key_it_does_not_read(tmp_path) -> None
         "      model: big-emb\n"
     )
     cases = {
-        "agent:\n  max_iteration: 5\n": "max_iterations",
-        "agent-task:\n  max_runnin: 5\n": "max_running",
-        "subagent:\n  max_runnin: 5\n": "max_running",
-        "peer_agent:\n  brker: {}\n": "broker",
-        "context:\n  floor: 0.2\n": "ceiling",
-        "tool_load:\n  threshhold: 5\n": "threshold",
-        "tool_result:\n  bytse: 32768\n": "bytes",
+        "tui:\n  displa: live\n": "display",
+        "a2a_subagent:\n  provider: mosquitto\n  host: localhost\n  port: 1883\n  orgg: x\n": "org",
+        "a2a_subagent:\n  hots: localhost\n": "host",
         "media:\n  provider: {}\n": "providers",
         "file-tunnel:\n  actve: ngrok\n": "default",
         "servers:\n  agent:\n    prot: 24000\n": "port",
@@ -2930,7 +2777,7 @@ def test_an_organization_profile_is_a_catalog_of_posts(tmp_path) -> None:
     config = load(write(tmp_path, A_ORGANIZATION))
 
     assert set(config.organization.profiles) == {"acme"}
-    # The mesh is the profile's own fact; the file's `peer_agent:` stays the
+    # The mesh is the profile's own fact; the file's `a2a_peer_agent:` stays the
     # rendezvous and the base namespace.
     assert (config.peer_agent.org, config.peer_agent.unit) == ("default", "default")
     assert (
@@ -3195,7 +3042,10 @@ def test_a_profile_mesh_is_the_profiles_own(tmp_path) -> None:
         write(
             tmp_path,
             """
-peer_agent:
+a2a_peer_agent:
+  provider: mosquitto
+  host: localhost
+  port: 1883
   org: default-org
   unit: default-unit
 organization:
@@ -3242,7 +3092,7 @@ def publish_document(profiles=A_DEV_DOCUMENT, *, publisher="/admin/home") -> Non
 
 
 def test_the_document_cache_is_one_per_domain_not_one_per_namespace() -> None:
-    """**The broker is half the domain.**  `peer_agent:` is a home's section,
+    """**The broker is half the domain.**  `a2a_peer_agent:` is a home's section,
     so two homes on one machine may meet in the same `{org}/{unit}` on two
     brokers; a document from one is not the other's."""
     organization_doc.write_cache(
@@ -3253,11 +3103,11 @@ def test_the_document_cache_is_one_per_domain_not_one_per_namespace() -> None:
 
 
 def test_a_broker_sourced_organization_reads_the_domains_document(tmp_path) -> None:
-    """**The document is found at `peer_agent:`; the profile is the run's.**
+    """**The document is found at `a2a_peer_agent:`; the profile is the run's.**
 
     A consumer has no profiles until it reads the document, so the pair that
     locates it cannot be a profile's `mesh:` — that is inside the document.
-    `peer_agent:` is the rendezvous; the taken profile's `mesh:` still names
+    `a2a_peer_agent:` is the rendezvous; the taken profile's `mesh:` still names
     where that member's mesh actually meets.
     """
     publish_document()
@@ -3265,7 +3115,7 @@ def test_a_broker_sourced_organization_reads_the_domains_document(tmp_path) -> N
         write(
             tmp_path,
             """
-peer_agent: {org: acme, unit: eng}
+a2a_peer_agent: {provider: mosquitto, host: localhost, port: 1883, org: acme, unit: eng}
 organization:
   source: broker
 """,
@@ -3292,7 +3142,7 @@ def test_a_broker_sourced_organization_refuses_local_profiles(tmp_path) -> None:
             write(
                 tmp_path,
                 """
-peer_agent: {org: acme, unit: eng}
+a2a_peer_agent: {provider: mosquitto, host: localhost, port: 1883, org: acme, unit: eng}
 organization:
   source: broker
   profiles:
@@ -3308,7 +3158,7 @@ def test_a_broker_sourced_organization_needs_a_document(tmp_path) -> None:
             write(
                 tmp_path,
                 """
-peer_agent: {org: acme, unit: eng}
+a2a_peer_agent: {provider: mosquitto, host: localhost, port: 1883, org: acme, unit: eng}
 organization: {source: broker}
 """,
             )
@@ -3316,7 +3166,7 @@ organization: {source: broker}
 
 
 def test_a_broker_sourced_organization_needs_the_peer_network(tmp_path) -> None:
-    with pytest.raises(ConfigError, match="needs a `peer_agent:`"):
+    with pytest.raises(ConfigError, match="needs an `a2a_peer_agent:`"):
         load(
             write(
                 tmp_path,
@@ -3333,7 +3183,7 @@ def test_publishing_and_reading_the_document_are_exclusive(tmp_path) -> None:
             write(
                 tmp_path,
                 """
-peer_agent: {org: acme, unit: eng}
+a2a_peer_agent: {provider: mosquitto, host: localhost, port: 1883, org: acme, unit: eng}
 organization:
   source: broker
   publish: true
@@ -3343,7 +3193,7 @@ organization:
 
 
 def test_publishing_needs_the_peer_network(tmp_path) -> None:
-    with pytest.raises(ConfigError, match="needs a `peer_agent:`"):
+    with pytest.raises(ConfigError, match="needs an `a2a_peer_agent:`"):
         load(
             write(
                 tmp_path,
@@ -3368,7 +3218,7 @@ def test_load_cached_sees_a_document_the_publisher_rewrote(tmp_path) -> None:
     path = write(
         tmp_path,
         """
-peer_agent: {org: acme, unit: eng}
+a2a_peer_agent: {provider: mosquitto, host: localhost, port: 1883, org: acme, unit: eng}
 organization: {source: broker}
 """,
     )

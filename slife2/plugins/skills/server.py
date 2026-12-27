@@ -34,10 +34,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Annotated, Any
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from pydantic import BaseModel, ConfigDict, Field
 
 from slife2.libs.host import configfile
 from slife2.libs.host.config import (
@@ -98,6 +99,33 @@ INSTRUCTIONS = (
     "documents, so a skill can be found by what it is for without knowing its "
     "name."
 )
+
+
+class SkillFileInput(BaseModel):
+    """One file to write inside the skill's directory."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(
+        min_length=1,
+        description="Relative path inside the skill's directory, e.g. `SKILL.md`.",
+    )
+    content: str = Field(description="The file's whole text.")
+
+
+class SkillRequiresInput(BaseModel):
+    """What the playbook's steps need before they run."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    env: list[str] | None = Field(
+        default=None,
+        description="Environment variable names the steps read.",
+    )
+    bins: list[str] | None = Field(
+        default=None,
+        description="Programs the steps run.",
+    )
 
 
 def catalogue(entries: Mapping[str, SkillSettings]) -> list[dict[str, object]]:
@@ -198,7 +226,7 @@ def build_server(
 
         **`skill_use` answers with the document itself, not a measured page.**
         A playbook is a procedure to follow, and a result cut at
-        `tool_result.bytes` would stop in the middle of a step.  Its size is the
+        `messages.tool_result.bytes` would stop in the middle of a step.  Its size is the
         installed skill's — the operator's decision — so the full document is
         the answer; one too large for a conversation is the harness's dump path
         like any other oversized result, not a shorter answer invented here.
@@ -242,8 +270,7 @@ def register_tools(mcp: FastMCP, homes: Homes[Documents]) -> None:
     def supplied_for() -> dict[str, dict[str, str]]:
         """The `skills:` section as `skill_use` wants it — name → `env`."""
         return {
-            one: settings.resolved_env()
-            for one, settings in home_entries().items()
+            one: settings.resolved_env() for one, settings in home_entries().items()
         }
 
     @mcp.tool(name=skills.USE_TOOL, meta=FOR_THE_MODEL)
@@ -259,9 +286,8 @@ def register_tools(mcp: FastMCP, homes: Homes[Documents]) -> None:
             name: The skill's name, e.g. `browser-harness`.
 
         Returns:
-            The skill's whole `SKILL.md` as text, preceded by the directory the
-            paths in it are relative to and a note saying whether what it
-            requires is at hand.
+            The skill's whole `SKILL.md` as text, preceded by its directory and
+            whether what it requires is at hand.
         """
         # Found here to read the switch off it: a skill may be filed under either
         # its own name or its directory's, and only the folder knows which, so
@@ -302,9 +328,9 @@ def register_tools(mcp: FastMCP, homes: Homes[Documents]) -> None:
     async def skill_draft(
         name: str,
         description: str,
-        steps: list[str],
+        steps: Annotated[list[str], Field(min_length=1)],
         notes: list[str] | None = None,
-        requires: dict[str, list[str]] | None = None,
+        requires: SkillRequiresInput | None = None,
     ) -> dict[str, Any]:
         """Draft a skill from a workflow: turn a procedure you just followed into a playbook.
 
@@ -331,8 +357,7 @@ def register_tools(mcp: FastMCP, homes: Homes[Documents]) -> None:
                 value before the steps run.
 
         Returns:
-            `name`, and `files` — the install's argument, whose `SKILL.md` is
-            the drafted document. Pass both to `skill_set` or `skill_edit`.
+            `name` and `files` (the argument for `skill_set` or `skill_edit`).
         """
         try:
             return skills.draft(
@@ -340,7 +365,11 @@ def register_tools(mcp: FastMCP, homes: Homes[Documents]) -> None:
                 description,
                 steps,
                 notes=notes or (),
-                requires=requires,
+                requires=(
+                    requires.model_dump(exclude_none=True)
+                    if requires is not None
+                    else None
+                ),
             )
         except ValueError as exc:
             raise ToolError(str(exc)) from exc
@@ -391,10 +420,8 @@ def register_tools(mcp: FastMCP, homes: Homes[Documents]) -> None:
             offset: How many skills to skip — that is how you page.
 
         Returns:
-            `skills` — one row per skill, each with `name`, `state` (`on` or
-            `off`) and, when it has them, `description` and `requirements` —
-            and `total`, `limit` and `offset`, so
-            `offset + len(skills) < total` says whether more remain.
+            `skills` (each with `name`, `state`, optional `description` and
+            `requirements`), `total`, `limit` and `offset`.
         """
         rows: list[dict[str, Any]] = []
         for skill in skills.scan():
@@ -424,7 +451,7 @@ def register_tools(mcp: FastMCP, homes: Homes[Documents]) -> None:
     @mcp.tool(name="skill_set", meta=FOR_THE_MODEL)
     async def skill_set(
         name: str,
-        files: list[dict[str, str]],
+        files: list[SkillFileInput],
         env: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Install or replace a skill: write a playbook onto this machine.
@@ -453,10 +480,8 @@ def register_tools(mcp: FastMCP, homes: Homes[Documents]) -> None:
                 playbook's header declares that name.
 
         Returns:
-            `name`, `state` (`on`, or `off` when the entry was already switched
-            off and this call kept it that way), and `files`, how many were
-            written. A refused install raises instead, so a success means the
-            folder is there.
+            `name`, `state` (`on`, or `off` when the entry was already switched off),
+            and `files` (how many were written).
         """
         # **Refused by raising, like `skill_use`** — see that tool for why `ok`
         # false and not a `[refused]` sentence: a refusal is a failure the caller
@@ -481,7 +506,7 @@ def register_tools(mcp: FastMCP, homes: Homes[Documents]) -> None:
         existing = skills.find(wanted)
         target = existing.directory.name if existing is not None else wanted
         try:
-            installed = skills.install(target, files)
+            installed = skills.install(target, [one.model_dump() for one in files])
         except ValueError as exc:
             raise ToolError(f"{name!r} was not installed: {exc}") from exc
         except OSError as exc:
@@ -546,7 +571,7 @@ def register_tools(mcp: FastMCP, homes: Homes[Documents]) -> None:
             mirror.forgotten(key)
 
     @mcp.tool(name="skill_edit", meta=FOR_THE_MODEL)
-    async def skill_edit(name: str, files: list[dict[str, str]]) -> dict[str, Any]:
+    async def skill_edit(name: str, files: list[SkillFileInput]) -> dict[str, Any]:
         """Change part of an installed skill, keeping every file you do not name.
 
         Use this to fix a step, tighten a description or add a script to a skill
@@ -564,13 +589,12 @@ def register_tools(mcp: FastMCP, homes: Homes[Documents]) -> None:
                 one that leaves it is refused. `SKILL.md` is optional.
 
         Returns:
-            `name` and `files`, how many were written. A refused edit raises
-            instead, and the installed skill is left as it was.
+            `name` and `files` (how many were written).
         """
         if not name.strip():
             raise ToolError("a skill needs a name")
         try:
-            changed = skills.edit(name.strip(), files)
+            changed = skills.edit(name.strip(), [one.model_dump() for one in files])
         except ValueError as exc:
             raise ToolError(str(exc)) from exc
         except OSError as exc:
@@ -590,7 +614,7 @@ def register_tools(mcp: FastMCP, homes: Homes[Documents]) -> None:
             name: The skill to remove.
 
         Returns:
-            `name` and `removed`, which a success makes true.
+            `name` and `removed` (`true`).
         """
         skill = skills.find(name.strip())
         if skill is None:
@@ -650,8 +674,7 @@ def register_tools(mcp: FastMCP, homes: Homes[Documents]) -> None:
             enabled: True offers it again; False keeps it out of the way.
 
         Returns:
-            `name`, `enabled`, and `state` — `on` or `off` — the same word a
-            row of `skill_list` carries.
+            `name`, `enabled`, `state` (`on` or `off`).
         """
         skill = skills.find(name.strip())
         if skill is None and name.strip() not in home_entries():

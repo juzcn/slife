@@ -56,6 +56,8 @@ class FakeTransport:
         self.models_data: Any = {"models": []}
         #: What `agent_task_list` answers with, as the server would.
         self.tasks_data: Any = {"tasks": []}
+        #: What `reset` answers with, as the server would.
+        self.reset_data: Any = {"reset": True}
         #: Watch frames the fake's `watch` call reports, already encoded.
         self.watch_items: list[str] = []
 
@@ -89,6 +91,8 @@ class FakeTransport:
             return SimpleNamespace(data=copy.deepcopy(self.models_data))
         if name == "agent_task_list":
             return SimpleNamespace(data=copy.deepcopy(self.tasks_data))
+        if name == "reset":
+            return SimpleNamespace(data=copy.deepcopy(self.reset_data))
         if name == "watch":
             # What a held-open call's stream does: report, then return when the
             # server closes the conversation.
@@ -284,6 +288,35 @@ async def test_a_refused_switch_is_not_adopted(monkeypatch) -> None:
 
     await client.run_turn("hi", lambda event: None)
     assert sent(transport, "send_message")[-1]["model"] == "local/big"
+
+
+@pytest.mark.asyncio
+async def test_reset_names_the_conversation_and_reads_its_answer(monkeypatch) -> None:
+    """`Ctrl+N`'s wire: the tool, the conversation id, and a bool answer."""
+    transport = FakeTransport(tools=("send_message", "reset"))
+    install(monkeypatch, transport)
+    client = MCPAgentClient("http://test/mcp", agent="jack", subagent="worker")
+    await client.connect()
+
+    answer = await client.reset()
+
+    assert answer == {"reset": True}
+    assert sent(transport, "reset") == [{"agent": "jack", "subagent": "worker"}]
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_reset_answer_is_not_a_cleared_conversation(
+    monkeypatch,
+) -> None:
+    """A payload without a bool `reset` is another build, not a clear (SDD App. C)."""
+    transport = FakeTransport(tools=("send_message", "reset"))
+    transport.reset_data = {"reset": "yes"}
+    install(monkeypatch, transport)
+    client = MCPAgentClient("http://test/mcp", agent="jack")
+    await client.connect()
+
+    with pytest.raises(ConnectionError, match="answer the reset"):
+        await client.reset()
 
 
 @pytest.mark.asyncio

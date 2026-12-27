@@ -24,6 +24,7 @@ from fakes import (
 
 import slife2.libs.harness.async_tasks as async_tasks
 from slife2.libs.harness.async_tasks import cancel_async
+from slife2.libs.live_context.kinds.dual_granularity.compact import live_id
 from slife2.libs.model.base import Chunk, ToolCallDelta
 from slife2.libs.turn import attachments
 from slife2.libs.turn.events import (
@@ -32,7 +33,6 @@ from slife2.libs.turn.events import (
     TextDelta,
     ToolCallFinished,
     ToolCallStarted,
-    TurnFinished,
     UsageReported,
 )
 from slife2.libs.turn.loop import AgentLoop, AutoCall
@@ -273,9 +273,9 @@ async def test_a_harness_tool_is_called_through_the_registry() -> None:
 
     observer = ListObserver()
     messages: list[Message] = []
-    result = await AgentLoop(backend, ToolRegistry(harness_tools)).run_turn(
-        messages, "one", observer, auto=auto
-    )
+    result = await AgentLoop(
+        backend, ToolRegistry(harness_tools), live_id=live_id
+    ).run_turn(messages, "one", observer, auto=auto)
 
     assert result.text == "It is 4."
     # Called once, with no arguments: there is nothing for the harness to choose.
@@ -359,9 +359,9 @@ async def test_a_failed_argument_assembly_writes_the_pair_without_running_the_to
             return AutoCall("_context_rebuild", failure=failure)
         return None
 
-    result = await AgentLoop(backend, ToolRegistry(harness_tools)).run_turn(
-        messages, "one", observer, auto=auto
-    )
+    result = await AgentLoop(
+        backend, ToolRegistry(harness_tools), live_id=live_id
+    ).run_turn(messages, "one", observer, auto=auto)
 
     assert result.text == "done"
     assert called == [], "the tool did not run on an empty call"
@@ -409,9 +409,9 @@ async def test_a_large_cut_in_is_fitted_like_any_other_result() -> None:
     async def compress(_call: ToolCall, _text: str) -> str:
         return "the fitted head"
 
-    await AgentLoop(backend, ToolRegistry(harness_tools), compress=compress).run_turn(
-        messages, "one", observer, auto=auto
-    )
+    await AgentLoop(
+        backend, ToolRegistry(harness_tools), compress=compress, live_id=live_id
+    ).run_turn(messages, "one", observer, auto=auto)
 
     answered = [m for m in messages if m.role == "tool" and m.channel == "tui"]
     assert [m.content for m in answered] == ["the fitted head"]
@@ -483,7 +483,9 @@ async def test_a_message_the_model_takes_early_is_the_same_cut_in() -> None:
     observer = ListObserver()
     messages: list[Message] = []
 
-    result = await AgentLoop(backend, ToolRegistry(harness_tools)).run_turn(
+    result = await AgentLoop(
+        backend, ToolRegistry(harness_tools), live_id=live_id
+    ).run_turn(
         messages,
         "start",
         observer,
@@ -629,31 +631,12 @@ async def test_tool_result_preview_is_truncated_but_the_model_gets_it_all() -> N
 # --- limits and failure ------------------------------------------------------
 
 
-async def test_max_iterations_cuts_off_a_runaway_loop() -> None:
-    """A model that keeps calling tools produces a result, not a hang."""
-    backend = FakeBackend(
-        *[tool_turn(ToolCall(id=f"c{i}", name="now", arguments={})) for i in range(3)]
-    )
-    observer = ListObserver()
-
-    result = await AgentLoop(backend, registry(), max_iterations=3).run_turn(
-        [], "go", observer
-    )
-
-    assert result.stop_reason == "max_iterations"
-    assert result.iterations == 3
-    assert len(backend.calls) == 3
-    final = observer.events[-1]
-    assert isinstance(final, TurnFinished)
-    assert final.stop_reason == "max_iterations"
-
-
 async def test_the_step_travels_with_the_call() -> None:
     """The panel's counter is built from the event, so the loop has to send it.
 
-    Two tool calls in two iterations, the second of which ends the turn: the pair of
-    numbers shown beside a running tool (`(3/30)`) is these two fields, and
-    the loop is the only thing that knows both.
+    Two tool calls in two iterations, the second of which ends the turn: the
+    number shown beside a running tool (`(3)`) is this field, and the loop is
+    the only thing that knows it.
     """
     backend = FakeBackend(
         tool_turn(ToolCall(id="c1", name="now", arguments={})),
@@ -662,44 +645,34 @@ async def test_the_step_travels_with_the_call() -> None:
     )
     observer = ListObserver()
 
-    await AgentLoop(backend, registry(), max_iterations=3).run_turn([], "go", observer)
+    await AgentLoop(backend, registry()).run_turn([], "go", observer)
 
     started = [e for e in observer.events if isinstance(e, ToolCallStarted)]
-    assert [(e.call_id, e.iteration, e.max_iterations) for e in started] == [
-        ("c1", 1, 3),
-        ("c2", 2, 3),
+    assert [(e.call_id, e.iteration) for e in started] == [
+        ("c1", 1),
+        ("c2", 2),
     ]
 
 
-async def test_no_cap_runs_until_the_model_stops() -> None:
-    """**`max_iterations` of 0 is no cap**, and it is the loop's default too.
+async def test_the_loop_runs_until_the_model_stops() -> None:
+    """There is no iteration cap: twenty tool calls still end on the model's answer.
 
-    Twenty tool calls is past the sixteen an unset cap used to produce, which
-    is what makes this the test of the change: a loop that still stopped at a
-    number would stop here, before the model had said anything.  That it got
-    as far as the text turn is itself part of the assertion — `FakeBackend`
-    raises on a call it has no scripted answer for — so `stop_reason` below
-    says who ended the turn, not that anything had to end it.
-
-    Both spellings are run: the parameter's own default, and the config's
-    written zero (`slife2.libs.host.config.AgentSettings.max_iterations` reads an absent key
-    as the same 0).
+    That it got as far as the text turn is itself part of the assertion —
+    `FakeBackend` raises on a call it has no scripted answer for — so
+    `stop_reason` below says who ended the turn, not that anything had to end
+    it.
     """
-    for kwargs in ({}, {"max_iterations": 0}):
-        backend = FakeBackend(
-            *[
-                tool_turn(ToolCall(id=f"c{i}", name="now", arguments={}))
-                for i in range(20)
-            ],
-            text_turn("done"),
-        )
+    backend = FakeBackend(
+        *[tool_turn(ToolCall(id=f"c{i}", name="now", arguments={})) for i in range(20)],
+        text_turn("done"),
+    )
 
-        result = await AgentLoop(backend, registry(), **kwargs).run_turn([], "go")
+    result = await AgentLoop(backend, registry()).run_turn([], "go")
 
-        assert result.stop_reason == "stop"
-        assert result.text == "done"
-        assert result.iterations == 21
-        assert len(backend.calls) == 21
+    assert result.stop_reason == "stop"
+    assert result.text == "done"
+    assert result.iterations == 21
+    assert len(backend.calls) == 21
 
 
 async def test_a_broken_observer_cannot_end_a_turn() -> None:
@@ -808,9 +781,8 @@ async def test_an_interrupted_batch_keeps_the_answers_it_already_had() -> None:
     so its answer is kept; the calls that never answered say so.  The assistant
     message is appended with a full set of results, which is what makes the
     list well formed *and* lets the next turn resume from the work that was
-    done.  The synthetic sentence is the one a rebuilt list uses for an orphan
-    (`slife2.libs.turn.context.consistent`), so the live list and a rebuilt one
-    describe the interruption the same way.
+    done.  The synthetic sentence is `INTERRUPTED` — the one wording the loop
+    writes for a call that never answered.
     """
     started = asyncio.Event()
 

@@ -45,6 +45,9 @@ from fakes import (
     plugin_transports,
     text_turn,
     upstream_server,
+    with_compact_at,
+    with_tool_load,
+    with_tool_result,
 )
 from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
@@ -54,14 +57,16 @@ from slife2.libs.harness.markers import strip as strip_marker
 from slife2.libs.host import statefile
 from slife2.libs.host.config import (
     AGENT_SERVER_NAME,
-    AgentTaskSettings,
     Config,
-    ToolResultSettings,
     ToolServerSettings,
     default_config,
 )
 from slife2.libs.host.paths import home_key, subagent_file
-from slife2.libs.model.base import Chunk
+from slife2.libs.live_context.kinds.dual_granularity.tools import (
+    CONTEXT_COMPACT,
+    CONTEXT_REBUILD,
+)
+from slife2.libs.model.base import Chunk, Stream
 from slife2.libs.plugin.audience import (
     FOR_THE_MODEL,
     conversation_meta,
@@ -77,13 +82,7 @@ from slife2.libs.turn.events import (
     TurnFinished,
 )
 from slife2.libs.turn.messages import StreamChatResult, ToolCall, Usage
-from slife2.libs.turn.tools import (
-    ATTACH_IMAGE,
-    CHECK_NEW_INPUT,
-    CONTEXT_REBUILD,
-    CONTEXT_USAGE,
-    TURN_COMPACT,
-)
+from slife2.libs.turn.tools import ATTACH_IMAGE, CHECK_NEW_INPUT, CONTEXT_USAGE
 from slife2.libs.turn.watch import Closed, Snapshot, TaskBrief
 from slife2.libs.turn.watch import decode as decode_watch
 from slife2.plugins.agent_task.server import (
@@ -113,12 +112,11 @@ AGENT = "jack"
 DESCRIPTION = "Find the retry policy."
 
 
-def config(**task_overrides: Any) -> Config:
+def config(compact_at: float | None = None) -> Config:
     base = default_config()
-    compact_at = task_overrides.pop("compact_at", None)
     if compact_at is not None:
-        base = replace(base, agent=replace(base.agent, compact_at=compact_at))
-    return replace(base, agent_task=AgentTaskSettings(**task_overrides))
+        base = with_compact_at(base, compact_at)
+    return base
 
 
 @dataclass
@@ -319,7 +317,7 @@ def build(
     agent_server: AgentServer | None = None,
     cabinet: Client | None = None,
     cfg: Config | None = None,
-    **task_overrides: Any,
+    compact_at: float | None = None,
 ) -> Built:
     """A task server wired entirely to in-memory peers.
 
@@ -331,7 +329,7 @@ def build(
     `cfg` is for a test that needs a section the keyword overrides do not reach
     (the tool-result bound, the catalogue entries).
     """
-    setup = cfg if cfg is not None else config(**task_overrides)
+    setup = cfg if cfg is not None else config(compact_at=compact_at)
     backend = FakeBackend(*turns) if turns else FakeBackend()
     mcp = build_server(
         setup,
@@ -938,58 +936,7 @@ async def test_asking_never_carries_the_answer(
     assert DESCRIPTION in listed["tasks"][0]["description"]
 
 
-# ── the cap, and the name ────────────────────────────────────────────────────
-
-
-async def test_the_cap_is_read_off_the_config_of_the_call(
-    hub: Client, store: Store
-) -> None:
-    """**The count is this home's, so the number it is compared against is too.**
-
-    `running` matches on `(home, agent, name)` — one process serves every home —
-    so a limit read off the *daemon's* boot config bounds a call by a number an
-    operator wrote in a directory this caller has never heard of, and an edit to
-    the file never reaches the call that enforces it.  Every other config read in
-    this server is `runtime.current()`'s (`run_loop`), and the sibling agent
-    server reads its own cap the same way.
-
-    Two homes' configs in one assertion: the config this process started on says
-    one task, and the config the call is in says two.  The second start is
-    accepted, which is the live config's number and not the boot config's.
-    """
-    from slife2.plugins.agent_task.server import build_server as build_task
-
-    backend = FakeBackend(
-        text_turn(
-            "never sent",
-            delay=5.0,  # timeouts: the value this test is built around, not a budget
-        ),
-        text_turn(
-            "never sent either",
-            delay=5.0,  # timeouts: the value this test is built around, not a budget
-        ),
-    )
-    mcp = build_task(
-        # What the daemon started on...
-        config(max_running=1),
-        backend=backend,
-        context_client=store.client,
-        hub_client=hub,
-        # ...and what this call's home says now.
-        source=lambda: config(max_running=2),
-    )
-    async with Client(mcp) as client:
-        first = await ask(
-            client, AGENT_TASK_START, {"name": "one", "description": DESCRIPTION}
-        )
-        second = await ask(
-            client, AGENT_TASK_START, {"name": "two", "description": DESCRIPTION}
-        )
-        for name in ("one", "two"):
-            await ask(client, AGENT_TASK_CANCEL, {"name": name})
-
-    assert first["status"] == "running"
-    assert second["status"] == "running", "the boot config's number was enforced"
+# ── the name ──────────────────────────────────────────────────────────────────
 
 
 async def test_a_cancelled_task_holds_no_handle(
@@ -1041,28 +988,6 @@ async def test_a_cancelled_task_holds_no_handle(
     assert made[0].handle is None, "a cancelled task still holds its coroutine"
     assert made[0].text == ""
     assert made[0].tap is None, "a finished task still holds its whole event stream"
-
-
-async def test_the_cap_refuses_the_task_past_it(hub: Client, store: Store) -> None:
-    built = build(
-        text_turn(
-            "one",
-            # **One chunk**, because `text_turn` splits its text a character at
-            # a time and the delay is paid per chunk: three characters at a
-            # second each is a turn of four seconds for a test that wants a turn
-            # still running when the next call arrives.
-            chunks=["one"],
-            delay=1.0,  # timeouts: the value this test is built around, not a budget
-        ),  # timeouts: the value this test is built around, not a budget
-        hub=hub,
-        context=store,
-        max_running=1,  # timeouts: the value this test is built around, not a budget
-    )  # timeouts: the value this test is built around, not a budget
-    await start(built, "first")
-    async with Client(built.mcp) as client:
-        with pytest.raises(ToolError, match="already running"):
-            await ask(client, AGENT_TASK_START, {"name": "second", "description": "y"})
-    await settle(built, "first")
 
 
 async def test_two_tasks_may_not_share_one_name(hub: Client, store: Store) -> None:
@@ -1137,47 +1062,6 @@ async def test_a_listing_names_only_the_callers_homes_tasks(
     assert stopped["status"] == "cancelled", "and its own home can still stop it"
 
 
-async def test_the_cap_counts_only_the_callers_homes_tasks(
-    hub: Client, store: Store, window: Window, isolated_runtime: Path
-) -> None:
-    """`agent-task: max_running` bounds *this* home's agent, not its name.
-
-    A cap counted by agent name alone would refuse a start in one home because of
-    tasks running in another — a refusal with nothing behind it that neither the
-    caller nor the operator could explain, since the tasks it counted are ones
-    the caller cannot even ask about.
-    """
-    theirs = a_home(isolated_runtime.parent / "theirs")
-    built = build(
-        text_turn(
-            "never sent",
-            delay=5.0,  # timeouts: the value this test is built around, not a budget
-        ),
-        text_turn(
-            "never sent either",
-            delay=5.0,  # timeouts: the value this test is built around, not a budget
-        ),
-        hub=hub,
-        context=store,
-        window=window,
-        max_running=1,  # timeouts: the value this test is built around, not a budget
-    )
-    async with Client(built.mcp) as client:
-        await ask(
-            client,
-            AGENT_TASK_START,
-            {"name": "theirs", "description": DESCRIPTION},
-            home=theirs,
-        )
-        mine = await ask(
-            client, AGENT_TASK_START, {"name": "mine", "description": DESCRIPTION}
-        )
-        await ask(client, AGENT_TASK_CANCEL, {"name": "theirs"}, home=theirs)
-        await ask(client, AGENT_TASK_CANCEL, {"name": "mine"})
-
-    assert mine["status"] == "running", "this home's cap was free"
-
-
 # ── two tasks, one agent ─────────────────────────────────────────────────────
 
 
@@ -1186,8 +1070,8 @@ async def test_two_tasks_decide_privately_and_leave_the_conversation_alone(
 ) -> None:
     """**A task's rebuild is a clone: it cannot move the agent's live context.**
 
-    Two tasks of one agent may decide differently about the same conversation —
-    the cap allows `max_running` of them.  Each decision is the task's own: the
+    Two tasks of one agent may decide differently about the same conversation.
+    Each decision is the task's own: the
     first keeps one of the two turns, the second clears its clone.  What the
     store holds afterwards is **unchanged**: the two turns the agent saved, in
     the order it saved them.  A task records nothing, so a turn that leaves no
@@ -1262,7 +1146,11 @@ async def test_two_tasks_decide_privately_and_leave_the_conversation_alone(
         await wait_for_handover(window, 2)
         assert len(built.backend.calls) == 2, "one model call per task"
 
-    turns = TurnStore(agent_dir(AGENT) / "turns.db").context_turns()
+    from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+    from slife2.libs.live_context.registry import kind_runtime
+
+    stored = TurnStore(agent_dir(AGENT) / "turns.db").context()
+    turns = kind_runtime(DUAL_GRANULARITY).decode_state(stored).turn_ids  # type: ignore[union-attr, attr-defined]
     assert turns == ids, "a task does not move the conversation's live context"
 
     # Each task ran on its own decision: the first kept alpha, the second
@@ -1654,6 +1542,67 @@ async def test_a_watch_opens_with_the_brief_and_replays_a_turn_it_joined(
     await wait_for_handover(window)
 
 
+async def test_a_watched_task_turn_coalesces_its_text_deltas(
+    hub: Client, store: Store, window: Window
+) -> None:
+    """The task's own observer publishes through the same coalescer.
+
+    A watcher gets the text as the leading delta plus a merged run — not one
+    frame per streamed token — and the turn's result is still the whole answer.
+    """
+    text = "abcdefgh"
+    release = asyncio.Event()
+
+    class Gated:
+        """A backend whose model call streams a burst, then waits to finish."""
+
+        name = "gated"
+
+        def stream(self, messages: Any, tools: Any) -> Any:
+            async def chunks() -> Any:
+                for piece in text:
+                    yield Chunk(text=piece)
+
+            async def result() -> StreamChatResult:
+                await release.wait()
+                return StreamChatResult(text=text, stop_reason="stop")
+
+            return Stream(chunks=chunks(), result=result())
+
+    backend = Gated()
+    built = Built(
+        mcp=build_server(
+            config(),
+            backend=backend,
+            context_client=store.client,
+            hub_client=hub,
+            window_client=window.client,
+            source=lambda: config(),
+        ),
+        backend=backend,  # type: ignore[arg-type]
+        window=window,
+    )
+    await start(built)
+    async with watching(built) as (frames, call):
+        deadline = time.monotonic() + 10.0  # timeouts: a test's patience
+        deltas: list[TextDelta] = []
+        while time.monotonic() < deadline:
+            deltas = [item for item in frames if isinstance(item, TextDelta)]
+            if "".join(item.text for item in deltas) == text:
+                break
+            await asyncio.sleep(0.01)
+        else:
+            raise AssertionError(f"the held run never flushed; frames: {frames!r}")
+        release.set()
+        finished = await wait_for_frame(frames, TurnFinished)
+        deltas = [item for item in frames if isinstance(item, TextDelta)]
+        assert deltas[0] == TextDelta("a"), "the leading delta is not held"
+        assert len(deltas) < len(text), "the burst did not coalesce"
+        assert finished.text == text
+        await asyncio.wait_for(call, timeout=10)
+    await wait_for_handover(window)
+
+
 async def test_a_watch_of_a_stopped_task_says_what_happened(
     hub: Client, store: Store, window: Window
 ) -> None:
@@ -1885,9 +1834,9 @@ def declaring_agent(reached: list[str]) -> FastMCP:
         reached.append(ATTACH_IMAGE)
         return {"attached": [], "refused": []}
 
-    @mcp.tool(name=TURN_COMPACT, meta=FOR_THE_MODEL)
-    async def turn_compact(ctx: Context) -> str:
-        reached.append(TURN_COMPACT)
+    @mcp.tool(name=CONTEXT_COMPACT, meta=FOR_THE_MODEL)
+    async def context_compact(ctx: Context) -> str:
+        reached.append(CONTEXT_COMPACT)
         return "the agent's compaction"
 
     @mcp.tool(name=CONTEXT_USAGE, meta=FOR_THE_MODEL)
@@ -2104,7 +2053,7 @@ async def test_a_task_compacts_itself_at_the_threshold(
     next turn to recover on.  The same automatic pass the agent server runs
     keeps it alive: the harness asks, the selector drops, the answer arrives.
 
-    The names the hub declares for `_turn_compact` stay the hub's; the body is
+    The names the hub declares for `_context_compact` stay the hub's; the body is
     the task's own, so the agent server's compaction is never reached.
     """
     reached: list[str] = []
@@ -2235,7 +2184,7 @@ async def test_a_task_stops_asking_a_failed_selector(hub, window) -> None:
         for message in built.messages()
         if message.role == "assistant"
         for call in message.tool_calls
-        if call.name == TURN_COMPACT
+        if call.name == CONTEXT_COMPACT
     ]
     assert len(pairs) == 1, "one pair, carrying the failure"
     assert any(
@@ -2308,13 +2257,14 @@ async def test_an_oversized_result_is_dumped_into_the_makers_cabinet(
 
     huge = "x" * 20_000
     base = config()
-    cfg = replace(
-        base,
-        tool_result=ToolResultSettings(bytes=2_048),
-        tool_load=replace(
-            base.tool_load, autoload=(*base.tool_load.autoload, "fake__echo")
+    cfg = with_tool_load(
+        with_tool_result(
+            replace(
+                base, mcp={"fake": ToolServerSettings(name="fake", command="in-memory")}
+            ),
+            bytes=2_048,
         ),
-        mcp={"fake": ToolServerSettings(name="fake", command="in-memory")},
+        "fake__echo",
     )
     kept: dict[str, str] = {}
     whose: list[tuple[Any, Any]] = []

@@ -1,8 +1,8 @@
 """The live view: what a turn's model is sent, and what it may drop.
 
-The projection is the whole mechanism: the list the loop advances, the turn's
-saved row and the store's `covered` are the record, and a compaction only ever
-changes the list a model call is handed.  These cases are about the three
+The projection is the whole mechanism: the list the loop advances and the
+turn's saved row are the record, and a compaction only ever changes the list a
+model call is handed.  These cases are about the three
 questions that decide it — where the turn opens, what is fixed, and whether a
 compaction already happened.
 """
@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from slife2.libs.turn.compact import (
+from slife2.libs.live_context.kinds.dual_granularity.compact import (
     Compacted,
     due,
     opening,
@@ -20,10 +20,10 @@ from slife2.libs.turn.compact import (
     selectable,
     split_exchanges,
     unknown_ids,
-    usage_report,
     view,
     view_usage,
 )
+from slife2.libs.turn.context import context_usage_report
 from slife2.libs.turn.messages import Message, ToolCall
 
 pytestmark = pytest.mark.unit
@@ -33,12 +33,12 @@ def system() -> Message:
     return Message(role="system", content="you are jack")
 
 
-def user(text: str) -> Message:
-    return Message(role="user", content=text)
+def user(text: str, mid: str = "") -> Message:
+    return Message(role="user", content=text, mid=mid)
 
 
-def answer(text: str = "") -> Message:
-    return Message(role="assistant", content=text)
+def answer(text: str = "", mid: str = "", thinking: str = "") -> Message:
+    return Message(role="assistant", content=text, mid=mid, thinking=thinking)
 
 
 def call(call_id: str, name: str = "fake__echo") -> Message:
@@ -47,8 +47,8 @@ def call(call_id: str, name: str = "fake__echo") -> Message:
     )
 
 
-def result(call_id: str, text: str = "ok") -> Message:
-    return Message(role="tool", content=text, tool_call_id=call_id)
+def result(call_id: str, text: str = "ok", mid: str = "") -> Message:
+    return Message(role="tool", content=text, tool_call_id=call_id, mid=mid)
 
 
 def test_the_turn_opens_at_the_last_user_message() -> None:
@@ -63,27 +63,42 @@ def test_a_conversation_with_no_user_message_has_no_opening() -> None:
     assert opening([system()]) is None
 
 
-def test_the_view_annotates_the_messages_the_model_did_not_write() -> None:
-    """The id is in the view, like the `[TURN:]` footnote — and only on what the
-    model is reading.
+def test_the_view_annotates_only_what_the_model_reads() -> None:
+    """Tool results and thinking carry the id; no message's own words do.
 
-    **An assistant message never gets one.**  Its content is what the model
-    said, and a marker written there is a sentence it never wrote: the model
-    copies it into the next answer, once per call (the `cur.N` chain a live
-    session showed).  The id itself is still kept on the view's copy, for the
-    exchange rule; the opening is fixed and carries neither text nor id.
+    **A user message never gets one**: every user message opens its turn, and
+    a turn's opening is fixed — the current turn's is the live question, and a
+    historical turn's opening is its turn's anchor (a historical turn is
+    dropped whole by `_context_rebuild`).  **An assistant message's content
+    never gets one**: it is what the model said, and a marker written there is
+    a sentence it never wrote that it copies into the next answer (the `cur.N`
+    chain a live session showed).  Its id is still kept on the view's copy for
+    the exchange rule.
     """
-    first = Message(role="user", content="a", mid="7.0")
-    second = Message(role="assistant", content="b", mid="7.1")
+    first = user("a", "7.0")
+    exchange = Message(
+        role="assistant",
+        content=None,
+        thinking="hmm",
+        tool_calls=[ToolCall(id="c1", name="fake__echo")],
+        mid="7.1",
+    )
+    tool = result("c1", "ok", "7.2")
+    closing = answer("b", "7.3", thinking="final thoughts")
     third = user("c")
 
-    got = view([first, second, third], [])
+    got = view([first, exchange, tool, closing, third], [])
 
-    assert [m.mid for m in got] == ["7.0", "7.1", "cur.0"]
-    assert got[0].content == 'a [MESSAGE:{"id": "7.0"}]'
-    assert got[1].content == "b", "the model's own words, untouched"
-    assert got[2].content == "c", "the opening is fixed and needs no id"
+    assert [m.mid for m in got] == ["7.0", "7.1", "7.2", "7.3", "cur.0"]
+    assert got[0].content == "a", "a turn's opening is fixed and carries no id"
+    assert got[1].thinking == 'hmm [MESSAGE:{"id": "7.1"}]'
+    assert got[1].content is None, "the model's own words, untouched"
+    assert got[2].content == 'ok [MESSAGE:{"id": "7.2"}]'
+    assert got[3].content == "b"
+    assert got[3].thinking == "final thoughts", "a turn's closing reply is fixed"
+    assert got[4].content == "c", "the opening is fixed and needs no id"
     assert first.content == "a", "the view is a copy"
+    assert selectable(got) == ["7.1", "7.2"]
 
 
 def test_a_message_with_no_text_is_not_given_one() -> None:
@@ -112,21 +127,23 @@ def test_the_view_drops_hidden_ids_and_keeps_order() -> None:
     got = view([first, second, third], ["7.1"])
 
     assert [m.mid for m in got] == ["7.0", "cur.0"]
-    assert [m.content for m in got] == ['a [MESSAGE:{"id": "7.0"}]', "c"]
+    assert [m.content for m in got] == ["a", "c"]
 
 
-def test_the_system_and_the_opening_are_not_selectable() -> None:
-    """Everything else — historical and current — is the model's to drop."""
+def test_the_system_and_every_turns_opening_are_not_selectable() -> None:
+    """A user message is never a candidate — historical or current.
+
+    Every user message opens its turn; hiding a historical turn's opening would
+    orphan its answer and could put an assistant message first in the request.
+    Tool results and exchange leaders (and thinking messages) are the model's
+    to drop."""
     head = system()
     past = Message(role="user", content="old", mid="7.0")
     now, tool = user("now"), result("c1")
 
     got = view([head, past, now, tool], [])
-    at = opening(got)
-    assert at is not None
-    opening_mid = got[at].mid
 
-    assert selectable(got, opening_mid) == ["7.0", "cur.1"]
+    assert selectable(got) == ["cur.1"]
 
 
 def test_a_half_named_exchange_is_split_and_a_whole_one_is_not() -> None:
@@ -153,25 +170,49 @@ def test_a_half_named_exchange_is_split_and_a_whole_one_is_not() -> None:
     assert split_exchanges(got, []) == []
 
 
-def test_the_selector_view_annotates_the_assistant_of_an_exchange() -> None:
-    """The selector has to read both ids to drop a pair.
+def test_a_thinking_assistant_message_carries_its_id_in_its_thinking() -> None:
+    """**Thinking is annotated; the assistant's own content never is.**
 
-    The turn's own view leaves the assistant message unannotated; the selector's
-    copy (`projection`) writes its id, because an exchange is dropped by naming
-    both members.
+    The model reads its previous thinking back, so the id goes there — the
+    answer text stays exactly what the model wrote, and a message that carries
+    thinking is nameable and droppable.  The selector reads the same view the
+    turn's model does (one annotation rule for both).
     """
+    thinking = Message(
+        role="assistant",
+        content=None,
+        thinking="weighing the options",
+        tool_calls=[ToolCall(id="c1", name="fake__echo")],
+        mid="cur.1",
+    )
+    result = Message(role="tool", content="ok", tool_call_id="c1", mid="cur.2")
+
+    projected, candidates = projection([system(), user("now"), thinking, result], set())
+
+    assert projected[2].thinking == 'weighing the options [MESSAGE:{"id": "cur.1"}]'
+    assert projected[2].content is None, "the model's own words stay untouched"
+    assert projected[3].content == 'ok [MESSAGE:{"id": "cur.2"}]'
+    assert candidates == ["cur.1", "cur.2"]
+
+
+def test_an_exchange_without_thinking_is_named_by_the_one_before_rule() -> None:
+    """An assistant message with no thinking and no content carries no
+    annotation; the schema names its id as the one before the first result's,
+    and it is still a candidate because the exchange is its unit."""
     exchange = Message(
         role="assistant",
         content=None,
         tool_calls=[ToolCall(id="c1", name="fake__echo")],
-        mid="7.1",
+        mid="cur.1",
     )
-    result = Message(role="tool", content="ok", tool_call_id="c1", mid="7.2")
+    result = Message(role="tool", content="ok", tool_call_id="c1", mid="cur.2")
 
-    projected, candidates = projection([system(), user("now"), exchange, result], set())
+    got = view([system(), user("now"), exchange, result], set())
+    at = opening(got)
+    assert at is not None
 
-    assert projected[2].content == '[MESSAGE:{"id": "7.1"}]'
-    assert candidates == ["7.1", "7.2"]
+    assert got[2].content is None, "no annotation is written into the assistant"
+    assert selectable(got) == ["cur.1", "cur.2"]
 
 
 def test_an_id_the_view_did_not_offer_is_named() -> None:
@@ -211,7 +252,7 @@ def test_a_due_compaction_answers_the_view_and_its_candidates() -> None:
     assert asked is not None
     got, candidates = asked
     assert [m.mid for m in got] == ["", "7.0", "cur.0", "cur.1"]
-    assert candidates == ["7.0", "cur.1"]
+    assert candidates == ["cur.1"]
 
 
 def test_a_compaction_is_not_due_below_the_fraction_or_while_held() -> None:
@@ -283,7 +324,7 @@ def test_the_usage_report_is_the_last_measurement_and_the_threshold() -> None:
     """**A measurement, not an estimate.**  The tool answers with the provider's
     own figure for the last completed call — the one the automatic pass compares
     — and names the threshold it will be judged by."""
-    text = usage_report(600, 8192, compact_at=0.9)
+    text = context_usage_report(600, 8192, compact_at=0.9)
 
     assert text == (
         "Last model call: token usage 600 (7.3%). The harness compacts "
@@ -294,12 +335,14 @@ def test_the_usage_report_is_the_last_measurement_and_the_threshold() -> None:
 def test_the_usage_report_names_no_figure_or_threshold_it_was_not_given() -> None:
     """A provider that reported nothing and a window nobody declared are
     silence, not a zero and not a made-up deadline."""
-    assert usage_report(0, 8192, compact_at=0.9) == (
+    assert context_usage_report(0, 8192, compact_at=0.9) == (
         "The last model call reported no token usage. The harness compacts "
         "automatically at 90%."
     )
-    assert "compacts automatically" not in usage_report(600, 8192, compact_at=0)
-    assert usage_report(600, 0, compact_at=0) == ("Last model call: token usage 600.")
+    assert "compacts automatically" not in context_usage_report(600, 8192, compact_at=0)
+    assert context_usage_report(600, 0, compact_at=0) == (
+        "Last model call: token usage 600."
+    )
 
 
 def test_the_report_names_the_pair_a_partial_selection_kept() -> None:
@@ -330,9 +373,11 @@ def test_a_task_report_claims_no_record() -> None:
 
 
 def test_the_two_compaction_refusals_are_one_sentence_each() -> None:
-    """Both servers that serve `_turn_compact` read these; the copies they each
+    """Both servers that serve `_context_compact` read these; the copies they each
     carried were model-facing text that could drift."""
-    from slife2.libs.turn import compact as compact_module
+    from slife2.libs.live_context.kinds.dual_granularity import (
+        compact as compact_module,
+    )
 
     assert compact_module.NO_SELECTION.startswith("a compaction needs a selection")
     assert (

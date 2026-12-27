@@ -68,11 +68,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import difflib
+import inspect
 import json
 import logging
 import os
 import sys
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from typing import Any
 from urllib.parse import urlsplit
@@ -126,6 +127,7 @@ from slife2.libs.plugin.audience import (
     FOREIGN_HOME,
     ConversationId,
     conversation_of,
+    for_the_model,
     foreign_home,
     request_conversation,
     request_home,
@@ -532,6 +534,72 @@ def _dereference_generated(tool: Any) -> Any:
     return tool.model_copy(update=updates) if updates else tool
 
 
+def _returns_text(fn: Any) -> str:
+    """The `Returns:` section of *fn*'s docstring, or the empty string.
+
+    **FastMCP drops it.**  `parse_docstring` lifts `Args:` into parameter
+    descriptions and ends the tool's description before any structured section,
+    so a model never reads the `Returns:` block — which in this codebase is
+    written as the contract the model acts on (`results`, `best`, `entries`,
+    `total`, ...).  Griffe's own `returns` section is read here with the same
+    parser order FastMCP tries, and the middleware below appends it as visible
+    text for model-facing tools.
+    """
+    doc = inspect.getdoc(fn)
+    if not doc:
+        return ""
+    from griffe import Docstring, DocstringSectionKind
+
+    for parser in ("google", "numpy", "sphinx"):
+        sections = Docstring(doc, lineno=1, parser=parser).parse()
+        parts: list[str] = []
+        for section in sections:
+            if section.kind is not DocstringSectionKind.returns:
+                continue
+            for item in section.value:
+                description = str(getattr(item, "description", "") or "").strip()
+                if description:
+                    parts.append(description)
+        if parts:
+            return "\n\n".join(parts)
+    return ""
+
+
+class _ReturnsInDescription(Middleware):
+    """Show a model-facing tool's `Returns:` block in its description.
+
+    The block is developer- and model-facing documentation that FastMCP strips
+    from `tool.description`; this restores it for tools carrying the audience
+    mark so the model reads the answer shape before calling.  Non-model tools
+    keep their description untouched, and a tool with no `Returns:` section is
+    passed through unchanged.  It runs inside `_MaskingMiddleware` so a
+    credential in a Returns block is still masked like every other description.
+    """
+
+    async def on_list_tools(self, context, call_next):
+        tools = await call_next(context)
+        return [_with_returns(tool) for tool in tools]
+
+
+def _with_returns(tool: Any) -> Any:
+    meta = getattr(tool, "meta", None)
+    if not isinstance(meta, Mapping) or not for_the_model(meta):
+        return tool
+    fn = getattr(tool, "fn", None)
+    if fn is None:
+        return tool
+    returns = _returns_text(fn)
+    if not returns:
+        return tool
+    description = str(getattr(tool, "description", "") or "")
+    if returns in description:
+        return tool
+    separator = "\n\n" if description else ""
+    return tool.model_copy(
+        update={"description": f"{description}{separator}Returns: {returns}"}
+    )
+
+
 def house_server(
     name: str,
     *,
@@ -599,6 +667,10 @@ def house_server(
     mcp.add_middleware(MaskingMiddleware())
     mcp.add_middleware(ServeTheCallersHome())
     mcp.add_middleware(_DereferenceGenerated())
+    # Innermost so it composes the description before `_DereferenceGenerated`
+    # and `MaskingMiddleware` see it; Masking still masks anything a Returns
+    # block happens to quote.
+    mcp.add_middleware(_ReturnsInDescription())
     return mcp
 
 

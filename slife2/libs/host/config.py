@@ -101,7 +101,6 @@ would be paid once per process for a credential only one of them uses.
 
 from __future__ import annotations
 
-import argparse
 import ipaddress
 import logging
 import os
@@ -112,7 +111,7 @@ import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
@@ -128,7 +127,6 @@ from slife2.libs.host.model_config import (
 )
 from slife2.libs.host.paths import home, machine_config_path
 from slife2.libs.host.section import (
-    Check,
     Field,
     SectionError,
     bound,
@@ -136,7 +134,6 @@ from slife2.libs.host.section import (
     read_int,
     read_list,
     read_mapping,
-    read_number,
     read_scalar,
     read_section,
     read_switch,
@@ -155,6 +152,26 @@ from slife2.libs.host.tool_config import (
 #: not have is the exception — see `_file_tunnel` — so this exists for that
 #: single line, and the asymmetry is the point rather than an oversight.
 logger = logging.getLogger(__name__)
+
+
+if TYPE_CHECKING:
+    from slife2.libs.host.context_config import ContextConfig
+    from slife2.libs.live_context.contract import MessagesPolicy
+    from slife2.libs.tool_load.contract import ToolLoadPolicy
+    from slife2.libs.tool_result.contract import ToolResultPolicy
+
+
+def _default_context_config() -> ContextConfig:
+    """The in-memory `context.yaml` base for a config that names no file.
+
+    `default_config()` carries it so a test that injects a `Config` has a
+    working `dual_granularity` definition without writing a home; `load` always
+    replaces it with the home's file.  Lazy import because the policy seam
+    reaches back to this module.
+    """
+    from slife2.libs.host.context_config import builtin_context_config
+
+    return builtin_context_config()
 
 
 class ConfigError(Exception):
@@ -325,7 +342,7 @@ class Net:
     #: what the launcher starts it by and `config.server()` finds it with.
     #: **Empty means the same word as `key`**, which is the local network's
     #: case; the remote network says `peer-agent` here while the section a
-    #: person writes stays `peer_agent:`, because a plugin key is hyphenated
+    #: person writes stays `a2a_peer_agent:`, because a plugin key is hyphenated
     #: and that section is the semantic word the model's tools are named for.
     plugin_key: str = ""
     #: Whether every agent of this network meets its peers in one namespace.
@@ -399,17 +416,17 @@ class Net:
 #:
 #: **Its names split along one line: semantic above, technical below.**  What a
 #: model or a person writes is *peer agents* — `peer_agent_send_message`,
-#: `[PeerAgent:…]`, `peer_agent:<name>`, and the `peer_agent:` section.  What
+#: `[PeerAgent:…]`, `peer_agent:<name>`, and the `a2a_peer_agent:` section.  What
 #: carries it is A2A over MQTT, and that word stays with the *plugin*: the
 #: `slife2.plugins.a2a` module, the `slife2-a2a` process, the broker, the
 #: `a2a-over-mqtt` SDK, the topics on the wire.  A model that knows the protocol
 #: learns a wire it cannot use; a person who writes the config needs the section
 #: that turns the feature on.  It is the same line the local network draws —
-#: its section (`subagent:`) and its tools never say `a2a` either, and both are
+#: its section (`a2a_subagent:`) and its tools never say `a2a` either, and both are
 #: served by that one technical plugin.
 #:
 #: **Its `servers:` key is spelled the plugin way** — `peer-agent`, with the
-#: hyphen every other row uses — while the section stays `peer_agent:`.  The
+#: hyphen every other row uses — while the section stays `a2a_peer_agent:`.  The
 #: two are different words for different readers: the key is the launcher's
 #: address and what a `status` line prints, and the section is what a person
 #: writes and what the model's tool names are built from.  `plugin_key` is
@@ -489,11 +506,11 @@ LOCAL = Net(
 LOCAL_AGENT = replace(LOCAL, channel="agent", marker="[Agent:", bubble="Agent")
 
 #: The remote network's section key — what a person writes in `slife2.yaml`
-#: to turn the network on.  **`peer_agent` and not `a2a`**: the section is
-#: named for what it configures, and the plugin that serves it is named
-#: separately (`PLUGINS`, `slife2-a2a`).  Its `servers:` key is
-#: `REMOTE.plugin_key` (`peer-agent`) and is a different word on purpose.
-PEER_AGENT_KEY = REMOTE.key
+#: to turn the network on.  The section carries its broker and namespace; the
+#: plugin that serves it is named separately (`PLUGINS`, `slife2-a2a`).  Its
+#: `servers:` key is `REMOTE.plugin_key` (`peer-agent`) and is a different word
+#: on purpose.
+PEER_AGENT_KEY = "a2a_peer_agent"
 
 
 @dataclass(frozen=True)
@@ -799,11 +816,9 @@ PLUGINS: tuple[Plugin, ...] = (
     # it holds is loops — the same reason the agent server is one — and it
     # reaches three peers rather than being reached by them: the hub for a tool
     # list, a model server for the loop, and either the terminal or the agent
-    # server to hand the answer over.  It reads one section of its own,
-    # `agent-task:`, and only for its cap; a task's prompt and iteration count
-    # are the agent's.  It identifies itself by `agent_task_list`, the one tool
-    # it serves that takes no argument and needs nothing running, which is the
-    # state it starts in.
+    # server to hand the answer over.  A task's prompt is its maker's.  It
+    # identifies itself by `agent_task_list`, the one tool it serves that takes
+    # no argument and needs nothing running, which is the state it starts in.
     Plugin(
         key="agent-task",
         module="slife2.plugins.agent_task.server",
@@ -833,7 +848,7 @@ PLUGINS: tuple[Plugin, ...] = (
     # `peer_agent` is the section a person writes and the word the model's tools
     # are named for (`REMOTE.plugin_key` records the split); `slife2-a2a` is the
     # technical plugin that serves it — the same one, on one port over, that
-    # serves `subagent:`.
+    # serves `a2a_subagent:`.
     # The section's presence is the machine's opt-in: a machine that should not
     # be on that network is a machine where nobody writes one, which is the same
     # argument the `wechat` section is absent by.  It identifies itself by
@@ -954,13 +969,6 @@ def net_settings(config: Config, net: Net) -> A2ASettings:
         found = getattr(found, part)
     assert isinstance(found, A2ASettings)
     return found
-
-
-#: Where `--a2a-broker` puts the address it was given, for the servers that have
-#: to read it.  An environment variable rather than an argument, which is
-#: `slife2.libs.host.paths.apply_data_dir`'s mechanism and its reason: the process
-#: that must end up on that broker is generally not the one that was told.
-A2A_BROKER_ENV_VAR = "SLIFE2_A2A_BROKER"
 
 
 def _credstore_lookup(key: str) -> str | None:
@@ -1239,6 +1247,11 @@ class ModelSettings:
     #: the other two wires have no such parameter.  See
     #: `slife2.plugins.llm.anthropic_server.cache_control_parameter`.
     cache_control: str = ""
+    #: `compat.strict` — `omit` for a gateway that rejects the strict tool
+    #: field; absent sends it on the tools that ask for it (the decision
+    #: tools, `ToolSpec.strict`).  Every adapter reads it through
+    #: `server_common.honor_strict`.
+    strict: str = ""
 
     @property
     def accepts_images(self) -> bool:
@@ -1398,101 +1411,34 @@ class EmbeddingsSettings:
 
 
 @dataclass(frozen=True)
-class AgentSettings:
-    """How the agent loop behaves, and where it listens.  Not an identity."""
-
-    server: ServerSettings = field(default_factory=ServerSettings)
-    #: Model calls allowed in one turn, or **0 for no cap** — which is also what
-    #: an absent key reads as.  "Nobody wrote a number" and "somebody wrote
-    #: zero" are one statement here on purpose rather than by accident: a cap is
-    #: something asked for, so a config that does not ask for one does not have
-    #: one, and inventing a number for it is how a turn comes to be cut off at a
-    #: bound nobody chose.  `AgentLoop` reads the same rule off the number it is
-    #: handed, so "is there a cap" is decided in exactly one place.
-    max_iterations: int = 0
-    #: The fraction of the **prompt budget** (`ModelSettings.prompt_window` —
-    #: the window minus the completion the request asks for) at which a turn
-    #: compacts its own live context, or **0 for a manual-only
-    #: `_turn_compact`**.  Read by the agent server when the conversation
-    #: starts — the same moment as `max_iterations` — which is why it is here
-    #: rather than in `context:`: the section a key lives in is the plugin that
-    #: reads it, and `context:`'s numbers are the context plugin's.  The budget
-    #: is the conversation's own, resolved when it started, so a `model_switch`
-    #: moves both together.
-    compact_at: float = 0.9
-    #: A Jinja2 template for the system prompt — an absolute path by the time
-    #: this is built, or "" for the one the distribution ships.  A template
-    #: rather than a string because the prompt has a hole in it where the agent
-    #: name goes, and the hole has to be *somewhere* the caller can see.
-    system_prompt: str = ""
-
-
-@dataclass(frozen=True)
-class AgentTaskSettings:
-    """The `agent-task:` section, and the one number an agent task costs.
-
-    **`agent:`, read by two plugins.**  Everything else a task's turn is made of
-    — the system prompt and `max_iterations` — is the conversation's own: the
-    agent's, or the subagent's when a subagent started the task.  A prompt or an
-    iteration count that meant something different for a task would be two
-    agents wearing one name.  So the rule that the section a key lives in is the
-    plugin that reads it has exactly one exception, and this is where it is
-    stated.
-
-    What is left is the number only this plugin has an opinion about.
-    """
-
-    #: How many tasks one agent may have running at once.
-    #:
-    #: A cap rather than a preference, and the only bound this feature has: a
-    #: model can start tasks without limit, and each runs as the conversation
-    #: that started it — its own or one of its subagents'.  A
-    #: task's prompt tells it not to start another — it is one turn — but
-    #: nothing in the harness stops one that does, so the cap is about the
-    #: concurrent work a conversation asks for.  What it does not bound is how
-    #: much work happens over *time*; SDD §14.2 holds that one open, and
-    #: `agent_task_list` with `agent_task_cancel` is what makes it visible and
-    #: stoppable in the meantime.
-    #:
-    #: **The number lives here and nowhere else**, and `slife2-agent-task` reads
-    #: it off the config at the call that enforces it rather than keeping a
-    #: constant of its own — there *was* one, nothing read it, and it was free
-    #: to disagree with the file an operator edits.
-    max_running: int = 4
-
-
-@dataclass(frozen=True)
 class SubagentSettings:
-    """The `subagent:` section, and the one number a maker may have.
+    """The `a2a_subagent:` section: the local network's broker and mesh namespace.
 
     Read by `slife2-agent`, which is where the two tools that make and unmake a
     subagent live (`slife2.libs.host.launcher` starts no plugin for this: a
     subagent is not a process, so it has no server and no address — SDD §3.5).
 
-    Everything else about a subagent is an agent's and comes out of `agent:`, for
-    `AgentTaskSettings`' reason one class up: a subagent is an agent that belongs
-    to another one, so an iteration count that meant something different for it
-    would be two agents wearing one name.
+    Everything else about a subagent is an agent's — a subagent is an agent
+    that belongs to another one, so a prompt that meant something different for
+    it would be two agents wearing one name.
 
     **What is not here, and not in any config, is anything about *one*
     subagent.**  The model it runs on and the role it was made for are in the
     subagent's own file, inside its own directory, and they are deleted with it
     (`slife2.libs.host.subagents.subagent_spec`): a subagent is made today and
     removed tomorrow, so its settings go where its directory goes rather than
-    into a file an operator has to keep in step with it.  Its *prompt* is not
-    `agent.system_prompt` either — it is the shipped `subagent.j2`, because what a
-    subagent has to be told is what it is, whose it is, and where its work comes
-    from, and a prompt written for the agent somebody is running cannot say that.
+    into a file an operator has to keep in step with it.  Its *prompt* is the
+    shipped `subagent.j2`, not the agent's `system.j2`, because what a subagent
+    has to be told is what it is, whose it is, and where its work comes from,
+    and the agent's prompt cannot say that.
 
     What is left is what the *machine* has an opinion about.
     """
 
-    #: Where a subagent's network is, from the same section — an `org` to
-    #: override the default one, read through the same mesh field readers; the
-    #: broker itself is the machine's (`broker:` in the machine config).
-    #: **`configured` here is this section's presence**, which is what makes a
-    #: machine with no `subagent:` a machine whose subagents are not reachable —
-    #: the same shape `peer_agent:` has, one section up.
+    #: Where the local network meets: the broker and `org` from `a2a_subagent:`.
+    #: **`configured` here is that section's presence**, which is what makes a
+    #: file with no such section one whose subagents are not reachable — the
+    #: broker is what the local network needs to exist.
     #:
     #: **Its `unit:` is refused and its `org:` defaults to `SUBAGENT_ORG`**, and
     #: both halves follow from one fact: a namespace *is* a mesh (`Net.namespace`),
@@ -1503,17 +1449,6 @@ class SubagentSettings:
     #: operator may write an `org:` to group meshes; there is nothing a `unit:`
     #: could be right about.
     network: A2ASettings = field(default_factory=lambda: A2ASettings(org=SUBAGENT_ORG))
-
-    #: How many subagents one agent may have — a cap, not a target.
-    #:
-    #: **A cap because nothing else bounds it.**  The tool set is the one
-    #: catalogue and nothing filters it, so a subagent may make a subagent, and
-    #: without this a model can grow a tree without limit.  The cost per member is
-    #: small — a conversation in the shared agent server, ~1.5 MB against a
-    #: headless instance's ~100 MB (SDD §4.5) — so the number is about a runaway,
-    #: not the machine.  It is larger than an agent task's four because a
-    #: subagent is a thing an agent *has* rather than a run it started.
-    max_running: int = 32
 
 
 @dataclass(frozen=True)
@@ -1532,58 +1467,6 @@ class TuiSettings:
 
     #: `classic` or `live`.
     display: str = "classic"
-
-
-@dataclass(frozen=True)
-class ContextSettings:
-    """How a conversation's context is decided.  Read by `slife2-context`.
-
-    Its own section rather than more keys under `agent:`, because the section a
-    key lives in is the plugin that reads it: `agent:` is what the agent server
-    reads, and every number here is the context plugin's.  Two readers of one
-    section is how a setting comes to mean two things.
-    """
-
-    #: The fraction of the model's **prompt budget** (`prompt_window` — the
-    #: window minus the completion request) a recall may top the kept turns up
-    #: to.  The kept turns are the conversation's in-hand context and are never
-    #: cut; the recall spends what they leave below the ceiling, and nothing at
-    #: all when they already reach it.
-    ceiling: float = 0.8
-    #: How many candidates **each leg of the rebuild's recall** retrieves.  The
-    #: fused pool is their union — twice this for one question, more for
-    #: several — and the store does not cut it; the two floors and the token
-    #: budget decide membership.  The store's page bound (`MAX_PAGE`, 200) caps
-    #: each leg.  `turn_search` has a page of its own and reads none of this.
-    recall_page_limit: int = 80
-    #: The similarity a *measured* candidate must reach to be recalled.  **A
-    #: filter, not an ordering**: a candidate below it is dropped whether or not
-    #: the rest of the ranking would have selected it.  The keyword leg is
-    #: exempt: it has no similarity to measure, and an exact match is a stronger
-    #: signal than a cosine neighbourhood.
-    #:
-    #: **A cosine floor belongs to the embedding model, not to the design.**
-    #: bge-m3 scores unrelated same-domain text near 0.5 on the project's own
-    #: turn log, so 0.45 gates nothing and 0.52 is above that noise floor.
-    min_similarity: float = 0.52
-    #: Weighted RRF's weight on the keyword leg; the meaning leg is always 1.0.
-    #: Start equal and lower it only against a labelled set — a weight is a
-    #: belief about the corpus until it is measured.  `0` leaves the leg out.
-    #: Read by the rebuild's recall and `turn_search`; the *order* the rebuild
-    #: runs on is the reranker's when one is configured, so there it only
-    #: shapes the pool the ranker sees.
-    keyword_weight: float = 1.0
-    #: The cross-encoder score a candidate must reach to stay in the selection,
-    #: in 0–1.  **A filter, not an ordering**: what the ranker returned below it
-    #: is dropped; its order is used only by the token budget.  `0.0` keeps
-    #: whatever the reranker returned (it still reorders, and the order only
-    #: matters where the token budget cuts); the shipped `0.3` keeps the turns a
-    #: recall needs (0.37–1.0 on this project's log) and drops the incidental
-    #: tail (0.00–0.24).  The scale belongs to the reranker, so calibrate it like
-    #: `min_similarity` rather than copying a number from another model.  Every
-    #: candidate in the fused recall pool (each leg's `recall_page_limit`, 80 by
-    #: default) is reranked, so a hit RRF put low is still judged.
-    rerank_min_score: float = 0.3
 
 
 @dataclass(frozen=True)
@@ -1662,7 +1545,7 @@ class ToolServerSettings:
     #: a fact about the *tool*, not about the server that offers it: one server
     #: may offer ninety endpoints of which two are wanted every turn, and a flag
     #: here could only say "all of them".  The names live in
-    #: `tool_load.autoload`, where the model calls them by.
+    #: `context.yaml`'s `tool_schema.tool_load` policy, where the model calls them by.
 
     @property
     def transport(self) -> str:
@@ -1732,91 +1615,6 @@ class ToolServerSettings:
         )
 
 
-#: How many function tools the model's list may hold before the least recently
-#: used are evicted.  The number came from watching a real tool set; nothing
-#: about slife2 is a reason to differ.
-DEFAULT_TOOL_LOAD = 100
-
-#: The tools every configuration starts with in the model's list, **and the one
-#: part of `tool_load.autoload` that is not the operator's choice**.
-#:
-#: Each is here because something *else* refers to it by name, or because a model
-#: without it cannot reach what it can see — so a list without one would not be
-#: a smaller list, it would be a broken one:
-#:
-#: * `tool_search` and `func_tool_load` are how a model reaches anything that is
-#:   not already in front of it.  A model that has quietly lost them has no way
-#:   to find the rest, which is the failure SDD §7.1 is built around.
-#: * `tool_list` is the other way to reach the rest: what is installed, in
-#:   pages, with no words needed.  A model that has lost it can reach only what
-#:   it can describe, so a tool whose name it does not know is a tool it cannot
-#:   ask for.
-#: * `func_tool_unload` is the model's own way to take tools out of its list:
-#:   loading one past the cap evicts the least recently used, and this names the
-#:   ones it is done with.
-#: * `_check_new_input` is written into conversations as a tool pair — a message
-#:   delivered inside a running turn.  A pair names a tool the request declares,
-#:   so a request that omitted it is a 400 the model could not have avoided.
-#: * `skill_use` reads the playbooks every session is meant to reach for.
-#: * `check_async` and `cancel_async` are the only tools that can use the task id
-#:   an `_async` call returns.  A list without them leaves a background call
-#:   running with no way to ask where it stands or stop it.
-#: * `context_usage` is the only read of how full the turn's view is.  The model
-#:   can call `_turn_compact` before the automatic threshold only if it can see
-#:   how close that threshold is, and having to load the reader first is a step
-#:   between the model and the decision it was told to make.
-#:
-#: **Spelled here rather than imported from the skills plugin**, because this
-#: module is a library and `slife2.plugins.skills.playbooks` is a plugin.  The
-#: two spellings are held together by `tests/libs/host/test_config.py`; the hub
-#: reads the list itself from the store (`ToolStore.autoload`), and refuses an
-#: unload of any name on it, so the tools that start loaded, the tools the
-#: budget may not evict and the tools the model may not unload are one list.
-REQUIRED_AUTOLOAD: tuple[str, ...] = (
-    "tool_search",
-    "tool_list",
-    "func_tool_load",
-    "func_tool_unload",
-    "_check_new_input",
-    "_turn_compact",
-    "_context_rebuild",
-    "context_usage",
-    "skill_use",
-    "check_async",
-    "cancel_async",
-)
-
-
-@dataclass(frozen=True)
-class ToolLoadSettings:
-    """The `tool_load:` section — what the model starts holding, and the cap.
-
-    **A cap, because the list goes out with every request.**  The tools the model
-    has loaded are re-sent on every model call, so an unbounded loaded set is an
-    unbounded prompt — and the thing that makes the bound bearable is that being
-    evicted costs a `tool_search` and a `func_tool_load`, not a capability.
-
-    **`autoload` is the list that starts loaded and is never evicted.**  It is a
-    list of *tool names*, as the model calls them (`turn_read`, or
-    `serper__search` for somebody else's server), because that is the unit the
-    decision is about: a plugin's set grows, and not every tool in it is wanted
-    every turn.  Everything not named here — a plugin's tools included — is
-    discoverable by `tool_search` and callable once found, and is a candidate for
-    the budget.  Taking a name off the list does not unload it: the loaded set
-    is the model's once the list has seeded it, so an edit stops the protection
-    and leaves the state alone.
-
-    The names in `REQUIRED_AUTOLOAD` must be present: a configuration that leaves
-    one out fails the start rather than quietly producing a model that cannot
-    manage its own list.  The operator's own entries are added to those; the
-    shipped `slife2.yaml` names the working set this machine's agent uses every
-    session.
-    """
-
-    threshold: int = DEFAULT_TOOL_LOAD
-    autoload: tuple[str, ...] = REQUIRED_AUTOLOAD
-
-
 @dataclass(frozen=True)
 class A2uiSettings:
     """The `a2ui:` section — the catalog family the terminal renderer draws.
@@ -1839,61 +1637,6 @@ class A2uiSettings:
     #: One surface's encoded size, in bytes.  The default is the same bound
     #: `libs/a2ui.validate_surface` uses when the section is absent.
     max_bytes: int = 32_768
-
-
-#: How much of one tool result a model is handed, **in UTF-8 bytes**.  One
-#: number for both sides: the harness spends it on the head it carries for a
-#: result too large for the conversation, and the tools that hand text back —
-#: the cabinet's readers and `dump_read`/`dump_grep` — cap themselves with it.
-#: Two numbers would be two answers to "how much fits", and the failure is a
-#: loop with this system's machinery at both ends.
-#:
-#: **A size bound, not a token accounting.**  The context rebuild's `ceiling` is
-#: the token guard; this is the per-result cap that keeps one output from
-#: carrying a conversation on its own.  Bytes are the unit because they need no
-#: vocabulary, cost one expression to measure, and track text volume across
-#: scripts (a CJK character is three bytes where an ASCII one is one).  The
-#: tools' own addresses stay character-based — `offset`, `limit` and `next` are
-#: what a reader continues from.
-#:
-#: **Above every ordinary result.**  On the 2026-10 turn log (349 results) the
-#: median was 48 tokens, p90 1,587, the largest 5,284 — roughly 20 KB rendered.
-#: At 32 KiB the mechanism fires on none of them, and still catches the case it
-#: exists for: an output whose length nobody controls (a shell command, a huge
-#: file read) riding in every later request.  The log is the instrument that
-#: would move it again (SDD §7.4).
-DEFAULT_TOOL_RESULT_BYTES = 32_768
-
-#: The smallest window that can hold the *address* and still show a head.  The
-#: marker and the sentence that says where the rest is —
-#: `[DUMP:{"call": …, "bytes": …, "file": …}] Too large for the conversation: …`
-#: — cost about 400 bytes for a long provider call id and the home-relative
-#: path.  A budget below that cannot hold the address at all, and one just above
-#: it would show so little of the output that a model could not tell what kind
-#: of file it has; 2 KiB leaves room for a readable head.
-MIN_TOOL_RESULT_BYTES = 2_048
-
-
-@dataclass(frozen=True)
-class ToolResultSettings:
-    """The `tool_result:` section — how much of one tool result a model is handed.
-
-    **This is a bound on what enters a context, and not a judgement about what a
-    tool returned.**  Whether an output is the right length is the tool
-    designer's business; what the harness owns is the context that has to carry
-    it and the whole of what was returned, and the two are answered separately —
-    the whole is kept where there is a cabinet (a dump) and over the bound the
-    model is handed a fixed head of it with the call id that reads the rest.  An
-    agent task writes no dumps and records no messages, so its over-size result
-    is cut instead, with a marker that promises no file (§5.2.4).  The head is
-    chosen by a rule, not by a model: the boundary is what this section sets,
-    and the model's route back is `dump_read` and `dump_grep`.
-
-    There is deliberately no "off".  A window with no bound is the whole output,
-    which is the thing this exists to prevent.
-    """
-
-    bytes: int = DEFAULT_TOOL_RESULT_BYTES
 
 
 @dataclass(frozen=True)
@@ -2201,26 +1944,29 @@ class FileTunnelSettings:
         return {key: resolve_deferred(value) for key, value in found.items()}
 
 
-#: The one broker implementation this build speaks to.  The remote section
-#: accepts a `provider:` key and refuses any other written name; the local one
-#: the plugin's own `MOSQUITTO` is the same word on the serving side, and
-#: neither imports the other — a host module must not pull in a server.
+#: The one broker implementation this build speaks to.  Both broker sections
+#: accept a `provider:` key and refuse any other written name; the plugin's own
+#: `MOSQUITTO` is the same word on the serving side, and neither imports the
+#: other — a host module must not pull in a server.
 _BROKER_PROVIDER = "mosquitto"
 
 
 @dataclass(frozen=True)
 class A2ASettings:
-    """The `peer_agent:` section: where the peer network's broker is, and whether
-    there is one.
+    """One network's settings: whether it is on, where its broker is, and its
+    topic namespace.
 
-    **An absent section is the whole of the off switch**, and the reason there
-    is no `enabled:` key here — a section that carried one would have two ways
-    of saying the same thing and a way of contradicting itself.  Presence is
-    also more than permission to **probe** the broker: enablement is not
-    decided at runtime by whether anything answered, because there is no
-    per-agent plugin process to spawn and so no spawn to gate.  The plugin
-    always starts (SDD §4.2: every plugin the config names is started and
-    shared) and what the section decides is whether it opens a mesh at all.
+    **An absent network section is the whole of the off switch**, and the reason
+    there is no `enabled:` key here — a section that carried one would have two
+    ways of saying the same thing and a way of contradicting itself.  The remote
+    network is on when `a2a_peer_agent:` is written; the local one is on when
+    `a2a_subagent:` is written, because the broker is what the local network
+    needs to exist.  Presence is also more than permission to **probe** the
+    broker: enablement is not decided at runtime by whether anything answered,
+    because there is no per-agent plugin process to spawn and so no spawn to
+    gate.  The plugin always starts (SDD §4.2: every plugin the config names is
+    started and shared) and what the sections decide is whether it opens a mesh
+    at all.
 
     **Mosquitto is a hard constraint and not a default.**  A `transport:` field
     with an http skeleton behind it would invite a value this build does not
@@ -2228,25 +1974,27 @@ class A2ASettings:
     config load is the shape this project refuses: a config naming a transport
     that does not exist is a mistake in a file a person edits, and a warning on
     the way past it means the model is offered `peer_agent_*` tools for a mesh
-    that was silently switched off.  So the section takes a `provider:` key
-    naming the broker implementation, exactly one value is accepted, and
-    anything else is a `ConfigError` at load.  **The key is a constraint rather
-    than a setting**: the name is validated and not stored, because there is
-    nothing downstream for it to select.  Adding a provider is a second accepted
-    name in the mesh field readers and a driver in `slife2/a2a/`; it is not a
-    config value.
+    that was silently switched off.  So each `*_broker:` section takes a
+    `provider:` key naming the broker implementation, exactly one value is
+    accepted, and anything else is a `ConfigError` at load.  **The key is a
+    constraint rather than a setting**: the name is validated and not stored on
+    this dataclass, because there is nothing downstream for it to select.
+    Adding a provider is a second accepted name in the mesh field readers and a
+    driver in `slife2/a2a/`; it is not a config value.
     """
 
-    #: Whether the operator wrote the section.  Not a field in the file — it is
-    #: what "the section was there" means, and it is what the plugin reads to
-    #: decide whether this machine is on the mesh.  Which *agents* are is the
-    #: other half, and that is a live fact (`Session.reasons`), not a setting.
+    #: Whether the operator configured this network.  Not a field in the file —
+    #: it is what "the network's section was there" means (`a2a_peer_agent:` for
+    #: the remote network, `a2a_subagent:` for the local one), and it is what
+    #: the plugin reads to decide whether to open the mesh.  Which *agents* are is
+    #: the other half, and that is a live fact (`Session.reasons`), not a setting.
     configured: bool = False
-    #: Where the broker is.  **The operator's to run, unless it is this
-    #: machine's own and nothing is there**: `slife2.plugins.a2a.broker` probes the
-    #: address and, for a *local* one that is absent, starts and supervises a
-    #: `mosquitto`, because a mesh with no broker is a feature that silently
-    #: does nothing.  A remote address is still only ever dialled.
+    #: Where the broker is, read from `a2a_peer_agent:` / `a2a_subagent:`.
+    #: **The operator's to run, unless it is this machine's own and nothing is
+    #: there**: `slife2.plugins.a2a.broker` probes the address and, for a
+    #: *local* one that is absent, starts and supervises a `mosquitto`, because
+    #: a mesh with no broker is a feature that silently does nothing.  A remote
+    #: address is still only ever dialled.
     broker_host: str = "localhost"
     broker_port: int = 1883
     #: The first two segments of the topic namespace,
@@ -2256,83 +2004,10 @@ class A2ASettings:
     org: str = "default"
     unit: str = "default"
 
-    #: Whether the address above came from the command line rather than from the
-    #: file (`--a2a-broker`).  Read by the launcher, which is the only party that
-    #: can tell whether the flag was honoured: a mesh belongs to a *process*, so
-    #: a server this command did not start is on whatever broker it was started
-    #: with, and a client that asked for another one has to be told rather than
-    #: left believing it (`slife2.libs.host.launcher`).
-    overridden: bool = False
-
     @property
     def address(self) -> str:
         """`host:port`, as every log line and refusal names it."""
         return f"{self.broker_host}:{self.broker_port}"
-
-
-def add_a2a_broker_argument(parser: argparse.ArgumentParser) -> None:
-    """Add `--a2a-broker`, which is the flag `a2a.broker` is written as.
-
-    A flag rather than a config edit because the useful case is somebody else's
-    broker — a team's, a machine's, one already running — and pointing at one for
-    a session should not mean editing a file that every other session reads.
-    """
-    parser.add_argument(
-        "--a2a-broker",
-        default=None,
-        metavar="HOST:PORT",
-        help=(
-            "use this broker for the mesh instead of the one in the config — "
-            "somebody else's, or one `slife2` should not start itself"
-        ),
-    )
-
-
-def apply_a2a_broker(args: argparse.Namespace) -> None:
-    """Honour `--a2a-broker` by putting it in the environment.
-
-    The same mechanism `--data-dir` uses, for the same reason and with one more:
-    the servers a process starts must read the same address, and the *broker* is
-    the plugin's connection rather than a client's, so a value carried in an
-    argument would have to be handed to a process this one may not be starting.
-    """
-    if getattr(args, "a2a_broker", None):
-        os.environ[A2A_BROKER_ENV_VAR] = args.a2a_broker
-
-
-def broker_address(text: str) -> tuple[str, int]:
-    """`host:port` as a broker's host and port, or a `ConfigError` saying why not.
-
-    Split from the **right**, because a host may be an IPv6 address and those are
-    full of colons: `::1:1883` is `::1` on 1883, and splitting from the left
-    would read it as a host called `::1:1883`.  What is *not* checked here is the
-    address itself — a wildcard, or a name that is not this machine, is
-    `slife2.plugins.a2a.broker`'s question, and it answers it once for every way an
-    address can be written down.
-    """
-    host, _, port = text.rpartition(":")
-    # **An IPv6 address may be written with the brackets a URL needs.**  The
-    # host is what the broker is dialled at, so `[::1]` and `::1` are one
-    # machine and one address; keeping the brackets made the loopback address
-    # a "remote" host in `slife2.plugins.a2a.broker` and refused to start the
-    # broker that the bare spelling starts.  `log_url` puts the brackets back
-    # where a URL needs them.
-    if host.startswith("[") and host.endswith("]"):
-        host = host[1:-1]
-    if not host or not port:
-        raise ConfigError(
-            f"--a2a-broker {text!r} is not `host:port` — write it as "
-            f"`127.0.0.1:1883` or `broker.example:1883`"
-        )
-    try:
-        number = int(port)
-    except ValueError:
-        number = 0
-    if not 0 < number < 65536:
-        raise ConfigError(
-            f"--a2a-broker {text!r}: {port!r} is not a port number (1-65535)"
-        )
-    return host, number
 
 
 #: The two approval levels a post's charter may write.  They are the words the
@@ -2387,7 +2062,7 @@ class PostSettings:
 
 @dataclass(frozen=True)
 class MeshNamespace:
-    """A profile's optional `mesh:` override; empty halves inherit `peer_agent:`."""
+    """A profile's optional `mesh:` override; empty halves inherit `a2a_peer_agent:`."""
 
     org: str = ""
     unit: str = ""
@@ -2443,7 +2118,7 @@ class OrganizationSettings:
     publish: bool = False
     #: **The document's rendezvous**, which is `peer_agent.org/unit`.  A
     #: profile's `mesh:` is *inside* the document, so it cannot name where to
-    #: read the document from; the pair a consumer already has in `peer_agent:`
+    #: read the document from; the pair a consumer already has in `a2a_peer_agent:`
     #: is the one address both sides can agree on.
     document_org: str = ""
     document_unit: str = ""
@@ -2480,32 +2155,45 @@ class Config:
     #: from `skills:`.  Keyed by the skill's name; an absent entry means the
     #: ambient environment is the whole of what that skill is given.
     skills: dict[str, SkillSettings] = field(default_factory=dict)
-    agent: AgentSettings = field(default_factory=AgentSettings)
-    #: How many background tasks one agent may run at once, from `agent-task:`.
-    #: Read by `slife2-agent-task`, which owns that section — and the *only*
-    #: thing it owns, since a task's prompt and iteration count are the agent's
-    #: and come out of `agent:` above (see `AgentTaskSettings`).
-    agent_task: AgentTaskSettings = field(default_factory=AgentTaskSettings)
-    #: How many subagents one agent may have, from `subagent:`.  Read by
-    #: `slife2-agent`, which owns the two tools that make and unmake one — there
-    #: is no plugin for this, because a subagent is not a process (SDD §3.5).
+    #: The local subagent network, from `a2a_subagent:`.  Read by `slife2-agent`,
+    #: which owns the two tools that make and unmake a subagent — there is no
+    #: plugin for this, because a subagent is not a process (SDD §3.5).
     subagent: SubagentSettings = field(default_factory=SubagentSettings)
-    #: How a conversation's context is decided, from `context:`.  Read by
-    #: `slife2-context`, which is the plugin that owns the turn log.
-    context: ContextSettings = field(default_factory=ContextSettings)
+    #: The home's parsed `context.yaml`: the surfaces' policies, trace and
+    #: replay defaults (`slife2.libs.host.context_config`).  `load` requires
+    #: the file; every surface's selected policy is one of its own named
+    #: definitions.  `default_config()` carries the in-memory default surfaces
+    #: for injected tests.
+    context_config: ContextConfig = field(default_factory=_default_context_config)
+
+    @property
+    def messages_policy(self) -> MessagesPolicy:
+        """The policy `messages.live_context` selects from `context.yaml`."""
+        return self.context_config.messages_policy()
+
+    @property
+    def messages_compact_at(self) -> float:
+        """The `messages.live_context` surface's shared `compact_at`."""
+        return self.context_config.messages_compact_at()
+
+    @property
+    def messages_decision_thinking(self) -> str:
+        """The `messages.live_context` surface's shared `decision_thinking` mode."""
+        return self.context_config.messages_decision_thinking()
+
+    @property
+    def tool_load_policy(self) -> ToolLoadPolicy:
+        """The policy `tool_schema.tool_load` selects: autoload names and the cap."""
+        return self.context_config.tool_load_policy()
+
+    @property
+    def tool_result_policy(self) -> ToolResultPolicy:
+        """The policy `messages.tool_result` selects: how a large result is fitted."""
+        return self.context_config.tool_result_policy()
+
     #: How the window displays the conversation, from `tui:`.  Read by the
     #: window itself; `Ctrl+L` toggles it and writes it back.
     tui: TuiSettings = field(default_factory=TuiSettings)
-    #: How many function tools the model's list may hold.  Read by the toolhub,
-    #: which owns the catalogue and therefore the budget: the count it bounds is
-    #: a `SELECT COUNT(*)` over its own rows.
-    tool_load: ToolLoadSettings = field(default_factory=ToolLoadSettings)
-    #: How much of one tool result a model is handed.  Read by whoever hands
-    #: text back (the cabinet's `dump_read` and `dump_grep`) and spent by the
-    #: harness when it truncates a result too large for the conversation — one
-    #: number, because two would let a reader return more than the truncation
-    #: removed.
-    tool_result: ToolResultSettings = field(default_factory=ToolResultSettings)
     #: The A2UI catalog family, from `a2ui:`.  Read by `slife2-a2ui`, which
     #: owns the catalog and the `ui_surface`/`ui_catalog` tools, and by the TUI
     #: renderer, which loads the same document.  v1 ships the `terminal`
@@ -2528,9 +2216,9 @@ class Config:
     #: Read by `slife2-file-tunnel`, which holds the tunnel — somebody else's
     #: process, or an SDK holding an account, which is why it is a plugin.
     file_tunnel: FileTunnelSettings = field(default_factory=FileTunnelSettings)
-    #: The **remote** network's settings, from `peer_agent:` — where its broker
-    #: is, and the one section whose *presence* is a setting, since a machine
-    #: with no section is a machine not on that network.  Read by `slife2-a2a`,
+    #: The **remote** network's settings, from `a2a_peer_agent:` — where its
+    #: broker is, and the one section whose *presence* is a setting, since a
+    #: machine with no section is a machine not on that network.  Read by `slife2-a2a`,
     #: which holds the connections: the section is named for what it configures
     #: and the process for the plugin that serves it (`Net`, `PLUGINS`).
     peer_agent: A2ASettings = field(default_factory=A2ASettings)
@@ -2659,7 +2347,6 @@ def default_config() -> Config:
         servers={one.key: ServerSettings(port=one.port) for one in PLUGINS},
         providers={"deepseek": deepseek},
         mcp={},
-        agent=AgentSettings(),
         embeddings=EmbeddingsSettings(
             providers={
                 # The default points at a *local* embedder, which is the one
@@ -2948,11 +2635,6 @@ def _with_port_offset(config: Config, offset: int) -> Config:
     return replace(
         config,
         servers=servers,
-        # `AgentSettings.server` is the same object `servers["agent"]` was at
-        # build time; replacing the mapping alone would leave the window
-        # connecting to the unshifted address while the launcher started the
-        # shifted one.
-        agent=replace(config.agent, server=servers["agent"]),
         port_offset=offset,
     )
 
@@ -3057,14 +2739,37 @@ def load(explicit: str | Path | None = None, *, fetch_shared: bool = False) -> C
     raw = _read_mapping_file(path)
     machine_path = machine_config_path()
     machine_raw = _read_mapping_file(machine_path, missing_ok=True)
-    return _build(
+    config = _build(
         raw,
-        config_dir=path.parent,
         source=path,
         machine_raw=machine_raw,
         machine_source=machine_path,
         fetch_shared=fetch_shared,
     )
+    return _with_context_config(config, path.parent)
+
+
+def _with_context_config(config: Config, home: Path) -> Config:
+    """Attach the home's `context.yaml` — its context surfaces and policies.
+
+    **Required, like `slife2.yaml`.**  A home with no `context.yaml` has no
+    surface policies to run, so it is refused here naming the file rather than
+    at the first rebuild; each surface's selection is checked against its own
+    definitions as the file loads.  `load_cached` reads this file once per home
+    and keeps it for the process's life: a policy switch — and any definition
+    or parameter edit — takes a restart (`context.yaml`'s header).
+    """
+    from slife2.libs.host.context_config import (
+        CONTEXT_CONFIG_NAME,
+        ContextConfigError,
+        load_context_config,
+    )
+
+    try:
+        loaded = load_context_config(home / CONTEXT_CONFIG_NAME)
+    except ContextConfigError as exc:
+        raise ConfigError(str(exc)) from exc
+    return replace(config, context_config=loaded)
 
 
 #: One file's `(mtime_ns, size)`, or None for an absent optional file.
@@ -3089,8 +2794,8 @@ def _stamp(path: Path, *, missing_ok: bool) -> _Stamp:
 
 
 #: What each pair of files looked like when it was read: by canonical
-#: `(home file, machine file)`, `((home stamp, machine stamp), doc path, doc
-#: stamp, config)`.
+#: `(home file, machine file)`, `((home stamp, machine stamp), doc path,
+#: doc stamp, config)`.
 #:
 #: **One entry per pair, and not one slot, because a process serves more than
 #: one home.**  `find_config_path` resolves in the caller's home, so a daemon
@@ -3107,6 +2812,12 @@ def _stamp(path: Path, *, missing_ok: bool) -> _Stamp:
 #: tunnel and the broker for every home — so a home's cached object must be
 #: rebuilt when it changes, or a shared plugin would keep serving the old
 #: address until restart.
+#:
+#: **`context.yaml` is deliberately not stamped.**  It is read once per home
+#: and kept for the process's life: the selected policy owns harness tools and
+#: endpoints registered when the servers start, so a policy switch — or any
+#: definition or parameter edit — takes a restart, not a hot reload
+#: (`slife2.libs.host.context_config`).
 #:
 #: **And so is the organization document a broker-sourced home read.**  It is
 #: the third level of configuration, and a shared profile edited by the
@@ -3132,7 +2843,9 @@ def load_cached(explicit: str | Path | None = None) -> Config:
     edit and neither does on a no-op; a local edit by hand is picked up the same
     way, which is the point of caching on the file rather than on a call.  The
     machine file is stat'd on the same path (and a missing one is a stable
-    `None`), so creating or editing it reaches the next call.
+    `None`), so creating or editing it reaches the next call.  `context.yaml`
+    is not stamped: it is read once per home and kept for the process's life,
+    so a policy switch or edit takes a restart (`slife2.libs.host.context_config`).
 
     A missing home file is a `ConfigError`, exactly as in `load`: there is no
     built-in configuration a home may run on (SDD Appendix C).  A missing
@@ -3148,6 +2861,7 @@ def load_cached(explicit: str | Path | None = None) -> Config:
     home's traffic keeps answering "yes" to.
     """
     global _latest
+
     path = find_config_path(explicit)
     machine_path = machine_config_path()
     stamp = (
@@ -3207,14 +2921,10 @@ def for_the_call(source: Callable[[], Config] | None, injected: Config) -> Confi
 #: load rather than a section that is silently absent.
 _TOP_LEVEL_KEYS = (
     "providers",
-    "agent",
-    "agent-task",
-    "subagent",
+    "a2a_subagent",
+    "a2a_peer_agent",
     "embeddings",
-    "context",
     "tui",
-    "tool_load",
-    "tool_result",
     "a2ui",
     "organization",
     "mcp",
@@ -3229,12 +2939,11 @@ _TOP_LEVEL_KEYS = (
 #: set per machine, so their addresses, the one tunnel and the WSL port shift
 #: are read from the machine config (`~/.slife2/machine.yaml`) and a home's file
 #: that writes one is refused rather than allowed to disagree.
-_MACHINE_KEYS = ("servers", "file-tunnel", "wsl_port_offset", "broker")
+_MACHINE_KEYS = ("servers", "file-tunnel", "wsl_port_offset")
 
 
 def _build(
     raw: dict[str, Any],
-    config_dir: Path | None = None,
     source: Path | None = None,
     *,
     machine_raw: dict[str, Any] | None = None,
@@ -3243,12 +2952,11 @@ def _build(
 ) -> Config:
     """Assemble a Config from the home mapping and the machine mapping.
 
-    `config_dir` is where a relative `system_prompt` is looked for, so a
-    template can sit next to the config that names it.  `source` is the file
-    the home mapping was read from, so a refusal names **which** config it is —
-    a machine serves several homes, and `slife2.yaml` alone does not say whose.
-    `machine_raw` is the machine config's mapping (`servers:`, `file-tunnel:`,
-    `wsl_port_offset`), and `machine_source` is the file it came from.
+    `source` is the file the home mapping was read from, so a refusal names
+    **which** config it is — a machine serves several homes, and `slife2.yaml`
+    alone does not say whose.  `machine_raw` is the machine config's mapping
+    (`servers:`, `file-tunnel:`, `wsl_port_offset`), and `machine_source` is
+    the file it came from.
 
     **A section's refusal is a `ConfigError`.**  The section readers raise
     `SectionError` (``slife2.libs.host.section``), and this is the one boundary
@@ -3257,10 +2965,9 @@ def _build(
     try:
         return _assemble(
             raw,
-            config_dir,
-            source,
-            machine_raw or {},
-            machine_source,
+            source=source,
+            machine_raw=machine_raw or {},
+            machine_source=machine_source,
             fetch_shared=fetch_shared,
         )
     except SectionError as exc:
@@ -3413,7 +3120,7 @@ def _organization(
         )
     if publish and (peer_agent is None or not peer_agent.configured):
         raise ConfigError(
-            "organization.publish: needs a `peer_agent:` section — the domain "
+            "organization.publish: needs an `a2a_peer_agent:` section — the domain "
             "is a broker and the `{org}/{unit}` namespace it meets in"
         )
     document_path: Path | None = None
@@ -3428,7 +3135,7 @@ def _organization(
             )
         if peer_agent is None or not peer_agent.configured:
             raise ConfigError(
-                "organization.source: broker needs a `peer_agent:` section — "
+                "organization.source: broker needs an `a2a_peer_agent:` section — "
                 "the domain is a broker and the `{org}/{unit}` namespace it "
                 "meets in"
             )
@@ -3585,7 +3292,7 @@ def _approvals(raw: Any, where: str) -> dict[str, str]:
 
 
 def _mesh_namespace(raw: Any, where: str) -> MeshNamespace:
-    """A profile's optional mesh namespace; an empty half inherits `peer_agent:`."""
+    """A profile's optional mesh namespace; an empty half inherits `a2a_peer_agent:`."""
     section = read_mapping(raw, where)
     refuse_unknown(section, where, _MESH_NAMESPACE_KEYS)
     return MeshNamespace(
@@ -3596,7 +3303,6 @@ def _mesh_namespace(raw: Any, where: str) -> MeshNamespace:
 
 def _assemble(
     raw: dict[str, Any],
-    config_dir: Path | None = None,
     source: Path | None = None,
     machine_raw: dict[str, Any] | None = None,
     machine_source: Path | None = None,
@@ -3652,16 +3358,6 @@ def _assemble(
         str(name): _provider(spec, str(name)) for name, spec in providers_raw.items()
     }
 
-    # **`server` is not a key of `agent:`** — it comes from `servers:`, where
-    # every process's address lives — so the base carries the one this config
-    # just read and `_agent_fields` declares the section's own two keys.
-    agent = parse_section(
-        raw.get("agent"),
-        "agent",
-        replace(base.agent, server=servers["agent"]),
-        _agent_fields(config_dir),
-    )
-
     # **A name in both sections is refused rather than resolved**, and this is
     # the only place both are known: each is read by the plugin that owns it, so
     # neither can check the other.  Both would become one entry called
@@ -3694,40 +3390,26 @@ def _assemble(
                     f"name would shadow that source — choose another name"
                 )
 
-    # **The subagent network is parsed first, because the remote one's broker
-    # defaults from it.**  A machine has one broker by default — the local one,
-    # which `subagent:` has to name — and a remote mesh that says nothing about
-    # where to meet meets *there*: the two networks are two namespaces on one
-    # address rather than two machines, and a file that had to write the same
-    # host:port twice could write two different ones by accident.  A
-    # `peer_agent:` section that names a broker keeps it (`--a2a-broker`, somebody else's,
-    # likewise: it is applied inside `_a2a`, after this).
-    # **The local broker is one per machine**, like the plugins: the subagent
-    # network is this machine's own, and a per-home address could only put two
-    # homes on two brokers while their subagents believe they share one.  The
-    # machine file names it.  **`peer_agent:` is not that broker** — the global
-    # mesh may meet somewhere else, so its own `broker:` stays a home key and
-    # defaults to the local one when the section names none.  `--a2a-broker` is
-    # still the per-session override for somebody else's.
-    machine_broker_host, machine_broker_port = _read_local_broker(
-        machine.get("broker"), "broker"
-    )
-    broker_host = machine_broker_host or base.subagent.network.broker_host
-    broker_port = machine_broker_port or base.subagent.network.broker_port
-    subagent = _subagent(
-        raw.get("subagent"),
-        base.subagent,
-        broker=(broker_host, broker_port),
+    # **The brokers are home keys**: a broker is an external endpoint a machine
+    # may run several of, so it is not a machine-singleton fact like `servers:`.
+    # `a2a_subagent:` carries the local network's broker and `org`, and its
+    # presence turns the network on; a remote mesh that names no broker of its
+    # own meets where `a2a_subagent:` does, and a remote mesh with neither is
+    # refused rather than dialled at a built-in address.
+    subagent = _subagent(raw.get("a2a_subagent"), base.subagent)
+    shared_broker = (
+        (subagent.network.broker_host, subagent.network.broker_port)
+        if subagent.network.configured
+        else None
     )
     peer_agent = _a2a(
         raw.get(PEER_AGENT_KEY),
         base.peer_agent,
-        override=A2A_BROKER_ENV_VAR,
-        default_address=(broker_host, broker_port),
+        default_address=shared_broker,
     )
     # **The peer network is parsed before the organization**, because a
     # broker-sourced organization is read from that network's document and the
-    # `{org}/{unit}` in `peer_agent:` is its address.  The override below runs
+    # `{org}/{unit}` in `a2a_peer_agent:` is its address.  The override below runs
     # after: a profile's `mesh:` is *in* the document, so it names where the
     # mesh meets, never where the document is read from.
     organization = _organization(
@@ -3750,13 +3432,8 @@ def _assemble(
         rest_apis=rest_apis,
         cli=_cli_tools(raw),
         skills=_skills(raw),
-        agent=agent,
-        agent_task=_agent_task(raw.get("agent-task"), base.agent_task),
         subagent=subagent,
-        context=_context(raw.get("context"), base.context),
         tui=_tui(raw.get("tui"), base.tui),
-        tool_load=_tool_load(raw.get("tool_load"), base.tool_load),
-        tool_result=_tool_result(raw.get("tool_result"), base.tool_result),
         a2ui=_a2ui(raw.get("a2ui"), base.a2ui),
         organization=organization,
         embeddings=_embeddings(raw.get("embeddings")),
@@ -3768,76 +3445,10 @@ def _assemble(
     return _with_port_offset(config, port_offset(machine.get("wsl_port_offset")))
 
 
-def _agent_fields(config_dir: Path | None) -> tuple[Field, ...]:
-    """The `agent:` section's three keys.
-
-    A function rather than a tuple because `system_prompt` is a path resolved
-    against the file that named it.  `server` is not a key here: it comes from
-    `servers:`, where every process's address lives.
-    """
-    return (
-        Field(
-            "max_iterations",
-            read_int,
-            check=bound(
-                lambda count: count >= 0,
-                "{value} is not an iteration count — leave the key out or "
-                "write 0 for no cap",
-            ),
-        ),
-        Field(
-            "compact_at",
-            read_number,
-            check=bound(
-                lambda fraction: 0 <= fraction <= 1,
-                "{value} is not a window fraction (0 <= compact_at <= 1)",
-            ),
-        ),
-        Field(
-            "system_prompt",
-            lambda value, where: _template(value, where, config_dir),
-        ),
-    )
-
-
-def _template(value: Any, where: str, config_dir: Path | None) -> Any:
-    """`agent.system_prompt` as a template file, refused if it is not there.
-
-    A relative path is looked for beside the config that named it — the useful
-    place for a prompt somebody is editing — and a path that is not there is a
-    config mistake refused once at load rather than on every turn.
-    """
-    raw = read_text(value, where)
-    if raw is None:
-        return None
-    path = Path(raw)
-    if not path.is_absolute():
-        path = (config_dir / path) if config_dir else path
-    if not path.is_file():
-        raise SectionError(f"{where}: no such template: {path}")
-    return str(path)
-
-
-def _cap(what: str) -> Check:
-    """A cap of at least one — the bound both `max_running:` keys share.
-
-    Zero is refused rather than accepted as "none": a cap of zero is a tool the
-    model can see, can call, and can never be answered by, which is a
-    configuration nobody wants and a failure that would arrive as a refusal
-    rather than as the config mistake it is.
-    """
-    return bound(
-        lambda count: count >= 1,
-        f"{{value}} would refuse every {what} — set at least 1, or leave the "
-        f"section out",
-    )
-
-
 def _read_broker_host(value: Any, where: str) -> Any:
     """A broker's host, stripped of the brackets a pasted IPv6 address carries.
 
-    The same fold `broker_address` makes for the flag: a broker's host is an
-    address, and `[::1]` and `::1` are one machine.
+    A broker's host is an address, and `[::1]` and `::1` are one machine.
     """
     host = read_text(value, where)
     if host is not None and host.startswith("[") and host.endswith("]"):
@@ -3845,48 +3456,15 @@ def _read_broker_host(value: Any, where: str) -> Any:
     return host
 
 
-#: A `broker:` mapping, through the same loader one level down: an unknown key
-#: in a nested mapping is the same mistake, and `broker: localhost:1883` written
-#: as a scalar is refused with the section's name rather than by a `str`
-#: object's `.get` failing somewhere further down.
-_BROKER_FIELDS: tuple[Field, ...] = (
-    Field("host", _read_broker_host),
-    Field(
-        "port",
-        read_int,
-        check=bound(
-            lambda port: 0 < port < 65536,
-            # **The flag refused this and the file did not.**  `broker_address`
-            # refuses `host:0` and `host:70000` for `--a2a-broker`, and the
-            # section that overrides is written in the same shape but was read
-            # straight through, so `broker: {port: 0}` loaded and the mesh
-            # dialled `localhost:0` at every start.  Zero is the value that
-            # costs the most and reads the least like a mistake: nobody binds
-            # this end, so it is a connection to a port no process can hold, and
-            # the dial hangs until its timeout rather than failing on the line
-            # that named it.
-            "{value} is not a port (1-65535); leave it out for the default",
-        ),
-    ),
-)
-
-
-def _read_broker(value: Any, where: str) -> tuple[Any, Any]:
-    """A `broker:` mapping, into `(host, port)`; a half not written is absent."""
-    found = read_section(value, where, _BROKER_FIELDS)
-    return found.get("host"), found.get("port")
-
-
-def _read_broker_provider(value: Any, where: str) -> None:
-    """A `provider:` naming the one broker this build speaks, and nothing stored.
+def _read_broker_provider(value: Any, where: str) -> str | None:
+    """A `provider:` naming the one broker this build speaks.
 
     **The key is a constraint, not a setting.**  It exists so a file cannot name
     a broker this build does not implement and be answered by a mesh that is
     silently off — the same rule `file_tunnel.default` states (SDD §12.1): a
     name in a file a person edits is either one this build has or a mistake to
-    report.  With exactly one accepted name there is nothing for the settings to
-    carry, so the reader answers None and `parse_section` leaves the dataclass
-    alone.
+    report.  The reader answers the name so a required field can tell it was
+    written; the parsed broker keeps only the address.
     """
     name = read_text(value, where)
     if name is None:
@@ -3894,64 +3472,40 @@ def _read_broker_provider(value: Any, where: str) -> None:
     if name != _BROKER_PROVIDER:
         raise SectionError(
             f"{where}: {name} is not a broker this build speaks to (the only "
-            f"one is {_BROKER_PROVIDER}); leave the key out, or leave the "
-            f"section out to stay off the mesh"
+            f"one is {_BROKER_PROVIDER})"
         )
-    return None
+    return name
 
 
-#: The machine config's `broker:` section: the local broker's address **and the
-#: provider that speaks it**.  The provider is a machine fact here — the local
-#: network has one broker implementation, shared by every home — while
-#: `peer_agent.broker:` keeps the plain address (its provider sits on the
-#: section, because the global broker is the section's own connection).
-_LOCAL_BROKER_FIELDS: tuple[Field, ...] = (
-    Field("provider", _read_broker_provider),
-    *_BROKER_FIELDS,
+#: The broker keys (`provider`, `host`, `port`).  `a2a_subagent:` requires all
+#: three; `a2a_peer_agent:` may leave all three out to share the local address.
+#: `provider` is validated and not stored on the network settings.
+_BROKER_KEYS = ("provider", "host", "port")
+_PORT_CHECK = bound(
+    lambda port: 0 < port < 65536,
+    "{value} is not a port (1-65535)",
+)
+_BROKER_SECTION_FIELDS: tuple[Field, ...] = (
+    Field(
+        "provider",
+        _read_broker_provider,
+        required="a broker section needs `provider`",
+    ),
+    Field(
+        "host",
+        _read_broker_host,
+        required="a broker section needs `host`",
+    ),
+    Field(
+        "port",
+        read_int,
+        required="a broker section needs `port`",
+        check=_PORT_CHECK,
+    ),
 )
 
 
-def _read_local_broker(value: Any, where: str) -> tuple[Any, Any]:
-    """The machine's local `broker:`, into `(host, port)`; the provider checked."""
-    found = read_section(value, where, _LOCAL_BROKER_FIELDS)
-    return found.get("host"), found.get("port")
-
-
-#: The keys either mesh section reads.  `peer_agent:` and `subagent:` are two
-#: namespaces on one broker (`Net`), so a `provider:`/`broker:`/`org:` means the
-#: same thing in both; `unit:` is the remote one's alone and `max_running:` the
-#: local one's, so each section adds those from its own tuple.
-def _refuse_machine_broker(value: Any, where: str) -> None:
-    """`subagent.broker:` — the local broker moved to the machine config.
-
-    **`peer_agent.broker:` is not this key.**  The remote mesh may meet on a
-    global broker somewhere else; the local subagent network is one broker on
-    this machine, shared by every home, so its address is the machine's.
-    """
-    raise SectionError(
-        f"{where}: `broker:` is machine-level; put the local broker in the "
-        f"machine config (`~/.slife2/machine.yaml`, or `SLIFE2_MACHINE_CONFIG`). "
-        f"`peer_agent:` keeps its own broker — that one may be global"
-    )
-
-
-def _refuse_machine_provider(value: Any, where: str) -> None:
-    """`subagent.provider:` — the local broker's implementation is the machine's.
-
-    The remote section keeps its `provider:` because that broker is the global
-    mesh's connection; the local one is the machine's single broker, and its
-    implementation belongs beside its address in the machine config.
-    """
-    raise SectionError(
-        f"{where}: `provider:` is machine-level; put it in the machine "
-        f"config's `broker:` section (`~/.slife2/machine.yaml`, or "
-        f"`SLIFE2_MACHINE_CONFIG`). `peer_agent:` keeps its own provider"
-    )
-
-
-_PROVIDER_FIELD = Field("provider", _read_broker_provider)
 _ORG_FIELD = Field("org", read_text)
-_BROKER_FIELD = Field("broker", _read_broker, attrs=("broker_host", "broker_port"))
 
 #: `unit:` is the remote namespace's second segment.  The local network refuses
 #: it: a subagent mesh is one per agent, so its unit is the agent's own name and
@@ -3973,24 +3527,21 @@ def _refuse_unit(value: Any, where: str) -> Any:
     )
 
 
-#: The local network's section: a cap, the mesh namespace it groups its members
-#: by, and the one key it takes only to say there is nothing it could mean.  Its
-#: `broker:` is the machine's (`_refuse_machine_broker`): one local broker serves
-#: every home.
+#: The local network's section: its broker (the three required broker keys),
+#: the mesh namespace it groups its members by, and the one key it takes only
+#: to say there is nothing it could mean.
 _SUBAGENT_FIELDS: tuple[Field, ...] = (
-    Field("max_running", read_int, check=_cap("subagent the model names")),
-    Field("provider", _refuse_machine_provider),
-    Field("broker", _refuse_machine_broker),
+    *_BROKER_SECTION_FIELDS,
     _ORG_FIELD,
     Field("unit", _refuse_unit),
 )
 
-#: The remote network's: the mesh keys plus the namespace's unit.  **Its
-#: `broker:` is its own**, because the global mesh may meet somewhere else; it
-#: defaults to the machine's local broker when the section names none.
+#: The remote network's: optional broker keys, the mesh namespace and its unit.
+#: A broker left wholly out shares `a2a_subagent:`'s address.
 _PEER_AGENT_FIELDS: tuple[Field, ...] = (
-    _PROVIDER_FIELD,
-    _BROKER_FIELD,
+    Field("provider", _read_broker_provider),
+    Field("host", _read_broker_host),
+    Field("port", read_int, check=_PORT_CHECK),
     _ORG_FIELD,
     _UNIT_FIELD,
 )
@@ -4000,186 +3551,78 @@ def _a2a(
     raw: Any,
     base: A2ASettings,
     *,
-    override: str = "",
     default_address: tuple[str, int] | None = None,
 ) -> A2ASettings:
-    """The `peer_agent:` section, defaulted — and the one place `configured` is set.
+    """The `a2a_peer_agent:` section, defaulted — and the one place `configured` is set.
 
-    **`default_address` is what a broker key left out means**, and it is the
-    caller's rather than this function's: a machine meets its own subagents
-    somewhere, and a remote mesh that does not say where it meets meets there —
-    one address, two namespaces, and no second host:port to keep in step.  It is
-    threaded in rather than read here because which section is parsed first is
-    the caller's order, and a fallback that reached for `config.subagent` from
-    inside this function would make the two sections' parse order load-bearing
-    in a place nothing states it.
-
-    **`override` names an environment variable only the remote section is
-    given.**  The local network's broker is this machine's own and is the file's
-    to say (`--a2a-broker` names somebody else's, and a subagent has no business
-    on one); passing it here and not in `_subagent` is the whole of that rule.
+    The section carries the remote network's broker (`provider`, `host`,
+    `port`), `org` and `unit`.  **A broker left wholly out** uses
+    `default_address`, the local network's `a2a_subagent:` address, when that
+    exists — one address, two namespaces — and with neither available the file
+    is refused rather than dialled at a built-in address.  A **partial** broker
+    (some of the three keys written) is refused.
 
     **Absent means off**, so the built-in answer comes back with
-    `configured=False` and the plugin opens no mesh.  The shape is `broker:`
-    nested with `host` and `port` under it, so a config file that already says
-    where the broker is needs no rewriting.
-
-    **`--a2a-broker` is applied here, after the file**, so the flag wins over the
-    section it is an override of and everything downstream sees one answer.  It
-    cannot *make* a mesh where the section was left out: the section's presence is
-    the switch, and a flag that turned it on would be a second way of saying the
-    same thing — so on a machine with no `peer_agent:` the flag is refused, by
-    name, rather than answered with a mesh nobody asked the file for.
+    `configured=False` and the plugin opens no mesh.
     """
-    # **Read through the parameter, which is the whole of who gets it.**  Naming
-    # the environment variable here would make the parameter dead and send
-    # `--a2a-broker` to *both* networks: the local mesh would be dialled at
-    # somebody else's broker, and its own broker would no longer be started.  A
-    # subagent has no business on anybody else's broker.
-    override = os.environ.get(override, "").strip() if override else ""
     if raw is None:
-        # **The override is not a section.**  The env var is process-wide, and a
-        # shared daemon loads every home's config: failing here made one home's
-        # `--a2a-broker` refuse every *other* home's file, which has no
-        # `peer_agent:` section because it is not on the mesh.  The command
-        # that owns the flag refuses it against its own config instead
-        # (`slife2.main`), which is the only file the operator asked about.
         return base
-    if default_address is not None:
-        base = replace(
-            base, broker_host=default_address[0], broker_port=default_address[1]
+    if not isinstance(raw, dict):
+        raise SectionError(f"{PEER_AGENT_KEY}: expected a mapping")
+    found = read_section(raw, PEER_AGENT_KEY, _PEER_AGENT_FIELDS)
+    written = [key for key in _BROKER_KEYS if key in raw]
+    if written and len(written) != len(_BROKER_KEYS):
+        missing = next(key for key in _BROKER_KEYS if key not in raw)
+        raise SectionError(
+            f"{PEER_AGENT_KEY}: a broker needs `provider`, `host` and `port` "
+            f"— missing `{missing}`; leave all three out to share `a2a_subagent`"
+        )
+    address: tuple[str, int] | None = None
+    if written:
+        if any(key not in found for key in _BROKER_KEYS):
+            raise SectionError(
+                f"{PEER_AGENT_KEY}: a broker needs `provider`, `host` and `port`"
+            )
+        address = (str(found["host"]), int(found["port"]))
+    elif default_address is not None:
+        address = default_address
+    if address is None:
+        raise SectionError(
+            f"{PEER_AGENT_KEY}: needs a broker — set `provider`, `host` and "
+            "`port` here, or write `a2a_subagent` to share its address"
         )
     settings = replace(
-        parse_section(raw, PEER_AGENT_KEY, base, _PEER_AGENT_FIELDS),
+        base,
         configured=True,
-        overridden=bool(override),
+        org=str(found.get("org") or base.org),
+        unit=str(found.get("unit") or base.unit),
+        broker_host=address[0],
+        broker_port=address[1],
     )
-    if override:
-        host, port = broker_address(override)
-        settings = replace(
-            settings, broker_host=host, broker_port=port, overridden=True
-        )
     return settings
 
 
-def _agent_task(raw: Any, base: AgentTaskSettings) -> AgentTaskSettings:
-    """The `agent-task:` section, defaulted — one number, and it has to be real."""
-    return parse_section(raw, "agent-task", base, _AGENT_TASK_FIELDS)
+def _subagent(raw: Any, base: SubagentSettings) -> SubagentSettings:
+    """The `a2a_subagent:` section, defaulted — the local network.
 
-
-_AGENT_TASK_FIELDS: tuple[Field, ...] = (
-    Field("max_running", read_int, check=_cap("task the model starts")),
-)
-
-
-def _subagent(
-    raw: Any,
-    base: SubagentSettings,
-    *,
-    broker: tuple[str, int] | None = None,
-) -> SubagentSettings:
-    """The `subagent:` section, defaulted — a cap and a network.
-
-    **The broker is the machine's**, so the section's `org` is the only mesh
-    key it carries; a written `broker:` is refused by `_refuse_machine_broker`.
-    The cap is this section's own key and lands on the section, and the rest
-    lands on the network.
+    The section carries the local broker's `provider`, `host` and `port` plus
+    the mesh's `org`, and its presence is what turns the local network on.
 
     **A `unit:` is refused rather than ignored** — `_refuse_unit` says why there
-    is nothing it could mean — which is the one key the two sections take
-    differently.
+    is nothing it could mean — which is the one key the two network sections
+    take differently.
     """
-    if broker is not None:
-        base = replace(
-            base,
-            network=replace(base.network, broker_host=broker[0], broker_port=broker[1]),
-        )
     if raw is None:
         return base
-    found = read_section(raw, "subagent", _SUBAGENT_FIELDS)
-    return SubagentSettings(
-        max_running=found.pop("max_running", base.max_running),
-        network=replace(base.network, configured=True, **found),
+    found = read_section(raw, "a2a_subagent", _SUBAGENT_FIELDS)
+    network = replace(
+        base.network,
+        configured=True,
+        broker_host=str(found["host"]),
+        broker_port=int(found["port"]),
+        org=str(found.get("org") or base.network.org),
     )
-
-
-def _autoload_keeps_the_required_set(names: tuple[str, ...], where: str) -> None:
-    """**The autoload list has to keep the names the system works by.**
-
-    `REQUIRED_AUTOLOAD` is the set a request cannot run without — a harness pair
-    naming a tool the request does not declare is a 400 the model could not
-    avoid — so a config that drops one is refused here rather than at that turn.
-    Writing the section without `autoload` keeps the default set; writing it
-    adds to the required set only by being a superset, never by replacing it.
-    """
-    if any(not name.strip() for name in names):
-        raise SectionError(f"{where}: a tool name cannot be blank")
-    missing = [name for name in REQUIRED_AUTOLOAD if name not in names]
-    if missing:
-        raise SectionError(
-            f"{where}: missing {', '.join(missing)} — the system works by "
-            f"these, so they must stay in the list"
-        )
-
-
-_TOOL_LOAD_FIELDS: tuple[Field, ...] = (
-    Field(
-        "threshold",
-        read_int,
-        # A threshold of zero is a tool list that is always empty, which is not
-        # a configuration to accept quietly: the model would have `tool_search`
-        # and no way to keep what it found.
-        check=bound(
-            lambda count: count >= 1,
-            "{value} would evict every tool the model loads, leaving it a "
-            "search it cannot keep",
-        ),
-    ),
-    Field("autoload", read_list, check=_autoload_keeps_the_required_set),
-)
-
-
-def _tool_load(raw: Any, base: ToolLoadSettings) -> ToolLoadSettings:
-    """The `tool_load:` section, defaulted."""
-    return parse_section(raw, "tool_load", base, _TOOL_LOAD_FIELDS)
-
-
-def _migrated_to_bytes(value: Any, where: str) -> Any:
-    """`tool_result.tokens:` — the key's old name, with the sentence that says so.
-
-    Declared as a field so it is refused with that sentence rather than as an
-    unknown key: the operator's file is one release behind, and the reason is
-    what tells them what to write.
-    """
-    raise SectionError(
-        f"{where} is now `tool_result.bytes` — the bound is a size, not a token "
-        f"budget; 32 KiB is 32768, or leave the section out"
-    )
-
-
-_TOOL_RESULT_FIELDS: tuple[Field, ...] = (
-    # `tokens` first, so a file that still says it gets the migration sentence
-    # rather than a bound about `bytes`.
-    Field("tokens", _migrated_to_bytes),
-    Field(
-        "bytes",
-        read_int,
-        # A budget below the window's own address is a reader that can return no
-        # line at all and a truncation that can keep no head: the model is left
-        # with a marker naming a file it is not allowed to read.
-        check=bound(
-            lambda size: size >= MIN_TOOL_RESULT_BYTES,
-            "{value} is smaller than the window's own address — set at least "
-            f"{MIN_TOOL_RESULT_BYTES} (the default is "
-            f"{DEFAULT_TOOL_RESULT_BYTES}), or leave the section out",
-        ),
-    ),
-)
-
-
-def _tool_result(raw: Any, base: ToolResultSettings) -> ToolResultSettings:
-    """The `tool_result:` section, defaulted."""
-    return parse_section(raw, "tool_result", base, _TOOL_RESULT_FIELDS)
+    return SubagentSettings(network=network)
 
 
 def _a2ui(raw: Any, base: A2uiSettings) -> A2uiSettings:
@@ -4425,59 +3868,6 @@ _TUI_FIELDS: tuple[Field, ...] = (
         check=bound(
             lambda mode: mode in ("classic", "live"),
             "{value!r} is not a display mode — write `classic` or `live`",
-        ),
-    ),
-)
-
-
-def _context(raw: Any, base: ContextSettings) -> ContextSettings:
-    """The `context:` section, defaulted and bounded.
-
-    **The ceiling is a fraction of the window, within (0, 1].**  A fraction above
-    one is a budget larger than the window it is a fraction of.  An absent
-    section is the default, as everywhere else; an *explicit* zero is refused
-    rather than read as absent, because `read_number` keeps a written zero.
-    """
-    return parse_section(raw, "context", base, _CONTEXT_FIELDS)
-
-
-_CONTEXT_FIELDS: tuple[Field, ...] = (
-    Field(
-        "ceiling",
-        read_number,
-        check=bound(
-            lambda fraction: 0 < fraction <= 1,
-            "{value} is not a window fraction (0 < ceiling <= 1)",
-        ),
-    ),
-    Field(
-        "recall_page_limit",
-        read_int,
-        check=bound(lambda page: page >= 1, "{value} recalls nothing"),
-    ),
-    # **A cosine is a similarity in [0, 1]**, so `min_similarity: 2` is a gate
-    # nothing can pass — and it would recall nothing from the meaning leg
-    # *silently*, since a keyword hit is exempt and the turn would simply run
-    # on less context than the operator asked for.
-    Field(
-        "min_similarity",
-        read_number,
-        check=bound(
-            lambda score: 0 <= score <= 1,
-            "{value} is not a similarity (0-1)",
-        ),
-    ),
-    Field(
-        "keyword_weight",
-        read_number,
-        check=bound(lambda weight: weight >= 0, "{value} is negative"),
-    ),
-    Field(
-        "rerank_min_score",
-        read_number,
-        check=bound(
-            lambda score: 0 <= score <= 1,
-            "{value} is not a score (0-1)",
         ),
     ),
 )
@@ -5048,6 +4438,7 @@ def _model_settings(cfg: ModelConfig) -> ModelSettings:
         stream_usage=cfg.compat.stream_usage or "",
         store=cfg.compat.store,
         cache_control=cfg.compat.cache_control or "",
+        strict=cfg.compat.strict or "",
     )
 
 
@@ -5074,13 +4465,10 @@ __all__ = [
     "SKILLS_SERVER_NAME",
     "TOOLHUB_SERVER_NAME",
     "WECHAT_SERVER_NAME",
-    "AgentSettings",
-    "AgentTaskSettings",
     "A2uiSettings",
     "CliToolSettings",
     "Config",
     "ConfigError",
-    "ContextSettings",
     "EmbeddingProviderSettings",
     "EmbeddingsSettings",
     "MediaModelSettings",
@@ -5091,8 +4479,6 @@ __all__ = [
     "ProviderSettings",
     "ServerSettings",
     "SkillSettings",
-    "ToolLoadSettings",
-    "ToolResultSettings",
     "ToolServerSettings",
     "TuiSettings",
     "default_config",

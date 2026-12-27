@@ -85,7 +85,7 @@ WECHAT_AGENT = "e2e-wechat"
 #: against, and a window near the default would be a window no test can see.
 #: It is the config's own floor: a smaller one cannot hold the dump marker's
 #: address, so `load()` refuses it before a child ever reads the file.  Bytes,
-#: like `tool_result.bytes`.
+#: like `messages.tool_result.bytes`.
 WINDOW = 2048
 
 #: The embedding model's name, and the input limit its listing reports.  The
@@ -939,7 +939,7 @@ class Window:
         self.replies: list[tuple[Handover, TurnReply]] = []
         self.failures: list[BaseException] = []
         self._window = MCPWindowClient(config.server("tui").url, agent=agent)
-        self._agent = MCPAgentClient(config.agent.server.url, agent=agent)
+        self._agent = MCPAgentClient(config.server("agent").url, agent=agent)
         self._attach: asyncio.Task[None] | None = None
         self._turns: set[asyncio.Task[None]] = set()
         self._changed = asyncio.Event()

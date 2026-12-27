@@ -350,6 +350,12 @@ class SlifeApp(App[None]):
         # be able to close the window — it is the interrupt to reach for while
         # something is selected, and that has to be safe to press.
         Binding("escape", "cancel", "Interrupt", show=False),
+        # Clear the conversation's context: a new conversation under the same
+        # agent and subagent.  The way out of a conversation whose context has
+        # outgrown the model's window — a provider answers 400, and every later
+        # turn resends the same overflowing list.  The turns stay in the log;
+        # the stored live context and the window's display do not.
+        Binding("ctrl+n", "new_conversation", "New conversation", show=False),
         # The switch, and the key is `s` for switch.  Not ctrl+m, which
         # Textual aliases to enter, and not ctrl+g, which VS Code keeps for its
         # own goto-line.  What it opens is the picker; what applies the choice
@@ -479,6 +485,19 @@ class SlifeApp(App[None]):
         #: ask is that answer for a window launched the ordinary way.  A turn's
         #: own refreshes replace it live (`ToolsCounted`).
         self._tool_counts = tool_counts
+        #: Whether a `Ctrl+N` reset is in flight.  A second press while one is
+        #: running is ignored: two resets would race over the same conversation.
+        self._resetting = False
+        #: The gate a new submission waits on while a reset is in flight.  Set
+        #: except during a reset: a message typed then must not be sent to the
+        #: conversation being cleared, nor drawn above the transcript that is
+        #: about to be emptied.
+        self._reset_done = asyncio.Event()
+        self._reset_done.set()
+        #: Bumped when a reset ends the conversation's questions: an approval
+        #: worker parked on a question from the conversation that ended must not
+        #: answer or draw for the one that replaced it.
+        self._conversation_epoch = 0
         #: Whether a picker is on screen.  A second ctrl+s would stack a second
         #: one and leave the first's future unresolved, so the second press is
         #: the one that does nothing — a guard, and a reason for it.
@@ -534,7 +553,7 @@ class SlifeApp(App[None]):
         #: of that are the same object as everywhere else here: the window is the
         #: mesh's client, and holding the call is what keeps the agent online
         #: (`slife2.tui.client.MeshClient`).  Empty means this machine is not on
-        #: the mesh at all — no `peer_agent:` section — and then nothing is held and no
+        #: the mesh at all — no `a2a_peer_agent:` section — and then nothing is held and no
         #: line is drawn, which is the whole of what the absence means.
         self._mesh_url = mesh_url
         #: Injectable so the TUI can be driven by a scripted client, with no
@@ -1163,6 +1182,10 @@ class SlifeApp(App[None]):
         """
         try:
             while self._order:
+                # **A reset in flight comes first.**  A message submitted while
+                # the conversation is being cleared must not open a block in
+                # the transcript that clear is about to empty.
+                await self._reset_done.wait()
                 # **Connected — and therefore restored — before anything is
                 # mounted.**  On a cold start this is where the connect
                 # happens, and `_restore` draws the conversation this name
@@ -1387,6 +1410,9 @@ class SlifeApp(App[None]):
         """
         assert self._client is not None
 
+        # **A reset in flight comes first**, for `_drain`'s reason: this call
+        # must not reach the conversation the reset is clearing.
+        await self._reset_done.wait()
         # Lazy retry, and the same call `_drain` makes before it mounts
         # anything — asking the client is what keeps one drop from costing a
         # restart, rather than a window that has to be closed and opened again.
@@ -1648,6 +1674,151 @@ class SlifeApp(App[None]):
             self._signature.action_deny()
             return
         self._cancel_turn()
+
+    # --- clearing the conversation -------------------------------------------
+
+    def action_new_conversation(self) -> None:
+        """Clear the conversation's context: a new conversation under the same name.
+
+        **`Ctrl+N`, and the way out of a conversation whose context has
+        outgrown the model's window** — the provider answers 400, and every
+        later turn would resend the same overflowing list.  What is cleared is
+        the context, not the log: the turns stay in the store and `turn_list`
+        still reads them.
+
+        Sync, and the work in a worker, for the pickers' reason: a reset may
+        wait out the turn the server is unwinding, and the pump has to stay
+        free to deliver the cancellation and repaint.  Everything that stops
+        the old conversation happens here, before the first await, so nothing
+        already in flight can land in the conversation that follows; the
+        server's answer and emptying the window are the worker's.
+
+        **A refused reset keeps the transcript.**  `ToolError` is the server
+        answering that a turn still holds the conversation: the link is up and
+        the conversation is still there, so the window says why and stays as
+        it is.  A transport failure is the bar's news — it goes offline like a
+        turn's — and the window is emptied anyway, because that conversation
+        was being ended.
+        """
+        if (
+            self._resetting
+            or self._switching
+            or self._choosing
+            or self.screen is not self.screen_stack[0]
+        ):
+            return
+        self._resetting = True
+        self._reset_done.clear()
+        self._conversation_epoch += 1
+        # Questions of the conversation that is ending: the approval belongs to
+        # the turn being stopped (denied, and the epoch makes its worker drop
+        # the answer and any note); a surface is closed without an answer,
+        # like a cancelled turn's.  A pending signature is an a2a post's
+        # question, not the conversation's, and survives the clear.
+        if self._approval is not None and self._approval.pending:
+            self._approval.action_deny()
+        self._approval = None
+        self._approval_question = None
+        self._dismiss_surface(answer=False)
+        # The drain and every call it is awaiting: the running turn and every
+        # message queued behind it.  Cancelled before the reset reaches the
+        # server, so the server's lock is what the reset waits for.
+        old = list(self._submissions.values())
+        for entry in old:
+            if entry.task is not None and not entry.task.done():
+                entry.task.cancel()
+        if self._worker is not None:
+            self._worker.cancel()
+        # Nothing already posted for an old ticket may apply to the new window.
+        high_water = self._next_ticket
+        self._last_finished = max(self._last_finished, high_water)
+        self._render_ticket = None
+        self._turn = None
+        self._interrupting = False
+        self._turn_over = False
+        self.run_worker(
+            self._new_conversation(old, high_water),
+            group="reset",
+            exit_on_error=False,
+        )
+
+    async def _new_conversation(self, old: list[_Submission], high_water: int) -> None:
+        """Finish a `Ctrl+N`: stop the old turns, ask the server, empty the window."""
+        try:
+            # Let the cancelled drain finish its own teardown first: it retires
+            # the entry it was drawing and clears `_draining`, so the display
+            # order is ours to rewrite without racing a `popleft`.
+            worker = self._worker
+            if worker is not None:
+                with contextlib.suppress(Exception):
+                    await worker.wait()
+            tasks = [entry.task for entry in old if entry.task is not None]
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            # Only the old tickets: a message submitted while the reset was in
+            # flight has a newer one and waits for `_reset_done` below.
+            for ticket in [
+                old_ticket
+                for old_ticket in self._submissions
+                if old_ticket <= high_water
+            ]:
+                self._submissions.pop(ticket, None)
+            for ticket in list(self._held):
+                if ticket <= high_water:
+                    self._held.pop(ticket, None)
+            self._order = deque(ticket for ticket in self._order if ticket > high_water)
+            self._last_finished = max(self._last_finished, high_water)
+
+            await self._ensure_connected()
+            cleared = True
+            error_line = ""
+            if not self._connected:
+                # The old window is emptied anyway; the bar already says why.
+                logger.warning(
+                    "the conversation was not reset: %s", self._connection_text
+                )
+            else:
+                assert self._client is not None
+                try:
+                    await self._client.reset()
+                except ToolError as exc:
+                    # Refused, not lost: the conversation is still there.
+                    cleared = False
+                    error_line = t("context_not_cleared", err=exc)
+                except Exception as exc:  # noqa: BLE001 - a key that raises takes the window down
+                    logger.warning("the conversation was not reset: %s", exc)
+                    self._connected = False
+                    self._connecting = False
+                    self._connection_text = t("connection_disconnected", err=exc)
+            if cleared:
+                await self._empty_window()
+            if error_line:
+                self._transcript.add_error(error_line, ends_turn=False)
+            self.query_one(HistoryInput).focus()
+        finally:
+            self._resetting = False
+            self._reset_done.set()
+            if self._order:
+                self._start_draining()
+            self._refresh_status()
+
+    async def _empty_window(self) -> None:
+        """Empty the transcript and the conversation's state on screen."""
+        await self._transcript.clear_all()
+        plan_view = self.query_one(PlanView)
+        plan_view.settle()
+        plan_view.set_plan([])
+        self._context_tokens = 0
+        self._live_hidden = set()
+        # Any history read still in flight was of the conversation that ended.
+        self._live_epoch += 1
+        self._history_generation += 1
+        # A signature request is an a2a post's question, not the conversation's
+        # turn: its row was removed with the transcript, so a pending one is put
+        # back on the emptied screen.
+        if self._signature is not None and self._signature.pending:
+            self._signature = None
+            self._mount_signature()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         """Whether one of this app's bindings applies right now.
@@ -2173,7 +2344,13 @@ class SlifeApp(App[None]):
         the thing it is waiting on is a key, and nothing is going to press one in
         a window that is closing.
         """
+        epoch = self._conversation_epoch
         approved = await future
+        if epoch != self._conversation_epoch:
+            # The conversation was cleared while the question was up: its turn
+            # is gone, and answering or noting it would land in the conversation
+            # that replaced it.
+            return
         self._approval = None
         self._approval_question = None
         # The prompt takes the focus back, whether or not anything was approved,
