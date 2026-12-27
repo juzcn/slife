@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `list_tools(wait=True)` checks the catalogue again after the wait for a dial
+  that outlived the refresh. A listing whose merge was still embedding when
+  the first check passed (e.g. a start-up embed request timing out) failed
+  during the wait, and its retry left the plugin "connecting", so the list
+  refused with "a plugin is not answering — agent: connecting" instead of the
+  recorded "the tool catalogue is not working — agent: …".
+
 ## [0.9.0] - 2026-12-27
 
 ### Added

@@ -3382,6 +3382,84 @@ async def test_a_catalogue_that_works_again_is_not_still_reported_broken(
 
 
 @pytest.mark.asyncio
+async def test_a_catalogue_failure_that_lands_while_the_ask_waits_is_the_one_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """**The catalogue's own failure is still named when the wait is where it landed.**
+
+    `list_tools(wait=True)` checks the catalogue before it waits out a dial
+    that outlived the refresh, and a listing whose merge is still embedding
+    when that check passes can fail during the wait.  The wait's retry then
+    leaves the plugin "connecting", and a check made only before the wait
+    reported that plugin as the one not answering — hiding the recorded
+    catalogue failure, which is the thing that actually went wrong (a cold
+    start whose changed tool descriptions had to be re-embedded).
+
+    The first listing is held until the ask has passed its first catalogue
+    check, so the failure provably lands inside the wait rather than before
+    it; the retry never answers, which is the state the gate below would
+    blame.
+    """
+    monkeypatch.setattr(_T.timeouts.ready, "list_settle", 0.2)
+    merge, _state = a_catalogue_that_cannot_record("agent")
+    monkeypatch.setattr(ToolStore, "merge", merge)
+    release = asyncio.Event()
+    listings = 0
+
+    class BlockedListing(FakeClient):
+        """First listing held across the refresh; the retry never answers."""
+
+        server_info = types.SimpleNamespace(name=plugin("agent").name)
+
+        async def list_tools(self) -> list[Any]:
+            nonlocal listings
+            listings += 1
+            if listings == 1:
+                await release.wait()
+                return [
+                    types.SimpleNamespace(
+                        name="echo",
+                        description="Echo.",
+                        input_schema={"type": "object"},
+                        meta=FOR_THE_MODEL,
+                    )
+                ]
+            await asyncio.Event().wait()
+            return []
+
+    def make(transport: Any, handler: Any) -> Any:
+        if transport is not UNUSED:
+            return make_client(transport, handler)
+        return BlockedListing()
+
+    # The check is read off the property; waiting for its first read is what
+    # tells the test the ask has passed it and is now in the wait.
+    checked = asyncio.Event()
+    original = Catalogue.failure.fget
+
+    def watched(self: Catalogue) -> str:
+        checked.set()
+        assert original is not None
+        return original(self)
+
+    monkeypatch.setattr(Catalogue, "failure", property(watched))
+
+    async with Client(
+        hub_for(connected={"agent": unused}, client_factory=make, autoload=("echo",))
+    ) as hub:
+        asked = asyncio.create_task(hub.call_tool("list_tools", {}))
+        await checked.wait()
+        release.set()
+        with pytest.raises(ToolError) as refused:
+            await asked
+
+    answer = str(refused.value)
+    assert "the tool catalogue is not working" in answer
+    assert "the embedding model is down" in answer
+    assert "a plugin is not answering" not in answer
+
+
+@pytest.mark.asyncio
 async def test_two_asks_at_once_do_not_race_the_catalogue() -> None:
     """**One hub answers every conversation, so two asks really do overlap.**
 

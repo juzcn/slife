@@ -3443,17 +3443,22 @@ def build_server(
             await settle()
             refresh_soon()
 
-        # **The catalogue's own failure comes first, and it is first because it
-        # is what made a plugin look broken.**  A listing the catalogue could not
-        # record drops that source's link (`Upstream._listed`), so `missing`
-        # below would name the source as one that is "connecting" — about a
-        # plugin that answered, and for a reason the operator could never see.
-        # The module's third failure rule is the argument: a broken catalogue
-        # fails the list rather than being filed as somebody's server.
-        if catalogue.failure:
-            raise ConnectionError(
-                f"the tool catalogue is not working — {catalogue.failure}"
-            )
+        def refuse_broken_catalogue() -> None:
+            """**The catalogue's own failure comes first, and it is first because
+            it is what made a plugin look broken.**  A listing the catalogue
+            could not record drops that source's link (`Upstream._listed`), so
+            `missing` below would name the source as one that is "connecting" —
+            about a plugin that answered, and for a reason the operator could
+            never see.  The module's third failure rule is the argument: a
+            broken catalogue fails the list rather than being filed as
+            somebody's server.
+            """
+            if catalogue.failure:
+                raise ConnectionError(
+                    f"the tool catalogue is not working — {catalogue.failure}"
+                )
+
+        refuse_broken_catalogue()
 
         # **A required plugin whose dial is still in flight is waited for, and
         # a failed one is asked again — once, and only by the ask that waits.**
@@ -3480,6 +3485,12 @@ def build_server(
                 await asyncio.wait(dialing)
             begin_connecting()
             await settle()
+            # **Checked again after the wait, because the wait is where such a
+            # failure can land.**  A listing whose merge is still embedding
+            # when the first check passed fails while the ask waits its dial
+            # out; a check made only before the wait would let `missing` name
+            # that plugin for a catalogue failure the catalogue has recorded.
+            refuse_broken_catalogue()
 
         missing = [
             row for one in upstreams if not one.usable for row in (one.snapshot(),)
