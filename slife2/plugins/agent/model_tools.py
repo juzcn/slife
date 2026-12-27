@@ -180,14 +180,10 @@ def register_tools(mcp: FastMCP, core: AgentCore) -> None:
         `model_set` take.
 
         Returns:
-            `models`, one row per model: `ref` (the `provider/model` reference),
-            `provider`, `model`, `name`, whether it is the `default`, and
-            whether it reasons or reads images, documents or audio, under
-            `marks`; `context_window`,
-            the window its entry declares — `null` for a row the loader would
-            refuse; and `max_tokens`, `0` when the config does not say.  Plus
-            `total`, how many models there are, and `default`, the reference the
-            system runs on — `null` when the config names none.
+            `models` (each with `ref`, `provider`, `model`, `name`, `marks`,
+            `context_window`, `max_tokens`), `total`, and `default` (the active ref, or
+            `null` when the config names none). `marks` lists `default`, `reasoning`,
+            `image`, `document`, `audio` where they apply.
         """
         try:
             providers = _providers()
@@ -383,8 +379,7 @@ def register_tools(mcp: FastMCP, core: AgentCore) -> None:
             ref: The model, as `provider/model`.
 
         Returns:
-            `ref`, and `provider_removed`: whether the provider's whole entry
-            went with it, which happens when this was its last model.
+            `ref` and `provider_removed`.
         """
         provider, model = _model_ref(ref)
         ref = f"{provider}/{model}"
@@ -470,9 +465,8 @@ def register_tools(mcp: FastMCP, core: AgentCore) -> None:
             ref: The model, as `provider/model`.
 
         Returns:
-            `default` — the reference the system now runs on — `previous`, the
-            reference it ran on before, and `moved`, how many conversations that
-            were already running this server moved onto it from their next turn.
+            `default` (the new active ref), `previous`, and `moved` (how many
+            conversations this server moved from their next turn).
         """
         provider, model = _model_ref(ref)
         ref = f"{provider}/{model}"

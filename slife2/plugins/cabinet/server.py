@@ -167,7 +167,7 @@ INSTRUCTIONS = (
     "it. `cabinet_search` ranks notes, days and reports by words and by "
     "meaning; saved files are ranked by their words. `cabinet_summarize` "
     "describes one so it can be found. Every answer about "
-    "a document carries `path`, the file relative to your working directory, "
+    "a document carries `path`, the file relative to your data directory, "
     "so you can hand it to a tool of your own (`pandoc`, `rg`, …). A tool "
     "output the harness kept whole is read with `dump_read` by the call id in "
     "its `[DUMP:…]` marker, in line or character units, and searched with "
@@ -884,8 +884,8 @@ def build_server(
             tags: Comma-separated words to file it under.
 
         Returns:
-            The note as it is stored — `kind`, `key`, `title`, `time`, `tags`,
-            `summary` and `path`, the file an agent's own tools can open.
+            The note as stored: `kind`, `key`, `title`, `time`, `tags`,
+            `summary` and `path`.
         """
         opened = await cabinet(ctx)
         row = await opened.write(
@@ -919,8 +919,8 @@ def build_server(
             tags: Comma-separated words to file it under. Empty clears them.
 
         Returns:
-            The note as it is stored — `kind`, `key`, `title`, `time`, `tags`,
-            `summary` and `path`, the file an agent's own tools can open.
+            The note as stored: `kind`, `key`, `title`, `time`, `tags`,
+            `summary` and `path`.
         """
         opened = await cabinet(ctx)
         row = await opened.write(
@@ -944,8 +944,7 @@ def build_server(
             subject: The note's subject.
 
         Returns:
-            `kind`, `key` and `removed` — always `true`, because a subject with
-            no note is refused rather than answered.
+            `kind`, `key` and `removed` (`true`).
         """
         await remove_of(ctx, NOTE, subject, f"there is no note about {subject!r}.")
         logger.info("note_remove subject=%s", subject)
@@ -959,10 +958,8 @@ def build_server(
             subject: The note's subject.
 
         Returns:
-            The note's `kind`, `key`, `title`, `time`, `tags`, `summary` and
-            `path` — the file an agent's own tools can open — and its whole
-            file text under `text`; the subject is the key, not part of the
-            text.
+            `kind`, `key`, `title`, `time`, `tags`, `summary`, `path` and
+            `text`.
         """
         row = await missing_row(
             ctx, NOTE, subject, f"there is no note about {subject!r}."
@@ -980,17 +977,20 @@ def build_server(
         """List notes, most recently written first.
 
         Args:
-            since: Only notes written at or after this. Accepts `2026-10-07`,
-                `last week`, `3 days ago`.
-            until: Only notes written at or before this.
+            since: Lower bound on when the note was written — an ISO date or
+                datetime, or one of: today, yesterday, tomorrow, now,
+                last|this week|month|quarter|year, or '<N> day(s)|week(s)|month(s)|year(s) ago'.
+                Omit for no lower bound.
+            until: Upper bound — an ISO date or datetime, or one of: today,
+                yesterday, tomorrow, now,
+                last|this week|month|quarter|year, or '<N> day(s)|week(s)|month(s)|year(s) ago'.
+                A date means the whole day. Omit for no upper bound.
             limit: How many notes this page may hold.
             offset: How many notes to skip — that is how you page back.
 
         Returns:
-            `entries` — `kind`, `key`, `title`, `time`, `tags`, `summary`,
-            `path` and `excerpt` per note — and `total`, how many notes match
-            the filters, so `offset + len(entries) < total` says whether more
-            remain.
+            `entries` (each row's fields, with `excerpt`), `total`, `limit` and
+            `offset`.
         """
         return await page_of(
             ctx, NOTE, since=since, until=until, limit=limit, offset=offset
@@ -1015,9 +1015,8 @@ def build_server(
             tags: Comma-separated words to file it under.
 
         Returns:
-            The day as it is stored — `kind`, `key`, `title`, `time` (the day
-            itself), `tags`, `summary` and `path`, the file an agent's own
-            tools can open.
+            The day as stored: `kind`, `key`, `title`, `time`, `tags`,
+            `summary` and `path`.
         """
         opened = await cabinet(ctx)
         day = _diary_key(date)
@@ -1044,9 +1043,8 @@ def build_server(
             date: The day, `YYYY-MM-DD`. Empty means today.
 
         Returns:
-            The day's `kind`, `key`, `title`, `time`, `tags`, `summary` and
-            `path` — the file an agent's own tools can open — and its whole
-            file text under `text`; the date is the key, not part of the text.
+            `kind`, `key`, `title`, `time`, `tags`, `summary`, `path` and
+            `text`.
         """
         # The same key rule the write uses: a day written as `20260105` is read
         # back as that day, not refused as a key the store never held.
@@ -1071,9 +1069,8 @@ def build_server(
             tags: Comma-separated words to file it under. Empty clears them.
 
         Returns:
-            The day as it is stored — `kind`, `key`, `title`, `time` (the day
-            itself), `tags`, `summary` and `path`, the file an agent's own
-            tools can open.
+            The day as stored: `kind`, `key`, `title`, `time`, `tags`,
+            `summary` and `path`.
         """
         opened = await cabinet(ctx)
         day = _diary_key(date)
@@ -1100,8 +1097,7 @@ def build_server(
             date: The day, `YYYY-MM-DD`. Empty means today.
 
         Returns:
-            `kind`, `key` and `removed` — always `true`, because a day with no
-            entry is refused rather than answered.
+            `kind`, `key` and `removed` (`true`).
         """
         # The write's key rule again, so a day written in any accepted spelling
         # is the day this removes.
@@ -1121,16 +1117,20 @@ def build_server(
         """List diary days, newest first.
 
         Args:
-            since: Only days at or after this.
-            until: Only days at or before this.
+            since: Lower bound on the day — an ISO date or datetime, or one of:
+                today, yesterday, tomorrow, now,
+                last|this week|month|quarter|year, or '<N> day(s)|week(s)|month(s)|year(s) ago'.
+                Omit for no lower bound.
+            until: Upper bound — an ISO date or datetime, or one of: today,
+                yesterday, tomorrow, now,
+                last|this week|month|quarter|year, or '<N> day(s)|week(s)|month(s)|year(s) ago'.
+                A date means the whole day. Omit for no upper bound.
             limit: How many days this page may hold.
             offset: How many days to skip — that is how you page back.
 
         Returns:
-            `entries` — `kind`, `key` (the day), `title`, `time`, `tags`,
-            `summary`, `path` and `excerpt` per day — and `total`, how many
-            days match the filters, so `offset + len(entries) < total` says
-            whether more remain.
+            `entries` (each row's fields, with `excerpt`), `total`, `limit` and
+            `offset`.
         """
         return await page_of(
             ctx, DIARY, since=since, until=until, limit=limit, offset=offset
@@ -1158,7 +1158,7 @@ def build_server(
 
         Args:
             paths: Local paths or `http(s)` URLs. A relative path is relative
-                to your working directory. Name the files in a directory rather
+                to your data directory. Name the files in a directory rather
                 than the directory itself.
             title: A name for it. Empty uses the filename without its
                 extension.
@@ -1169,14 +1169,9 @@ def build_server(
                 and so on. Empty picks one from the extension.
 
         Returns:
-            `saved` — one row per file stored, with the fields a listing shows
-            except `excerpt` (including `path`, the file an agent's own tools
-            can open), so the `key` is the path each file was stored under. A
-            file already there under that name is stored beside it rather than
-            over it, which is why the key is worth reading. `failed` — one
-            entry per source that was not stored, with the `source` you named
-            (trimmed) and the `error` that refused it; nothing was stored for
-            that source.
+            `saved` (one row per stored file, including `path`) and `failed`
+            (one `{source, error}` per source not stored). A file already
+            stored under that name is kept beside this one.
         """
         opened = await cabinet(ctx)
         entries = [path.strip() for path in paths if path.strip()]
@@ -1222,8 +1217,7 @@ def build_server(
             path: The saved file's path inside the cabinet.
 
         Returns:
-            `kind`, `key` and `removed` — always `true`, because a path the
-            cabinet has no file at is refused rather than answered.
+            `kind`, `key` and `removed` (`true`).
         """
         await remove_of(ctx, FILE, path, f"there is no saved file at {path!r}.")
         logger.info("file_remove path=%s", path)
@@ -1256,13 +1250,8 @@ def build_server(
                 fit.
 
         Returns:
-            `chars`, how many characters the whole text has; `lines`, how many
-            lines it has (line mode only — that mode already splits it);
-            `text`, the window, each line prefixed with its own number in line
-            mode; `path`, the file relative to the data directory, so an
-            agent's own tools can open it; and `next`, the offset the following
-            window starts at — in the same units as `offset` — absent when this
-            window reaches the end.
+            `chars`, `lines` (line mode), `text` (numbered in line mode),
+            `path` and `next` (absent when this window reaches the end).
         """
         target = await file_target(ctx, path)
         return _stream_read(
@@ -1285,18 +1274,11 @@ def build_server(
     ) -> dict[str, Any]:
         """Find text in a saved file.
 
-        The pattern is matched literally and ignoring case within one line;
-        every match answers with both addresses — the line and the character
-        offset — so either read mode can continue from it.
-
-        A match in a very long line — a minified JSON dump is one line — answers
-        with a short window around the match rather than the line, and
-        `text_char` says where that window starts in the text. `file_read` with
-        `mode="char"` continues from there.
-
-        Every occurrence is a match of its own, including several on one line,
-        so a minified dump is searched in full rather than down to the first
-        hit.
+        The pattern matches literally and ignoring case within one line; each
+        match gives its line and character offset so either read mode can
+        continue. A match in a very long line returns a window around it, with
+        `text_char` naming the window's start; continue with
+        `file_read(mode="char")`. Every occurrence is its own match.
 
         Args:
             path: The saved file's path inside the cabinet.
@@ -1311,16 +1293,9 @@ def build_server(
                 fit.
 
         Returns:
-            `lines` and `chars`, how many lines and characters the whole text
-            has; `matched`, how many times the pattern occurs at or after the
-            point searched — on a paged call that is what remains from `char`,
-            not the whole text's total; `matches`, each with `line`, `char` (the 0-based
-            character offset the match starts at) and `text` (the line, or a
-            window around the match when the line is longer than that window;
-            `text_char` then names the window's own start and `cut` is true);
-            `path`, the file relative to the data directory; and `next`, the
-            0-based character offset of the next match when not all of them are
-            shown — pass it as `char` to read on.
+            `lines`, `chars`, `matched` (occurrences from the point searched),
+            `matches` (`line`, `char`, `text`, with `text_char` and `cut` for a
+            long line), `path`, and `next` (pass it as `char` to continue).
         """
         target = await file_target(ctx, path)
         return _stream_grep(
@@ -1346,16 +1321,20 @@ def build_server(
 
         Args:
             category: Only files in this directory of the cabinet.
-            since: Only files saved at or after this.
-            until: Only files saved at or before this.
+            since: Lower bound on when the file was saved — an ISO date or
+                datetime, or one of: today, yesterday, tomorrow, now,
+                last|this week|month|quarter|year, or '<N> day(s)|week(s)|month(s)|year(s) ago'.
+                Omit for no lower bound.
+            until: Upper bound — an ISO date or datetime, or one of: today,
+                yesterday, tomorrow, now,
+                last|this week|month|quarter|year, or '<N> day(s)|week(s)|month(s)|year(s) ago'.
+                A date means the whole day. Omit for no upper bound.
             limit: How many files this page may hold.
             offset: How many files to skip — that is how you page back.
 
         Returns:
-            `entries` — `kind`, `key` (the path inside the cabinet), `title`,
-            `time`, `tags`, `summary`, `size`, `mime`, `source`, `path` and
-            `excerpt` per file — and `total`, how many files match the filters,
-            so `offset + len(entries) < total` says whether more remain.
+            `entries` (each row's fields, with `excerpt`), `total`, `limit` and
+            `offset`.
         """
         return await page_of(
             ctx,
@@ -1395,10 +1374,8 @@ def build_server(
             period_end: The last day it covers.
 
         Returns:
-            The title as it is stored — `kind`, `key`, `title`, `time`, `tags`,
-            `summary`, `period_start`, `period_end` and `path`, the file an
-            agent's own tools can open.  `time` is when the report was first
-            written.
+            The report as stored: `kind`, `key`, `title`, `time`, `tags`,
+            `summary`, `period_start`, `period_end` and `path`.
         """
         opened = await cabinet(ctx)
         row = await opened.write(
@@ -1426,11 +1403,8 @@ def build_server(
             title: The report's title.
 
         Returns:
-            The report's `kind`, `key`, `title`, `time`, `tags`, `summary`,
-            `period_start`, `period_end` and `path` — the file an agent's own
-            tools can open — and its whole file text under `text`; the title is
-            the key, not part of the text.  `time` is when the report was first
-            written.
+            `kind`, `key`, `title`, `time`, `tags`, `summary`, `period_start`,
+            `period_end`, `path` and `text`.
         """
         row = await missing_row(
             ctx, REPORT, title, f"there is no report called {title!r}."
@@ -1462,9 +1436,8 @@ def build_server(
             period_end: The last day it covers. Empty clears it.
 
         Returns:
-            The title as it is stored — `kind`, `key`, `title`, `time`, `tags`,
-            `summary`, `period_start`, `period_end` and `path`, the file an
-            agent's own tools can open.
+            The report as stored: `kind`, `key`, `title`, `time`, `tags`,
+            `summary`, `period_start`, `period_end` and `path`.
         """
         opened = await cabinet(ctx)
         row = await opened.write(
@@ -1490,8 +1463,7 @@ def build_server(
             title: The report's title.
 
         Returns:
-            `kind`, `key` and `removed` — always `true`, because a title with
-            no report is refused rather than answered.
+            `kind`, `key` and `removed` (`true`).
         """
         await remove_of(ctx, REPORT, title, f"there is no report called {title!r}.")
         logger.info("report_remove title=%s", title)
@@ -1511,16 +1483,20 @@ def build_server(
         first written, not the last time it was updated.
 
         Args:
-            since: Only reports first written at or after this.
-            until: Only reports first written at or before this.
+            since: Lower bound on when the report was first written — an ISO
+                date or datetime, or one of: today, yesterday, tomorrow, now,
+                last|this week|month|quarter|year, or '<N> day(s)|week(s)|month(s)|year(s) ago'.
+                Omit for no lower bound.
+            until: Upper bound — an ISO date or datetime, or one of: today,
+                yesterday, tomorrow, now,
+                last|this week|month|quarter|year, or '<N> day(s)|week(s)|month(s)|year(s) ago'.
+                A date means the whole day. Omit for no upper bound.
             limit: How many reports this page may hold.
             offset: How many reports to skip — that is how you page back.
 
         Returns:
-            `entries` — `kind`, `key`, `title`, `time`, `tags`, `summary`,
-            `path` and `excerpt` per report — and `total`, how many reports
-            match the filters, so `offset + len(entries) < total` says whether
-            more remain.
+            `entries` (each row's fields, with `excerpt`), `total`, `limit` and
+            `offset`.
         """
         return await page_of(
             ctx, REPORT, since=since, until=until, limit=limit, offset=offset
@@ -1554,13 +1530,8 @@ def build_server(
                 fit.
 
         Returns:
-            `chars`, how many characters the whole output has; `lines`, how
-            many lines it has (line mode only — that mode already splits it);
-            `text`, the window, each line prefixed with its own number in line
-            mode; `path`, the file relative to the data directory, so an
-            agent's own tools can open it; and `next`, the offset the following
-            window starts at — in the same units as `offset` — absent when this
-            window reaches the end.
+            `chars`, `lines` (line mode), `text` (numbered in line mode),
+            `path` and `next` (absent when this window reaches the end).
         """
         target = await dump_target(ctx, call)
         return _stream_read(
@@ -1583,21 +1554,13 @@ def build_server(
     ) -> dict[str, Any]:
         """Find text in a saved tool output.
 
-        A tool output too large for the conversation is saved as a file, and
-        the `[DUMP:…]` marker beside the result names the tool call it belongs
-        to. This finds what a model is looking for in the part the conversation
-        did not carry. The pattern is matched literally and ignoring case
-        within one line; every match answers with both addresses — the line and
-        the character offset — so either read mode can continue from it.
-
-        A match in a very long line — a minified JSON dump is one line — answers
-        with a short window around the match rather than the line, and
-        `text_char` says where that window starts in the output. `dump_read`
-        with `mode="char"` continues from there.
-
-        Every occurrence is a match of its own, including several on one line,
-        so a minified dump is searched in full rather than down to the first
-        hit.
+        A tool output too large for the conversation is saved as a file; the
+        `[DUMP:…]` marker names its call id, and this finds text in the part
+        the conversation did not carry. Matching is literal and
+        case-insensitive within one line; each match gives its line and
+        character offset. A long line returns a window around the match, with
+        `text_char` naming its start; continue with `dump_read(mode="char")`.
+        Every occurrence counts.
 
         Args:
             call: The tool call id, from the marker in the conversation.
@@ -1612,16 +1575,9 @@ def build_server(
                 fit.
 
         Returns:
-            `lines` and `chars`, how many lines and characters the whole output
-            has; `matched`, how many times the pattern occurs at or after the
-            point searched — on a paged call that is what remains from `char`,
-            not the whole output's total; `matches`, each with `line`, `char` (the 0-based
-            character offset the match starts at) and `text` (the line, or a
-            window around the match when the line is longer than that window;
-            `text_char` then names the window's own start and `cut` is true);
-            `path`, the file relative to the data directory; and `next`, the
-            0-based character offset of the next match when not all of them are
-            shown — pass it as `char` to read on.
+            `lines`, `chars`, `matched` (occurrences from the point searched),
+            `matches` (`line`, `char`, `text`, with `text_char` and `cut` for a
+            long line), `path`, and `next` (pass it as `char` to continue).
         """
         target = await dump_target(ctx, call)
         return _stream_grep(
@@ -1874,30 +1830,26 @@ def build_server(
         ctx: Context,
         keywords: list[str] | None = None,
         sentences: list[str] | None = None,
-        kind: str = "",
+        kind: Literal["", "note", "diary", "file", "report"] = "",
         since: str = "",
         until: str = "",
         limit: int = 20,
     ) -> dict[str, Any]:
         """Search the cabinet — every note, day, file and report at once.
 
-        Words and meaning add up rather than competing: give both for the
-        strongest answer, a sentence alone for meaning, or words alone — the
-        words are also read by meaning as a sentence made of them. Give neither
-        to browse what is there, newest first.
+        Words and meaning combine: give both for the strongest answer, a
+        sentence alone for meaning, or words alone (read by meaning too). Give
+        neither to browse newest first.
 
-        **A hit need not contain the words.**  Meaning ranks the nearest
-        agent-written documents — notes, days and reports — by their whole file
-        text, whether or not they carry the words, and adding a sentence only
-        adds hits; `matched_in` says when the words were found, and `similarity`
-        says how close a meaning hit came. A saved file has no vector: it is
-        found by its words (title, path, summary) and never appears as a
-        meaning-only hit. There is no exact-only mode, and an empty page means
-        the filters left nothing to rank — not that nothing was close.
+        **A hit need not contain the words.**  Meaning ranks notes, days and
+        reports by their whole text; `matched_in` says when the words were
+        found and `similarity` how close meaning came. A saved file is found by
+        words (title, path, summary), never by meaning alone. An empty page
+        means the filters left nothing to rank.
 
-        A dump and an image are not searched. A dump is read with `dump_read`
-        or searched with `dump_grep` by the call id its `[DUMP:…]` marker names,
-        and an image comes back with `attach_image` from its `[Image:…]` key.
+        A dump and an image are not searched: read a dump with `dump_read` /
+        `dump_grep` by its `[DUMP:…]` call id, and attach an image with
+        `attach_image` from its `[Image:…]` key.
 
         Args:
             keywords: Words to look for — a path like `documents/spec.pdf`
@@ -1910,22 +1862,22 @@ def build_server(
             kind: `note`, `diary`, `file` or `report` — to look in one of them.
                 Empty searches all four. A dump or an image has no search
                 entry; address it with its own reader instead.
-            since: Only documents from this time on.
-            until: Only documents up to this time.
+            since: Lower bound on when the document was written — an ISO
+                date or datetime, or one of: today, yesterday, tomorrow, now,
+                last|this week|month|quarter|year, or '<N> day(s)|week(s)|month(s)|year(s) ago'.
+                Omit for no lower bound.
+            until: Upper bound — an ISO date or datetime, or one of: today,
+                yesterday, tomorrow, now,
+                last|this week|month|quarter|year, or '<N> day(s)|week(s)|month(s)|year(s) ago'.
+                A date means the whole day. Omit for no upper bound.
             limit: How many hits this page may hold.
 
         Returns:
-            The one search answer: `results` — `kind`, `key`, `title`, `time`,
-            `tags`, `summary`, `path` and `excerpt` per hit, with `similarity`
-            where meaning ranked it and `matched_in` (`line`, or `rest` for
-            elsewhere in the document) where your words were found — `best`
-            (the highest meaning score on the page, `null` when nothing was
-            scored by meaning), `confidence` (`sure`, `weak` or `none`; `null`
-            when `browsed`), `browsed` (true when neither input was given and
-            the page is simply newest first), `limit` (the page size this
-            answer was cut to) and, when this is not a browse, `meaning` (`ok`
-            when the meaning leg answered, `not_indexed` when this cabinet has
-            no meaning index).
+            The one search answer: `results` (`kind`, `key`, `title`, `time`,
+            `tags`, `summary`, `path`, `excerpt`, `similarity`, `matched_in`),
+            `best`, `confidence` (`sure`, `weak`, `none`; `null` on a browse),
+            `browsed`, `limit`, and `meaning` (`ok` or `not_indexed` when not a
+            browse).
         """
         opened = await cabinet(ctx)
         try:
@@ -1945,7 +1897,7 @@ def build_server(
     @mcp.tool(name="cabinet_summarize", meta=FOR_THE_MODEL)
     async def cabinet_summarize(
         ctx: Context,
-        kind: str,
+        kind: Literal["note", "diary", "file", "report"],
         key: str,
         summary: str = "",
         tags: str = "",
@@ -1965,8 +1917,10 @@ def build_server(
             kind: `note`, `diary`, `file` or `report`.
             key: The document's key — a subject, a date, a cabinet path or a
                 title.
-            summary: What it is, in words somebody would search with.
-            tags: Comma-separated words to file it under.
+            summary: What it is, in words somebody would search with. Empty
+                leaves the existing summary.
+            tags: Comma-separated words to file it under. Empty leaves the
+                existing tags.
 
         Returns:
             The document's own fields, including `path`, the file an agent's

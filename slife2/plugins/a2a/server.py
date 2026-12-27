@@ -3161,7 +3161,7 @@ def build_server(
         message with half the batch.
 
         Args:
-            agent_name: The peer to send to, by name from `peer_agent_list`.
+            agent_name: The member to send to, by name from the roster.
             message: What to say, or the task to do.  May be empty when `files`
                 is the whole message.
             message_type: `task_request` asks for work, `message` is a plain
@@ -3391,16 +3391,16 @@ def build_server(
         @mcp.tool(
             name=ORGANIZATION_CREATE,
             description=(
-                "Create or replace this mosquitto domain's organization. The "
-                "profiles are written to this home's `slife2.yaml` as the "
-                "publishing copy and published as the retained document every "
-                "home in the `{org}/{unit}` namespace reads. `profiles` is the "
+                "Create or replace this domain's organization. The profiles "
+                "are written to this home's `slife2.yaml` as the publishing "
+                "copy and published as the retained document every home in the "
+                "`{org}/{unit}` namespace reads. `profiles` is the "
                 "`organization.profiles` shape: "
                 "`{profile: {mesh, posts}}` and "
                 "`{post: {description, principal, approvals}}`. Omit it to "
                 "publish the profiles this home already has. A run takes one "
-                "with `--post post.profile`; `replace` is required to overwrite "
-                "a document another home published."
+                "with `peer_agent_take_post`; `replace` is required to "
+                "overwrite a document another home published."
             ),
             meta=FOR_THE_MODEL,
         )
@@ -3415,6 +3415,13 @@ def build_server(
             replaces every profile at once.  The file is written before the
             broker is told, so a publish that fails leaves a durable copy the
             plugin can retry from.
+
+            Args:
+                profiles: The whole organization: `{profile: {mesh, posts}}`,
+                    each post `{description, principal, approvals}`. Omit to
+                    publish the profiles this home already has.
+                replace: True overwrites a document another home published;
+                    False refuses to take it over.
             """
             config = live()
             organization = config.organization
@@ -3433,8 +3440,7 @@ def build_server(
                 "List the organizations this home knows: one profile is one "
                 "organization, with its mesh, its posts, and — for the "
                 "organization this run holds — which posts are filled and by "
-                "whom. The run picks one with `--post post.profile` or "
-                "`peer_agent_take_post`."
+                "whom. The run picks one with `peer_agent_take_post`."
             ),
             meta=FOR_THE_MODEL,
         )
@@ -3526,6 +3532,13 @@ def build_server(
         async def organization_get(
             ctx: Context, profile: str = "", post: str = ""
         ) -> dict[str, Any]:
+            """Read the organization, one profile, or one post's charter.
+
+            Args:
+                profile: The profile to read; empty reads every profile.
+                post: The post to read; requires `profile`. Empty reads the
+                    whole profile.
+            """
             organization = live().organization
             if post and not profile:
                 raise ToolError("organization_get: a post is read with its profile.")
@@ -3592,9 +3605,9 @@ def build_server(
             name=ORGANIZATION_SET,
             description=(
                 "Add or replace one post in the domain's organization and "
-                "publish the document. `profile` is created when it is new; an "
-                "approval class is `machine` or `human`, and a class with no "
-                "rule takes `default`."
+                "publish the document. `profile` is created when it is new. "
+                "`approvals` maps each approval class to `machine` or "
+                "`human`; `default` is the fallback for a class with no rule."
             ),
             meta=FOR_THE_MODEL,
         )
@@ -3604,14 +3617,25 @@ def build_server(
             post: str,
             description: str,
             principal: str = "",
-            approvals: dict[str, str] | None = None,
+            approvals: dict[str, Literal["machine", "human"]] | None = None,
         ) -> dict[str, Any]:
+            """Add or replace one post in the organization and publish it.
+
+            Args:
+                profile: The profile the post is in; created when it is new.
+                post: The post to add or replace.
+                description: What the post is for.
+                principal: Who holds authority over the post; empty for none.
+                approvals: Approval classes mapped to `machine` or `human`;
+                    `default` is the fallback for a class with no rule. Omit
+                    for no rules.
+            """
             if not profile or not post:
                 raise ToolError("organization_set: `profile` and `post` are required.")
             if not is_profile_name(profile):
                 raise ToolError(
                     f"{profile!r} is not a profile name — a profile is written "
-                    f"after the last dot of `--post post.profile`, so it is "
+                    f"after the last dot of `post.profile`, so it is "
                     f"letters, digits, `_` and `-`."
                 )
             if not is_member_name(post):
@@ -3645,6 +3669,13 @@ def build_server(
         async def organization_remove(
             ctx: Context, profile: str, post: str = ""
         ) -> dict[str, Any]:
+            """Remove one post, or a whole profile when `post` is empty.
+
+            Args:
+                profile: The profile to remove the post from, or to remove
+                    when `post` is empty.
+                post: The post to remove; empty removes the whole profile.
+            """
             config = live()
             current = organization_profiles_mapping(config.organization.profiles)
             if profile not in current:
@@ -3672,22 +3703,26 @@ def build_server(
             name=net.tool(TAKE_POST),
             description=(
                 "Clock in: take a post in this home's organization for the rest "
-                "of this run — the dynamic half of what `--post` does at "
-                "launch. `post` is `POST.PROFILE` (for example `coder.dev`); a "
-                "bare post uses the home's only profile. The prompt, the card, "
-                "the roster and `_approve` follow the new role from the next "
-                "turn. `peer_agent_leave_post` is how a run clocks off."
+                "of this run. `post` is `POST.PROFILE` (for example "
+                "`coder.dev`); a bare post uses the home's only profile. The "
+                "prompt, the card, the roster and `_approve` follow the new "
+                "role from the next turn. `peer_agent_leave_post` is how a run "
+                "clocks off."
             ),
             meta=FOR_THE_MODEL,
         )
         async def peer_agent_take_post(ctx: Context, post: str) -> dict[str, Any]:
             """Clock in: take a post for the rest of this run.
 
-            **The dynamic half of `--post`.**  `post` is `POST.PROFILE` (for
-            example `coder.dev`); a bare post uses the home's only profile.  The
-            claim records the role, so the next turn's prompt, card, roster and
-            approval rules follow — the name, the conversation and its memory do
-            not move.  `peer_agent_leave_post` is the way back to classic.
+            `post` is `POST.PROFILE` (for example `coder.dev`); a bare post
+            uses the home's only profile.  The claim records the role, so the
+            next turn's prompt, card, roster and approval rules follow — the
+            name, the conversation and its memory do not move.
+            `peer_agent_leave_post` is the way back to no post.
+
+            Args:
+                post: `POST.PROFILE` (for example `coder.dev`); a bare post
+                    uses the home's only profile.
             """
             agent = post_binder(ctx, "take")
             try:
@@ -3697,17 +3732,17 @@ def build_server(
             if not desired:
                 raise ToolError(
                     "a post is required — `peer_agent_leave_post` is how a run "
-                    "goes back to classic."
+                    "leaves its post."
                 )
             return await bind_post(agent, desired, profile)
 
         @mcp.tool(
             name=net.tool(LEAVE_POST),
             description=(
-                "Clock off: leave the post this run holds and return to "
-                "classic. The claim is cleared, the card advertises no role, "
-                "and the next turn's prompt, `_approve` schema and approval "
-                "rules are the classic ones again."
+                "Clock off: leave the post this run holds and return to no "
+                "post. The claim is cleared, the card advertises no role, and "
+                "the next turn's prompt, `_approve` schema and approval rules "
+                "are the defaults again."
             ),
             meta=FOR_THE_MODEL,
         )
@@ -3724,7 +3759,7 @@ def build_server(
     async def peer_agent_task_response(
         ctx: Context,
         agent_name: str,
-        task_id: str = "",
+        task_id: str,
         outcome: Literal[
             "completed", "failed", "rejected", "input_required", "auth_required"
         ] = "completed",
@@ -3754,7 +3789,7 @@ def build_server(
         decision, so a file cannot be returned with it.
 
         Args:
-            agent_name: The peer from the marker — it is the return value's `peer`.
+            agent_name: The sender the marker names; the answer carries it as `peer`.
             task_id: The task's id, from the marker.
             outcome: completed, failed, rejected, input_required, auth_required.
             message: The result, the failure's reason, or the question.
@@ -3844,9 +3879,9 @@ def build_server(
         kind of block a first message does.
 
         Args:
-            agent_name: The peer that paused the task, by name from the roster.
+            agent_name: The member that paused the task, by name from the roster.
             task_id: The paused task's id, from the line that named it.
-            message: The input the peer asked for.  May be empty when `files`
+            message: The input it asked for.  May be empty when `files`
                 is the whole input.
             files: Local paths or `http(s)` URLs to send with the input.
         """
@@ -3900,7 +3935,7 @@ def build_server(
         be withdrawn too.
 
         Args:
-            agent_name: The peer the task is with, by name.
+            agent_name: The member the task is with, by name.
             task_id: The task's id, from the send's answer or its marker.
         """
         sender, mine = speaker(ctx)
@@ -4610,82 +4645,66 @@ _TOOL_TEXTS: dict[str, str] = {
         "Send a message to {them}. **A reply is this call**: ending a turn\n"
         "sends nothing to the other side.\n"
         "\n"
-        "`message_type` decides what it is. 'task_request' (the default) asks for\n"
-        "work and returns an id straight away — the answer arrives later, on its\n"
-        "own, as a {marker} of type 'task_response'. Never wait for it and\n"
-        "never poll: there is nothing to poll. 'message' is a plain conversation —\n"
-        "no task, no completion, and the reply arrives as a message.\n"
+        "`message_type` selects the kind: 'task_request' (default) asks for work\n"
+        "and returns an id; the answer arrives later as a {marker} of type\n"
+        "'task_response'. Never wait or poll. 'message' is a plain conversation\n"
+        "whose reply arrives as a message. Answer a task that ends waiting for you\n"
+        "with `{task_response}`; resume one the {other} paused with `{continue_tool}`.\n"
         "\n"
-        "**A task that ends waiting for you is answered with `{task_response}`;\n"
-        "a task you sent that the peer paused is resumed with `{continue_tool}`.**\n"
-        "Neither is a message type here.\n"
+        "`status` is 'unverified' — acceptance, not delivery — until a reply\n"
+        "arrives; a notice arrives if the message is never acknowledged. {addressing}\n"
         "\n"
-        "The id and `status` are about *acceptance*, not delivery: it has\n"
-        "been handed to the network when this returns, so `status` is\n"
-        "'unverified' until a reply arrives, and a notice arrives here if the\n"
-        "message is never acknowledged. {addressing}\n"
-        "\n"
-        "`files` sends files with the message: local paths (relative to your\n"
-        "data directory) or `http(s)` URLs. A local file travels as bytes; a\n"
-        "URL travels as a reference. The receiver stores each file and gets\n"
+        "`files` sends local paths (relative to your data directory) or\n"
+        "`http(s)` URLs (bytes vs a reference); the receiver stores each and gets\n"
         "its path in the message. At most 8 files, 8 MB each, 16 MB together."
     ),
     TASK_RESPONSE: (
         "Settle the round of a task somebody sent you.\n"
         "\n"
-        "`outcome` is what became of it. 'completed' means the work is done and\n"
-        "`message` is the result; 'failed' is an error; 'rejected' means you\n"
-        "declined it. Those three end the task. 'input_required' (or\n"
-        "'auth_required') pauses it instead: `message` is what you need from the\n"
-        "peer, the task stays open, and the peer continues it later.\n"
+        "`outcome`: 'completed' (`message` is the result), 'failed', or 'rejected'\n"
+        "end it; 'input_required' or 'auth_required' pauses it with `message` as\n"
+        "the question, open until the {other} continues it.\n"
         "\n"
-        "`task_id` is the {marker} marker's id — a type 'task_request' first\n"
-        "round or a type 'task_input' continuation. One round settles once; an\n"
-        "interrupted task cannot be settled again until the peer continues it.\n"
+        "`task_id` is the {marker} marker's id (a first 'task_request' or a\n"
+        "'task_input' continuation). One round settles once; an interrupted task\n"
+        "cannot be settled again until continued. `agent_name` is the {other} the\n"
+        "marker names. The answer says whether the task is 'closed' or 'open'.\n"
         "\n"
-        "`agent_name` is the peer the marker names. The answer says whether the\n"
-        "task is now 'closed' or still 'open'.\n"
-        "\n"
-        "`files` returns files with a `completed` result: local paths or\n"
-        "`http(s)` URLs, sent as bytes or as a reference. The peer stores each\n"
-        "file and names its path in the completion line. At most 8 files, 8 MB\n"
-        "each, 16 MB together; a failure, a refusal, a question and an approval\n"
-        "carry no files."
+        "`files` returns files with `completed` only — local paths or `http(s)`\n"
+        "URLs, bytes or a reference; the {other} stores each and names its path.\n"
+        "At most 8 files, 8 MB each, 16 MB together."
     ),
     CONTINUE_TASK: (
-        "Continue a task you sent to {them} that the peer paused for input.\n"
+        "Continue a task the {other} paused for input. Send the input to {them}.\n"
         "\n"
-        "`task_id` is the id on the line that said the task was paused;\n"
-        "`message` is the input it asked for. The task keeps its identity and\n"
-        "its context; the peer resumes the same task. Do not send a new task\n"
-        "instead — that would be a second job.\n"
+        "`task_id` is the id on the pause line; `message` is the input it asked\n"
+        "for. The task keeps its identity and context; the {other} resumes the\n"
+        "same task — do not send a new task instead.\n"
         "\n"
-        "Only an interrupted task can be continued: a running, ended or unknown\n"
+        "Only an interrupted task can be continued; a running, ended or unknown\n"
         "task is refused. The result arrives later as a {marker} of type\n"
-        "'task_response', and a notice arrives here if the peer is never reached.\n"
+        "'task_response', with a notice if the {other} is never reached.\n"
         "\n"
-        "`files` sends files with the input — local paths or `http(s)` URLs,\n"
-        "bytes or a reference, under the same 8-file / 8 MB / 16 MB limits as\n"
-        "a first message."
+        "`files` takes local paths or `http(s)` URLs (bytes or a reference), under\n"
+        "the same 8-file / 8 MB / 16 MB limits."
     ),
     CANCEL_TASK: (
         "Withdraw a task you sent to {them}.\n"
         "\n"
         "{withdraw}\n"
         "\n"
-        "`status` is the answer: 'cancelled' when the withdrawal went out,\n"
-        "'completed'/'failed'/'cancelled'/'rejected' when the task had already\n"
-        "ended (a finished result is never lost by asking), or 'not_found' for\n"
-        "an id you never sent. An interrupted task is not ended, so it can be\n"
-        "withdrawn too."
+        "`status` is 'cancelled' when the withdrawal went out, the task's ending\n"
+        "('completed'/'failed'/'cancelled'/'rejected') when it had already ended —\n"
+        "a finished result is never lost by asking — or 'not_found' for an id you\n"
+        "never sent. An interrupted task is not ended, so it can be withdrawn too."
     ),
     LIST: (
         "List {roster}.\n"
         "\n"
-        'Every card is `{{"agent_name": …, "status": "online"|"offline"}}` — a\n'
-        "peer whose card carried no status property also has\n"
-        '`"presence": "assumed"` — and `status` on the first one is your own\n'
-        "state on this network.\n"
+        'Every card is `{{"agent_name": …, "status": "online"|"offline"}}` — a '
+        "{other}\n"
+        'whose card carries no status property also has `"presence": "assumed"` —\n'
+        "and `status` on the first one is your own state on this network.\n"
         "\n"
         "{offline}\n"
         "\n"
@@ -4694,98 +4713,92 @@ _TOOL_TEXTS: dict[str, str] = {
     BROADCAST: (
         "Send a fire-and-forget event to {everyone}.\n"
         "\n"
-        "Nobody answers one and it is delivered at most once, so it is for\n"
-        "information somebody may act on and not for anything you need a reply\n"
-        "to — use `{send}` for that. It arrives as a {marker} of type\n"
-        "'broadcast', with no task and no completion."
+        "Nobody answers one and it is delivered at most once — for information\n"
+        "somebody may act on, not anything needing a reply; use `{send}` for that.\n"
+        "It arrives as a {marker} of type 'broadcast', with no task and no completion."
     ),
     TASK_LIST: (
         "List the tasks you have open on {name}.\n"
         "\n"
-        "A task is open while it is waiting for an answer ('sent') or while an\n"
-        'answer is owed (\'received\'). Every row is `{{"task_id": …, "member": …,\n'
-        '"direction": "sent"|"received", "status": …, "since": …}}`, and `member`\n'
-        "is the name the task is with — what `{send}`, `{continue_tool}` and\n"
+        "A task is open while it waits for an answer ('sent') or an answer is owed\n"
+        "('received'). Each row is `{{task_id, member, direction, status, since}}`;\n"
+        "`member` is who it is with — the name `{send}`, `{continue_tool}` and\n"
         "`{cancel}` address.\n"
         "\n"
-        "`status` is 'pending' for a task still running, 'interrupted' for one\n"
-        "paused for input (the row's `question` says what it wants; continue it\n"
-        "with `{continue_tool}`), or 'unreachable' for a task you sent that was never\n"
-        "acknowledged — a late answer can still arrive, so check before sending\n"
-        "it again.\n"
+        "`status` is 'pending' (running), 'interrupted' (paused for input; the row's\n"
+        "`question` says what it wants — continue with `{continue_tool}`), or\n"
+        "'unreachable' (never acknowledged; a late answer may still arrive, so\n"
+        "check before re-sending).\n"
         "\n"
         "An answer that already arrived is not listed; it is in this conversation."
     ),
     GROUP_SET: (
         "Create a group chat from the {group_them} you name. **You become its\n"
         "owner.** `members` is every other member (at least one); you are added\n"
-        "automatically, and nobody has to accept. Calling this again on a group\n"
-        "you own replaces the roster — anyone you omit is removed, so pass the\n"
-        "existing members too (`{group_member_list}` lists them). Only the\n"
-        "owner can change the roster; a member leaves with `{group_leave}`.\n"
+        "automatically. Calling this again on a group you own replaces the roster\n"
+        "— anyone you omit is removed, so pass the existing members too\n"
+        "(`{group_member_list}` lists them). Only the owner can change the roster;\n"
+        "a member leaves with `{group_leave}`.\n"
         "\n"
-        "Every member's group list learns the roster from a group-set event.\n"
-        "That notice is fire-and-forget: a member not on the network now may\n"
-        "miss it, but the next group message updates their group list."
+        "Every member's group list learns the roster from a group-set event. That\n"
+        "notice is fire-and-forget: a member not on the network now may miss it,\n"
+        "but the next group message updates their group list."
     ),
     GROUP_LIST: (
         "List the group chats this conversation knows — ones you made and ones\n"
         "you were pulled into.\n"
         "\n"
-        'Every row is `{{"group": …, "owner": …, "role": "owner"|"member"}}`.\n'
-        "`role` says whether the group is yours to change or disband. The\n"
-        "members are a separate read: `{group_member_list}`. This is what this\n"
-        "conversation has persisted locally, not a live check of who is connected.\n"
-        "\n"
-        "`error` says when the network's section is absent."
+        "Every row is `{{group, owner, role}}`; `role` (`owner` or `member`) says\n"
+        "whether the group is yours to change or disband. Members are a separate\n"
+        "read: `{group_member_list}`. This is this conversation's persisted\n"
+        "knowledge, not a live check of who is connected. `error` says when the\n"
+        "network's section is absent."
     ),
     GROUP_MEMBER_LIST: (
         "List the members of a group this conversation knows.\n"
         "\n"
-        "Returns `group`, `owner`, `members` (including the owner), your `role`\n"
-        "(`owner` or `member`) and `error`. This is the separate member read,\n"
-        "as in a chat app: the message marker does not repeat the roster, so a\n"
-        "large group is not copied into every message. `{group_list}` shows\n"
-        "the groups you know. Membership is not activity: a member that never\n"
-        "answers is still a member. This is what this conversation has\n"
-        "persisted locally, not a live check of who is connected."
+        "Returns `group`, `owner`, `members` (including the owner), `role`\n"
+        "(`owner` or `member`) and `error`. This is the separate member read: the\n"
+        "message marker does not repeat the roster. Membership is not activity — a\n"
+        "member that never answers is still a member. Persisted locally, not a\n"
+        "live check of who is connected."
     ),
     GROUP_REMOVE: (
         "Disband a group you own.\n"
         "\n"
-        "Only the owner can do this; a member's way out is `{group_leave}`,\n"
-        "which hands the group on rather than ending it. The members are\n"
-        "notified and the group disappears from your list."
+        "Only the owner can do this; a member's way out is `{group_leave}`, which\n"
+        "hands the group on rather than ending it. The members are notified and the\n"
+        "group disappears from your list."
     ),
     GROUP_LEAVE: (
         "Leave a group you are in — your own decision, no one's approval.\n"
         "\n"
-        "If you are the owner, ownership passes to the first remaining member;\n"
-        "if nobody remains, the group is disbanded. The other members are\n"
-        "notified, and the group disappears from your list."
+        "If you are the owner, ownership passes to the first remaining member; if\n"
+        "nobody remains, the group is disbanded. The other members are notified, and\n"
+        "the group disappears from your list."
     ),
     GROUP_SEND_MESSAGE: (
         "Send a message to every other member of a group you belong to.\n"
         "\n"
-        "**A reply is this call**: ending a turn sends nothing. You are never\n"
-        "one of the recipients. A group whose only member is you is empty, and\n"
-        "a send there is refused: nobody would receive it. The message arrives\n"
-        "with a {group_marker}\n"
-        "naming `from` (the sender), the group and its owner. The members are a\n"
-        "separate read — `{group_member_list}` — so a large group is not\n"
-        "repeated in every message. Address people with `@name`, as in a\n"
-        "WeChat group: `@jack` names a member, `@jack @jill` names several,\n"
-        "and `@all` — `@所有人` when the group speaks Chinese — addresses\n"
-        "everyone. A mention is attention, not delivery — every other\n"
-        "member still receives the message. Delivery is fire-and-forget — no\n"
-        "task, no completion — so a member that is not on the network now may\n"
-        "miss it. **A group chat is casual**: nobody has to answer, and silence\n"
-        "is not 'pending' or 'undelivered'. Use `{send}` when you need an\n"
-        "answer.\n"
+        "**A reply is this call**: ending a turn sends nothing. You are never one of\n"
+        "the recipients. A group whose only member is you is empty, and a send\n"
+        "there is refused.\n"
         "\n"
-        "`files` sends files to every other member: local paths or `http(s)`\n"
-        "URLs, under the same 8-file / 8 MB / 16 MB limits. Each recipient\n"
-        "stores the batch under its own directory and reads the paths in the\n"
+        "The message arrives with a {group_marker} naming "
+        "`from` (the sender), the group and its owner.\n"
+        "The members are a separate read — `{group_member_list}` — so a large\n"
+        "group is not repeated in every message. Address people with `@name`, as\n"
+        "in a WeChat group: `@jack` names a member, `@jack @jill` names several,\n"
+        "and `@all` — `@所有人` when the group speaks Chinese — addresses everyone.\n"
+        "A mention is attention, not delivery — every other member "
+        "still receives the message. Delivery is fire-and-forget — no task, no\n"
+        "completion — so a\n"
+        "member not on the network now may miss it. **A group chat is casual**:\n"
+        "nobody has to answer, and silence is not 'pending' or 'undelivered'. Use\n"
+        "`{send}` when you need an answer.\n"
+        "\n"
+        "`files` sends local paths or `http(s)` URLs under the same 8-file / 8 MB /\n"
+        "16 MB limits; each recipient stores the batch and reads the paths in the\n"
         "message. A message may be files alone."
     ),
 }
@@ -4807,6 +4820,7 @@ _TOOL_TEXTS: dict[str, str] = {
 _NET_WORDS: dict[str, dict[str, str]] = {
     REMOTE.key: {
         "them": "another peer agent",
+        "other": "peer",
         "everyone": "every peer agent",
         "roster": "the peer agents — you first, then each by name",
         "name": "the peer network",
@@ -4848,6 +4862,7 @@ _NET_WORDS: dict[str, dict[str, str]] = {
             "another member of your subagent network —\n"
             "one of the subagents in it, or your agent if you are one of them"
         ),
+        "other": "member",
         "everyone": "every member of your subagent network",
         "roster": (
             "the members of your subagent network —\nyou first, then each by name"

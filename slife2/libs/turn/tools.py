@@ -365,6 +365,7 @@ META_PARAMS = (TIMEOUT_PARAM, BACKGROUND_PARAM, APPROVE_PARAM)
 META_PROPERTIES: dict[str, Any] = {
     TIMEOUT_PARAM: {
         "type": "number",
+        "exclusiveMinimum": 0,
         "description": "Seconds this call may take; a positive, finite number.",
     },
     BACKGROUND_PARAM: {

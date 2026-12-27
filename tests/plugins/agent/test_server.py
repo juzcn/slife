@@ -496,6 +496,36 @@ async def test_the_server_exposes_its_own_tools(context, hub) -> None:
 
 
 @pytest.mark.asyncio
+async def test_the_plan_schema_states_the_items_it_accepts(context, hub) -> None:
+    """**The plan item's rules are the schema's**, not only the description's:
+    the model sees the two fields, the four statuses and the caps where it
+    writes the call."""
+    async with Client(
+        build_server(
+            default_config(),
+            context_client=context,
+            hub_client=hub,
+            backend=FakeBackend(),
+        )
+    ) as client:
+        tools = {tool.name: tool for tool in await client.list_tools()}
+
+    items = tools["plan_write"].input_schema["properties"]["items"]
+    assert items["maxItems"] == 24
+    entry = items["items"]
+    assert entry["additionalProperties"] is False
+    assert entry["required"] == ["text", "status"]
+    assert entry["properties"]["status"]["enum"] == [
+        "pending",
+        "active",
+        "done",
+        "blocked",
+    ]
+    assert entry["properties"]["text"]["maxLength"] == 200
+    assert entry["properties"]["text"]["pattern"] == "^[^\\r\\n]+$"
+
+
+@pytest.mark.asyncio
 async def test_the_background_tools_are_ordinary_model_tools(context, hub) -> None:
     """**The task table is this process's, and the model still reaches it.**
 

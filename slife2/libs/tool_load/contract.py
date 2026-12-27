@@ -26,6 +26,12 @@ from slife2.libs.live_context.contract import MessagesPolicy
 #: about slife2 is a reason to differ.
 DEFAULT_TOOL_LOAD = 100
 
+#: How many names one `func_tool_load` call may carry.  Each name is its own
+#: catalogue write and embedding call — the loop is a `for` over a hop rather
+#: than a batch — and a load past the configured budget evicts the least
+#: recently used tools, so one call asks for the names it needs now.
+MAX_LOAD_NAMES = 50
+
 #: The tools every configuration starts with in the model's list, **and the one
 #: part of `tool_schema.tool_load.autoload` that is not the operator's choice**.
 #: The selected `messages.live_context` policy adds its own required tools on

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from slife2.libs.tool_load.contract import ToolLoadTool
+from slife2.libs.tool_load.contract import MAX_LOAD_NAMES, ToolLoadTool
 from slife2.libs.turn.tools import FUNC_TOOL_LOAD, FUNC_TOOL_UNLOAD
 
 FUNC_TOOL_LOAD_PARAMETERS: dict[str, Any] = {
@@ -18,6 +18,8 @@ FUNC_TOOL_LOAD_PARAMETERS: dict[str, Any] = {
         "names": {
             "type": "array",
             "items": {"type": "string"},
+            "minItems": 1,
+            "maxItems": MAX_LOAD_NAMES,
             "description": (
                 "The tool names, as `tool_search` reports them: bare for "
                 "slife2's own tools, '{server}__{tool}' for a server's. One or "
@@ -35,9 +37,11 @@ FUNC_TOOL_LOAD_PARAMETERS: dict[str, Any] = {
 FUNC_TOOL_LOAD_DESCRIPTION = (
     "Put tools into the list you are shown before each request. A name from "
     "`tool_search` can be called without loading; loading is what keeps it in "
-    "that list. The answer names what was `loaded`, what was `refused` (with a "
-    "reason for each refusal), and what was `unloaded`. Loading past the cap "
-    "automatically evicts the least recently used tool(s)."
+    "that list. Send at most "
+    f"{MAX_LOAD_NAMES} names per call. The answer names what was `loaded`, "
+    "what was `refused` (with a reason for each refusal), and what was "
+    "`unloaded`. Loading past the configured list budget evicts the least "
+    "recently used tool(s) and names them in `unloaded`."
 )
 
 FUNC_TOOL_UNLOAD_PARAMETERS: dict[str, Any] = {
@@ -46,6 +50,7 @@ FUNC_TOOL_UNLOAD_PARAMETERS: dict[str, Any] = {
         "names": {
             "type": "array",
             "items": {"type": "string"},
+            "minItems": 1,
             "description": (
                 "The tools to take out of your list, as `tool_search` reports "
                 "them. One or several."

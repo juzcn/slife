@@ -1001,16 +1001,17 @@ def build_server(
                 datetime, or one of: today, yesterday, tomorrow, now,
                 last|this week|month|quarter|year, or '<N> day(s)|week(s)|month(s)|year(s) ago'.
                 Omit for no lower bound.
-            until: Upper bound on the same grammar. A date means the whole day.
-                Omit for no upper bound.
+            until: Upper bound — an ISO date or datetime, or one of: today,
+                yesterday, tomorrow, now,
+                last|this week|month|quarter|year, or '<N> day(s)|week(s)|month(s)|year(s) ago'.
+                A date means the whole day. Omit for no upper bound.
             limit: How many turns this page may hold. Omit for the default
                 page; zero or less means the same.
             offset: How many turns to skip — that is how you page back.
 
         Returns:
-            `entries` — `turn_id`, `created_at`, `user_message` and
-            `assistant_message` per turn — and `total`, how many turns match the
-            filters, so `offset + len(entries) < total` says whether more remain.
+            `entries` (`turn_id`, `created_at`, `user_message`, `assistant_message`
+            per turn), `total`, `limit` and `offset`.
         """
         # `read_store_for` and not `store_of`: reading history needs the turn
         # table and nothing else, so it must not need an embedding model.  A
@@ -1096,22 +1097,18 @@ def build_server(
     ) -> dict[str, Any]:
         """Search your own history by what a turn was about, or by what it did.
 
-        Words and meaning decide the answer together: `keywords` are the words
-        and exact strings a turn is found by — what was asked and answered, and
-        the tool calls and their results — and `sentences` are what it was
-        about. A path, a command, an error string or a tool name from the record
-        is therefore as searchable as the subject the turn discussed. A turn
-        both find ranks first. Each hit is the one line `turn_list` gives, plus
-        `similarity` — the meaning score when meaning measured the turn, `null`
-        when only its words matched. Read one whole with `turn_read`.
+        `keywords` are words and exact strings from what was asked, answered,
+        tools called and their results; `sentences` are what it was about.
+        Words and meaning combine; a turn found by both ranks first. Each hit is
+        the one line `turn_list` gives, plus `similarity` (the meaning score, or
+        `null` when only its words matched). Read one whole with `turn_read`.
 
         **A hit need not contain the keywords.**  Meaning ranks the nearest
-        turns whether or not they carry them, and a low `similarity` says the
-        words were not found; there is no exact-only mode, so a nonsense query
-        can come back with the history's closest turns.
+        turns whether or not they carry them; there is no exact-only mode.
 
-        The whole log is searched by default, the turns the conversation is
-        already running on included; `exclude_context` leaves those out.
+        The whole log is searched by default, including turns the conversation
+        already runs on; `exclude_context` leaves those out. Give at least one
+        keyword or sentence; both empty is refused — `turn_list` is the browse.
 
         Args:
             keywords: Words to look for — names, paths, an exact string. They
@@ -1124,21 +1121,20 @@ def build_server(
                 datetime, or one of: today, yesterday, tomorrow, now,
                 last|this week|month|quarter|year, or '<N> day(s)|week(s)|month(s)|year(s) ago'.
                 Omit for no lower bound.
-            until: Upper bound on the same grammar. A date means the whole day.
-                Omit for no upper bound.
+            until: Upper bound — an ISO date or datetime, or one of: today,
+                yesterday, tomorrow, now,
+                last|this week|month|quarter|year, or '<N> day(s)|week(s)|month(s)|year(s) ago'.
+                A date means the whole day. Omit for no upper bound.
             limit: How many hits this page may hold.
             exclude_context: Leave the turns the conversation is already
                 running on out of the answer. False by default: a turn in the
                 context is still one you may want to read or name.
 
         Returns:
-            The one search answer: `results` — `turn_id`, `created_at`,
-            `user_message`, `assistant_message` and `similarity` per hit, in
-            the order the search ranked them — `best` (the highest meaning
-            score on the page, `null` when no hit was scored by meaning),
-            `confidence` (`sure`, `weak` or `none`: how sure this page is),
-            `browsed` (always false here; `turn_list` is the browse) and
-            `limit` (the page size this answer was cut to).
+            The one search answer: `results` (`turn_id`, `created_at`, `user_message`,
+            `assistant_message`, `similarity`), `best`, `confidence` (`sure`, `weak`,
+            `none`), `browsed` (always false here; `turn_list` is the browse) and
+            `limit`.
         """
         agent, subagent = _caller(ctx)
         words = [word for word in (keywords or []) if terms(word)]
@@ -1245,12 +1241,14 @@ def build_server(
 
         Args:
             turn_id: The turn to annotate; omit for the turn being run.
-            summary: What the turn was about, in a sentence or two.
-            tags: Comma-separated words to file it under.
+            summary: What the turn was about, in a sentence or two. Empty
+                clears the summary; omit to keep it.
+            tags: Comma-separated words to file it under. Empty clears the
+                tags; omit to keep them.
 
         Returns:
-            `status` — `captured` for the turn being run, `updated` for one
-            written now — and `turn_id`, which is `null` for a captured one.
+            `status` (`captured` for the running turn, `updated` for a written one)
+            and `turn_id` (`null` for a captured one).
         """
         agent, subagent = _caller(ctx)
         # **`None` means "not named", `""` means "clear this field".**  The

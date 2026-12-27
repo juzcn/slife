@@ -345,11 +345,8 @@ def register_tools(mcp: FastMCP, homes: Homes[Documents]) -> None:
             offset: How many entries to skip — that is how you page.
 
         Returns:
-            `commands` — one row per entry, each with `name`, `state` (`on` or
-            `off`), `command`, `description` when the entry has one, `install`
-            when it has one, and `missing_program` when the program is absent —
-            and `total`, `limit` and `offset`, so
-            `offset + len(commands) < total` says whether more remain.
+            `commands` (each with `name`, `state`, `command`, optional `description`,
+            `install` and `missing_program`), `total`, `limit` and `offset`.
         """
         written = await off_loop(configfile.read_section, SECTION)
         rows = [_describe(name, raw) for name, raw in written.items()]
@@ -419,7 +416,7 @@ def register_tools(mcp: FastMCP, homes: Homes[Documents]) -> None:
             name: The key it is recorded under.
 
         Returns:
-            `name` and `removed`, which a success makes true.
+            `name` and `removed` (`true`).
         """
         if name not in await off_loop(configfile.read_section, SECTION):
             # **Refused by raising, for `cli_set`'s reason**: returned as
@@ -443,8 +440,7 @@ def register_tools(mcp: FastMCP, homes: Homes[Documents]) -> None:
                 switched off.
 
         Returns:
-            `name`, `enabled`, and `state` — `on` or `off` — which is the same
-            word the listing's rows carry.
+            `name`, `enabled`, `state` (`on` or `off`).
         """
         if name not in await off_loop(configfile.read_section, SECTION):
             # The same refusal as `cli_remove`'s, and for the same reason: a

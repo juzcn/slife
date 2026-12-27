@@ -14,7 +14,6 @@ import pytest
 
 from slife2.helpers import timeutil
 from slife2.helpers.timeutil import BOUND_GRAMMAR, InvalidTimeBound, normalize_bound
-from tests.fakes import StubEmbedder
 
 pytestmark = pytest.mark.unit
 
@@ -422,23 +421,40 @@ def test_the_tool_tells_the_model_the_grammar_it_implements() -> None:
     Compared with whitespace collapsed, because the sentence is wrapped in the
     source and arrives unwrapped.
     """
-    assert _flat(BOUND_GRAMMAR) in _flat(_since_schema("turn_list")["description"])
-    assert _flat(BOUND_GRAMMAR) in _flat(_since_schema("turn_search")["description"])
+    for plugin, tool in (
+        *(("context", name) for name in ("turn_list", "turn_search")),
+        *(
+            ("cabinet", name)
+            for name in (
+                "note_list",
+                "diary_list",
+                "file_list",
+                "report_list",
+                "cabinet_search",
+            )
+        ),
+    ):
+        for field in ("since", "until"):
+            schema = _bound_schema(plugin, tool, field)
+            assert _flat(BOUND_GRAMMAR) in _flat(schema["description"]), (
+                f"{tool}.{field}"
+            )
 
 
-def _since_schema(tool: str) -> dict:
-    """That tool's `since` as the model is handed it."""
+def _bound_schema(plugin: str, tool: str, field: str) -> dict:
+    """That tool's bound parameter as the model is handed it."""
     from fastmcp import Client
 
     from slife2.libs.host.config import default_config
-    from slife2.plugins.context.server import build_server
 
     async def read() -> dict:
-        async with Client(
-            build_server(default_config(), embedder=StubEmbedder())
-        ) as client:
+        if plugin == "context":
+            from slife2.plugins.context.server import build_server
+        else:
+            from slife2.plugins.cabinet.server import build_server
+        async with Client(build_server(default_config())) as client:
             (found,) = [one for one in await client.list_tools() if one.name == tool]
-        return found.input_schema["properties"]["since"]
+        return found.input_schema["properties"][field]
 
     return asyncio.run(read())
 

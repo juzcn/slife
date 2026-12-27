@@ -86,6 +86,14 @@ def test_the_kind_owns_its_load_and_unload_tools() -> None:
     assert unload.name == FUNC_TOOL_UNLOAD == "func_tool_unload"
     assert load.parameters["required"] == ["names"]
     assert unload.parameters["required"] == ["names"]
+    from slife2.libs.tool_load.contract import MAX_LOAD_NAMES
+
+    names = load.parameters["properties"]["names"]
+    assert names["minItems"] == 1
+    assert names["maxItems"] == MAX_LOAD_NAMES
+    assert unload.parameters["properties"]["names"]["minItems"] == 1
+    assert str(MAX_LOAD_NAMES) in load.description
+    assert "budget" in load.description, "the configurable list budget is named"
     assert "loaded" in load.description and "unloaded" in load.description
     assert "refused" in unload.description
 

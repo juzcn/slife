@@ -267,11 +267,8 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
             offset: How many entries to skip — that is how you page.
 
         Returns:
-            `apis` — one row per entry, each with `name`, `state` (`ready`,
-            `connecting`, `failed`, `idle`, `off` or `not held`), `description`
-            when the file has one, and `operations` or `error` when the link
-            has one — and `total`, `limit` and `offset`, so
-            `offset + len(apis) < total` says whether more remain.
+            `apis` (each with `name`, `state`, optional `description`, `operations` or
+            `error`), `total`, `limit` and `offset`.
         """
         return await list_entries(homes.current(), limit, offset, words=WORDS)
 
@@ -369,8 +366,7 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
             name: The API to remove — the key it is written under.
 
         Returns:
-            `name` and `removed` — true, because a name in neither the file nor
-            a live link is refused rather than answered.
+            `name` and `removed` (`true`).
         """
         return await remove_entry(homes.current(), name, words=WORDS, logger=logger)
 
@@ -386,10 +382,7 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
             enabled: True serves it; False stops it and keeps the entry.
 
         Returns:
-            `name`, `enabled`, `state`, and `operations` or `error` when the link
-            has one of them. Unlike `rest_api_set` there is no `config` — this
-            call changed only the switch — and no `unresolved`, because writing
-            the entry is what put the credential there.
+            `name`, `enabled`, `state`, and `operations` or `error` when present.
         """
         return await switch_entry(homes.current(), name, enabled, words=WORDS)
 

@@ -2739,29 +2739,26 @@ class AgentCore:
             "refused": refusals,
         }
 
-    async def write_plan(
-        self, ctx: Context, items: list[dict[str, str]]
-    ) -> dict[str, Any]:
+    async def write_plan(self, ctx: Context, items: plan.PlanInput) -> dict[str, Any]:
         """Write the whole plan for this conversation, replacing the one before.
 
         **Send every item every time.**  The list replaces the previous plan, so
         an omitted item is a dropped item; an empty list clears the plan.  The
         plan is replayed to you at the start of every turn and drawn for the
-        person watching, so keep it to the work in front of you: at most 24
-        items, each one line of at most 200 characters.
+        person watching, so keep it to the work in front of you.
 
         Args:
-            items: Every step, in order.  Each is `{text, status}`, where
-                `status` is `pending` (not started), `active` (being worked on
-                now), `done` (finished), or `blocked` (cannot proceed — put the
-                reason in the text).  No other fields.
+            items: Every step, in order.  Each is `{text, status}`; `status`
+                is `pending` (not started), `active` (being worked on now),
+                `done` (finished), or `blocked` (cannot proceed — put the
+                reason in the text).
 
         Returns:
             `items` as written, `done` (how many are `done`), and `total`.
         """
         agent, subagent = self._plan_conversation(ctx)
         try:
-            written = plan.write(agent, subagent, items)
+            written = plan.write(agent, subagent, [item.model_dump() for item in items])
         except plan.PlanError as exc:
             raise ToolError(str(exc)) from exc
         done = sum(1 for item in written if item["status"] == plan.DONE)

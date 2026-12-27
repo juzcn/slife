@@ -1466,6 +1466,51 @@ async def test_a_load_past_the_cap_evicts_the_least_recently_used_tool(
 
 
 @pytest.mark.asyncio
+async def test_a_load_past_a_small_cap_can_evict_several_tools_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The budget is the configured `threshold`, not the per-call name cap.
+
+    Loading two names when two old ones already fill a threshold of two evicts
+    both old ones and names both in `unloaded`: a load of several can unload
+    several, and a load that reaches the threshold without passing it evicts
+    none.
+    """
+    when = "2026-01-01T00:00:00+00:00"
+    monkeypatch.setattr("slife2.libs.store.catalogue.now", lambda: when)
+    async with Client(
+        hub_for(
+            connected={
+                "fake": lambda settings: upstream_server(),
+                "more": lambda settings: upstream_server(),
+            },
+            threshold=2,
+            load_fake_tools=False,
+            required_autoload=False,
+        )
+    ) as hub:
+        await hub.call_tool("list_tools", {})
+
+        when = "2026-01-02T00:00:00+00:00"
+        first = await call(
+            hub, "func_tool_load", {"names": ["fake__echo", "fake__boom"]}
+        )
+        when = "2026-01-03T00:00:00+00:00"
+        second = await call(
+            hub, "func_tool_load", {"names": ["more__echo", "more__boom"]}
+        )
+
+    assert first["ok"] is True, first["text"]
+    assert json.loads(first["text"])["unloaded"] == [], (
+        "two names at a threshold of two evict none"
+    )
+    assert second["ok"] is True, second["text"]
+    answer = json.loads(second["text"])
+    assert answer["loaded"] == ["more__echo", "more__boom"]
+    assert sorted(answer["unloaded"]) == ["fake__boom", "fake__echo"]
+
+
+@pytest.mark.asyncio
 async def test_a_stamp_that_cannot_be_written_is_said_not_swallowed(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

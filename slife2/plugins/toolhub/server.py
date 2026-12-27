@@ -248,7 +248,7 @@ from slife2.libs.store.catalogue import (
 )
 from slife2.libs.store.index import Embedder
 from slife2.libs.store.textindex import terms
-from slife2.libs.tool_load.contract import ToolLoadTool
+from slife2.libs.tool_load.contract import MAX_LOAD_NAMES, ToolLoadTool
 from slife2.libs.turn import attachments
 from slife2.libs.turn.tools import (
     FUNC_TOOL_LOAD as _FUNC_TOOL_LOAD,
@@ -370,13 +370,6 @@ INSTRUCTIONS = (
     "are connected. This server is called by the agent, not by a model: the "
     "tools it lists are what the agent offers onwards."
 )
-
-#: How many names one `func_tool_load` may carry.  Each name is its own
-#: catalogue write and its own embedding call — the loop is a `for` over a hop
-#: rather than a batch — and a load evicts what is over the budget, so a list
-#: longer than the budget holds is one the load itself trims at the price of
-#: embedding everything in it.
-MAX_LOAD_NAMES = 50
 
 
 def model_name(server: str, tool: str, category: str) -> str:
@@ -1847,7 +1840,8 @@ TOOL_SEARCH_PARAMETERS: dict[str, Any] = {
 TOOL_SEARCH_DESCRIPTION = (
     "Find a tool by what it does, across the whole catalogue — including MCP, "
     "REST API, CLI and SKILL tools. By default it includes tools already in "
-    "your list; `unloaded_only` narrows it to the rest. The answer is the one "
+    "your list; `unloaded_only` narrows it to the rest. Give at least one "
+    "keyword or sentence; both empty is refused. The answer is the one "
     "search answer: `results` (the tools in the order they are meant to be "
     "read — the caller's words first, then by meaning), `best` (the highest "
     "meaning score on the page, `null` when nothing was scored by meaning), "

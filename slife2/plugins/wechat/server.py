@@ -2128,8 +2128,8 @@ class Wechat:
     ) -> tuple[bytes, str]:
         """One outbound source as `(bytes, filename)`.
 
-        A local path (absolute, or relative to the data directory or the
-        agent's working directory) or a `data:` URI.  No `http(s)` fetch: a
+        A local path (absolute, or relative to the data directory or this
+        conversation's work directory) or a `data:` URI.  No `http(s)` fetch: a
         reply carrying media names bytes on this machine, and fetching an
         address a model wrote belongs to the tools that already guard it.
         """
@@ -2301,10 +2301,9 @@ def build_server(
         about ten minutes, and the login lasts about a day.
 
         Returns:
-            `state` — `waiting` for a code to be scanned, or `connected` when
-            there was already a login, in which case call `wechat_logout` first
-            to switch accounts — `qr`, the code to put in your reply, `qr_url`,
-            what the code encodes, and `seconds_left`, how long the code lasts.
+            `state` (`waiting`, or `connected` when already logged in — call
+            `wechat_logout` first to switch), `qr` (put in your reply), `qr_url`, and
+            `seconds_left`.
         """
         agent = plugin.caller(ctx)
         return await plugin.login(plugin.session(agent))
@@ -2317,22 +2316,12 @@ def build_server(
         `context_token` their conversation needs.
 
         Returns:
-            `connected` — whether a message can go out — `polling`, whether
-            messages are being watched for, and `hours_left` of the login's day.
-            `qr_state` is a login in progress: `waiting` for the code to be
-            scanned, `scanned` for one to be confirmed on the phone, `expired`
-            or `error`; call `wechat_login` again for a new code. `qr` is that
-            code drawn, and `qr_url` what it encodes — both empty unless a login
-            is waiting or scanned; a code refreshed after an expiry is here
-            rather than in the original login answer. `error` says what the
-            bridge reported wrong (the QR error, the reason a login was
-            forgotten, or the link's last error). `peer_wechat_id` and
-            `context_token` are who a reply goes to, and `heard_from` is whether
-            they wrote to you — false means nobody has, and that peer is the
-            account this login belongs to. `login_saved` and `login_error` say
-            whether the login file was written and why not; `cursor_saved` and
-            `cursor_error` say the same for the ack cursor — a failed cursor
-            write re-reads that part of the stream after a restart.
+            `connected` (a message can go out), `polling`, `hours_left`; `qr_state`
+            (`waiting`, `scanned`, `expired`, `error`), `qr` (drawn code), `qr_url`;
+            `error` (what the bridge reported wrong); `peer_wechat_id`, `context_token`
+            (who a reply goes to) and `heard_from` (whether they wrote to you);
+            `login_saved`/`login_error` for the login file, `cursor_saved`/`cursor_error`
+            for the ack cursor.
         """
         agent = plugin.caller(ctx)
         return await plugin.status(plugin.session(agent))
@@ -2351,9 +2340,8 @@ def build_server(
         An incoming message carries its peer and context token in a
         `[Wechat:{...}]` prefix: pass those back here and the reply lands in the
         conversation it belongs to. A turn that sends nothing reaches nobody. A
-        reply may be text, an image, a file, or text beside one or both: the
-        bridge sends one item per call, so a combined reply is several messages
-        in the order text, image, file.
+        reply carries at least one of `text`, `image` or `file`; text beside an
+        image or file is several messages, in the order text, image, file.
 
         Args:
             peer_wechat_id: The id to send to, from the message's marker or
@@ -2362,9 +2350,11 @@ def build_server(
             context_token: The conversation's token, from the same place. Empty
                 starts a new thread, which a first message wants.
             image: An image to send — a local path or a `data:` URI. A relative
-                path is relative to your data directory.
+                path is relative to your data directory or this conversation's
+                work directory.
             file: A file to send — a local path or a `data:` URI. A relative
-                path is relative to your data directory.
+                path is relative to your data directory or this conversation's
+                work directory.
 
         Returns:
             `sent` — true, because a send that did not land raises.
@@ -2388,9 +2378,8 @@ def build_server(
         arrive again after a new scan, which is how accounts are switched.
 
         Returns:
-            `logged_out` — true — and `login_removed`, whether the saved login
-            file is gone. When it is not, `login_file` says where it is, so a
-            person can remove it by hand.
+            `logged_out` (`true`) and `login_removed`; when false, `login_file` names
+            the file left on disk.
         """
         agent = plugin.caller(ctx)
         return await plugin.logout(plugin.session(agent))

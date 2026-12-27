@@ -130,6 +130,28 @@ async def test_the_schema_is_read_off_the_signature(isolated_runtime: Path) -> N
     assert "playbook" in (listed[USE_TOOL].description or "")
 
 
+@pytest.mark.asyncio
+async def test_the_write_schemas_state_the_files_and_draft_shape(
+    isolated_runtime: Path,
+) -> None:
+    """The model is shown `{path, content}` per file, not an open mapping, and
+    the draft's two optional requirement keys are the only ones it can send."""
+    async with Client(build_server(default_config())) as client:
+        listed = {tool.name: tool for tool in await client.list_tools()}
+
+    for name in ("skill_set", "skill_edit"):
+        entry = listed[name].input_schema["properties"]["files"]["items"]
+        assert entry["additionalProperties"] is False
+        assert entry["required"] == ["path", "content"]
+        assert set(entry["properties"]) == {"path", "content"}
+
+    draft = listed["skill_draft"].input_schema["properties"]
+    assert draft["steps"]["minItems"] == 1
+    requires = draft["requires"]["anyOf"][0]
+    assert requires["additionalProperties"] is False
+    assert set(requires["properties"]) == {"env", "bins"}
+
+
 # --- reading one --------------------------------------------------------------
 
 

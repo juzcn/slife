@@ -441,9 +441,9 @@ def build_server(
     ) -> str:
         """Say something out loud, into an audio file, and answer where it is.
 
-        **The file-to-file case.**  `input` names a text file to read when
-        `text` is empty; `output` names the audio file to write.  With neither
-        `text` nor `input`, there is nothing to say.
+        Pass `text` to say, or `input` to read the text from a file when
+        `text` is empty; with neither there is nothing to say.  `output` names
+        the audio file to write.
 
         Args:
             text: What to say.
@@ -494,12 +494,11 @@ def build_server(
     ) -> str:
         """Write down what an audio file says: text, or a transcript file.
 
-        **The file-to-file case.**  `input` is the audio file; `output` is
-        where the transcript is written.  With `output` the answer is that
-        path and the text does not enter the conversation; without it the
-        transcript is the answer, and a long one is kept by the harness as a
-        dump.  Read a dump with `dump_read`, or find text in it with
-        `dump_grep`.
+        `input` is the audio file; `output` is where the transcript is written.
+        With `output` the answer is that path and the text does not enter the
+        conversation; without it the transcript is the answer, and a long one
+        is kept by the harness as a dump.  Read a dump with `dump_read`, or
+        find text in it with `dump_grep`.
 
         Args:
             input: The audio file, as a local path. A relative path is relative

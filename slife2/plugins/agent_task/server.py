@@ -1401,28 +1401,20 @@ def build_server(
     ) -> dict[str, Any]:
         """Start an agent task: one background turn that runs as you.
 
-        For work that would hold you — long, or waiting on the home. The call
-        returns at once and the answer reaches this conversation on its own: do
-        not wait for it, and do not poll. **An agent's own task ends `failed` if
-        no window is showing its conversation when it stops** — the answer is
-        the product and it is not kept, so there is nothing to fetch later.
+        For work that would hold you — long, or waiting on the home. It returns
+        at once and the answer reaches this conversation on its own: do not wait
+        or poll. **An agent's own task ends `failed` if no window is showing its
+        conversation when it stops** — the answer is the product and is not kept.
 
-        A task is one turn: inside it, do not use `_async` or start another
-        task, because there is no later turn to receive their result.
+        The task is one turn: inside it, do not use `_async` or start another
+        task, because there is no later turn to receive their result. It starts
+        from this conversation's stored turns, so **the turn you are answering is
+        not among them** — include what it needs from the last exchange. It runs
+        with your prompt, tools and model, and nobody can answer its questions.
 
-        `description` is the task itself. It starts from this conversation's
-        stored turns, so **the turn you are answering is not among them** — put
-        in what the task needs from the last exchange, and let it read everything
-        older for itself. It runs with your prompt, your tools and the model
-        your config names for you, and nobody can answer a question it raises:
-        what it sends when it stops is the whole of what comes back.
-
-        A subagent's task runs as that subagent and its answer comes back to the
-        subagent's own conversation as a new turn, because it has no window of
-        its own.
-
-        `name` is the handle — how the task is asked about and stopped. This is
-        not a way to run a program in the background.
+        A subagent's task runs as that subagent and its answer returns to the
+        subagent's conversation as a new turn. `name` is the handle for status
+        and cancel; this is not a way to run a program in the background.
 
         Args:
             name: What to call the task — how it is asked about and stopped.

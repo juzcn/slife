@@ -2856,6 +2856,36 @@ async def test_the_local_instance_serves_the_local_network() -> None:
     assert LOCAL.tool(GROUP_MEMBER_LIST) in by_name[LOCAL.tool(GROUP_LIST)].description
     assert "members" in by_name[LOCAL.tool(GROUP_MEMBER_LIST)].description
 
+    # **The parameter descriptions are the local network's too.**  They come
+    # from the shared functions' docstrings, so one remote word or tool name
+    # there teaches a subagent the wrong roster.
+    for tool in by_name.values():
+        if not for_the_model(tool.meta):
+            continue
+        written = f"{tool.description or ''} {tool.parameters}"
+        assert "peer_agent_list" not in written, tool.name
+        assert "the peer" not in written.lower(), tool.name
+
+
+@pytest.mark.asyncio
+async def test_the_organization_tools_describe_every_argument() -> None:
+    """Every `organization_*` argument and `take_post`'s `post` has its own
+    description in the schema, and `approvals` carries its two words."""
+    tools = {tool.name: tool for tool in await build(on_the_mesh=True).list_tools()}
+    for name in (
+        ORGANIZATION_CREATE,
+        ORGANIZATION_GET,
+        ORGANIZATION_SET,
+        ORGANIZATION_REMOVE,
+        PEER_TAKE_POST,
+    ):
+        for argument, schema in tools[name].parameters["properties"].items():
+            assert schema.get("description"), f"{name}.{argument}"
+
+    approvals = tools[ORGANIZATION_SET].parameters["properties"]["approvals"]
+    values = approvals["anyOf"][0]["additionalProperties"]
+    assert values["enum"] == ["machine", "human"]
+
 
 @pytest.mark.asyncio
 async def test_a_call_that_does_not_say_whose_mesh_it_is_is_refused() -> None:
@@ -2888,7 +2918,7 @@ async def test_an_invented_message_type_is_refused() -> None:
 @pytest.mark.asyncio
 async def test_a_task_response_without_a_task_id_is_refused() -> None:
     async with Client(build(on_the_mesh=True)) as client:
-        with pytest.raises(ToolError, match="task_id is required"):
+        with pytest.raises(ToolError, match="task_id"):
             await client.call_tool(
                 PEER_TASK_RESPONSE,
                 {"agent_name": PEER, "outcome": "completed", "message": "done"},

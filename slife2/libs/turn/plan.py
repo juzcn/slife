@@ -29,7 +29,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal, get_args
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from slife2.libs.host import statefile
 from slife2.libs.host.paths import agent_path
@@ -44,12 +46,11 @@ PLAN_FILE = "plan.yaml"
 
 #: The four states of one item.  **The model's words, not the harness's** — the
 #: tool panel's `running`/`done`/`error` are observations, and reusing one of
-#: them here would make a claim look like a measurement.
-PENDING = "pending"
-ACTIVE = "active"
-DONE = "done"
-BLOCKED = "blocked"
-STATUSES: tuple[str, ...] = (PENDING, ACTIVE, DONE, BLOCKED)
+#: them here would make a claim look like a measurement.  The literal is the
+#: one spelling; the constants and the schema's enum come from it.
+Status = Literal["pending", "active", "done", "blocked"]
+PENDING, ACTIVE, DONE, BLOCKED = get_args(Status)
+STATUSES: tuple[str, ...] = get_args(Status)
 
 #: How large a plan may be.  The list is replayed into the prompt at the start
 #: of every turn, so this is a token budget as much as a shape: a plan that does
@@ -57,9 +58,36 @@ STATUSES: tuple[str, ...] = (PENDING, ACTIVE, DONE, BLOCKED)
 MAX_ITEMS = 24
 MAX_TEXT = 200
 
-#: One item.  A plain mapping rather than a model class because the same shape
-#: crosses the tool schema, the YAML file and the watch frame.
+#: One item as it is stored, read from the file, and carried on the watch frame.
 PlanItem = dict[str, str]
+
+
+#: The tool's input for one item.  **The schema states the item's rules**, so a
+#: call that breaks one is refused before the writer runs: every item has
+#: `text` and `status`, no other field, `text` is one non-empty line of at most
+#: `MAX_TEXT` characters, and `status` is one of the four words.  `from_wire`
+#: keeps the same rules for the file and a rebuilt frame, which never pass
+#: through Pydantic.
+class PlanItemInput(BaseModel):
+    """One step of the plan."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(
+        min_length=1,
+        max_length=MAX_TEXT,
+        pattern=r"^[^\r\n]+$",
+        description="One step of the plan, on one line.",
+    )
+    status: Status = Field(
+        description="`pending` (not started), `active` (being worked on now), "
+        "`done` (finished), or `blocked` (cannot proceed — put the reason in "
+        "the text)."
+    )
+
+
+#: The `items` argument the model's tool takes: at most `MAX_ITEMS` items.
+PlanInput = Annotated[list[PlanItemInput], Field(max_length=MAX_ITEMS)]
 
 
 class PlanError(ValueError):

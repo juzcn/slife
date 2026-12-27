@@ -192,6 +192,27 @@ async def test_a_call_that_does_not_say_whose_it_is_gets_nowhere() -> None:
             await ask(client, "note_list", agent="")
 
 
+@pytest.mark.asyncio
+async def test_the_kind_schema_states_the_four_documents() -> None:
+    """The closed kind domain is in the schema, so a bad kind never reaches the body."""
+    async with Client(cabinet()) as client:
+        tools = {tool.name: tool for tool in await client.list_tools()}
+
+    assert tools["cabinet_search"].input_schema["properties"]["kind"]["enum"] == [
+        "",
+        "note",
+        "diary",
+        "file",
+        "report",
+    ]
+    assert tools["cabinet_summarize"].input_schema["properties"]["kind"]["enum"] == [
+        "note",
+        "diary",
+        "file",
+        "report",
+    ]
+
+
 # --- notes: create, replace, delete -------------------------------------------
 
 
@@ -1109,7 +1130,7 @@ async def test_an_image_is_stored_once_and_read_back_as_a_data_url() -> None:
         first = await payload(client, "image_save", url="data:image/png;base64,AAAA")
         again = await payload(client, "image_save", url="data:image/png;base64,AAAA")
         read = await payload(client, "image_source", key=first["key"])
-        with pytest.raises(ToolError, match="kind must be one of"):
+        with pytest.raises(ToolError, match="'note', 'diary', 'file' or 'report'"):
             await ask(client, "cabinet_search", kind=IMAGE)
         browsed = await payload(client, "cabinet_search")
 
@@ -3095,7 +3116,7 @@ async def test_a_dump_is_addressed_by_its_marker_and_never_searched() -> None:
 
     async with Client(cabinet()) as client:
         anywhere = await payload(client, "cabinet_search", keywords=[WORD])
-        with pytest.raises(ToolError, match="kind must be one of"):
+        with pytest.raises(ToolError, match="'note', 'diary', 'file' or 'report'"):
             await ask(client, "cabinet_search", keywords=[WORD], kind=DUMP)
         read = await payload(client, "dump_read", call="call_word")
 
