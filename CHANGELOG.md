@@ -41,8 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   base `REQUIRED_AUTOLOAD`, served by the agent servers themselves), no longer
   declared per kind. Settings add `decision_output` to the shared six. Both
   `dual_granularity` and `message_granularity` are defined in the shipped
-  `context.yaml` and selected with `live_context.policy:`; `autoload` carries
-  both kinds' harness tools so switching changes only that one line.
+  `context.yaml` and selected with `live_context.policy:`; the selected
+  policy's harness tools are added to `autoload` automatically.
 - `messages.tool_result` gains the `keep_head_tail_dump` kind: an oversized
   tool result keeps its head and tail (the bytes left after the `[DUMP:…]`
   address are split evenly between the two ends, by UTF-8 bytes), omits the
@@ -54,6 +54,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The selected `messages.live_context` policy's harness tools are added to
+  `tool_schema.tool_load.autoload` by the config loader from that policy's
+  `required_tools()` instead of being listed in `context.yaml`: the shipped
+  file names no policy's tools (all four `_context_*` names are gone), so
+  switching `live_context.policy` leaves no stale pair and a `_`-prefixed
+  autoload name the selected policy does not provide is refused.
 - Every context surface's policy kind is now an independent library package,
   loaded on demand like the `messages.live_context` kinds: the tool-loading
   kind `autoload_unload` lives under `slife2/libs/tool_load/kinds/`, and the

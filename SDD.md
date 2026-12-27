@@ -1511,7 +1511,7 @@ dotted path.
 
 | Surface | Policy | Keys |
 |---|---|---|
-| `tool_schema.tool_load` | One kind per library package under `slife2.libs.tool_load.kinds/<kind>/`; shipped kind `autoload_unload` (no new kinds planned). | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the names in `required_autoload(policy)` — the base `REQUIRED_AUTOLOAD` plus the selected `messages.live_context` policy's required tools — must be present). |
+| `tool_schema.tool_load` | One kind per library package under `slife2.libs.tool_load.kinds/<kind>/`; shipped kind `autoload_unload` (no new kinds planned). | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the fixed names in `REQUIRED_AUTOLOAD` must be present; the selected `messages.live_context` policy's own tools are added by the loader from `required_tools()`, and a `_`-prefixed name that policy does not provide is refused). |
 | `messages.tool_result` | One kind per library package under `slife2.libs.tool_result.kinds/<kind>/`; shipped kinds `keep_head_tail_dump` (the shipped file's selection: keeps the head and the tail within `bytes`, omits the middle, dumps the whole output) and `keep_head_dump` (keeps the head only). | `bytes` — that definition's UTF-8 byte window (default 32768, minimum 2048); each definition holds its own value, and the harness's fitting and the cabinet readers' cap read the selected policy's. |
 | `messages.live_context` | One kind per library package under `slife2.libs.live_context.kinds/<kind>/`; shipped kinds `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together — and `message_granularity` — a message keep-list for both. | The kind's own settings class and fields (below; `dual_granularity` has five fields, `message_granularity` adds `decision_output`), plus the surface-level `compact_at` shared by its policies. |
 
@@ -1928,9 +1928,12 @@ The list is re-read from the hub before every model call.
 
 Initial state: the tools named in `tool_schema.tool_load`'s `autoload` are loaded, by the name
 the model calls them — a plugin's bare name or an external server's
-`{server}__{tool}`. The names the system itself refers to (the four set-level
-tools, the two harness pairs, `skill_use`, and the two background-call tools) are
-required in that list; a configuration that omits one fails the start.
+`{server}__{tool}`. The fixed names the system itself refers to (the four
+set-level tools, `_check_new_input`, `skill_use`, and the two background-call
+tools) are required in that list; a configuration that omits one fails the
+start. The selected `messages.live_context` policy's own harness tools are
+added from that policy (`required_tools()`) — the file names no kind's tools,
+and a `_`-prefixed name the selected policy does not provide is refused.
 Everything else, a plugin's tools included, starts unloaded when first seen. One
 tool the model never calls is a prompt spent on every request.
 

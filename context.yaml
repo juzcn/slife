@@ -24,13 +24,10 @@ tool_schema:
   # system itself refers to are required); past `threshold`, a load evicts the
   # least recently used tools, and `func_tool_unload` is the model's own unload.
   #
-  # The selected `messages.live_context` kind's tools must stay in `autoload`.
-  # The shipped list carries both kinds' harness tools, so either
-  # `live_context` policy is selected by editing `policy:` alone (then
-  # restarting slife2); a home that keeps only `dual_granularity` needs
-  # `_context_rebuild` / `_context_compact`, and one that keeps only
-  # `message_granularity` needs `_context_select` / `_context_trim`;
-  # `context_usage` is shared.
+  # The selected `messages.live_context` policy's harness tools are added to
+  # `autoload` by the config loader from the policy's own `required_tools()`,
+  # so this list names no policy's tools and switching `live_context.policy`
+  # alone needs no edit here (then restart slife2); `context_usage` is shared.
   tool_load:
     policy: default
     policies:
@@ -43,10 +40,6 @@ tool_schema:
           - func_tool_load
           - func_tool_unload
           - _check_new_input
-          - _context_compact
-          - _context_rebuild
-          - _context_select
-          - _context_trim
           - context_usage
           - skill_use
           - check_async
@@ -104,10 +97,11 @@ messages:
         rerank_min_score: 0.3
       # The message-unit kind: the same keep -> recall -> screen logic with the
       # message as the selection unit.  Defined beside dual_granularity so
-      # `live_context.policy` selects either one; both kinds' harness tools are
-      # in `autoload` above.  A switch takes effect on the next slife2 start,
-      # not in a running stack; an existing conversation keeps its turns across
-      # the switch because each kind's codec reads the other kind's live state.
+      # `live_context.policy` selects either one; the selected policy's harness
+      # tools are added to `autoload` above automatically.  A switch takes
+      # effect on the next slife2 start, not in a running stack; an existing
+      # conversation keeps its turns across the switch because each kind's
+      # codec reads the other kind's live state.
       message_granularity:
         kind: message_granularity
         ceiling: 0.8

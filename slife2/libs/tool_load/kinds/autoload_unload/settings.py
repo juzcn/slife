@@ -40,11 +40,12 @@ class AutoloadUnloadSettings:
     the budget.  Taking a name off the list does not unload it: the loaded set
     is the model's once the list has seeded it.
 
-    The names in `REQUIRED_AUTOLOAD` must be present: a configuration that leaves
-    one out fails the start rather than quietly producing a model that cannot
-    manage its own list.  The operator's own entries are added to those; the
-    shipped `context.yaml` names the working set this machine's agent uses every
-    session.
+    The names in `REQUIRED_AUTOLOAD` must be present in a written list: a
+    configuration that leaves one out fails the start rather than quietly
+    producing a model that cannot manage its own list.  The selected
+    `messages.live_context` policy's own tools are added by the config loader
+    from the policy; the operator's own entries are added to the working set
+    the shipped `context.yaml` names every session.
     """
 
     threshold: int = DEFAULT_TOOL_LOAD

@@ -425,12 +425,14 @@ def test_an_absolute_trace_path_is_kept(tmp_path: Path) -> None:
 def test_switching_to_message_granularity_changes_the_required_autoload(
     tmp_path: Path,
 ) -> None:
-    """The selected kind decides which harness tools `autoload` must hold.
+    """The selected kind decides which harness tools `autoload` receives.
 
-    A home selecting `message_granularity` keeps its two parameterless tools
-    (`_context_select`, `_context_trim`) and `context_usage`, and drops the
-    dual names; an `autoload` still listing the dual pair is refused naming the
-    missing ones.  The kind's own definition fields are parsed and defaulted.
+    A home selecting `message_granularity` gets its two parameterless tools
+    (`_context_select`, `_context_trim`) added by the loader from the selected
+    policy's `required_tools()`; a written `autoload` needs to name neither
+    kind's tools.  An `autoload` still listing the dual pair is refused: those
+    harness names belong to another policy.  The kind's own definition fields
+    are parsed and defaulted.
     """
     mg = """\
 version: 2
@@ -464,19 +466,52 @@ messages:
     assert "_context_select" in autoload and "_context_trim" in autoload
     assert "_context_rebuild" not in autoload and "_context_compact" not in autoload
 
-    names = [
+    fixed = [
         name
         for name in required_autoload(policy)
         if name not in ("_context_select", "_context_trim")
     ]
-    names.extend(["_context_rebuild", "_context_compact"])
-    listed = "".join(f"        - {name}\n" for name in names)
+    listed_names = [*fixed, "turn_read"]
+    listed = "".join(f"        - {name}\n" for name in listed_names)
+    policy_tools_added = mg.replace(
+        "        kind: autoload_unload\n",
+        "        kind: autoload_unload\n        autoload:\n" + listed,
+    )
+    loaded = load_context_config(_write(tmp_path, policy_tools_added))
+    assert loaded.tool_load_policy().settings.autoload == (
+        *listed_names,
+        "_context_select",
+        "_context_trim",
+    )
+
+    stale_names = [*fixed, "_context_rebuild", "_context_compact"]
+    listed = "".join(f"        - {name}\n" for name in stale_names)
     stale = mg.replace(
         "        kind: autoload_unload\n",
         "        kind: autoload_unload\n        autoload:\n" + listed,
     )
-    with pytest.raises(ContextConfigError, match="missing .*_context_select"):
+    with pytest.raises(ContextConfigError, match="may only name the harness tools"):
         load_context_config(_write(tmp_path, stale))
+
+
+def test_the_shipped_context_file_autoloads_only_its_selected_policys_tools() -> None:
+    """The shipped `context.yaml` names no policy's harness tools.
+
+    Its `autoload` carries only the fixed names; the selected
+    `messages.live_context` policy's pair is added by the loader, so the file
+    can define both shipped kinds without carrying the unselected one's tools.
+    """
+    shipped = Path(__file__).resolve().parents[3] / CONTEXT_CONFIG_NAME
+    loaded = load_context_config(shipped)
+    policy = loaded.messages_policy()
+    autoload = loaded.tool_load_policy().settings.autoload
+    assert set(required_autoload(policy)) <= set(autoload)
+    foreign = [
+        name
+        for name in autoload
+        if name.startswith("_") and name not in required_autoload(policy)
+    ]
+    assert foreign == []
 
 
 def test_the_e2e_lanes_context_file_loads_with_the_selected_policy(

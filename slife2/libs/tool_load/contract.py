@@ -68,11 +68,13 @@ REQUIRED_AUTOLOAD: tuple[str, ...] = (
 
 
 def required_autoload(policy: MessagesPolicy) -> tuple[str, ...]:
-    """The names `tool_schema.tool_load.autoload` must keep for this policy.
+    """The names `tool_schema.tool_load.autoload` holds for this policy.
 
     The base set every configuration needs, followed by the selected
-    `messages.live_context` policy's own required tools — so changing the
-    policy changes which tool names the configuration has to hold.
+    `messages.live_context` policy's own required tools.  The base set is the
+    operator's to write (an omitted `autoload` defaults to all of this); the
+    policy's own tools are added by the config loader from the selected
+    policy, so `context.yaml` never names a kind's harness tools.
     """
     return (*REQUIRED_AUTOLOAD, *policy.required_tools())
 
