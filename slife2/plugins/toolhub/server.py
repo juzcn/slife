@@ -248,8 +248,14 @@ from slife2.libs.store.catalogue import (
 )
 from slife2.libs.store.index import Embedder
 from slife2.libs.store.textindex import terms
+from slife2.libs.tool_load.contract import ToolLoadTool
 from slife2.libs.turn import attachments
-from slife2.libs.turn.tools import FUNC_TOOL_UNLOAD as _FUNC_TOOL_UNLOAD
+from slife2.libs.turn.tools import (
+    FUNC_TOOL_LOAD as _FUNC_TOOL_LOAD,
+)
+from slife2.libs.turn.tools import (
+    FUNC_TOOL_UNLOAD as _FUNC_TOOL_UNLOAD,
+)
 from slife2.libs.turn.tools import as_tool_text
 
 logger = logging.getLogger(__name__)
@@ -312,7 +318,7 @@ DECLARABLE_CATEGORIES = frozenset({SKILL, CLI, MCP, REST, JOB})
 #: answer shape (SDD §7.5).
 TOOL_SEARCH = "tool_search"
 TOOL_LIST = "tool_list"
-FUNC_TOOL_LOAD = "func_tool_load"
+FUNC_TOOL_LOAD = _FUNC_TOOL_LOAD
 
 #: The three **source** names the families file their rows under: `skills` and
 #: `cli` are documents, `job` is callable code.  They are defined in
@@ -1908,60 +1914,14 @@ TOOL_LIST_DESCRIPTION = (
     "not answer."
 )
 
-FUNC_TOOL_LOAD_PARAMETERS: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "names": {
-            "type": "array",
-            "items": {"type": "string"},
-            "description": (
-                "The tool names, as `tool_search` reports them: bare for "
-                "slife2's own tools, '{server}__{tool}' for a server's. One or "
-                "several."
-            ),
-        }
-    },
-    "required": ["names"],
-}
-
-#: What loading is *for*: it is what puts a tool in the list the model is
-#: *shown*.  A name can be called without being loaded — routing looks it up in
-#: the catalogue and never asks `load_status` (`Catalogue.route`).  Loading past
-#: the cap evicts the least recently used tool(s) and names them in `unloaded`.
-FUNC_TOOL_LOAD_DESCRIPTION = (
-    "Put tools into the list you are shown before each request. A name from "
-    "`tool_search` can be called without loading; loading is what keeps it in "
-    "that list. The answer names what was `loaded`, what was `refused` (with a "
-    "reason for each refusal), and what was `unloaded`. Loading past the cap "
-    "automatically evicts the least recently used tool(s)."
-)
-
-FUNC_TOOL_UNLOAD_PARAMETERS: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "names": {
-            "type": "array",
-            "items": {"type": "string"},
-            "description": (
-                "The tools to take out of your list, as `tool_search` reports "
-                "them. One or several."
-            ),
-        }
-    },
-    "required": ["names"],
-}
-
-FUNC_TOOL_UNLOAD_DESCRIPTION = (
-    "Take tools out of your list. Name the ones you are done with; a tool the "
-    "list always starts with is refused. The answer names what went."
-)
-
 
 def local_tools(
     catalogue: Catalogue,
     live_sources: Callable[[], list[str]],
     refresh_declared: Callable[[], Awaitable[None]],
     stale_sources: Callable[[], Mapping[str, str]] | None = None,
+    *,
+    policy_tools: Sequence[ToolLoadTool] = (),
 ) -> list[LocalTool]:
     """What this process serves a model itself: the four it reads and manages
     tools with.
@@ -1969,7 +1929,11 @@ def local_tools(
     **These are the set-level tools, and that is why they are here.**  Which
     tools exist, which of them the model is holding, and what the budget takes
     back are all questions about the *whole* catalogue — so the process that
-    owns the set answers them, and no plugin can.  Everything else a model can
+    owns the set answers them, and no plugin can.  `tool_search` and
+    `tool_list` are the hub's fixed discovery tools; `func_tool_load` and
+    `func_tool_unload` are the selected `tool_schema.tool_load` kind's own
+    descriptors (`policy_tools`), served here by role like every policy's
+    tools.  Everything else a model can
     *call* is served by a plugin: bare-named when it is that plugin's own tool
     (`turn_read`), `{server}__{tool}` when it is an entry under `mcp:`.  What the hub
     kept when `skill_use` moved out to `slife2-skills` is exactly this remainder,
@@ -2110,6 +2074,10 @@ def local_tools(
         # and a name already out of the list is the state the model asked for.
         return _unload_answer(found)
 
+    bodies: dict[str, Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]] = {
+        "load": load,
+        "unload": unload,
+    }
     return [
         LocalTool(
             tool=UpstreamTool(
@@ -2131,25 +2099,18 @@ def local_tools(
             ),
             run=page,
         ),
-        LocalTool(
-            tool=UpstreamTool(
-                name=FUNC_TOOL_LOAD,
-                server=CONFIG_KEY,
-                tool=FUNC_TOOL_LOAD,
-                description=FUNC_TOOL_LOAD_DESCRIPTION,
-                parameters=FUNC_TOOL_LOAD_PARAMETERS,
-            ),
-            run=load,
-        ),
-        LocalTool(
-            tool=UpstreamTool(
-                name=FUNC_TOOL_UNLOAD,
-                server=CONFIG_KEY,
-                tool=FUNC_TOOL_UNLOAD,
-                description=FUNC_TOOL_UNLOAD_DESCRIPTION,
-                parameters=FUNC_TOOL_UNLOAD_PARAMETERS,
-            ),
-            run=unload,
+        *(
+            LocalTool(
+                tool=UpstreamTool(
+                    name=one.name,
+                    server=CONFIG_KEY,
+                    tool=one.name,
+                    description=one.description,
+                    parameters=dict(one.parameters),
+                ),
+                run=bodies[one.role],
+            )
+            for one in policy_tools
         ),
     ]
 
@@ -3250,6 +3211,7 @@ def build_server(
         live_sources,
         refresh_declared,
         lambda: declarations().stale,
+        policy_tools=config.tool_load_policy.tools(),
     )
 
     def local_route(name: str) -> LocalTool | None:

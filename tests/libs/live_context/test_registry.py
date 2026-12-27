@@ -86,7 +86,7 @@ def test_the_kind_owns_its_tool_descriptors() -> None:
 
 
 def test_the_required_autoload_set_is_the_base_plus_the_policy_tools() -> None:
-    from slife2.libs.turn.policy import REQUIRED_AUTOLOAD, required_autoload
+    from slife2.libs.tool_load import REQUIRED_AUTOLOAD, required_autoload
 
     policy = shipped_messages_policy()
     required = required_autoload(policy)

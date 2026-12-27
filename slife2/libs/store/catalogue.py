@@ -577,7 +577,7 @@ class ToolStore:
         known: Iterable[str] | None = None,
     ) -> None:
         #: The most function tools the model may hold — see
-        #: `slife2.libs.turn.policy.ToolLoadSettings`.  Held here rather than passed per
+        #: `slife2.libs.tool_load.contract.ToolLoadSettings`.  Held here rather than passed per
         #: call because the count it bounds is a `SELECT COUNT(*)` over these
         #: rows: the budget and the rows it applies to live in one place.
         self.threshold = max(1, int(threshold))

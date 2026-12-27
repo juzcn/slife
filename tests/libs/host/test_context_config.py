@@ -12,12 +12,8 @@ from slife2.libs.host.context_config import (
     ContextConfigError,
     load_context_config,
 )
-from slife2.libs.turn.policy import (
-    DEFAULT_TOOL_LOAD,
-    DEFAULT_TOOL_RESULT_BYTES,
-    MIN_TOOL_RESULT_BYTES,
-    required_autoload,
-)
+from slife2.libs.tool_load import DEFAULT_TOOL_LOAD, required_autoload
+from slife2.libs.tool_result import DEFAULT_TOOL_RESULT_BYTES, MIN_TOOL_RESULT_BYTES
 from tests.fakes import A_HOME_CONFIG
 
 pytestmark = pytest.mark.unit

@@ -45,7 +45,7 @@ from slife2.libs.host import launcher, statefile
 from slife2.libs.host.config import LOCAL_SERVERS, load
 from slife2.libs.host.paths import DATA_ENV_VAR, MACHINE_ENV_VAR
 from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
-from slife2.libs.turn.policy import required_autoload
+from slife2.libs.tool_load import required_autoload
 from tests.e2e.edges import (
     MODEL,
     WECHAT_AGENT,

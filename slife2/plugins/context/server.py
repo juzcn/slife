@@ -523,7 +523,7 @@ def build_server(
     worth having: what a test of a rebuild wants to vary is what the model
     answered, and a fake model server would make it vary the wire instead.
     The mechanical half a rebuild runs is the policy `config.messages_policy`
-    resolves from the home's `context.yaml` (`slife2.libs.turn.policy`); a
+    resolves from the home's `context.yaml` (`slife2.libs.live_context`); a
     test varies it by handing in a config whose `context_config` defines
     another policy.  The trace switch is the same file's `trace:` section.
     """

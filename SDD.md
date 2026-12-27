@@ -1511,8 +1511,8 @@ dotted path.
 
 | Surface | Policy | Keys |
 |---|---|---|
-| `tool_schema.tool_load` | Shipped kind `autoload_unload`; no new kinds planned. | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the names in `required_autoload(policy)` — the base `REQUIRED_AUTOLOAD` plus the selected `messages.live_context` policy's required tools — must be present). |
-| `messages.tool_result` | Shipped kinds `keep_head_tail_dump` (the shipped file's selection: keeps the head and the tail within `bytes`, omits the middle, dumps the whole output) and `keep_head_dump` (keeps the head only). | `bytes` — that definition's UTF-8 byte window (default 32768, minimum 2048); each definition holds its own value, and the harness's fitting and the cabinet readers' cap read the selected policy's. |
+| `tool_schema.tool_load` | One kind per library package under `slife2.libs.tool_load.kinds/<kind>/`; shipped kind `autoload_unload` (no new kinds planned). | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the names in `required_autoload(policy)` — the base `REQUIRED_AUTOLOAD` plus the selected `messages.live_context` policy's required tools — must be present). |
+| `messages.tool_result` | One kind per library package under `slife2.libs.tool_result.kinds/<kind>/`; shipped kinds `keep_head_tail_dump` (the shipped file's selection: keeps the head and the tail within `bytes`, omits the middle, dumps the whole output) and `keep_head_dump` (keeps the head only). | `bytes` — that definition's UTF-8 byte window (default 32768, minimum 2048); each definition holds its own value, and the harness's fitting and the cabinet readers' cap read the selected policy's. |
 | `messages.live_context` | One kind per library package under `slife2.libs.live_context.kinds/<kind>/`; shipped kinds `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together — and `message_granularity` — a message keep-list for both. | The kind's own settings class and fields (below; `dual_granularity` has five fields, `message_granularity` adds `decision_output`), plus the surface-level `compact_at` shared by its policies. |
 
 | Key (in a `messages.live_context` policy definition) | Meaning |
@@ -1550,23 +1550,30 @@ of an oversized result. The same kind defined twice under different names (for
 example `dual_granularity_tight` with a lower ceiling or a different
 `rerank_min_score`) gives two selectable, comparable policies — an experiment is
 a definition and a one-line selection, not a code change. `dual_granularity` is
-the shipped `messages.live_context` definition and the behaviour the rules above describe;
-a new `messages.live_context` kind is one package under
-`slife2.libs.live_context.kinds/`, registered lazily by name in
-`slife2.libs.live_context.registry` (`kind_spec`: its settings class, its
-definition fields, its policy builder and its runtime factory
-`kind_runtime(policy)`) — shared code imports the contract and
-the registry, never a kind package, and one kind imports only itself.  **The kind owns its harness tools**:
-`MessagesPolicy.tools()` names the select and trim tools, their descriptions,
+the shipped `messages.live_context` definition and the behaviour the rules above describe.
+
+**Every surface's kind is one library package**, under
+`slife2.libs.tool_load.kinds/<kind>/`, `slife2.libs.tool_result.kinds/<kind>/`
+or `slife2.libs.live_context.kinds/<kind>/`, registered lazily by name in its
+surface's `registry` (`kind_spec`: its settings class, its definition fields
+and its policy builder; the live_context registry adds its runtime factory
+`kind_runtime(policy)`). Shared code imports the surface's contract and
+registry, never a kind package, and one kind imports only itself — a home
+running one kind never imports another kind's package. **A kind owns the tools
+it involves**: a `messages.live_context` kind owns its harness tools
+(`MessagesPolicy.tools()` names the select and trim tools, their descriptions,
 schemas and helpers; the agent server registers them by role, and
-`required_autoload(policy)` is the base list plus the policy's required names.
-`context_usage` is not one of them: it is the fixed usage read in the base
-`REQUIRED_AUTOLOAD`, served by the agent servers themselves.  The catalogue's
-model-visible harness set is the fixed base plus the selected policy's
-`model_visible_tools()`.  The `tool_load` and `tool_result`
-kinds stay in `slife2.libs.turn.policy` (`TOOL_LOAD_POLICY_KINDS`,
-`TOOL_RESULT_POLICY_KINDS`).  The live agent, its subagents, agent tasks and
-the eval lane all read the `messages.live_context` surface's shared `compact_at`.
+`required_autoload(policy)` is the base list plus the policy's required names);
+a `tool_schema.tool_load` kind owns its load/unload tool descriptors
+(`ToolLoadPolicy.tools()`; the hub serves them by role, while `tool_search`
+and `tool_list` are its fixed tools); a `messages.tool_result` kind owns its
+fitting rule (`window` or `head_tail` in the kind's package; the shared address
+and byte measure stay in `slife2.libs.harness.dumps`). `context_usage` is not a kind's tool: it is the
+fixed usage read in the base `REQUIRED_AUTOLOAD`, served by the agent servers
+themselves. The catalogue's model-visible harness set is the fixed base plus
+the selected policy's `model_visible_tools()`. The live agent, its subagents,
+agent tasks and the eval lane all read the `messages.live_context` surface's
+shared `compact_at`.
 Offline replay (`slife2.lab.replay`) asks the policy's kind runtime
 (`MessagesRuntime.replay_event`): the `dual_granularity` kind recomputes its
 rebuild half — ceiling, `min_similarity`, `rerank_min_score`, cost, fit and

@@ -32,12 +32,10 @@ from fastmcp.tools import Tool
 from slife2.libs.host.config import Config, plugin
 from slife2.libs.model.base import Chunk, Stream
 from slife2.libs.plugin.vocabulary import NOTE, Handover
+from slife2.libs.tool_load.kinds.autoload_unload import AutoloadUnloadPolicy
+from slife2.libs.tool_result import build_tool_result_policy
 from slife2.libs.turn.events import TurnEvent
 from slife2.libs.turn.messages import Message, StreamChatResult, ToolSpec
-from slife2.libs.turn.policy import (
-    AutoloadUnloadPolicy,
-    build_tool_result_policy,
-)
 from slife2.libs.turn.watch import WatchItem
 from slife2.tui.client import Conversation, TurnReply
 from slife2.tui.widgets import WINDOW_CHANNEL

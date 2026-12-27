@@ -1,4 +1,4 @@
-"""The context policy seam: production's dual-granularity kind and the registry."""
+"""The live-context policy seam: production's dual-granularity kind and the registry."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ from typing import Any
 
 import pytest
 
-from slife2.libs.harness import dumps
 from slife2.libs.live_context import (
     build_messages_policy,
     messages_policy_kinds,
@@ -19,22 +18,6 @@ from slife2.libs.live_context.kinds.dual_granularity import (
 )
 from slife2.libs.turn.context import messages_from_turns
 from slife2.libs.turn.messages import Message, ToolCall
-from slife2.libs.turn.policy import (
-    AUTOLOAD_UNLOAD,
-    KEEP_HEAD_DUMP,
-    KEEP_HEAD_TAIL_DUMP,
-    TOOL_LOAD_POLICY_KINDS,
-    TOOL_RESULT_POLICY_KINDS,
-    AutoloadUnloadPolicy,
-    KeepHeadDumpPolicy,
-    KeepHeadTailDumpPolicy,
-    ToolLoadSettings,
-    ToolResultSettings,
-    build_tool_load_policy,
-    build_tool_result_policy,
-    tool_load_policy_kinds,
-    tool_result_policy_kinds,
-)
 from slife2.libs.turn.tokens import estimate_turn_tokens
 
 pytestmark = pytest.mark.unit
@@ -190,67 +173,6 @@ def test_the_registry_names_and_builds_kinds() -> None:
         build_messages_policy("p", "dual_granularity", DualGranularitySettings()),
         DualGranularityPolicy,
     )
-    assert TOOL_LOAD_POLICY_KINDS == {"autoload_unload": AutoloadUnloadPolicy}
-    assert tool_load_policy_kinds() == ("autoload_unload",)
-    assert TOOL_RESULT_POLICY_KINDS == {
-        "keep_head_dump": KeepHeadDumpPolicy,
-        "keep_head_tail_dump": KeepHeadTailDumpPolicy,
-    }
-    assert tool_result_policy_kinds() == ("keep_head_dump", "keep_head_tail_dump")
-
-
-def test_the_tool_surfaces_have_their_shipped_definitions() -> None:
-    assert AUTOLOAD_UNLOAD.name == "default"
-    assert AUTOLOAD_UNLOAD.kind == "autoload_unload"
-    assert AUTOLOAD_UNLOAD.settings.threshold == 100
-    assert KEEP_HEAD_DUMP.name == "keep_head_dump"
-    assert KEEP_HEAD_DUMP.kind == "keep_head_dump"
-    assert KEEP_HEAD_DUMP.settings.bytes == 32_768
-    assert KEEP_HEAD_TAIL_DUMP.name == "keep_head_tail_dump"
-    assert KEEP_HEAD_TAIL_DUMP.kind == "keep_head_tail_dump"
-    assert KEEP_HEAD_TAIL_DUMP.settings.bytes == 32_768
-
-    load_policy = build_tool_load_policy(
-        "tight", "autoload_unload", ToolLoadSettings(threshold=20)
-    )
-    assert load_policy.name == "tight" and load_policy.settings.threshold == 20
-    assert isinstance(load_policy, AutoloadUnloadPolicy)
-
-    result_policy = build_tool_result_policy(
-        "wide", "keep_head_dump", ToolResultSettings(bytes=4096)
-    )
-    assert result_policy.name == "wide" and result_policy.settings.bytes == 4096
-    assert isinstance(result_policy, KeepHeadDumpPolicy)
-
-    tail_policy = build_tool_result_policy(
-        "both_ends", "keep_head_tail_dump", ToolResultSettings(bytes=4096)
-    )
-    assert tail_policy.name == "both_ends"
-    assert tail_policy.kind == "keep_head_tail_dump"
-    assert tail_policy.settings.bytes == 4096
-    assert isinstance(tail_policy, KeepHeadTailDumpPolicy)
-
-
-def test_the_tool_result_kinds_own_the_fitting() -> None:
-    """Each kind fits the over-budget result with its own rule."""
-    text = "\n".join(f"line {number}" for number in range(1, 3001))
-    facts = {
-        "call": "c1",
-        "text": text,
-        "where": "agents/jack/cabinet/dumps/c1.md",
-        "size": len(text) + 1,
-        "budget": 2_048,
-    }
-    head = build_tool_result_policy(
-        "head", "keep_head_dump", ToolResultSettings(bytes=2_048)
-    )
-    both = build_tool_result_policy(
-        "both", "keep_head_tail_dump", ToolResultSettings(bytes=2_048)
-    )
-    assert head.fit(**facts) == dumps.window(**facts)
-    assert both.fit(**facts) == dumps.head_tail(**facts)
-    assert "omitted in the middle" not in head.fit(**facts)
-    assert "omitted in the middle" in both.fit(**facts)
 
 
 def test_an_unknown_kind_names_the_known_ones() -> None:
@@ -259,11 +181,3 @@ def test_an_unknown_kind_names_the_known_ones() -> None:
         match="messages.live_context: unknown policy kind 'nope'.*known kinds",
     ):
         build_messages_policy("p", "nope", DualGranularitySettings())
-    with pytest.raises(
-        ValueError, match="tool_schema.tool_load: unknown policy kind 'nope'"
-    ):
-        build_tool_load_policy("p", "nope", ToolLoadSettings())
-    with pytest.raises(
-        ValueError, match="messages.tool_result: unknown policy kind 'nope'"
-    ):
-        build_tool_result_policy("p", "nope", ToolResultSettings())

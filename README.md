@@ -562,8 +562,8 @@ oversized tool result keeps its window — head, or head and tail — and is
 dumped to a file) and `live_context`
 (the dual-granularity contract: a turn-granularity rebuild and a
 message-granularity compaction, used together). Each definition is
-a `kind` (the implementation registered in `slife2.libs.turn.policy`) plus that
-surface's parameters; the same kind may be defined twice under different names
+a `kind` (an implementation package under that surface's `slife2.libs.<surface>.kinds/`,
+loaded on demand by its registry) plus that surface's parameters; the same kind may be defined twice under different names
 to compare two settings. `context.yaml` is required, seeded by the installer,
 and loaded with `slife2.yaml`; a surface, a selection or a parameter it cannot
 read is refused at load. **Editing `context.yaml` takes a restart**: the file

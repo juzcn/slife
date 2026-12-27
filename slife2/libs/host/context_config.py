@@ -58,7 +58,6 @@ from slife2.libs.host.section import (
     SectionError,
     bound,
     parse_section,
-    read_int,
     read_list,
     read_mapping,
     read_number,
@@ -68,27 +67,24 @@ from slife2.libs.host.section import (
 )
 from slife2.libs.live_context import (
     MessagesPolicy,
-    build_messages_policy,
     messages_policy_kinds,
     shipped_messages_policy,
 )
-from slife2.libs.live_context.registry import kind_spec
-from slife2.libs.turn.policy import (
-    AUTOLOAD_UNLOAD,
-    DEFAULT_TOOL_RESULT_BYTES,
-    KEEP_HEAD_DUMP,
-    KEEP_HEAD_TAIL_DUMP,
-    MIN_TOOL_RESULT_BYTES,
+from slife2.libs.live_context.registry import kind_spec as live_context_kind_spec
+from slife2.libs.tool_load import (
     ToolLoadPolicy,
-    ToolLoadSettings,
-    ToolResultPolicy,
-    ToolResultSettings,
-    build_tool_load_policy,
-    build_tool_result_policy,
     required_autoload,
+    shipped_tool_load_policy,
     tool_load_policy_kinds,
+)
+from slife2.libs.tool_load.registry import kind_spec as tool_load_kind_spec
+from slife2.libs.tool_result import (
+    SHIPPED_TOOL_RESULT_KIND,
+    ToolResultPolicy,
+    shipped_tool_result_policies,
     tool_result_policy_kinds,
 )
+from slife2.libs.tool_result.registry import kind_spec as tool_result_kind_spec
 
 #: The file's name, beside a home's `slife2.yaml`.
 CONTEXT_CONFIG_NAME = "context.yaml"
@@ -301,12 +297,6 @@ _EVAL_FIELDS: tuple[Field, ...] = (
 )
 
 
-def _autoload_names_are_entered(names: tuple[str, ...], where: str) -> None:
-    """A tool name in the autoload list cannot be blank."""
-    if any(not name.strip() for name in names):
-        raise SectionError(f"{where}: a tool name cannot be blank")
-
-
 def _autoload_keeps_the_required_set(
     names: tuple[str, ...], where: str, required: tuple[str, ...]
 ) -> None:
@@ -327,50 +317,6 @@ def _autoload_keeps_the_required_set(
             f"{where}: missing {', '.join(missing)} — the system works by "
             f"these, so they must stay in the list"
         )
-
-
-_TOOL_LOAD_FIELDS: tuple[Field, ...] = (
-    Field(
-        "threshold",
-        read_int,
-        # A threshold of zero is a tool list that is always empty, which is not
-        # a configuration to accept quietly: the model would have `tool_search`
-        # and no way to keep what it found.
-        check=bound(
-            lambda count: count >= 1,
-            "{value} would evict every tool the model loads, leaving it a "
-            "search it cannot keep",
-        ),
-    ),
-    Field("autoload", read_list, check=_autoload_names_are_entered),
-)
-
-
-def _migrated_to_bytes(value: Any, where: str) -> Any:
-    """`tokens:` — the key's old name, with the sentence that says so."""
-    raise SectionError(
-        f"{where} is now `bytes` — the bound is a size, not a token budget; "
-        f"32 KiB is 32768, or leave the key out"
-    )
-
-
-_TOOL_RESULT_FIELDS: tuple[Field, ...] = (
-    # `tokens` first, so a definition that still says it gets the migration
-    # sentence rather than a bound about `bytes`.
-    Field("tokens", _migrated_to_bytes),
-    Field(
-        "bytes",
-        read_int,
-        # A budget below the window's own address is a reader that can return no
-        # line at all and a truncation that can keep no head.
-        check=bound(
-            lambda size: size >= MIN_TOOL_RESULT_BYTES,
-            "{value} is smaller than the window's own address — set at least "
-            f"{MIN_TOOL_RESULT_BYTES} (the default is "
-            f"{DEFAULT_TOOL_RESULT_BYTES}), or leave the key out",
-        ),
-    ),
-)
 
 
 #: Leaf surfaces with surface-level settings shared by their policies: the
@@ -399,36 +345,16 @@ _SURFACE_CHILDREN: dict[str, tuple[str, ...]] = {
     "messages.live_context": (),
 }
 
-#: Each leaf surface's settings type, field tuple, kind list and builder.
+#: Each leaf surface's kind list and kind registry.  Every kind owns its
+#: settings class, definition fields and builder (`KindSpec`); the loader reads
+#: all three from the surface's registry, never from a kind package.
 _LEAF_SURFACES: dict[
     str,
-    tuple[
-        Any,
-        tuple[Field, ...],
-        Callable[[], tuple[str, ...]],
-        Callable[[str, str, Any], Any],
-    ],
+    tuple[Callable[[], tuple[str, ...]], Callable[[str], Any]],
 ] = {
-    "tool_schema.tool_load": (
-        ToolLoadSettings(),
-        _TOOL_LOAD_FIELDS,
-        tool_load_policy_kinds,
-        build_tool_load_policy,
-    ),
-    "messages.tool_result": (
-        ToolResultSettings(),
-        _TOOL_RESULT_FIELDS,
-        tool_result_policy_kinds,
-        build_tool_result_policy,
-    ),
-    # The settings class and fields are the kind's (`kind_spec`); the entry
-    # keeps the kinds list and the builder for `_one_policy`'s common shape.
-    "messages.live_context": (
-        None,
-        (),
-        messages_policy_kinds,
-        build_messages_policy,
-    ),
+    "tool_schema.tool_load": (tool_load_policy_kinds, tool_load_kind_spec),
+    "messages.tool_result": (tool_result_policy_kinds, tool_result_kind_spec),
+    "messages.live_context": (messages_policy_kinds, live_context_kind_spec),
 }
 
 
@@ -442,9 +368,9 @@ def _one_policy(path: str, name: str, raw: Any, required: tuple[str, ...] = ()) 
     where = f"{path}.policies.{name}"
     if not isinstance(raw, Mapping):
         raise SectionError(f"{where}: expected a mapping")
-    base, fields, kinds, build = _LEAF_SURFACES[path]
-    spec = dict(raw)
-    kind = read_text(spec.pop("kind", None), f"{where}.kind")
+    kinds, kind_spec = _LEAF_SURFACES[path]
+    spec_values = dict(raw)
+    kind = read_text(spec_values.pop("kind", None), f"{where}.kind")
     if kind is None:
         known = ", ".join(kinds())
         raise SectionError(f"{where}: kind is required — one of {known}")
@@ -453,18 +379,14 @@ def _one_policy(path: str, name: str, raw: Any, required: tuple[str, ...] = ()) 
         raise SectionError(
             f"{where}.kind: unknown kind {kind!r} — known kinds: {known}"
         )
-    kind_base: Any = base
-    kind_fields: tuple[Field, ...] = fields
-    if path == "messages.live_context":
-        # The kind owns its settings class and fields.
-        live_kind = kind_spec(kind)
-        kind_base, kind_fields = live_kind.settings(), live_kind.fields
+    kind_spec_value = kind_spec(kind)
+    kind_base: Any = kind_spec_value.settings()
     if path == "tool_schema.tool_load" and required:
         kind_base = replace(kind_base, autoload=required)
-    settings = parse_section(spec, where, kind_base, kind_fields)
+    settings = parse_section(spec_values, where, kind_base, kind_spec_value.fields)
     if path == "tool_schema.tool_load" and required:
         _autoload_keeps_the_required_set(settings.autoload, where, required)
-    return build(name, kind, settings)
+    return kind_spec_value.build(name, settings)
 
 
 def _parse_surface(
@@ -629,10 +551,8 @@ def builtin_context_config() -> ContextConfig:
     loaded from disk; no real home falls back to this.
     """
     shipped = shipped_messages_policy()
-    load = replace(
-        AUTOLOAD_UNLOAD,
-        settings=replace(AUTOLOAD_UNLOAD.settings, autoload=required_autoload(shipped)),
-    )
+    load = shipped_tool_load_policy(required_autoload(shipped))
+    results = shipped_tool_result_policies()
     return ContextConfig(
         path=None,
         surfaces={
@@ -643,11 +563,8 @@ def builtin_context_config() -> ContextConfig:
             ),
             "messages.tool_result": Surface(
                 path="messages.tool_result",
-                selected=KEEP_HEAD_TAIL_DUMP.name,
-                policies={
-                    KEEP_HEAD_DUMP.name: KEEP_HEAD_DUMP,
-                    KEEP_HEAD_TAIL_DUMP.name: KEEP_HEAD_TAIL_DUMP,
-                },
+                selected=SHIPPED_TOOL_RESULT_KIND,
+                policies={policy.name: policy for policy in results},
             ),
             "messages.live_context": Surface(
                 path="messages.live_context",

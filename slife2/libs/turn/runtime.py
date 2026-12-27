@@ -78,9 +78,9 @@ from slife2.libs.plugin.protocol import (
     tool_payload,
     unreadable,
 )
+from slife2.libs.tool_result.contract import ToolResultPolicy
 from slife2.libs.turn.loop import AgentLoop
 from slife2.libs.turn.messages import Message, ToolCall
-from slife2.libs.turn.policy import ToolResultPolicy
 from slife2.libs.turn.tools import (
     ApprovalRequest,
     ApprovalVerdict,

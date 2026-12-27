@@ -1,7 +1,8 @@
 """A tool result too large for the conversation: what the turn carries instead.
 
-The mechanism's halves live in three places — the truncation and its rendering
-in `slife2.libs.harness.dumps`, the seam in the loop, and the two calls in this
+The mechanism's halves live in three places — the fitting rule and its rendering
+in the selected `messages.tool_result` kind (`slife2.libs.tool_result.kinds`),
+the seam in the loop, and the two calls in this
 server — and what these tests are about is the third: that the harness reaches
 the cabinet directly (it must, because `dump_save` carries no audience mark and
 the hub has no row to route), that the whole output is written before the

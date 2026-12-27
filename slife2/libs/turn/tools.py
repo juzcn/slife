@@ -232,11 +232,13 @@ def as_tool_text(answer: Any) -> str:
 #: module docstring is where the four questions it does *not* answer are listed.
 HARNESS_PREFIX = "_"
 
-#: The unload tool, by name.  A normal model tool beside `func_tool_load`: it
-#: takes tools out of the model's list by name, and with no names trims the
-#: list to its cap.  The hub serves it (`slife2.plugins.toolhub.server`), and
-#: the name is spelled here because the hub's tools and the catalogue's
-#: row share it.
+#: The load and unload tools, by name.  A normal model tool pair: `func_tool_load`
+#: puts tools into the model's list (evicting past the cap), and
+#: `func_tool_unload` takes named tools out (refusing the protected `autoload`
+#: names).  The hub serves both from the selected `tool_schema.tool_load`
+#: policy's descriptors (`slife2.libs.tool_load`); the names are spelled here
+#: because the hub's tools, the catalogue's rows and the TUI's notes share them.
+FUNC_TOOL_LOAD = "func_tool_load"
 FUNC_TOOL_UNLOAD = "func_tool_unload"
 
 #: The cut-in's tool, by name.

@@ -54,6 +54,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Every context surface's policy kind is now an independent library package,
+  loaded on demand like the `messages.live_context` kinds: the tool-loading
+  kind `autoload_unload` lives under `slife2/libs/tool_load/kinds/`, and the
+  two tool-result kinds `keep_head_dump` and `keep_head_tail_dump` under
+  `slife2/libs/tool_result/kinds/`. Each surface has its own contract and lazy
+  registry (`slife2.libs.tool_load`, `slife2.libs.tool_result`); a kind owns
+  its settings class, definition fields, policy class and any tools or rules
+  it involves — the `messages.live_context` kinds keep their harness tools and
+  templates, the `autoload_unload` kind owns its `func_tool_load` /
+  `func_tool_unload` descriptors (the hub serves them by role), and a
+  `messages.tool_result` kind owns its fitting rule (`window` or `head_tail`,
+  moved out of `slife2.libs.harness.dumps`, which keeps the shared
+  `[DUMP:…]` address and byte measure). The `context.yaml` loader reads
+  settings, fields and builder from each surface's registry rather than
+  special-casing one surface, and `slife2.libs.turn.policy` is removed.
+  `AGENTS.md` names the context harness tools as `_context_*` so it fits
+  whichever `messages.live_context` policy is selected.
 - `compact_at` is now the `messages.live_context` surface's own shared setting
   (`live_context.compact_at` beside `policy:` / `policies:`), not a parameter of
   a policy definition: policy definitions share no parameters, and a field name

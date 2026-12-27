@@ -261,7 +261,7 @@ def test_a_name_the_model_may_not_unload_is_spelled_on_both_sides() -> None:
     """`skill_use` is served by a plugin and kept in the list by the config.
 
     The name crosses a process boundary — `slife2-skills` serves the tool, and
-    `slife2.libs.turn.policy.REQUIRED_AUTOLOAD` names it in the list that starts
+    `slife2.libs.tool_load.REQUIRED_AUTOLOAD` names it in the list that starts
     loaded and that the model may not empty, because the playbooks are what
     every session is meant to reach for — so it is written twice.  This is what
     notices when one side is renamed and the other is not, and the failure it
@@ -269,7 +269,7 @@ def test_a_name_the_model_may_not_unload_is_spelled_on_both_sides() -> None:
     serves protects nothing, and a server renamed out from under the list hands
     the model a tool it can throw away.
     """
-    from slife2.libs.turn.policy import REQUIRED_AUTOLOAD
+    from slife2.libs.tool_load import REQUIRED_AUTOLOAD
     from slife2.plugins.skills import playbooks as skills
     from slife2.plugins.skills.server import CONFIG_KEY, SOURCE
 
@@ -316,7 +316,7 @@ def test_the_cut_in_name_is_spelled_on_all_four_sides() -> None:
     is read back by the model:
 
     * `slife2.plugins.agent.server` declares it and writes the call,
-    * `slife2.libs.turn.policy.REQUIRED_AUTOLOAD` keeps it on the list the model
+    * `slife2.libs.tool_load.REQUIRED_AUTOLOAD` keeps it on the list the model
       cannot unload,
     * `slife2.libs.store.db` is the gate that lets a `_`-prefixed name through at all, and
     * the request's `tools` array has to carry it, or the Responses and Messages
@@ -328,7 +328,7 @@ def test_the_cut_in_name_is_spelled_on_all_four_sides() -> None:
     a comment.
     """
     from slife2.libs.store.catalogue import MODEL_VISIBLE_HARNESS_TOOLS
-    from slife2.libs.turn.policy import REQUIRED_AUTOLOAD
+    from slife2.libs.tool_load import REQUIRED_AUTOLOAD
     from slife2.plugins.agent.server import CHECK_NEW_INPUT
 
     assert CHECK_NEW_INPUT == "_check_new_input"
@@ -347,7 +347,7 @@ def test_context_compact_is_held_together_across_the_same_boundaries() -> None:
     """
     from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
     from slife2.libs.live_context.kinds.dual_granularity.tools import CONTEXT_COMPACT
-    from slife2.libs.turn.policy import required_autoload
+    from slife2.libs.tool_load import required_autoload
 
     assert CONTEXT_COMPACT == "_context_compact"
     assert CONTEXT_COMPACT in required_autoload(DUAL_GRANULARITY)
@@ -360,7 +360,7 @@ def test_context_usage_is_loaded_because_the_compaction_reads_it() -> None:
     model not asking, so the reader starts in the list — and it is the same
     fixed tool for every policy, not a kind's own."""
     from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
-    from slife2.libs.turn.policy import REQUIRED_AUTOLOAD, required_autoload
+    from slife2.libs.tool_load import REQUIRED_AUTOLOAD, required_autoload
     from slife2.plugins.agent.server import CONTEXT_USAGE
 
     assert CONTEXT_USAGE == "context_usage"
@@ -372,7 +372,7 @@ def test_context_usage_is_loaded_because_the_compaction_reads_it() -> None:
 def test_the_message_granularity_tools_are_held_together_too() -> None:
     """The message-unit kind's two parameterless tools follow the same rule."""
     from slife2.libs.live_context.kinds.message_granularity import MESSAGE_GRANULARITY
-    from slife2.libs.turn.policy import required_autoload
+    from slife2.libs.tool_load import required_autoload
 
     for name in ("_context_select", "_context_trim"):
         assert name in required_autoload(MESSAGE_GRANULARITY)

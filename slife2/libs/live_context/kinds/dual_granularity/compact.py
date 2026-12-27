@@ -1,10 +1,10 @@
 """The live view a turn's model sees, and the selection that shrinks it.
 
 **The message-granularity half of the shipped context policy, message ids
-included.**  The rules here are pure and are what
-`slife2.libs.turn.policy.DualGranularityPolicy` delegates its message-id and
-`compact_*` methods to; the two servers and the runtime reach them through the
-selected policy, so a different kind can address and compact messages
+included.**  The rules here are pure and are what `DualGranularityPolicy`
+delegates its message-id and `compact_*` methods to; the two servers and the
+runtime reach them through the selected policy, so a different kind can address
+and compact messages
 differently.  Every live id is spelled here and nowhere else: `{turn_id}.{index}`
 for a saved turn's message (`turn_message_id`) and `cur.{index}` for one of the
 turn running (`live_id`), the `[MESSAGE:{"id": …}]` annotation the view writes,
