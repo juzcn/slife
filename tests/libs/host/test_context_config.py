@@ -338,6 +338,25 @@ def test_the_head_tail_tool_result_kind_loads_and_selects(tmp_path: Path) -> Non
     assert policy.settings.bytes == 8192
 
 
+def test_tool_result_definitions_keep_their_own_bytes(tmp_path: Path) -> None:
+    """The two shipped kinds each hold their own `bytes`; selecting switches it."""
+    text = MINIMAL.replace(
+        "  tool_result:\n    policy: keep_head_dump\n    policies:\n"
+        "      keep_head_dump:\n        kind: keep_head_dump\n",
+        "  tool_result:\n    policy: keep_head_dump\n    policies:\n"
+        "      keep_head_dump:\n        kind: keep_head_dump\n        bytes: 4096\n"
+        "      keep_head_tail_dump:\n        kind: keep_head_tail_dump\n"
+        "        bytes: 8192\n",
+    )
+    loaded = load_context_config(_write(tmp_path, text))
+    assert loaded.tool_result_policy().settings.bytes == 4096
+    definitions = loaded.surfaces["messages.tool_result"].policies
+    assert definitions["keep_head_dump"].settings.bytes == 4096
+    assert definitions["keep_head_tail_dump"].settings.bytes == 8192
+    chosen = loaded.selecting("messages.tool_result", "keep_head_tail_dump")
+    assert chosen.tool_result_policy().settings.bytes == 8192
+
+
 def test_load_resolves_the_selected_message_policy(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()

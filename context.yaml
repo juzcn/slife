@@ -70,6 +70,7 @@ messages:
   # whole output to a file the model reads with `dump_read` / `dump_grep`, and
   # fits the conversation's copy within `bytes`: `keep_head_dump` keeps the
   # head; `keep_head_tail_dump` keeps the head and the tail and omits the middle.
+  # Each definition's `bytes` is its own value — the two are independent.
   # Define the kind under `policies:` and select it under `policy:` to switch
   # (then restart slife2).
   tool_result:

@@ -179,6 +179,10 @@ MIN_TOOL_RESULT_BYTES = 2_048
 class ToolResultSettings:
     """The `messages.tool_result` policy's parameters.
 
+    Both shipped kinds write a `bytes` window; **each definition holds its own
+    value** — a field name two kinds happen to write is each kind's own, not a
+    parameter shared between policies.
+
     **This is a bound on what enters a context, and not a judgement about what a
     tool returned.**  Whether an output is the right length is the tool
     designer's business; what the harness owns is the context that has to carry
