@@ -47,6 +47,7 @@ from tests.fakes import (
     plugin_transports,
     upstream_server,
     wait_until_settled,
+    with_compact_at,
     with_tool_load,
 )
 
@@ -69,6 +70,7 @@ def _mid(mid: str, role: str, content: Any, **extra: Any) -> dict[str, Any]:
 
 def _config(*, window: int = 4000, **changes: Any):
     """The default config with message_granularity selected at *window* tokens."""
+    compact_at = changes.pop("compact_at", None)
     base = default_config()
     provider = base.providers["deepseek"]
     shipped = provider.models["deepseek-flash"]
@@ -109,7 +111,10 @@ def _config(*, window: int = 4000, **changes: Any):
         if name not in ("_context_rebuild", "_context_compact")
     ]
     autoload = tuple(dict.fromkeys([*base_names, *policy.required_tools()]))
-    return with_tool_load(config, autoload=autoload)
+    config = with_tool_load(config, autoload=autoload)
+    if compact_at is not None:
+        config = with_compact_at(config, compact_at)
+    return config
 
 
 class Replies:

@@ -220,11 +220,14 @@ class Loop:
     #: model left the config keeps the budget it started on.
     prompt_window: int
     #: The context policy this conversation started on.  Its compaction half
-    #: renders the live view, decides whether the pass is due (its
-    #: `settings.compact_at`), applies the selection and prices the view left.
+    #: renders the live view, applies the selection and prices the view left.
     #: Read when the conversation starts — the same moment as the model: an edit
     #: must not change the terms of a conversation already running.
     policy: MessagesPolicy
+    #: The `messages.live_context` surface's shared `compact_at`, snapshotted
+    #: with the policy when the conversation starts; the automatic pass fires
+    #: when the last measured call crosses it.
+    compact_at: float
     messages: list[Message]
     lock: asyncio.Lock
     last_used: float

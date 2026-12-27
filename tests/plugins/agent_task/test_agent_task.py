@@ -45,6 +45,7 @@ from fakes import (
     plugin_transports,
     text_turn,
     upstream_server,
+    with_compact_at,
     with_tool_load,
     with_tool_result,
 )
@@ -61,7 +62,6 @@ from slife2.libs.host.config import (
     default_config,
 )
 from slife2.libs.host.paths import home_key, subagent_file
-from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
 from slife2.libs.live_context.kinds.dual_granularity.tools import (
     CONTEXT_COMPACT,
     CONTEXT_REBUILD,
@@ -115,25 +115,7 @@ DESCRIPTION = "Find the retry policy."
 def config(compact_at: float | None = None) -> Config:
     base = default_config()
     if compact_at is not None:
-        policy = replace(
-            DUAL_GRANULARITY,
-            settings=replace(DUAL_GRANULARITY.settings, compact_at=compact_at),
-        )
-        surface = base.context_config.surfaces["messages.live_context"]
-        base = replace(
-            base,
-            context_config=replace(
-                base.context_config,
-                surfaces={
-                    **base.context_config.surfaces,
-                    "messages.live_context": replace(
-                        surface,
-                        selected=policy.name,
-                        policies={**surface.policies, policy.name: policy},
-                    ),
-                },
-            ),
-        )
+        base = with_compact_at(base, compact_at)
     return base
 
 

@@ -11,16 +11,20 @@ two top-level surfaces, each a container of two leaf sub-surfaces:
   dump file: `keep_head_dump` keeps the head, `keep_head_tail_dump` keeps the
   head and the tail and omits the middle) and `live_context` (each definition
   is a `kind` plus its parameters — `ceiling`, `recall_page_limit`,
-  `min_similarity`, `keyword_weight`, `rerank_min_score`, `compact_at` — a
-  dual-granularity contract of a turn-granularity rebuild and a
-  message-granularity compaction).
+  `min_similarity`, `keyword_weight`, `rerank_min_score` — a dual-granularity
+  contract of a turn-granularity rebuild and a message-granularity compaction).
 
 Every leaf surface node has `policy:` (the selected definition name) and
 `policies:` (named definitions, each a `kind` and that surface's parameters);
-other mapping keys are sub-surfaces.  The same kind may be defined more than
-once under different names, so `dual_granularity` and `dual_granularity_tight`
-are two selectable policies the replay can compare — an experiment is a
-definition and a one-line selection, not a code change.
+other mapping keys are sub-surfaces.  **Policy definitions share no
+parameters**: a field name two kinds happen to write is each kind's own.
+`messages.live_context` also has surface-level settings beside `policy:` and
+`policies:` — today `compact_at`, which applies to whichever policy the surface
+selects (the fixed `context_usage` tool reads that one surface parameter).  The
+same kind may be defined more than once under different names, so
+`dual_granularity` and `dual_granularity_tight` are two selectable policies the
+replay can compare — an experiment is a definition and a one-line selection,
+not a code change.
 
 **Delivered like `slife2.yaml`.**  The installer seeds it into every home (the
 shipped copy follows the release; the replaced one is kept as
@@ -57,6 +61,7 @@ from slife2.libs.host.section import (
     read_int,
     read_list,
     read_mapping,
+    read_number,
     read_switch,
     read_text,
     refuse_unknown,
@@ -128,6 +133,21 @@ class EvalSettings:
 
 
 @dataclass(frozen=True)
+class LiveContextSettings:
+    """The `messages.live_context` surface's own settings, shared by its policies.
+
+    They sit beside `policy:` and `policies:` under the surface node, not in a
+    policy definition: policy definitions share no parameters, and a field name
+    two kinds write is each kind's own.  `compact_at` belongs here because the
+    fixed `context_usage` tool reads one threshold whatever policy is selected.
+    """
+
+    #: The fraction of the prompt budget at which a turn compacts its live
+    #: view; `0` is manual-only.  Snapshotted when a conversation starts.
+    compact_at: float = 0.9
+
+
+@dataclass(frozen=True)
 class Surface:
     """One leaf surface of `context.yaml`: its selection and named policies."""
 
@@ -137,6 +157,9 @@ class Surface:
     selected: str
     #: The named definitions, each a policy of that surface's kind.
     policies: Mapping[str, Any]
+    #: The surface's own settings shared by every policy it selects
+    #: (`LiveContextSettings` for `messages.live_context`; `None` elsewhere).
+    settings: Any = None
 
     def policy(self) -> Any:
         """The definition `policy:` selects."""
@@ -203,6 +226,20 @@ class ContextConfig:
     def messages_named(self, name: str) -> MessagesPolicy:
         """The `messages.live_context` definition *name* names, or a refusal."""
         return self.named("messages.live_context", name)
+
+    def messages_settings(self) -> LiveContextSettings:
+        """The `messages.live_context` surface's own settings, shared by its policies."""
+        surface = self.surfaces.get("messages.live_context")
+        settings = surface.settings if surface is not None else None
+        if not isinstance(settings, LiveContextSettings):
+            raise ContextConfigError(
+                "messages.live_context has no surface settings (expected compact_at)"
+            )
+        return settings
+
+    def messages_compact_at(self) -> float:
+        """The `messages.live_context` surface's shared compaction threshold."""
+        return self.messages_settings().compact_at
 
     def selected_policies(self) -> dict[str, Any]:
         """The selected policy of every surface, keyed by its dotted path."""
@@ -336,6 +373,23 @@ _TOOL_RESULT_FIELDS: tuple[Field, ...] = (
 )
 
 
+#: Leaf surfaces with surface-level settings shared by their policies: the
+#: settings base and the fields a node may write beside `policy:` / `policies:`.
+_LIVE_CONTEXT_SURFACE_FIELDS: tuple[Field, ...] = (
+    Field(
+        "compact_at",
+        read_number,
+        check=bound(
+            lambda fraction: 0 <= fraction <= 1,
+            "{value} is not a window fraction (0 <= compact_at <= 1)",
+        ),
+    ),
+)
+_SURFACE_SETTINGS: dict[str, tuple[Any, tuple[Field, ...]]] = {
+    "messages.live_context": (LiveContextSettings(), _LIVE_CONTEXT_SURFACE_FIELDS),
+}
+
+
 #: The sub-surfaces each container surface accepts.
 _SURFACE_CHILDREN: dict[str, tuple[str, ...]] = {
     "tool_schema": ("tool_load",),
@@ -443,7 +497,9 @@ def _parse_surface(
         )
     if not isinstance(raw, Mapping):
         raise SectionError(f"{path}: expected a mapping")
-    refuse_unknown(raw, path, ("policy", "policies"))
+    shared_base, shared_fields = _SURFACE_SETTINGS.get(path, (None, ()))
+    allowed = ("policy", "policies") + tuple(field.key for field in shared_fields)
+    refuse_unknown(raw, path, allowed)
     spec = dict(raw)
     entries = read_mapping(spec.get("policies"), f"{path}.policies")
     if not entries:
@@ -466,7 +522,23 @@ def _parse_surface(
         raise SectionError(
             f"{path}.policy: {selected!r} is not a defined policy (defined: {known})"
         )
-    out[path] = Surface(path=path, selected=selected, policies=policies)
+    shared = (
+        parse_section(
+            {
+                key: value
+                for key, value in spec.items()
+                if key not in ("policy", "policies")
+            },
+            path,
+            shared_base,
+            shared_fields,
+        )
+        if shared_fields
+        else None
+    )
+    out[path] = Surface(
+        path=path, selected=selected, policies=policies, settings=shared
+    )
 
 
 _TOP_SURFACES = ("tool_schema", "messages")
@@ -581,6 +653,7 @@ def builtin_context_config() -> ContextConfig:
                 path="messages.live_context",
                 selected=shipped.name,
                 policies={shipped.name: shipped},
+                settings=LiveContextSettings(),
             ),
         },
         trace=TraceSettings(enabled=False),

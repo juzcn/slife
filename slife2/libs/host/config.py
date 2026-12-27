@@ -2169,6 +2169,11 @@ class Config:
         return self.context_config.messages_policy()
 
     @property
+    def messages_compact_at(self) -> float:
+        """The `messages.live_context` surface's shared `compact_at`."""
+        return self.context_config.messages_compact_at()
+
+    @property
     def tool_load_policy(self) -> ToolLoadPolicy:
         """The policy `tool_schema.tool_load` selects: autoload names and the cap."""
         return self.context_config.tool_load_policy()

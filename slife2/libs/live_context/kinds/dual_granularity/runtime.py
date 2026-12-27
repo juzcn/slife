@@ -591,7 +591,7 @@ class DualRuntime:
                 ctx.state.hidden,
                 last_tokens=ctx.live.last_usage.total_tokens,
                 prompt_window=ctx.prompt_window,
-                compact_at=ctx.policy.settings.compact_at,
+                compact_at=ctx.compact_at,
                 held=ctx.state.compact_hold,
             )
             if ctx.live is not None and ctx.live.declares(trim.name)
@@ -1381,7 +1381,6 @@ class DualRuntime:
                     "min_similarity": settings.min_similarity,
                     "keyword_weight": settings.keyword_weight,
                     "rerank_min_score": settings.rerank_min_score,
-                    "compact_at": settings.compact_at,
                 },
                 "policy": policy.name,
                 "policy_kind": policy.kind,

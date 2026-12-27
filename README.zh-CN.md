@@ -452,6 +452,7 @@ messages:
         kind: keep_head_tail_dump
         bytes: 32768         # 头尾平均保留，省略中部，完整输出 dump 到文件
   live_context:
+    compact_at: 0.9            # surface 级共享参数；0 关闭自动压缩
     policy: dual_granularity
     policies:
       dual_granularity:
@@ -461,7 +462,6 @@ messages:
         min_similarity: 0.52
         keyword_weight: 1.0
         rerank_min_score: 0.3
-        compact_at: 0.9        # of the prompt budget; 0 关闭自动压缩
 trace:
   enabled: false             # true 时每次 rebuild 写一条 JSONL 事件
   path: runtime/context-trace
@@ -479,7 +479,7 @@ eval:
 
 `python -m slife2.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...] [--labels FILE]` 会离线把这些事件按具名定义（ceiling、`min_similarity`、`rerank_min_score`、成本、fit 与 render）重放，并写出 `eval.out` 指定的指标报告：决策计数、turn 语料画像与组成、每个 policy 的溢出、token、轮数、超预算、headroom 与匹配计数，附带 bootstrap 区间与 policy 间配对检验。`keyword_weight` 与 `recall_page_limit` 来自记录的检索结果，定义改了它们会被标记。`--labels` 增加带相关性标注的 recall 指标，`--csv`、`--outcomes` 导出汇总表与逐事件表。
 
-`python -m slife2.lab.eval --home <data> --cases <file> [--policy NAME ...] [--repeat N]` 运行 eval lane：每个 case 在真实 turn 流水线上按每个具名 `messages.live_context` policy 执行，记录模型调用与 rebuild trace，并给出每个 policy 的成功率、上下文 recall 与成本指标。每个条件运行该定义的完整契约——重建算术及其 `compact_at` 压缩阈值——报告 provenance 会记录该定义的设置以及每个 surface 选中的策略。case 文件是 YAML：
+`python -m slife2.lab.eval --home <data> --cases <file> [--policy NAME ...] [--repeat N]` 运行 eval lane：每个 case 在真实 turn 流水线上按每个具名 `messages.live_context` policy 执行，记录模型调用与 rebuild trace，并给出每个 policy 的成功率、上下文 recall 与成本指标。每个条件运行该定义的重建算术，并共用 `messages.live_context` surface 的 `compact_at` 压缩阈值——报告 provenance 会记录该定义的设置、surface 设置以及每个 surface 选中的策略。case 文件是 YAML：
 
 ```yaml
 version: 1
@@ -520,7 +520,7 @@ cases:
 
 对话不会无界地累积上下文。每一轮的第一个 boundary，harness 会询问决策模型：哪些历史轮次保留、哪些从日志召回（`keep`/`recall`），然后运行这一轮，上下文是这些选择加上本轮本身。模型也可以自己调用 `_context_rebuild`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；keep 保留的轮次是对话手里的 in-hand 上下文，原样运行，recall 只能花它们留在选中 `messages.live_context` policy 的 `ceiling`（在 `context.yaml` 中）之下的余量——被保留的轮次已占满预算时不做 recall，报告里会说明。
 
-一轮超过该预算的选中 `messages.live_context` policy 的 `compact_at`（默认 0.9）时，会用 `_context_compact` 把自己不再需要的内容从视图中隐藏；回答会报告隐藏后视图的 `estimated message tokens ~N (P%)`，日志保留一切，下一轮从完整对话开始。模型可以随时用 `context_usage` 查询上一次模型调用的实测 token 用量和自动压缩阈值，而不必让每次请求都携带一个数字。
+一轮超过该预算的 `messages.live_context` surface 共享 `compact_at`（默认 0.9）时，会用 `_context_compact` 把自己不再需要的内容从视图中隐藏；回答会报告隐藏后视图的 `estimated message tokens ~N (P%)`，日志保留一切，下一轮从完整对话开始。模型可以随时用 `context_usage` 查询上一次模型调用的实测 token 用量和自动压缩阈值，而不必让每次请求都携带一个数字。
 
 `turn_list`、`turn_search`、`turn_read` 和 `turn_summarize` 用于浏览模型自己的历史。`turn_search`、`cabinet_search` 和 `tool_search` 共用一种回答形式：输入 `keywords` 和 `sentences`，输出 `results`、`best`、`confidence`、`browsed` 和 `limit`。
 

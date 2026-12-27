@@ -694,6 +694,7 @@ messages:
         kind: keep_head_tail_dump
         bytes: 32768         # keep head and tail evenly, omit the middle, dump all
   live_context:
+    compact_at: 0.9            # surface-level shared parameter; 0 disables automatic compaction
     policy: dual_granularity
     policies:
       dual_granularity:
@@ -703,7 +704,6 @@ messages:
         min_similarity: 0.52
         keyword_weight: 1.0
         rerank_min_score: 0.3
-        compact_at: 0.9        # of the prompt budget; 0 disables automatic compaction
 trace:
   enabled: false             # true writes one JSONL event per rebuild
   path: runtime/context-trace
@@ -742,10 +742,10 @@ recall metrics, `--csv` and `--outcomes` export summary and per-event tables.
 [--repeat N]` runs the eval lane: every case goes through the real turn
 pipeline under each named `messages.live_context` policy, with recorded model calls, rebuild
 traces and per-policy success, context recall and cost metrics. Each condition
-runs that definition's whole contract — the rebuild arithmetic and its
-`compact_at` compaction threshold — and the report's provenance records the
-definition's settings and the selected policies of every surface. A case file
-is YAML:
+runs that definition's rebuild arithmetic with the `messages.live_context`
+surface's shared `compact_at` compaction threshold — and the report's provenance
+records the definition's settings, the surface settings and the selected
+policies of every surface. A case file is YAML:
 
 ```yaml
 version: 1
@@ -803,7 +803,7 @@ spend what they leave below the selected `messages.live_context` policy's `ceili
 `context.yaml`) — when they already use it, no recall runs and the report says
 so.
 
-A turn over the selected `messages.live_context` policy's `compact_at` (default 0.9) of that budget
+A turn over the `messages.live_context` surface's shared `compact_at` (default 0.9) of that budget
 hides what it no longer needs from its own view with `_context_compact`; the
 answer reports the view's remaining size as `estimated message tokens ~N (P%)`,
 the log keeps everything, and the next turn starts from the full conversation.

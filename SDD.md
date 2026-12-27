@@ -514,7 +514,8 @@ process. `slife2.yaml` says what exists: which providers and models, which
 servers and addresses, which tool families and entries, where embeddings come
 from, which model is the default, and which networks and tunnels are enabled.
 `context.yaml` beside it is the home's context engineering: the tree of context
-surfaces, each surface defining and selecting its own policy (§5.5). The
+surfaces, each surface defining and selecting its own policy and, where it has
+them, surface-level settings shared by its policies (§5.5). The
 launcher's server list is derived from `slife2.yaml`: `Config.plugins()` answers
 the wire protocols some provider actually uses, then the local servers. A
 protocol no provider speaks is not started; a provider is a row in a backend's
@@ -838,9 +839,9 @@ coalesce display events without affecting the conversation, and optionally the
 harness's `auto` callback, which names a tool the harness wants called mid-turn.
 
 The loop is a pure function over a message list. It owns no conversation,
-socket, or clock. The compaction threshold is the selected `messages` surface
-policy's `compact_at`; it is read when the conversation starts — the same
-moment its model and system prompt are read — so an edit reaches the next
+socket, or clock. The compaction threshold is the `messages.live_context`
+surface's shared `compact_at`; it is read when the conversation starts — the
+same moment its model and system prompt are read — so an edit reaches the next
 conversation, not one already running under the old value. The
 `messages.live_context` policy owns both granularities of its contract: a
 turn-granularity rebuild and a message-granularity compaction, used together
@@ -862,10 +863,10 @@ stored body with the same damage fails at the row instead (§8.1).
 **The context compaction is a view, not an edit.** The loop is handed a `present`
 callback with the list it advances; the model is sent `present(messages)` and
 the record is `messages`. `_context_compact` (§5.3) is called by the harness when
-the last call's `total_tokens` crosses the selected `messages.live_context` policy's `compact_at` of the
-conversation's **prompt budget** — the model's window minus the completion
-request it carries (`max_tokens`), because a provider counts both against one
-window — or by the model itself. A compaction that dropped something leaves the
+the last call's `total_tokens` crosses the `messages.live_context` surface's
+shared `compact_at` of the conversation's **prompt budget** — the model's window
+minus the completion request it carries (`max_tokens`), because a provider
+counts both against one window — or by the model itself. A compaction that dropped something leaves the
 automated pass live; one that kept everything or failed stops it for that turn
 (`Loop.compact_hold`), and a later successful call resumes it. The turn's row
 and the store never see the view; the next turn starts from the full list
@@ -1407,8 +1408,8 @@ figure is on demand**: `context_usage` — the fixed harness tool every kind
 gets, its name, description and answer in `slife2.libs.turn.context`, served by
 the agent servers themselves and never a policy's tool — answers the last
 measured call's size (the whole request, tool schemas included) and the
-`compact_at` threshold, so the model decides on the same number the automatic
-pass will.
+`messages.live_context` surface's shared `compact_at` threshold, so the model
+decides on the same number the automatic pass will.
 
 **The rebuild is the durable edit; the compaction is the transient view.** A
 `_context_rebuild` call with `keep`/`recall` is a selection, applied as it came;
@@ -1490,9 +1491,12 @@ must use.
 Each surface — and, where a surface has them, each sub-surface — defines its
 own named policies and selects one with `policy:`; a leaf surface node carries
 `policy:` (the selected name) and `policies:` (named definitions, each a `kind`
-plus that surface's parameters), and any other key is a sub-surface. Today
-`tool_schema` holds `tool_load`, and `messages` holds `tool_result` and
-`live_context`.
+plus that definition's parameters), and any other key is a sub-surface. **Policy
+definitions share no parameters**: a field name two kinds happen to write is
+each kind's own. Where a surface has its own settings, they sit beside
+`policy:` and `policies:` and apply to whichever policy is selected — today
+`messages.live_context` has `compact_at`. Today `tool_schema` holds `tool_load`,
+and `messages` holds `tool_result` and `live_context`.
 `context.yaml` is delivered like `slife2.yaml`: the installer seeds it (a
 changed shipped copy follows the release, the replaced one is kept as
 `context-deprecated.yaml`), the sdist ships it, and `load` refuses a home
@@ -1509,7 +1513,7 @@ dotted path.
 |---|---|---|
 | `tool_schema.tool_load` | Shipped kind `autoload_unload`; no new kinds planned. | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the names in `required_autoload(policy)` — the base `REQUIRED_AUTOLOAD` plus the selected `messages.live_context` policy's required tools — must be present). |
 | `messages.tool_result` | Shipped kinds `keep_head_tail_dump` (the shipped file's selection: keeps the head and the tail within `bytes`, omits the middle, dumps the whole output) and `keep_head_dump` (keeps the head only). | `bytes` — the UTF-8 byte window (default 32768, minimum 2048), shared by the harness's fitting and the cabinet readers' cap. |
-| `messages.live_context` | One kind per library package under `slife2.libs.live_context.kinds/<kind>/`; shipped kinds `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together — and `message_granularity` — a message keep-list for both. | The kind's own settings class and fields (below; `dual_granularity` has the six shared keys, `message_granularity` adds `decision_output`). |
+| `messages.live_context` | One kind per library package under `slife2.libs.live_context.kinds/<kind>/`; shipped kinds `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together — and `message_granularity` — a message keep-list for both. | The kind's own settings class and fields (below; `dual_granularity` has five fields, `message_granularity` adds `decision_output`), plus the surface-level `compact_at` shared by its policies. |
 
 | Key (in a `messages.live_context` policy definition) | Meaning |
 |---|---|
@@ -1517,10 +1521,15 @@ dotted path.
 | `ceiling` | Fraction of the **prompt budget** (`context_window - max_tokens`) the recall may top the kept turns up to. The kept turns are not cut; a recall spends what they leave below it, and nothing when they already reach it. For `message_granularity` it bounds the rebuild's kept message set (`ceiling × prompt_window − base`); the transient trim enforces no budget. |
 | `recall_page_limit` | Candidates each leg retrieves; fusion returns their union uncut, and the floors and the token budget decide membership from there. |
 | `min_similarity` | Similarity a measured candidate must reach; keyword hits are exempt. |
-| `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. `turn_search` reads the selected `messages.live_context` policy's weight. |
+| `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. `turn_search` reads the selected policy's weight. |
 | `rerank_min_score` | The cross-encoder score a candidate must reach, 0–1; the shipped `0.3` drops keyword incidentals, `0.0` keeps everything it returned. |
-| `compact_at` | Fraction of the prompt budget at which a turn compacts its live view; `0` is manual-only. The conversation snapshots the selected `messages.live_context` policy when it starts. |
 | `decision_output` | (`message_granularity`) Tokens reserved for the decision model's answer out of the page budget. |
+
+The surface-level key beside `policy:` / `policies:`:
+
+| Key (under `messages.live_context`) | Meaning |
+|---|---|
+| `compact_at` | Fraction of the prompt budget at which a turn compacts its live view; `0` is manual-only. It belongs to the surface, not a policy definition, so it applies to whichever policy is selected and the conversation snapshots it when it starts. |
 
 **Each surface owns the mechanical half of its policy.** The `messages` kind is
 the contract between a turn-granularity rebuild and a message-granularity
@@ -1539,8 +1548,8 @@ harness still checks selections against the view. The `tool_load` policy owns
 the loaded set's autoload and unload; the `tool_result` policy owns the fitting
 of an oversized result. The same kind defined twice under different names (for
 example `dual_granularity_tight` with a lower ceiling or a different
-`compact_at`) gives two selectable, comparable policies — an experiment is a
-definition and a one-line selection, not a code change. `dual_granularity` is
+`rerank_min_score`) gives two selectable, comparable policies — an experiment is
+a definition and a one-line selection, not a code change. `dual_granularity` is
 the shipped `messages.live_context` definition and the behaviour the rules above describe;
 a new `messages.live_context` kind is one package under
 `slife2.libs.live_context.kinds/`, registered lazily by name in
@@ -1557,15 +1566,16 @@ model-visible harness set is the fixed base plus the selected policy's
 `model_visible_tools()`.  The `tool_load` and `tool_result`
 kinds stay in `slife2.libs.turn.policy` (`TOOL_LOAD_POLICY_KINDS`,
 `TOOL_RESULT_POLICY_KINDS`).  The live agent, its subagents, agent tasks and
-the eval lane all read the selected `messages` policy's `compact_at`. Offline replay (`slife2.lab.replay`) asks the policy's kind runtime
+the eval lane all read the `messages.live_context` surface's shared `compact_at`.
+Offline replay (`slife2.lab.replay`) asks the policy's kind runtime
 (`MessagesRuntime.replay_event`): the `dual_granularity` kind recomputes its
 rebuild half — ceiling, `min_similarity`, `rerank_min_score`, cost, fit and
 render — from the recorded funnel; `keyword_weight` and `recall_page_limit`
 shaped the live retrieval, so they are inherited from the recorded event and a
 definition that changes them is flagged in its row rather than silently
 presented as replayed. The compaction threshold belongs to the live run: replay
-records the full definition's settings in provenance and does not replay a
-turn's compaction. An event recorded under `no_headroom` has no candidate pool,
+records the definitions' and surfaces' settings in provenance and does not
+replay a turn's compaction. An event recorded under `no_headroom` has no candidate pool,
 so a larger ceiling is reported as `pool_missing` rather than read as an empty
 recall. The `message_granularity` kind has no offline replay yet: its event is
 reported unreplayable.
@@ -3738,10 +3748,11 @@ and two optional research sections, inert unless written:
 **The eval lane** (`slife2.lab.cases`, `slife2.lab.eval`) runs a case suite
 through the real turn pipeline — agent server, context plugin, tool hub — under
 each named `messages.live_context` policy definition, with an isolated conversation per case
-and repeat. Each condition runs that definition's whole contract: the rebuild
-arithmetic and its `compact_at` compaction threshold, so two policies may
-differ in either granularity; the report's provenance records the definition's
-kind and settings and the selected policies of every surface. A case names an optional stored history, the
+and repeat. Each condition runs that definition's rebuild arithmetic with the
+`messages.live_context` surface's shared `compact_at` compaction threshold, so
+two policies may differ in their parameters or the kind's granularity; the
+report's provenance records each definition's kind and settings, the surface
+settings and the selected policies of every surface. A case names an optional stored history, the
 starting live context
 (`context`: omitted keeps every history turn; `[]` leaves the history archived
 for recall), the task turns, a deterministic `expect` check over the final

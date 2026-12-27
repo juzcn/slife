@@ -8,7 +8,9 @@
 # `tool_result` (how an oversized tool result enters the conversation) and
 # `live_context` (which conversation the model is sent).  A leaf surface node
 # has `policy:` (the selected name) and `policies:` (named definitions, each a
-# `kind` plus that surface's parameters).  **Editing `context.yaml` takes a
+# `kind` plus that definition's parameters); where a surface has its own
+# settings, they sit beside those and apply to whichever policy is selected
+# (`messages.live_context` has `compact_at`).  **Editing `context.yaml` takes a
 # restart, not a hot reload**: the file is read when slife2 starts, and the
 # selected policy owns the harness tools, endpoints and live state a running
 # stack fixes at start; edit it and restart slife2.  The installer seeds this
@@ -84,7 +86,12 @@ messages:
   # message-granularity compaction, used together (`dual_granularity`), or a
   # message keep-list for both (`message_granularity`).  Defining the same kind
   # twice under different names gives two selectable policies to compare.
+  #
+  # `compact_at` is the surface's own shared parameter, not a policy's: it
+  # applies to whichever policy is selected.  Policy definitions share no
+  # parameters — a field another kind also names is that kind's own.
   live_context:
+    compact_at: 0.9
     policy: message_granularity
     policies:
       dual_granularity:
@@ -94,7 +101,6 @@ messages:
         min_similarity: 0.52
         keyword_weight: 1.0
         rerank_min_score: 0.3
-        compact_at: 0.9
       # The message-unit kind: the same keep -> recall -> screen logic with the
       # message as the selection unit.  Defined beside dual_granularity so
       # `live_context.policy` selects either one; both kinds' harness tools are
@@ -108,7 +114,6 @@ messages:
         min_similarity: 0.52
         keyword_weight: 1.0
         rerank_min_score: 0.3
-        compact_at: 0.9
         decision_output: 1024
       # Same kind, different parameters: select it under `live_context.policy`,
       # or replay it beside dual_granularity to see what the tighter ceiling
@@ -120,7 +125,6 @@ messages:
       #   min_similarity: 0.52
       #   keyword_weight: 1.0
       #   rerank_min_score: 0.3
-      #   compact_at: 0.9
 
 # Research data: one JSONL event per rebuild under the path below.  Off in the
 # shipped file; turn it on in the home you are studying.

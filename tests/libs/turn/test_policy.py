@@ -58,7 +58,7 @@ def test_the_dual_granularity_policy_is_the_shipped_arithmetic() -> None:
     policy = DualGranularityPolicy()
     assert policy.name == "dual_granularity" and policy.kind == "dual_granularity"
     assert policy.settings.ceiling == 0.8
-    assert policy.settings.compact_at == 0.9
+    assert not hasattr(policy.settings, "compact_at")
     assert (
         policy.recall_budget(prompt_window=1000, base_cost=300, ceiling=0.8)
         == int(1000 * 0.8) - 300

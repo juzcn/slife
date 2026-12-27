@@ -105,6 +105,7 @@ messages:
       keep_head_dump:
         kind: keep_head_dump
   live_context:
+    compact_at: 0.9
     policy: dual_granularity
     policies:
       dual_granularity:
@@ -114,7 +115,6 @@ messages:
         min_similarity: 0.52
         keyword_weight: 1.0
         rerank_min_score: 0.3
-        compact_at: 0.9
 """
 
 
@@ -817,7 +817,7 @@ def test_context_engineering_sections_live_in_context_yaml(tmp_path) -> None:
     config = load(write(tmp_path, ""))
     assert config.messages_policy.name == "dual_granularity"
     assert config.messages_policy.settings.ceiling == 0.8
-    assert config.messages_policy.settings.compact_at == 0.9
+    assert config.messages_compact_at == 0.9
     assert config.tool_load_policy.name == "default"
     assert config.tool_result_policy.name == "keep_head_dump"
 

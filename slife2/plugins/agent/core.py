@@ -906,11 +906,12 @@ class AgentCore:
                 accepts_documents=settings.accepts_documents,
                 accepts_audio=settings.accepts_audio,
             ),
-            # The compaction threshold is a term of the conversation in the same
-            # sense: the policy snapshot carries it (`settings.compact_at`), and
-            # an edit reaches the next conversation, not a turn already running
-            # under the old number.
+            # The compaction threshold belongs to the live_context surface, not
+            # to a policy definition; it is a term of the conversation in the
+            # same sense as the model: an edit reaches the next conversation,
+            # not a turn already running under the old number.
             policy=live.messages_policy,
+            compact_at=live.messages_compact_at,
             # The selected kind's live state: the saved selection and the
             # turn-scoped working fields (`Loop.live_state`), owned by the kind
             # whose runtime encodes and decodes it.
@@ -2803,6 +2804,7 @@ class AgentCore:
             messages=loop.messages,
             model=loop.turn_model,
             prompt_window=loop.turn_prompt_window,
+            compact_at=loop.compact_at,
             context_tokens=measured_tokens(loop.live, loop.context_tokens),
             live=agent_loop if agent_loop is not None else loop.live,
             transport=self.runtime,
@@ -2900,8 +2902,8 @@ class AgentCore:
         the question that was asked.  **The answer is the shared
         `context_usage_report`'s, not the policy's** — the tool is a fixed
         harness tool of this server, the same whatever `messages.live_context`
-        kind is selected; only the threshold it names is the policy's
-        `compact_at`.
+        kind is selected; only the threshold it names is the
+        `messages.live_context` surface's shared `compact_at`.
         """
         conversation_id = request_conversation(ctx)
         if not conversation_id:
@@ -2914,7 +2916,7 @@ class AgentCore:
         return context_usage_report(
             last,
             loop.turn_prompt_window,
-            compact_at=loop.policy.settings.compact_at,
+            compact_at=loop.compact_at,
         )
 
     async def check_background_call(self, task_id: str, ctx: Context) -> dict[str, Any]:

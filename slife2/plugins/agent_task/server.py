@@ -424,12 +424,14 @@ class TaskTurn:
     prompt_window: int
     #: The context policy this task started on, read from the selected
     #: definition when the task starts — the same snapshot the agent server's
-    #: conversations take.  Its compaction half renders the view, decides
-    #: whether the pass is due (its `settings.compact_at`), applies the
+    #: conversations take.  Its compaction half renders the view, applies the
     #: selection and prices the view left.  A task is one turn and records
     #: nothing, so a turn that overflows has no next turn to recover on: the
     #: threshold is the bound that keeps it alive.
     policy: MessagesPolicy
+    #: The `messages.live_context` surface's shared `compact_at`, snapshotted
+    #: when the task starts — the threshold the automatic pass compares.
+    compact_at: float
     #: The rest of what it declares it reads, beside images.  A tool-result
     #: media part is gated on these the same way `attach_image` is.
     accepts_documents: bool = False
@@ -696,6 +698,7 @@ def build_server(
             messages=turn.messages,
             model=turn.model,
             prompt_window=turn.prompt_window,
+            compact_at=turn.compact_at,
             context_tokens=measured_tokens(turn.live, turn.context_tokens),
             live=turn.live,
             transport=runtime,
@@ -834,7 +837,7 @@ def build_server(
             return context_usage_report(
                 last,
                 ctx.prompt_window,
-                compact_at=ctx.policy.settings.compact_at,
+                compact_at=ctx.compact_at,
             )
 
         async def context_rebuild(arguments: dict[str, Any]) -> str:
@@ -960,6 +963,7 @@ def build_server(
             accepts_audio=settings.accepts_audio,
             prompt_window=settings.prompt_window,
             policy=current.messages_policy,
+            compact_at=current.messages_compact_at,
             state=restored.state,
             context_tokens=restored.context_tokens,
         )

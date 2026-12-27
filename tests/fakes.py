@@ -721,6 +721,7 @@ messages:
       keep_head_tail_dump:
         kind: keep_head_tail_dump
   live_context:
+    compact_at: 0.9
     policy: dual_granularity
     policies:
       dual_granularity:
@@ -730,7 +731,6 @@ messages:
         min_similarity: 0.52
         keyword_weight: 1.0
         rerank_min_score: 0.3
-        compact_at: 0.9
 trace:
   enabled: false
   path: runtime/context-trace
@@ -790,6 +790,24 @@ def with_tool_result(config: Config, *, bytes: int, kind: str | None = None) -> 
     chosen = policy.kind if kind is None else kind
     updated = build_tool_result_policy(policy.name, chosen, settings)
     return _select_surface(config, "messages.tool_result", updated)
+
+
+def with_compact_at(config: Config, compact_at: float) -> Config:
+    """*config* with the live_context surface's shared `compact_at` replaced."""
+    surface = config.context_config.surfaces["messages.live_context"]
+    return replace(
+        config,
+        context_config=replace(
+            config.context_config,
+            surfaces={
+                **config.context_config.surfaces,
+                "messages.live_context": replace(
+                    surface,
+                    settings=replace(surface.settings, compact_at=compact_at),
+                ),
+            },
+        ),
+    )
 
 
 def home_config(data_dir: Path) -> Path:

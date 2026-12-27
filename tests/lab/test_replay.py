@@ -39,6 +39,7 @@ messages:
       keep_head_dump:
         kind: keep_head_dump
   live_context:
+    compact_at: 0.9
     policy: dual_granularity
     policies:
       dual_granularity:
@@ -48,7 +49,6 @@ messages:
         min_similarity: 0.52
         keyword_weight: 1.0
         rerank_min_score: 0.3
-        compact_at: 0.9
       dual_granularity_tiny:
         kind: dual_granularity
         ceiling: 0.0001
@@ -514,6 +514,7 @@ messages:
       keep_head_dump:
         kind: keep_head_dump
   live_context:
+    compact_at: 0.9
     policy: dual_granularity
     policies:
       dual_granularity:
@@ -523,7 +524,6 @@ messages:
         min_similarity: 0.52
         keyword_weight: 1.0
         rerank_min_score: 0.3
-        compact_at: 0.9
       low_floor:
         kind: dual_granularity
         ceiling: 0.8
@@ -761,6 +761,12 @@ async def test_the_report_records_provenance_intervals_and_comparisons(
     assert provenance["trace_version"] == 1
     assert provenance["policies"]["dual_granularity"]["kind"] == "dual_granularity"
     assert provenance["policies"]["dual_granularity"]["settings"]["ceiling"] == 0.8
+    assert (
+        provenance["surfaces"]["messages.live_context"]["surface_settings"][
+            "compact_at"
+        ]
+        == 0.9
+    )
     assert len(next(iter(provenance["trace_digests"].values()))) == 64
     assert report["statistics"] == {
         "confidence": 0.95,

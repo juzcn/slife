@@ -60,6 +60,7 @@ messages:
         kind: keep_head_dump
         bytes: 4096
   live_context:
+    compact_at: 0.75
     policy: dual_granularity
     policies:
       dual_granularity:
@@ -69,7 +70,6 @@ messages:
         kind: dual_granularity
         ceiling: 0.6
         recall_page_limit: 120
-        compact_at: 0.75
 trace:
   enabled: true
   path: runtime/context-trace
@@ -112,10 +112,11 @@ def test_a_context_file_loads_its_surfaces_and_defaults(tmp_path: Path) -> None:
     assert base.kind == "dual_granularity" and tight.kind == "dual_granularity"
     assert base.settings.ceiling == 0.8
     assert base.settings.recall_page_limit == 80
-    assert base.settings.compact_at == 0.9
     assert tight.settings.ceiling == 0.6
     assert tight.settings.recall_page_limit == 120
-    assert tight.settings.compact_at == 0.75
+    assert loaded.messages_compact_at() == 0.75, "the surface setting is shared"
+    assert not hasattr(base.settings, "compact_at")
+    assert not hasattr(tight.settings, "compact_at")
     assert loaded.trace.enabled is True
     assert loaded.trace_root(home) == home / "runtime" / "context-trace"
     assert loaded.eval.policies == ("dual_granularity", "dual_granularity_tight")
@@ -132,6 +133,7 @@ def test_the_defaults_are_one_policy_per_surface(tmp_path: Path) -> None:
     )
     assert loaded.tool_result_policy().settings.bytes == DEFAULT_TOOL_RESULT_BYTES
     assert loaded.messages_policy().name == "dual_granularity"
+    assert loaded.messages_compact_at() == 0.9
     assert loaded.trace.enabled is False
     assert loaded.eval.policies == ("dual_granularity",)
     assert loaded.eval.ceiling_sweep == ()
@@ -227,6 +229,14 @@ def test_an_unknown_message_policy_is_refused_naming_the_defined_ones(
         MINIMAL.replace(
             "        kind: dual_granularity\n",
             "        kind: dual_granularity\n        compact_at: -0.1\n",
+        ),
+        MINIMAL.replace(
+            "  live_context:\n",
+            "  live_context:\n    compact_at: -0.1\n",
+        ),
+        MINIMAL.replace(
+            "  live_context:\n",
+            "  live_context:\n    compact_at: 1.5\n",
         ),
         MINIMAL + "trace:\n  enabled: 'yes'\n",
         MINIMAL + "eval:\n  policies: [nope]\n",
@@ -342,6 +352,7 @@ def test_load_resolves_the_selected_message_policy(tmp_path: Path) -> None:
     assert config.messages_policy.name == "dual_granularity_tight"
     assert config.messages_policy.settings.ceiling == 0.6
     assert config.messages_policy.settings.recall_page_limit == 120
+    assert config.messages_compact_at == 0.75
     assert config.tool_load_policy.name == "default"
     assert config.tool_load_policy.settings.threshold == 50
     assert config.tool_result_policy.name == "head"

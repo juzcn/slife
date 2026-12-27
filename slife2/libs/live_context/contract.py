@@ -64,9 +64,12 @@ class MessagesSettings(Protocol):
 
     A kind owns its own settings class (`DualGranularitySettings`,
     `slife2.libs.live_context.kinds.dual_granularity.settings`); the hosts, the
-    context plugin's retrieval and the replay read these six attributes through
+    context plugin's retrieval and the replay read these five attributes through
     this protocol, so a different kind keeps the same knobs where the shared
-    code needs them and adds its own fields beside them.
+    code needs them and adds its own fields beside them.  Policy definitions
+    share no parameters — a name two kinds happen to write is each kind's own.
+    The surface's shared `compact_at` is not a policy setting; it is read from
+    `messages.live_context` in `context.yaml`.
     """
 
     @property
@@ -83,9 +86,6 @@ class MessagesSettings(Protocol):
 
     @property
     def rerank_min_score(self) -> float: ...
-
-    @property
-    def compact_at(self) -> float: ...
 
 
 class MessagesPolicy(Protocol):
@@ -201,10 +201,10 @@ class MessagesPolicy(Protocol):
     ) -> tuple[list[Message], list[str]] | None:
         """The view and candidate ids to ask the selector about, or None when not due.
 
-        `compact_at` is the conversation's threshold — the definition's
-        `settings.compact_at` snapshotted when it started — so the policy
-        decides whether the last measured call crosses it, and which messages
-        the selector is shown and may name.
+        `compact_at` is the conversation's threshold — the `messages.live_context`
+        surface's shared `compact_at`, snapshotted when the conversation started
+        — so the policy decides whether the last measured call crosses it, and
+        which messages the selector is shown and may name.
         """
         ...
 
@@ -470,6 +470,9 @@ class AgentContext:
     messages: list[Message]
     model: str
     prompt_window: int
+    #: The `messages.live_context` surface's shared compaction threshold,
+    #: snapshotted when this conversation or task started.
+    compact_at: float
     context_tokens: int
     live: Any | None
     transport: ContextTransport

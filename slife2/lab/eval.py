@@ -7,9 +7,10 @@ whole suite under each named `messages.live_context` policy from the home's
 real tool hub — so the decision model's keep/recall, the recall funnel, the
 screen, the live selector's compaction and the tools are the ones production
 runs.  Each condition runs that definition's whole dual-granularity contract —
-its rebuild arithmetic and its `compact_at` compaction threshold — and the
-report's provenance records the kind and settings and every surface's selected
-policy.  Only the two external edges may be
+its rebuild arithmetic with the `messages.live_context` surface's shared
+`compact_at` compaction threshold — and the report's provenance records the kind
+and settings and every surface's selected policy and surface settings.  Only the
+two external edges may be
 substituted: an injectable embedding model, decision/screen seams and the
 agent's model backend are for tests; the CLI opens the configured model and
 embeddings server exactly as a live turn does.
@@ -892,11 +893,16 @@ async def run(
             },
             "surfaces": {
                 path: {
-                    "policy": policy.name,
-                    "kind": policy.kind,
-                    "settings": asdict(cast(Any, policy.settings)),
+                    "policy": surface.policy().name,
+                    "kind": surface.policy().kind,
+                    "settings": asdict(cast(Any, surface.policy().settings)),
+                    "surface_settings": (
+                        asdict(cast(Any, surface.settings))
+                        if surface.settings is not None
+                        else {}
+                    ),
                 }
-                for path, policy in loaded.selected_policies().items()
+                for path, surface in sorted(loaded.surfaces.items())
             },
             "trace_dir": str(trace_dir),
             "run_dir": str(run_dir),

@@ -24,7 +24,6 @@ from slife2.libs.host.config import (
     default_config,
 )
 from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
-from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
 from slife2.libs.live_context.kinds.dual_granularity.tools import (
     CONTEXT_COMPACT,
     CONTEXT_REBUILD,
@@ -51,6 +50,7 @@ from tests.fakes import (
     plugin_transports,
     upstream_server,
     wait_until_settled,
+    with_compact_at,
     with_tool_load,
 )
 
@@ -166,24 +166,8 @@ async def no_drop(*_args: Any, **_kwargs: Any) -> str:
 
 def config_over(*, compact_at: float = 0.9):
     base = default_config()
-    policy = replace(
-        DUAL_GRANULARITY,
-        settings=replace(DUAL_GRANULARITY.settings, compact_at=compact_at),
-    )
-    surface = base.context_config.surfaces["messages.live_context"]
     config = replace(
-        base,
-        context_config=replace(
-            base.context_config,
-            surfaces={
-                **base.context_config.surfaces,
-                "messages.live_context": replace(
-                    surface,
-                    selected=policy.name,
-                    policies={**surface.policies, policy.name: policy},
-                ),
-            },
-        ),
+        with_compact_at(base, compact_at),
         mcp={"fake": ToolServerSettings(name="fake", command="in-memory")},
     )
     return with_tool_load(config, "fake__echo")
@@ -779,7 +763,7 @@ async def test_an_automatic_selection_names_both_members_of_the_exchange(
 async def test_the_harness_asks_at_the_measured_threshold(
     tmp_path, monkeypatch
 ) -> None:
-    """**The automatic half**: the measured bill crosses the policy's `compact_at`.
+    """**The automatic half**: the measured bill crosses the live_context `compact_at`.
 
     The model never asks; the harness writes the pair at the iteration boundary,
     and the selector is told the same figure the status bar is showing.

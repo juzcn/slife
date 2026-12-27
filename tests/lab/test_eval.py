@@ -41,6 +41,7 @@ messages:
       keep_head_dump:
         kind: keep_head_dump
   live_context:
+    compact_at: 0.9
     policy: dual_granularity
     policies:
       dual_granularity:
@@ -50,7 +51,6 @@ messages:
         min_similarity: 0.52
         keyword_weight: 1.0
         rerank_min_score: 0.3
-        compact_at: 0.9
       dual_granularity_tiny:
         kind: dual_granularity
         ceiling: 0.0001
@@ -199,8 +199,14 @@ async def test_the_matrix_measures_success_recall_and_cost(
         "dual_granularity"
     )
     assert (
-        report["provenance"]["policies"]["dual_granularity"]["settings"]["compact_at"]
+        report["provenance"]["surfaces"]["messages.live_context"]["surface_settings"][
+            "compact_at"
+        ]
         == 0.9
+    )
+    assert (
+        "compact_at"
+        not in report["provenance"]["policies"]["dual_granularity"]["settings"]
     )
     assert [row["policy"] for row in report["aggregates"]] == [
         "dual_granularity",

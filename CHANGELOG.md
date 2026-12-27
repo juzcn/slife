@@ -54,6 +54,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `compact_at` is now the `messages.live_context` surface's own shared setting
+  (`live_context.compact_at` beside `policy:` / `policies:`), not a parameter of
+  a policy definition: policy definitions share no parameters, and a field name
+  two kinds also write is each kind's own. The threshold applies to whichever
+  policy is selected; `context_usage`, the auto-compaction pass, the agent
+  server, the agent-task server and the eval lane read the surface value
+  snapshotted at conversation/task start. `context.yaml` moves the key out of
+  both shipped definitions, the `MessagesSettings` protocol and both kind
+  settings classes drop it, and provenance records surface settings beside each
+  surface's policy settings.
 - `context.yaml` is read once per home and kept for the process's life
   (`load_cached` no longer stamps it): a policy switch — and any definition or
   parameter edit — takes a restart, not a hot reload. The selected

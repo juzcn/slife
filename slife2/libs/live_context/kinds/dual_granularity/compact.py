@@ -378,8 +378,9 @@ def due(
 
     **One rule for the agent, its subagents and an agent task.**  The
     measurement is the last completed call's own, and the fraction is the
-    selected policy's `compact_at` of the prompt budget the conversation started
-    on.  A turn that began near its ceiling crosses it after one large batch;
+    `messages.live_context` surface's shared `compact_at` of the prompt budget
+    the conversation started on.  A turn that began near its ceiling crosses it
+    after one large batch;
     the just-appended batch is not in the measurement yet, and the fraction is
     below the window by enough to cover one.
 

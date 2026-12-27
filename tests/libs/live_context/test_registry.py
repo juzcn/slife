@@ -109,8 +109,8 @@ def test_each_kind_owns_its_settings_class_and_definition_fields() -> None:
         "min_similarity",
         "keyword_weight",
         "rerank_min_score",
-        "compact_at",
     ]
+    assert not hasattr(settings, "compact_at"), "compact_at is the surface's"
     with pytest.raises(ValueError, match="unknown policy kind 'nope'"):
         kind_spec("nope")
 
@@ -133,9 +133,9 @@ def test_the_message_granularity_kind_owns_its_parameterless_tools_and_fields() 
         "min_similarity",
         "keyword_weight",
         "rerank_min_score",
-        "compact_at",
         "decision_output",
     ]
+    assert not hasattr(spec.settings(), "compact_at"), "compact_at is the surface's"
     policy = build_messages_policy(
         "mg", "message_granularity", MessageGranularitySettings()
     )

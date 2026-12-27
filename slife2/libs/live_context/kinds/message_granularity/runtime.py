@@ -376,10 +376,9 @@ class MessageGranularityRuntime:
         trim = tool_for(ctx.policy, "trim")
         if not ctx.live.declares(trim.name):
             return None
-        settings = ctx.policy.settings
-        if settings.compact_at <= 0 or ctx.state.compact_hold:
+        if ctx.compact_at <= 0 or ctx.state.compact_hold:
             return None
-        if ctx.live.last_usage.total_tokens < ctx.prompt_window * settings.compact_at:
+        if ctx.live.last_usage.total_tokens < ctx.prompt_window * ctx.compact_at:
             return None
         visible = view_messages(ctx.messages, ctx.state.hidden)
         if not selection.selectable_ids(visible):

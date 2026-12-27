@@ -18,8 +18,9 @@ itself — the hybrid pool and its order — depends on the query, the store and
 the embedder; `keyword_weight` and `recall_page_limit` therefore come from the
 recorded event, and a definition that changes them is flagged in its row rather
 than silently reported as replayed.  The compaction half's `compact_at` is not
-replayed either: a trace event records a rebuild, so a definition that changes
-the threshold is recorded in provenance and left to the live run.  The screen's
+replayed either: a trace event records a rebuild, so the `messages.live_context`
+surface's shared threshold is recorded in provenance and left to the live run.
+The screen's
 recorded outcome is reported beside the replay so a reader can see when the
 pre-screen selection the replay measures was narrowed in life.
 
@@ -923,11 +924,16 @@ def run(
             },
             "surfaces": {
                 path: {
-                    "policy": policy.name,
-                    "kind": policy.kind,
-                    "settings": asdict(cast(Any, policy.settings)),
+                    "policy": surface.policy().name,
+                    "kind": surface.policy().kind,
+                    "settings": asdict(cast(Any, surface.policy().settings)),
+                    "surface_settings": (
+                        asdict(cast(Any, surface.settings))
+                        if surface.settings is not None
+                        else {}
+                    ),
                 }
-                for path, policy in loaded.selected_policies().items()
+                for path, surface in sorted(loaded.surfaces.items())
             },
             "trace_digests": {str(file): _digest(file) for file in files},
             "labels": str(labels) if labels is not None else "",

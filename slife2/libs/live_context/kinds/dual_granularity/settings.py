@@ -16,12 +16,14 @@ from slife2.libs.host.section import Field, bound, read_int, read_number
 class DualGranularitySettings:
     """The `dual_granularity` kind's settings: the parameters its definition carries.
 
-    The six knobs a `dual_granularity` definition in `context.yaml` writes
-    under its policy name — the rebuild's and the compaction's together.  They
-    are the definition's, not the home's: two definitions of the same kind with
-    different settings are two policies the surface may select between and the
-    replay may compare.  `keyword_weight` is also what `turn_search` fuses on,
-    so the model's own search and the rebuild's recall read one weight.
+    The parameters a `dual_granularity` definition in `context.yaml` writes
+    under its policy name.  They are the definition's, not the home's: two
+    definitions of the same kind with different settings are two policies the
+    surface may select between and the replay may compare.  Policy definitions
+    share no parameters — a field another kind names the same is coincidence —
+    and `compact_at` is the `messages.live_context` surface's shared parameter,
+    not a policy's.  `keyword_weight` is also what `turn_search` fuses on, so
+    the model's own search and the rebuild's recall read one weight.
     """
 
     #: The fraction of the model's **prompt budget** (`prompt_window` — the
@@ -64,14 +66,6 @@ class DualGranularitySettings:
     #: candidate in the fused recall pool (each leg's `recall_page_limit`, 80 by
     #: default) is reranked, so a hit RRF put low is still judged.
     rerank_min_score: float = 0.3
-    #: The fraction of the **prompt budget** (`prompt_window` — the window minus
-    #: the completion request) at which a turn compacts its own live view, or
-    #: **0 for a manual-only `_context_compact`**.  The compaction half's
-    #: threshold, so it belongs with the rest of the policy: the conversation
-    #: snapshots it when it starts and hands that figure to the policy on every
-    #: due check (the policy definition's value is where the snapshot comes
-    #: from).
-    compact_at: float = 0.9
 
 
 #: The fields a `dual_granularity` definition may write.
@@ -112,14 +106,6 @@ FIELDS: tuple[Field, ...] = (
         check=bound(
             lambda score: 0 <= score <= 1,
             "{value} is not a score (0-1)",
-        ),
-    ),
-    Field(
-        "compact_at",
-        read_number,
-        check=bound(
-            lambda fraction: 0 <= fraction <= 1,
-            "{value} is not a window fraction (0 <= compact_at <= 1)",
         ),
     ),
 )
