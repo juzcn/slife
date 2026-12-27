@@ -365,7 +365,13 @@ def test_a_home_without_context_yaml_is_refused_at_load(tmp_path: Path) -> None:
         load(home / "slife2.yaml")
 
 
-def test_editing_context_yaml_reloads_the_config(tmp_path: Path) -> None:
+def test_editing_context_yaml_waits_for_a_restart(tmp_path: Path) -> None:
+    """A context policy switch or edit takes a restart, not a hot reload.
+
+    `context.yaml` is read once per home and kept for the process's life, so a
+    running stack keeps the policies it started with; a fresh `load()` — what
+    a restart does — sees the edit.
+    """
     home = tmp_path / "home"
     home.mkdir()
     slife2 = home / "slife2.yaml"
@@ -375,9 +381,8 @@ def test_editing_context_yaml_reloads_the_config(tmp_path: Path) -> None:
     assert first.messages_policy.settings.ceiling == 0.8
     assert load_cached(slife2) is first
     _write(home, VALID.replace("ceiling: 0.8", "ceiling: 0.7"))
-    second = load_cached(slife2)
-    assert second is not first
-    assert second.messages_policy.settings.ceiling == 0.7
+    assert load_cached(slife2) is first, "a running stack keeps the old policy"
+    assert load(slife2).messages_policy.settings.ceiling == 0.7
 
 
 def test_an_absolute_trace_path_is_kept(tmp_path: Path) -> None:

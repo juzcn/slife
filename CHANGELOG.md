@@ -54,6 +54,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `context.yaml` is read once per home and kept for the process's life
+  (`load_cached` no longer stamps it): a policy switch — and any definition or
+  parameter edit — takes a restart, not a hot reload. The selected
+  `messages.live_context` policy's harness tools and helper endpoints are
+  registered when the servers start and a conversation snapshots its policy
+  when it starts. A switch still keeps the conversation — each kind's codec
+  reads the other shipped kind's stored state — and the stale cross-kind
+  refusal notes in `context.yaml`, SDD and the context server's `restore`
+  docstring are corrected.
 - Switching `messages.live_context.policy` between `dual_granularity` and
   `message_granularity` keeps existing conversations: each codec reads the
   other shipped kind's persisted state as its equivalent selection (kept

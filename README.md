@@ -566,7 +566,12 @@ a `kind` (the implementation registered in `slife2.libs.turn.policy`) plus that
 surface's parameters; the same kind may be defined twice under different names
 to compare two settings. `context.yaml` is required, seeded by the installer,
 and loaded with `slife2.yaml`; a surface, a selection or a parameter it cannot
-read is refused at load. A leftover `agent:`, `agent-task:`, `context:`,
+read is refused at load. **Editing `context.yaml` takes a restart**: the file
+is read when slife2 starts, so a policy switch or edit is applied by restarting
+slife2; a running stack keeps the policies it started with (the selected
+policy owns the harness tools and endpoints the servers register, and each
+conversation snapshots its policy when it starts). A leftover `agent:`,
+`agent-task:`, `context:`,
 `tool_load:` or `tool_result:` in `slife2.yaml` is refused as an unknown key. Its optional
 `trace:` (off by default) and `eval:` sections configure the context lab
 described below.

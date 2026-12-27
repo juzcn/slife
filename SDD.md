@@ -287,7 +287,7 @@ call is the approval point.
 | Context | Choose the context a turn runs on | A decision call per turn decides what to keep and what to recall — and, when a recall returns candidates, one internal authoritative second keep over the complete context; the log is the permanent record. |
 | Person work vs machine work | Conversation for model work; code for deterministic work | Scheduling is an expression code reads; delegation is a tool the model calls. |
 | Plugin vs library | A process if it holds a credential, SDK, or connection | The agent loop never holds a provider key; files are opened in-process. |
-| Configuration | Two files (`slife2.yaml`, `context.yaml`), read per call | An edit reaches the next call rather than the next restart. |
+| Configuration | Two files (`slife2.yaml`, `context.yaml`), read per call | An edit to `slife2.yaml` reaches the next call rather than the next restart; `context.yaml` is read at start, so a policy switch or edit takes a restart. |
 | Names | Model-facing names are semantic, never protocol names | `peer_agent_*`, `subagent_*`, `turn_read`; no `a2a` in anything the model reads. |
 | Failures | Raise or fail the turn; no silent fallbacks | A fallback heals or hard-fails, is registered, and is said. |
 
@@ -1241,8 +1241,10 @@ runtime as transport), `TurnRuntime` is the transport (`context_tool`,
 `helper_reply`), and `slife2.lab.replay` asks it to replay an event. The live
 state is one runtime-owned object on `Loop`/`TaskTurn` (`live_state`), never a
 field shared code reads: the kind's codec encodes it (stamping its kind in the
-payload), and the store keeps that opaque JSON (§8.1). A restore or a save under
-another kind is refused with the switch-back remedy.
+payload), and the store keeps that opaque JSON (§8.1). A restore or a save
+reads the other shipped kind's state as its equivalent selection (§8.1), so a
+policy switch keeps the conversation; the switch itself takes effect on
+restart.
 
 The automatic path is a forced `_context_rebuild` call under §5.3's contract.
 Its input is the conversation's **text only** — footnotes kept, tool calls,
@@ -1495,8 +1497,12 @@ plus that surface's parameters), and any other key is a sub-surface. Today
 changed shipped copy follows the release, the replaced one is kept as
 `context-deprecated.yaml`), the sdist ships it, and `load` refuses a home
 without one, a missing surface, or a selection its surface does not define.
-`load_cached` stamps it, so editing a definition or a selection reaches the
-next call. An unknown surface, key, kind or parameter is refused with its
+`load_cached` reads it once per home and keeps it for the process's life.
+**A policy switch — or any policy definition or parameter edit — is a restart,
+not a hot reload**: the selected policy owns the harness tools the agent server
+registers, the context plugin's endpoints and the conversation's live state,
+so a running stack keeps the policy it started with; restart slife2 to apply
+the edit. An unknown surface, key, kind or parameter is refused with its
 dotted path.
 
 | Surface | Policy | Keys |
@@ -2095,8 +2101,9 @@ module only parses and writes, never reads the shape of. The
 `messages.live_context` kind whose state it is owns the codec: it stamps its
 kind beside its state (`{"kind": ..., "state": ...}`; the dual kind's state is
 `{"turn_ids": [...]}` in the chosen order, `message_granularity`'s
-`{"kept": [...]}`). **Switching `live_context.policy` keeps the conversation**:
-each codec reads the other shipped kind's state as its equivalent selection —
+`{"kept": [...]}`). **Switching `live_context.policy` (on restart, §5.5) keeps
+the conversation**: each codec reads the other shipped kind's state as its
+equivalent selection —
 `kept` message addresses name their turns for `dual_granularity`, and dual
 `turn_ids` join `message_granularity` as whole turns (expanded to their
 messages on restore) — so no turn is deleted and no migration step is run. A

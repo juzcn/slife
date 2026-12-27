@@ -3070,9 +3070,9 @@ class AgentCore:
     def register_tools(self, mcp: FastMCP, config: Config) -> None:
         """Serve the conversation surface and the tools an agent calls on it.
 
-        `config` is the server's startup config, used for the compaction
-        schema only: a tool's declared parameters are fixed when the server is
-        built, and `current()` would read the per-call source for it.
+        `config` is the server's startup config: the selected policy's harness
+        tools — their names, descriptions and schemas — are fixed when the
+        server is built, so switching `live_context.policy` takes a restart.
         """
         # **The selected policy owns its harness tools.**  Names, descriptions
         # and schemas come from `MessagesPolicy.tools()`; the hosts dispatch on

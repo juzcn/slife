@@ -2742,8 +2742,9 @@ def _with_context_config(config: Config, home: Path) -> Config:
     **Required, like `slife2.yaml`.**  A home with no `context.yaml` has no
     surface policies to run, so it is refused here naming the file rather than
     at the first rebuild; each surface's selection is checked against its own
-    definitions as the file loads.  `load_cached` stamps this file too, so
-    editing a definition or a selection reaches the next call.
+    definitions as the file loads.  `load_cached` reads this file once per home
+    and keeps it for the process's life: a policy switch — and any definition
+    or parameter edit — takes a restart (`context.yaml`'s header).
     """
     from slife2.libs.host.context_config import (
         CONTEXT_CONFIG_NAME,
@@ -2779,9 +2780,9 @@ def _stamp(path: Path, *, missing_ok: bool) -> _Stamp:
     return (stat.st_mtime_ns, stat.st_size)
 
 
-#: What each trio of files looked like when it was read: by canonical
-#: `(home file, machine file)`, `((home stamp, machine stamp, context stamp),
-#: doc path, doc stamp, config)`.
+#: What each pair of files looked like when it was read: by canonical
+#: `(home file, machine file)`, `((home stamp, machine stamp), doc path,
+#: doc stamp, config)`.
 #:
 #: **One entry per pair, and not one slot, because a process serves more than
 #: one home.**  `find_config_path` resolves in the caller's home, so a daemon
@@ -2799,9 +2800,11 @@ def _stamp(path: Path, *, missing_ok: bool) -> _Stamp:
 #: rebuilt when it changes, or a shared plugin would keep serving the old
 #: address until restart.
 #:
-#: **And so is `context.yaml`.**  Editing a policy definition or a parameter in
-#: it is the ordinary way to run an experiment, and it must reach the next
-#: rebuild without a restart exactly as a command-line selection would.
+#: **`context.yaml` is deliberately not stamped.**  It is read once per home
+#: and kept for the process's life: the selected policy owns harness tools and
+#: endpoints registered when the servers start, so a policy switch — or any
+#: definition or parameter edit — takes a restart, not a hot reload
+#: (`slife2.libs.host.context_config`).
 #:
 #: **And so is the organization document a broker-sourced home read.**  It is
 #: the third level of configuration, and a shared profile edited by the
@@ -2811,7 +2814,7 @@ def _stamp(path: Path, *, missing_ok: bool) -> _Stamp:
 #: just parsed, and a config whose file changed is reloaded anyway.
 _latest: dict[
     tuple[Path, Path],
-    tuple[tuple[_Stamp, _Stamp, _Stamp], Path | None, _Stamp, Config],
+    tuple[tuple[_Stamp, _Stamp], Path | None, _Stamp, Config],
 ] = {}
 
 
@@ -2827,7 +2830,9 @@ def load_cached(explicit: str | Path | None = None) -> Config:
     edit and neither does on a no-op; a local edit by hand is picked up the same
     way, which is the point of caching on the file rather than on a call.  The
     machine file is stat'd on the same path (and a missing one is a stable
-    `None`), so creating or editing it reaches the next call.
+    `None`), so creating or editing it reaches the next call.  `context.yaml`
+    is not stamped: it is read once per home and kept for the process's life,
+    so a policy switch or edit takes a restart (`slife2.libs.host.context_config`).
 
     A missing home file is a `ConfigError`, exactly as in `load`: there is no
     built-in configuration a home may run on (SDD Appendix C).  A missing
@@ -2843,15 +2848,12 @@ def load_cached(explicit: str | Path | None = None) -> Config:
     home's traffic keeps answering "yes" to.
     """
     global _latest
-    from slife2.libs.host.context_config import CONTEXT_CONFIG_NAME
 
     path = find_config_path(explicit)
     machine_path = machine_config_path()
-    context_path = path.parent / CONTEXT_CONFIG_NAME
     stamp = (
         _stamp(path, missing_ok=False),
         _stamp(machine_path, missing_ok=True),
-        _stamp(context_path, missing_ok=True),
     )
     # **The key is the canonical spelling.**  Two clients may reach one home
     # through a symlink, a junction, a `..` or a different case, and this cache

@@ -1309,8 +1309,9 @@ def build_server(
         reaped for being idle, finds out it is continuing something.
 
         The selected kind's runtime renders the stored value (`store_restore`);
-        the kind's codec decodes the opaque stored value and refuses one written
-        by another kind with the remedy.  A
+        the kind's codec decodes the opaque stored value, reading the other
+        shipped kind's state as its equivalent selection — so switching
+        `live_context.policy` (on restart) keeps the conversation.  A
         conversation whose context has never been recorded gets its own
         messages back unchanged, which is the honest answer for a key that is
         genuinely new.
@@ -1395,6 +1396,8 @@ def build_server(
             services, "trim", messages, list(selectable)
         )
 
+    # The selected policy's endpoints are registered once, when the server is
+    # built, so switching `live_context.policy` takes a restart.
     for _descriptor in config.messages_policy.tools():
         if not _descriptor.helper:
             continue

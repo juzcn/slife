@@ -28,8 +28,11 @@ shipped copy follows the release; the replaced one is kept as
 live one.  There is no separate research mode: production and a development
 checkout read the same file through the same loader.  A missing or invalid file
 is refused at config load, naming the file — a definition that did not load is
-not a silent return to a built-in policy.  `config.load_cached` stamps this
-file too, so editing a definition or its selection reaches the next call.
+not a silent return to a built-in policy.  `config.load_cached` reads this file
+once per home and keeps it for the process's life: **a policy switch — or any
+definition or parameter edit — is a restart, not a hot reload** — the selected
+policy owns harness tools and endpoints registered when the servers start, so
+restart slife2 to apply it.
 
 Two optional sections exist for research and are inert unless written:
 `trace:` (one JSONL event per rebuild, `trace.enabled: false` in the shipped
