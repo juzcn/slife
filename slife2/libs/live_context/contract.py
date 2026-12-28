@@ -810,20 +810,28 @@ def selection_from_arguments(arguments: Any, field: str) -> dict[str, Any]:
     """A decision's raw arguments as a **non-empty** tool-call argument mapping.
 
     A transport conversion, not a legality check.  A JSON-object text is passed
-    as the object; anything else is wrapped in `field`, so the tool sees the
-    value the decision model gave and answers with its own refusal.  The result
-    is never `{}`: the tool call must carry arguments, and a failure is one of
-    them.
+    as the object; a model that wrapped its one object in a sentence is read by
+    the same outer-brace rule the kinds' decision parsers use, so the automatic
+    path and the direct parsers agree about what one object is.  Anything else
+    is wrapped in `field`, so the tool sees the value the decision model gave
+    and answers with its own refusal.  The result is never `{}`: the tool call
+    must carry arguments, and a failure is one of them.
     """
     if isinstance(arguments, dict):
         return (
             arguments if arguments else {field: "the decision returned an empty object"}
         )
     if isinstance(arguments, str) and arguments:
+        parsed: Any = None
         try:
             parsed = json.loads(arguments)
         except ValueError:
-            parsed = None
+            start, end = arguments.find("{"), arguments.rfind("}")
+            if 0 <= start < end:
+                try:
+                    parsed = json.loads(arguments[start : end + 1])
+                except ValueError:
+                    parsed = None
         if isinstance(parsed, dict) and parsed:
             return parsed
         if isinstance(parsed, dict):

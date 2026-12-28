@@ -898,8 +898,8 @@ async def test_the_automatic_arguments_carry_a_failure_as_the_tools_result() -> 
         runtime, IDENTITY, a_view(), ["6.0"], REF.reference, prompt_window=1024
     ) == HelperArguments(
         failure=(
-            "argument assembly failed: RuntimeError: down; nothing was compacted, "
-            "and the turn continues on its full view"
+            "argument assembly failed: RuntimeError: down; nothing was hidden, "
+            "and the view is unchanged"
         )
     )
 

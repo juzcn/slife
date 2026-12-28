@@ -58,6 +58,7 @@ from slife2.libs.live_context.kinds.dual_granularity.tools import (
 )
 from slife2.libs.turn.context import normalise_ids, normalise_mids
 from slife2.libs.turn.prompt import render_instruction
+from slife2.libs.turn.tools import with_failure_state
 
 #: The directory holding this kind's forced-call instructions.
 TEMPLATES = Path(__file__).parent / "templates"
@@ -292,6 +293,18 @@ def assembly_failure(reason: str, outcome: str) -> str:
     return f"{ARGUMENT_ASSEMBLY_FAILED}{reason}; {outcome}"
 
 
+def refusal(reason: str) -> str:
+    """A rebuild refusal, with what is true after it: the context in hand is kept.
+
+    Every refusal from the tool body — an unreadable selection, a keep-list that
+    names no turn in hand, a store failure — leads with its own reason and ends
+    with the same post-failure state.  The tool registry's idempotent wrapper
+    therefore leaves it alone instead of appending the unconfirmed sentence a
+    lost transport answer would earn.
+    """
+    return with_failure_state(CONTEXT_REBUILD, reason, confirmed=True)
+
+
 def rebuild_selection(keep: Any, recall: Any = None) -> dict[str, Any]:
     """The internal selection described by `_context_rebuild`'s arguments.
 
@@ -487,7 +500,7 @@ def _recall(raw: Any) -> dict[str, str | list[str] | bool | None] | _Refused | N
     return condition if asked else None
 
 
-def _one_object(text: str) -> tuple[dict[str, Any] | None, str]:
+def one_object(text: str) -> tuple[dict[str, Any] | None, str]:
     """The one JSON object a reply holds, or why there is none.
 
     **The outer braces are taken rather than the whole text parsed**, because a
@@ -521,7 +534,7 @@ def parse_with_reason(text: str) -> tuple[Decision | None, str]:
     the two fields — a reply that says something this build does not understand
     is not a reply it should half-obey.
     """
-    raw, reason = _one_object(text)
+    raw, reason = one_object(text)
     if raw is None:
         return None, reason
     unknown = set(raw) - {"context", "recall"}
@@ -586,7 +599,7 @@ def parse_live(text: str) -> tuple[list[str] | None, str]:
     all: the first is the model saying the turn needs everything, the second is
     an answer asked to correct itself.  An empty object and an absent `compact`
     are both "drop nothing" — the ordinary answer, and the one a model with
-    nothing to drop writes.  The text is read by `_one_object`, the same reader
+    nothing to drop writes.  The text is read by `one_object`, the same reader
     the rebuild's reply is: the two answers are the same forced call, so they
     are not read to two different standards.
 
@@ -596,7 +609,7 @@ def parse_live(text: str) -> tuple[list[str] | None, str]:
     caller sent is the caller's to check — this module never sees the list — so
     a well-formed id this build does not know is left for the caller to refuse.
     """
-    raw, reason = _one_object(text)
+    raw, reason = one_object(text)
     if raw is None:
         return None, reason
     unknown = set(raw) - {"compact"}
@@ -605,9 +618,9 @@ def parse_live(text: str) -> tuple[list[str] | None, str]:
             sorted(json.dumps(name, ensure_ascii=False) for name in unknown)
         )
         return None, f'only "compact" is read, and the reply also held {names}'
-    drop = raw.get("compact")
-    if drop is None:
+    if "compact" not in raw:
         return [], ""
+    drop = raw["compact"]
     if not isinstance(drop, list):
         return None, 'the "compact" field is not a JSON array of message ids'
     ids: list[str] = []
@@ -631,7 +644,7 @@ def parse_screen(text: str) -> tuple[list[int] | None, str]:
     never sees the context — so a well-formed id outside it is left for the
     caller to drop.
     """
-    raw, reason = _one_object(text)
+    raw, reason = one_object(text)
     if raw is None:
         return None, reason
     unknown = set(raw) - {"keep"}
@@ -821,18 +834,14 @@ def without_decision_pairs(
     it, call and result together.  A mixed assistant message keeps its other
     calls, and a tool result whose call was dropped goes with it.
     """
-    dropped: set[str] = set()
+    dropped: list[Any] = []
     kept: list[dict[str, Any]] = []
     for message in messages:
         if message.get("role") == "assistant" and message.get("tool_calls"):
             calls = list(message.get("tool_calls") or ())
-            gone = {
-                call.get("id")
-                for call in calls
-                if _decision_call(call) and isinstance(call.get("id"), str)
-            }
-            if gone:
-                dropped.update(gone)
+            decision_calls = [call for call in calls if _decision_call(call)]
+            if decision_calls:
+                dropped.extend(call.get("id") for call in decision_calls)
                 remaining = [call for call in calls if not _decision_call(call)]
                 if remaining:
                     message = {**message, "tool_calls": remaining}

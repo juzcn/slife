@@ -277,21 +277,34 @@ def live_conversation_tools(policy_tools: Iterable[str] = ()) -> frozenset[str]:
     return frozenset({CHECK_NEW_INPUT, ATTACH_IMAGE, CONTEXT_USAGE, *policy_tools})
 
 
+#: The durable-selection and transient-compaction harness tool names, across
+#: the shipped kinds: the dual kind's parameterized pair and the message kind's
+#: parameterless pair.  Spelled here because the tool registry writes the
+#: post-failure state for whichever kind's tool failed, and the registry must
+#: not import a kind package.
+CONTEXT_REBUILD = "_context_rebuild"
+_CONTEXT_SELECT = "_context_select"
+TURN_COMPACT = "_context_compact"
+_CONTEXT_TRIM = "_context_trim"
+
+_REBUILD_STATE = (
+    "nothing was rebuilt, and the context in hand is kept",
+    "the rebuild's result was not confirmed, so whether the context changed is unknown",
+)
+_COMPACT_STATE = (
+    "nothing was hidden, and the view is unchanged",
+    "the compact's result was not confirmed, so whether the view changed is unknown",
+)
+
 #: The post-failure state each LLM-facing harness tool's error result carries,
 #: as `(confirmed, unconfirmed)`: what is true when the tool itself refused a
 #: call (nothing moved), and the honest fallback when a transport or response
 #: failure leaves the outcome unknown.
 HARNESS_FAILURE_STATES: dict[str, tuple[str, str]] = {
-    CONTEXT_REBUILD: (
-        "nothing was rebuilt, and the context in hand is kept",
-        "the rebuild's result was not confirmed, so whether the context changed "
-        "is unknown",
-    ),
-    TURN_COMPACT: (
-        "nothing was hidden, and the view is unchanged",
-        "the compact's result was not confirmed, so whether the view changed "
-        "is unknown",
-    ),
+    CONTEXT_REBUILD: _REBUILD_STATE,
+    _CONTEXT_SELECT: _REBUILD_STATE,
+    TURN_COMPACT: _COMPACT_STATE,
+    _CONTEXT_TRIM: _COMPACT_STATE,
     CHECK_NEW_INPUT: (
         "no message was taken, and the inbox is unchanged",
         "the call's result was not confirmed, so whether a waiting message was "

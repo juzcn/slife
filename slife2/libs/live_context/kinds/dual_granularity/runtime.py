@@ -64,7 +64,7 @@ from slife2.libs.live_context.kinds.dual_granularity import tools as dual_tools
 from slife2.libs.live_context.kinds.dual_granularity.policy import (
     DualGranularityPolicy,
 )
-from slife2.libs.plugin.protocol import describe, unreadable
+from slife2.libs.plugin.protocol import UnreadableAnswer, describe, unreadable
 from slife2.libs.store.db import (
     MissingTurns,
     TurnStore,
@@ -530,7 +530,7 @@ class DualRuntime:
             reply,
             "compact",
             ("compact",),
-            "nothing was compacted, and the turn continues on its full view",
+            "nothing was hidden, and the view is unchanged",
         )
 
     # ── agent side: the turn boundary ───────────────────────────────────
@@ -641,8 +641,13 @@ class DualRuntime:
                 keep=arguments.get("keep"),
                 recall=arguments.get("recall"),
             )
+        except UnreadableAnswer:
+            raise
         except ValueError as exc:
-            raise ToolRefusal(str(exc)) from None
+            raise ToolRefusal(decisions.refusal(str(exc))) from None
+        except Exception as exc:  # noqa: BLE001 — a refused rebuild keeps the context
+            reason = str(exc) or type(exc).__name__
+            raise ToolRefusal(decisions.refusal(reason)) from None
         if applied is None:
             return f"This {noun} has no opening message; nothing to rebuild."
         rebuilt = applied.rebuilt
@@ -672,14 +677,22 @@ class DualRuntime:
         if ctx.recorded and compact.opening(ctx.messages) is None:
             return "This turn has no opening message; nothing to compact."
         if selection is None:
-            raise ToolRefusal(compact.NO_SELECTION)
+            ctx.state.compact_hold = True
+            raise ToolRefusal(compact.failure(compact.NO_SELECTION))
         if isinstance(selection, str):
             ctx.state.compact_hold = True
-            raise ToolRefusal(compact.unreadable_selection(selection))
-        result = await self.compact_context(ctx, selection=selection)
+            raise ToolRefusal(compact.failure(compact.unreadable_selection(selection)))
+        try:
+            result = await self.compact_context(ctx, selection=selection)
+        except UnreadableAnswer:
+            raise
+        except Exception as exc:  # noqa: BLE001 — a failed compaction keeps the view
+            ctx.state.compact_hold = True
+            reason = str(exc) or type(exc).__name__
+            raise ToolRefusal(compact.failure(reason)) from None
         if result.refused:
             ctx.state.compact_hold = True
-            raise ToolRefusal(result.refused)
+            raise ToolRefusal(compact.failure(result.refused))
         ctx.state.compact_hold = result.dropped == 0 or bool(result.decision)
         result = replace(
             result,
@@ -872,9 +885,9 @@ class DualRuntime:
         """
         view = ctx.policy.compact_view(ctx.messages, ctx.state.hidden)
         candidates = ctx.policy.compact_selectable(view)
-        if not candidates:
-            return compact.Compacted(seen=len(view), dropped=0)
         if selection is None:
+            if not candidates:
+                return compact.Compacted(seen=len(view), dropped=0)
             reply = await self.compact_helper(
                 ctx.transport,
                 ctx.identity,
@@ -935,14 +948,24 @@ class DualRuntime:
         hiding, not the last call's measurement.
         """
         if selection is None:
-            raise compact.Refusal(compact.NO_SELECTION)
+            ctx.state.compact_hold = True
+            raise compact.Refusal(compact.failure(compact.NO_SELECTION))
         if isinstance(selection, str):
             ctx.state.compact_hold = True
-            raise compact.Refusal(compact.unreadable_selection(selection))
-        result = await self.compact_context(ctx, selection=selection)
+            raise compact.Refusal(
+                compact.failure(compact.unreadable_selection(selection))
+            )
+        try:
+            result = await self.compact_context(ctx, selection=selection)
+        except UnreadableAnswer:
+            raise
+        except Exception as exc:  # noqa: BLE001 — a failed compaction keeps the view
+            ctx.state.compact_hold = True
+            reason = str(exc) or type(exc).__name__
+            raise compact.Refusal(compact.failure(reason)) from None
         if result.refused:
             ctx.state.compact_hold = True
-            raise compact.Refusal(result.refused)
+            raise compact.Refusal(compact.failure(result.refused))
         ctx.state.compact_hold = result.dropped == 0 or bool(result.decision)
         return replace(
             result,
@@ -1291,6 +1314,10 @@ class DualRuntime:
             # **The caller's selection** — the model's own call, or the harness
             # carrying the selection the decision model returned.  A refusal is
             # a tool error: this caller handed in the arguments.
+            if not isinstance(selection, Mapping):
+                raise _tool_error(
+                    "the selection could not be read: the selection is one object"
+                )
             decision, refusal = decisions.parse_with_reason(
                 json.dumps(dict(selection), ensure_ascii=False)
             )
@@ -1315,12 +1342,12 @@ class DualRuntime:
                     f"the decision model did not answer: {answer['failure']}"
                 )
             try:
-                try:
-                    arguments = json.loads(raw)
-                except ValueError:
-                    raise ValueError("the reply is not one JSON object") from None
-                if not isinstance(arguments, dict):
-                    raise ValueError("the reply is not one JSON object")
+                if isinstance(raw, Mapping):
+                    arguments: Any = dict(raw)
+                else:
+                    arguments, reason = decisions.one_object(str(raw))
+                    if arguments is None:
+                        raise ValueError(reason)
                 used = decisions.rebuild_selection(
                     arguments.get("keep"),
                     arguments.get("recall"),
@@ -2084,10 +2111,10 @@ def _compact_value(arguments: Any) -> Any:
     """
     raw = arguments
     if isinstance(raw, str) and raw:
-        try:
-            raw = json.loads(raw)
-        except ValueError:
+        parsed, _reason = decisions.one_object(raw)
+        if parsed is None:
             return raw
+        raw = parsed
     if isinstance(raw, dict):
         return raw.get("compact", raw)
     return raw

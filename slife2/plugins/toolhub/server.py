@@ -256,7 +256,7 @@ from slife2.libs.turn.tools import (
 from slife2.libs.turn.tools import (
     FUNC_TOOL_UNLOAD as _FUNC_TOOL_UNLOAD,
 )
-from slife2.libs.turn.tools import as_tool_text
+from slife2.libs.turn.tools import as_tool_text, with_failure_state
 
 logger = logging.getLogger(__name__)
 
@@ -2055,18 +2055,36 @@ def local_tools(
 
         A normal model tool: the model names the tools it is done with.  The
         budget is not its business — loading past the cap evicts automatically
-        — so an empty call is refused rather than read as a budget trim.
+        — so an empty call is refused rather than read as a budget trim.  A
+        failure that happens after the unload began is reported as unconfirmed:
+        the call may have moved tools before its answer was lost.
         """
-        names = _names_of(arguments)
-        if not names:
-            raise ToolError("func_tool_unload needs at least one tool name")
-        found = await unload_tools(catalogue, live_sources(), names)
-        # **Every one of the five lists is a verdict about a name, and all five
-        # are the answer.**  Nothing here is a failure: the model asked about its
-        # own list and this is what is true of it — `tool_search` cannot go
-        # because the system works by it, `nowhere` because no row has that name,
-        # and a name already out of the list is the state the model asked for.
-        return _unload_answer(found)
+        try:
+            names = _names_of(arguments)
+            if not names:
+                raise ToolError("func_tool_unload needs at least one tool name")
+        except ToolError as exc:
+            raise ToolError(
+                with_failure_state(_FUNC_TOOL_UNLOAD, str(exc), confirmed=True)
+            ) from None
+        try:
+            found = await unload_tools(catalogue, live_sources(), names)
+            # **Every one of the five lists is a verdict about a name, and all
+            # five are the answer.**  Nothing here is a failure: the model asked
+            # about its own list and this is what is true of it — `tool_search`
+            # cannot go because the system works by it, `nowhere` because no row
+            # has that name, and a name already out of the list is the state the
+            # model asked for.
+            return _unload_answer(found)
+        except Exception as exc:  # noqa: BLE001 — a refused trim names its state
+            reason = (
+                str(exc)
+                if isinstance(exc, ToolError)
+                else f"{type(exc).__name__}: {exc}"
+            )
+            raise ToolError(
+                with_failure_state(_FUNC_TOOL_UNLOAD, reason, confirmed=False)
+            ) from None
 
     bodies: dict[str, Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]] = {
         "load": load,

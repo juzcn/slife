@@ -1227,7 +1227,7 @@ async def test_a_failed_automatic_rebuild_states_reason_and_kept_context(
         and message.get("tool_call_id") == calls[0]["id"]
     ]
     assert results, "the harness pair is in the turn"
-    assert "the decision did not happen" in str(results[0])
+    assert "argument assembly failed" in str(results[0])
     assert "RuntimeError: the provider is down" in str(results[0])
     assert "nothing was rebuilt, and the context in hand is kept" in str(results[0])
 
