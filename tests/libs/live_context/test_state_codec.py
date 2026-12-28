@@ -151,6 +151,7 @@ def test_a_message_codec_reads_the_dual_turn_state_as_whole_turns() -> None:
         "kind": "message_granularity",
         "state": {"turn_ids": [3, 1, 4]},
     }
+    assert runtime.decode_state([1, 2**70]).whole_turns == [1]
     with pytest.raises(ValueError, match="unknown policy kind"):
         runtime.decode_state({"kind": "other_kind", "state": {"turn_ids": [1]}})
 

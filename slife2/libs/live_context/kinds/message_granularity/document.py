@@ -42,19 +42,16 @@ def current_address(index: int) -> str:
     return f"{CURRENT_PREFIX}{int(index)}"
 
 
-def message_text(message: Mapping[str, Any]) -> str:
-    """The text a row carries.
+def _content_text(content: Any) -> str:
+    """One message content as text: a string as it is, a list part by part.
 
-    A user's or tool result's content, an assistant message's prose, its tool
-    calls, and — when it wrote no prose — its thinking.  A list content keeps
-    its text parts and names each non-text part.
+    A list content keeps its text parts and names each non-text part.  Used by
+    both `message_text` and `message_kind`, so the row's kind and its text agree
+    on whether an assistant message wrote prose.
     """
-    content = message.get("content")
-    parts: list[str] = []
     if isinstance(content, str):
-        if content:
-            parts.append(content)
-    elif isinstance(content, list):
+        return content
+    if isinstance(content, list):
         texts: list[str] = []
         for part in content:
             if not isinstance(part, dict):
@@ -64,8 +61,19 @@ def message_text(message: Mapping[str, Any]) -> str:
                     texts.append(part["text"])
             else:
                 texts.append(f"[{part.get('type') or 'attachment'}]")
-        if texts:
-            parts.append(" ".join(texts))
+        return " ".join(texts)
+    return ""
+
+
+def message_text(message: Mapping[str, Any]) -> str:
+    """The text a row carries.
+
+    A user's or tool result's content, an assistant message's prose, its tool
+    calls, and — when it wrote no prose — its thinking.  A list content keeps
+    its text parts and names each non-text part.
+    """
+    text = _content_text(message.get("content"))
+    parts: list[str] = [text] if text else []
     calls = message.get("tool_calls")
     if isinstance(calls, list):
         for call in calls:
@@ -79,7 +87,7 @@ def message_text(message: Mapping[str, Any]) -> str:
                 arguments = "" if arguments is None else str(arguments)
             parts.append(f"call {name}({arguments})")
     thinking = message.get("thinking")
-    if isinstance(thinking, str) and thinking.strip() and not parts:
+    if isinstance(thinking, str) and thinking.strip() and not text:
         parts.append(thinking)
     return "\n".join(parts)
 
@@ -96,9 +104,11 @@ def message_kind(message: Mapping[str, Any]) -> str:
         if isinstance(calls, list) and calls:
             return "tool_call"
         thinking = message.get("thinking")
-        content = message.get("content")
-        has_text = isinstance(content, str) and bool(content.strip())
-        if isinstance(thinking, str) and thinking.strip() and not has_text:
+        if (
+            isinstance(thinking, str)
+            and thinking.strip()
+            and not _content_text(message.get("content"))
+        ):
             return "thinking"
         return "assistant"
     return role or "other"

@@ -10,20 +10,27 @@ rows), the budget trim's determinism, the keep-list parse, and the state codec.
 from __future__ import annotations
 
 import json
+import logging
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from slife2.libs.live_context.contract import AgentContext, ToolRefusal
 from slife2.libs.live_context.kinds.message_granularity import (
     MESSAGE_GRANULARITY,
     MessageGranularityPolicy,
     MessageGranularitySettings,
 )
 from slife2.libs.live_context.kinds.message_granularity.document import (
+    MESSAGES_MARKER,
     Row,
     header_text,
+    message_kind,
+    message_text,
     pack_pages,
     render_document,
+    render_row,
     rows_for_turn,
     rows_from_wire,
     rows_of_view,
@@ -35,10 +42,12 @@ from slife2.libs.live_context.kinds.message_granularity.runtime import (
 from slife2.libs.live_context.kinds.message_granularity.selection import (
     Kept,
     RebuildReport,
+    Trimmed,
     close,
     fixed_ids,
     parse_decision,
     rebuild_report,
+    trim_report,
     trim_to_budget,
 )
 from slife2.libs.live_context.registry import kind_runtime
@@ -243,6 +252,69 @@ def test_a_row_carries_the_full_message_text_and_metadata() -> None:
     assert "chars omitted" not in doc
     assert "part" not in parsed[2]
     assert parsed[4].get("fixed") is True
+
+
+def test_message_text_and_kind_agree_on_prose_thinking_and_tool_calls() -> None:
+    list_prose = {
+        "role": "assistant",
+        "content": [{"type": "text", "text": "hello"}],
+        "thinking": "hidden",
+    }
+    assert message_kind(list_prose) == "assistant"
+    assert message_text(list_prose) == "hello"
+
+    blank = {"role": "assistant", "content": "   ", "thinking": "nope"}
+    assert message_kind(blank) == "assistant"
+    assert message_text(blank) == "   "
+
+    call = {
+        "role": "assistant",
+        "content": None,
+        "thinking": "the plan",
+        "tool_calls": [
+            {"id": "c1", "function": {"name": "search", "arguments": '{"q": "x"}'}}
+        ],
+    }
+    assert message_kind(call) == "tool_call"
+    assert message_text(call) == 'call search({"q": "x"})\nthe plan'
+
+    only_thinking = {"role": "assistant", "content": None, "thinking": "hmm"}
+    assert message_kind(only_thinking) == "thinking"
+    assert message_text(only_thinking) == "hmm"
+
+
+def test_the_decision_page_budget_charges_the_header_once() -> None:
+    from slife2.libs.live_context.contract import DecisionMaterial
+
+    runtime = kind_runtime(MESSAGE_GRANULARITY)
+    rows = rows_for_turn(
+        1,
+        [
+            {"role": "user", "content": "q " * 100},
+            {"role": "assistant", "content": "a " * 100},
+        ],
+    )
+    header = header_text(
+        head={"role": "system", "content": "sys " * 1000},
+        rows=rows,
+        budget_line="budget line",
+        usage="",
+    )
+    instruction = runtime.decision_call(
+        "select", DecisionMaterial(messages=[{"role": "user", "content": "x"}])
+    ).messages[0]["content"]
+    row_cost = sum(estimate_text_tokens(render_row(row)) + 1 for row in rows)
+    base = estimate_text_tokens(header) + estimate_text_tokens(MESSAGES_MARKER) + 4
+    window = (
+        estimate_text_tokens(instruction)
+        + MESSAGE_GRANULARITY.settings.decision_output
+        + base
+        + row_cost
+        + 20
+    )
+    page_budget = runtime._page_budget(SimpleNamespace(prompt_window=window), "select")
+    pages = pack_pages(rows, header=header, page_budget=page_budget, ask_recall=False)
+    assert len(pages) == 1, "the header is charged by pack_pages, not twice"
 
 
 def test_the_document_carries_full_content_size() -> None:
@@ -478,6 +550,20 @@ def test_a_recall_of_all_null_fields_is_no_recall() -> None:
     )
     assert reason == ""
     assert kept == Kept(keep=[], recall=None)
+    kept, reason = parse_decision(
+        '{"keep": [], "recall": {"sentences": "", "query": "", '
+        '"since": "", "until": "", "anchor": ""}}',
+        allow_recall=True,
+    )
+    assert reason == ""
+    assert kept == Kept(keep=[], recall=None)
+    kept, reason = parse_decision(
+        '{"keep": [], "recall": {"sentences": "", "query": "trump"}}',
+        allow_recall=True,
+    )
+    assert reason == "" and kept is not None
+    assert kept.recall is not None and kept.recall["query"] == "trump"
+    assert kept.recall["sentences"] is None and kept.recall["anchor"] is None
 
 
 def test_the_decision_instructions_ask_for_structured_data_not_tools() -> None:
@@ -571,7 +657,7 @@ def test_the_state_is_the_kept_message_addresses_and_the_transient_fields() -> N
 def test_the_initial_state_keeps_every_message_of_the_named_turns() -> None:
     runtime = kind_runtime(MESSAGE_GRANULARITY)
     state = runtime.initial_state(
-        [2, 5], {2: [object(), object()], 5: [object(), object(), object()]}
+        [2, 5, 2], {2: [object(), object()], 5: [object(), object(), object()]}
     )
     assert state.kept == ["2.0", "2.1", "5.0", "5.1", "5.2"]
 
@@ -589,3 +675,104 @@ def test_the_policy_has_no_recall_budget_and_renders_with_the_shared_builder() -
     settings = MessageGranularitySettings()
     assert settings.decision_output >= 0
     assert estimate_message_tokens({"role": "user", "content": "hi"}) > 0
+
+
+def test_a_trim_failure_report_names_the_confirmed_state() -> None:
+    report = trim_report(Trimmed(seen=4, dropped=0, decision="RuntimeError: down"))
+    assert "the selector did not answer (RuntimeError: down)" in report
+    assert "nothing was hidden, and the view is unchanged" in report
+    refused = trim_report(Trimmed(seen=4, dropped=0, refused="bad selection"))
+    assert "bad selection; nothing was hidden, and the view is unchanged" in refused
+
+
+@pytest.mark.asyncio
+async def test_failed_select_and_trim_wrap_their_confirmed_failure_state() -> None:
+    runtime = kind_runtime(MESSAGE_GRANULARITY)
+
+    class Down:
+        async def context_tool(
+            self, name: str, arguments: dict[str, Any]
+        ) -> dict[str, Any]:
+            raise RuntimeError("the store is down")
+
+    ctx = AgentContext(
+        identity=("jack", ""),
+        policy=MESSAGE_GRANULARITY,
+        state=runtime.fresh_state(),
+        messages=[
+            Message(role="system", content="sys"),
+            Message(role="user", content="now"),
+            Message(role="assistant", content="done"),
+        ],
+        model="m",
+        prompt_window=1000,
+        compact_at=0.9,
+        context_tokens=0,
+        live=None,
+        transport=Down(),
+        logger=logging.getLogger("test"),
+    )
+    with pytest.raises(ToolRefusal) as refused:
+        await runtime.apply_tool(ctx, "_context_select", {})
+    assert "the store is down" in str(refused.value)
+    assert "nothing was rebuilt, and the context in hand is kept" in str(refused.value)
+
+    with pytest.raises(ToolRefusal) as refused:
+        await runtime.apply_tool(ctx, "_context_trim", {})
+    assert "the store is down" in str(refused.value)
+    assert "nothing was hidden, and the view is unchanged" in str(refused.value)
+    assert ctx.state.compact_hold is True
+
+
+@pytest.mark.asyncio
+async def test_a_select_adopts_message_state_and_clears_whole_turns() -> None:
+    runtime = kind_runtime(MESSAGE_GRANULARITY)
+
+    class Answer:
+        async def context_tool(
+            self, name: str, arguments: dict[str, Any]
+        ) -> dict[str, Any]:
+            assert name == "rebuild"
+            return {
+                "messages": [
+                    {"role": "system", "content": "sys"},
+                    {"role": "user", "content": "now"},
+                ],
+                "state": {"kind": "message_granularity", "state": {"kept": []}},
+                "changed": True,
+                "kept": 0,
+                "in_hand": 0,
+                "running": 1,
+                "recalled_turns": 0,
+                "recalled_messages": 0,
+                "outside": 0,
+                "screen_dropped": 0,
+                "final_keep": 1,
+                "trimmed": 0,
+                "rerank": "",
+                "screen": "",
+                "decision": "",
+                "reason": "",
+                "tokens": "1 (0.1%)",
+            }
+
+    ctx = AgentContext(
+        identity=("jack", ""),
+        policy=MESSAGE_GRANULARITY,
+        state=runtime.decode_state({"turn_ids": [1]}),
+        messages=[
+            Message(role="system", content="sys"),
+            Message(role="user", content="now"),
+        ],
+        model="m",
+        prompt_window=1000,
+        compact_at=0.9,
+        context_tokens=0,
+        live=None,
+        transport=Answer(),
+        logger=logging.getLogger("test"),
+    )
+    report = await runtime.apply_tool(ctx, "_context_select", {})
+    assert "kept 0/0" in report
+    assert ctx.state.whole_turns is None
+    assert runtime.encode_state(ctx.state)["state"] == {"kept": []}

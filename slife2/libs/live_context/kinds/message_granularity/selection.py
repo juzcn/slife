@@ -25,7 +25,12 @@ from slife2.libs.live_context.kinds.message_granularity.document import (
     exchange_members,
     rows_of_view,
 )
+from slife2.libs.live_context.kinds.message_granularity.tools import (
+    CONTEXT_SELECT,
+    CONTEXT_TRIM,
+)
 from slife2.libs.turn.context import normalise_mids
+from slife2.libs.turn.tools import with_failure_state
 
 #: The recall condition's fields, in the order they are read.
 RECALL_KEYS = ("query", "sentences", "since", "until", "anchor")
@@ -61,7 +66,9 @@ def _recall(raw: Any) -> dict[str, str | list[str] | None] | None | str:
     if not isinstance(raw, dict):
         return '"recall" is one object holding the condition'
     sentences = raw.get("sentences")
-    if sentences is not None:
+    if isinstance(sentences, str) and not sentences.strip():
+        sentences = None
+    elif sentences is not None:
         if not isinstance(sentences, list) or not all(
             isinstance(sentence, str) for sentence in sentences
         ):
@@ -74,6 +81,8 @@ def _recall(raw: Any) -> dict[str, str | list[str] | None] | None | str:
         if value is not None and not isinstance(value, str):
             return f'"recall.{key}" is a string'
     anchor = raw.get("anchor")
+    if isinstance(anchor, str) and not anchor.strip():
+        anchor = None
     if anchor is not None and anchor not in ANCHORS:
         return '"recall.anchor" is "newest" or "oldest"'
     for key in ("since", "until"):
@@ -84,6 +93,7 @@ def _recall(raw: Any) -> dict[str, str | list[str] | None] | None | str:
             )
     condition: dict[str, Any] = {key: raw.get(key) for key in RECALL_KEYS}
     condition["sentences"] = sentences
+    condition["anchor"] = anchor
     return condition if any(value for value in condition.values()) else None
 
 
@@ -322,19 +332,30 @@ class Trimmed:
     hidden: list[str] = field(default_factory=list)
 
 
+def select_failure(reason: str) -> str:
+    """A select refusal, with what is true after it: the context in hand is kept."""
+    return with_failure_state(CONTEXT_SELECT, reason, confirmed=True)
+
+
+def trim_failure(reason: str) -> str:
+    """A trim refusal, with what is true after it: the view is unchanged."""
+    return with_failure_state(CONTEXT_TRIM, reason, confirmed=True)
+
+
 def trim_report(result: Trimmed, *, recorded: bool = True) -> str:
     """What `_context_trim` tells the model, in the transcript and the row."""
     subject = "turn" if recorded else "task"
     usage = f" Estimated message tokens ~{result.tokens}." if result.tokens else ""
     if result.refused:
         return (
-            f"No trim: {result.refused}. The {subject} continues on its full "
-            f"view.{usage}"
+            f"No trim: {trim_failure(result.refused)}. The {subject} continues "
+            f"on its full view.{usage}"
         )
     if result.decision:
         return (
-            f"No trim: the selector did not answer ({result.decision}). The "
-            f"{subject} continues on the full context.{usage}"
+            f"No trim: "
+            f"{trim_failure(f'the selector did not answer ({result.decision})')}. "
+            f"The {subject} continues on its full view.{usage}"
         )
     if not result.dropped:
         return (

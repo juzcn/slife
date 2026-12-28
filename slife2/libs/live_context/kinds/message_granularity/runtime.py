@@ -42,6 +42,7 @@ from slife2.libs.live_context.contract import (
     DecisionMaterial,
     Restored,
     StoreServices,
+    ToolRefusal,
     Unanswered,
     context_messages,
     gate_ranked,
@@ -66,11 +67,12 @@ from slife2.libs.live_context.kinds.message_granularity.document import (
 from slife2.libs.live_context.kinds.message_granularity.policy import (
     MessageGranularityPolicy,
 )
-from slife2.libs.plugin.protocol import describe, unreadable
+from slife2.libs.plugin.protocol import UnreadableAnswer, describe, unreadable
 from slife2.libs.store.db import (
     MissingTurns,
     TurnStore,
     UnreadableTurns,
+    _row_id,
     assistant_message,
     user_message,
 )
@@ -203,9 +205,14 @@ class MessageGranularityRuntime:
     ) -> MGState:
         """The live state keeping every message of those saved turns."""
         kept: list[str] = []
+        seen: set[int] = set()
         for turn_id in turn_ids:
-            count = len(messages.get(int(turn_id)) or ())
-            kept.extend(f"{int(turn_id)}.{index}" for index in range(count))
+            key = int(turn_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            count = len(messages.get(key) or ())
+            kept.extend(f"{key}.{index}" for index in range(count))
         return MGState(kept=kept)
 
     def encode_state(self, state: MGState) -> dict[str, Any]:
@@ -447,61 +454,72 @@ class MessageGranularityRuntime:
             return "This turn has no opening message; nothing to rebuild."
         carried = len(ctx.messages) - opening
         had_hidden = bool(ctx.state.hidden)
-        payload = await ctx.transport.context_tool(
-            "rebuild",
-            {
-                "agent": ctx.identity[0],
-                "subagent": ctx.identity[1],
-                "messages": context_messages(ctx.messages),
-                "state": self.encode_state(ctx.state),
-                "model": ctx.model,
-                "carried": carried,
-                "publish": ctx.publish,
-                "context_tokens": ctx.context_tokens,
-                "prompt_window": ctx.prompt_window,
-                "selection": None,
-            },
-        )
-        rebuilt = read_messages(payload)
-        state_payload = payload.get("state")
-        if state_payload is None:
-            raise unreadable("the context store", "return the live state", payload)
         try:
-            state = self.decode_state(state_payload)
-        except ValueError as exc:
-            raise unreadable(
-                "the context store", "return the live state", payload
-            ) from exc
-        changed = payload.get("changed")
-        if not isinstance(changed, bool):
-            raise unreadable(
-                "the context store", "report whether the context changed", payload
+            payload = await ctx.transport.context_tool(
+                "rebuild",
+                {
+                    "agent": ctx.identity[0],
+                    "subagent": ctx.identity[1],
+                    "messages": context_messages(ctx.messages),
+                    "state": self.encode_state(ctx.state),
+                    "model": ctx.model,
+                    "carried": carried,
+                    "publish": ctx.publish,
+                    "context_tokens": ctx.context_tokens,
+                    "prompt_window": ctx.prompt_window,
+                    "selection": None,
+                },
             )
-        counts = {
-            key: _read_count(payload, key)
-            for key in (
-                "kept",
-                "in_hand",
-                "running",
-                "recalled_turns",
-                "recalled_messages",
-                "outside",
-                "screen_dropped",
-                "final_keep",
-                "trimmed",
-            )
-        }
-        texts = {
-            key: payload.get(key, "")
-            for key in ("rerank", "screen", "decision", "reason", "tokens")
-        }
-        for key, value in texts.items():
-            if not isinstance(value, str):
+            rebuilt = read_messages(payload)
+            state_payload = payload.get("state")
+            if state_payload is None:
+                raise unreadable("the context store", "return the live state", payload)
+            try:
+                state = self.decode_state(state_payload)
+            except ValueError as exc:
                 raise unreadable(
-                    "the context store", f"report the rebuild's {key}", payload
+                    "the context store", "return the live state", payload
+                ) from exc
+            changed = payload.get("changed")
+            if not isinstance(changed, bool):
+                raise unreadable(
+                    "the context store",
+                    "report whether the context changed",
+                    payload,
                 )
+            counts = {
+                key: _read_count(payload, key)
+                for key in (
+                    "kept",
+                    "in_hand",
+                    "running",
+                    "recalled_turns",
+                    "recalled_messages",
+                    "outside",
+                    "screen_dropped",
+                    "final_keep",
+                    "trimmed",
+                )
+            }
+            texts = {
+                key: payload.get(key, "")
+                for key in ("rerank", "screen", "decision", "reason", "tokens")
+            }
+            for key, value in texts.items():
+                if not isinstance(value, str):
+                    raise unreadable(
+                        "the context store", f"report the rebuild's {key}", payload
+                    )
+        except UnreadableAnswer:
+            raise
+        except ValueError as exc:
+            raise ToolRefusal(selection.select_failure(str(exc))) from None
+        except Exception as exc:  # noqa: BLE001 — a refused rebuild keeps the context
+            reason = str(exc) or type(exc).__name__
+            raise ToolRefusal(selection.select_failure(reason)) from None
         ctx.messages[:] = rebuilt
         ctx.state.kept = list(state.kept)
+        ctx.state.whole_turns = None
         ctx.state.hidden.clear()
         ctx.state.compact_hold = False
         ctx.state.turn_opening = len(rebuilt) - carried
@@ -548,20 +566,27 @@ class MessageGranularityRuntime:
         if opening is None:
             return "This turn has no opening message; nothing to compact."
         carried = len(ctx.messages) - opening
-        payload = await ctx.transport.context_tool(
-            "trim",
-            {
-                "agent": ctx.identity[0],
-                "subagent": ctx.identity[1],
-                "messages": context_messages(ctx.messages),
-                "state": self.encode_state(ctx.state),
-                "hidden": sorted(ctx.state.hidden),
-                "carried": carried,
-                "model": ctx.model,
-                "context_tokens": ctx.context_tokens,
-                "prompt_window": ctx.prompt_window,
-            },
-        )
+        try:
+            payload = await ctx.transport.context_tool(
+                "trim",
+                {
+                    "agent": ctx.identity[0],
+                    "subagent": ctx.identity[1],
+                    "messages": context_messages(ctx.messages),
+                    "state": self.encode_state(ctx.state),
+                    "hidden": sorted(ctx.state.hidden),
+                    "carried": carried,
+                    "model": ctx.model,
+                    "context_tokens": ctx.context_tokens,
+                    "prompt_window": ctx.prompt_window,
+                },
+            )
+        except UnreadableAnswer:
+            raise
+        except Exception as exc:  # noqa: BLE001 — a failed trim keeps the view
+            ctx.state.compact_hold = True
+            reason = str(exc) or type(exc).__name__
+            raise ToolRefusal(selection.trim_failure(reason)) from None
         dropped = payload.get("dropped")
         if not isinstance(dropped, list) or any(
             not isinstance(mid, str) for mid in dropped
@@ -747,7 +772,7 @@ class MessageGranularityRuntime:
         pages = pack_pages(
             rows,
             header=header,
-            page_budget=self._page_budget(services, "select", header),
+            page_budget=self._page_budget(services, "select"),
             ask_recall=True,
         )
 
@@ -847,25 +872,26 @@ class MessageGranularityRuntime:
             decision = decision or (decisions[0] if decisions else "")
         else:
             final_candidates = {row.id for row in complete}
-        screen_dropped = len(complete) - len(final_candidates) if recalled_rows else 0
+        historical = [row for row in complete if row.turn != _CUR_TURN]
+        historical_kept = {row.id for row in historical if row.id in final_candidates}
+        screen_dropped = len(historical) - len(historical_kept) if recalled_rows else 0
         services.logger.info(
             "message_screen_decided pages=%d offered=%d dropped=%d kept=%s status=%s",
             screen_pages,
-            len(complete),
+            len(historical),
             screen_dropped,
-            _ids_text([row.id for row in complete if row.id in final_candidates]),
+            _ids_text([row.id for row in historical if row.id in final_candidates]),
             screen or "ok",
         )
         complete_keep = selection.close(
             complete, final_candidates, fixed=fixed_rows(complete)
         )
-        historical = [row for row in complete if row.turn != _CUR_TURN]
         historical_keep = [row.id for row in historical if row.id in complete_keep]
         final_ids, trimmed_ids = selection.trim_to_budget(
             historical,
             historical_keep,
             budget=budget,
-            fixed=(),
+            fixed=fixed_rows(historical),
         )
 
         # ── render and publish ───────────────────────────────────────────
@@ -879,7 +905,20 @@ class MessageGranularityRuntime:
             rebuilt = [dict(head)] if head is not None else []
         if carried > 0:
             rebuilt.extend(dict(message) for message in messages[-carried:])
-        changed = list(final_ids) != list(in_state.kept)
+        if in_state.whole_turns is not None and not in_state.kept:
+            old_ids: list[str] = []
+            if in_state.whole_turns:
+                old_records, _missing = await off_loop(
+                    store.fetch_turns, list(in_state.whole_turns)
+                )
+                old_ids = [
+                    f"{int(record.turn_id)}.{index}"
+                    for record in old_records
+                    for index in range(len(record.messages))
+                ]
+        else:
+            old_ids = list(in_state.kept)
+        changed = list(final_ids) != old_ids
         new_state = MGState(kept=list(final_ids))
         if publish:
             await off_loop(store.set_context, self.encode_state(new_state))
@@ -1032,7 +1071,7 @@ class MessageGranularityRuntime:
         pages = pack_pages(
             candidates,
             header=header,
-            page_budget=self._page_budget(services, "screen", header),
+            page_budget=self._page_budget(services, "screen"),
             ask_recall=False,
         )
         kept: set[str] = set()
@@ -1077,7 +1116,7 @@ class MessageGranularityRuntime:
         """
         settings = self.policy.settings
         store = services.store
-        query = str(condition.get("query") or "")
+        query = str(condition.get("query") or "").strip()
         raw_sentences = condition.get("sentences")
         sentences = [
             str(sentence).strip()
@@ -1162,15 +1201,19 @@ class MessageGranularityRuntime:
             return [], "", every
         return kept, "", every
 
-    def _page_budget(self, services: StoreServices, role: str, header: str) -> int:
-        """The tokens one page's rows may take: window − instruction − output − header."""
+    def _page_budget(self, services: StoreServices, role: str) -> int:
+        """The tokens one page's whole document may take: window − instruction − output.
+
+        The repeated page header and the message marker are subtracted by
+        `pack_pages`, which lays the document out; subtracting the header here
+        as well charged it twice and paged rows far below the decision window.
+        """
         template = DECISION_TEMPLATES[role]
         instruction = render_instruction(TEMPLATES / template, usage="")
         return max(
             services.prompt_window
             - estimate_text_tokens(instruction)
-            - self.policy.settings.decision_output
-            - estimate_text_tokens(header),
+            - self.policy.settings.decision_output,
             1,
         )
 
@@ -1216,6 +1259,7 @@ class MessageGranularityRuntime:
         if not rows:
             return {
                 "dropped": [],
+                "hidden": sorted(hidden_set),
                 "seen": 0,
                 "decision": "",
                 "tokens": context_usage(head_tokens, services.prompt_window)[0],
@@ -1229,11 +1273,11 @@ class MessageGranularityRuntime:
         pages = pack_pages(
             rows,
             header=header,
-            page_budget=self._page_budget(services, "trim", header),
+            page_budget=self._page_budget(services, "trim"),
             ask_recall=False,
         )
         kept_ids: set[str] = set()
-        failures: list[str] = []
+        failure = ""
         for page in pages:
             shown = {row.id for row in page.rows}
             material = DecisionMaterial(
@@ -1250,31 +1294,43 @@ class MessageGranularityRuntime:
                 )
             except Unanswered as exc:
                 services.logger.info("live_selector_unanswered reason=%s", exc.reason)
-                failures.append(exc.reason)
-                kept_ids.update(shown)
-                continue
-            except Exception as exc:  # noqa: BLE001 — a failed selector keeps the rows
+                failure = exc.reason
+                break
+            except Exception as exc:  # noqa: BLE001 — a failed selector keeps the view
                 services.logger.info(
                     "live_selector_failed reason=%s", failure_text(exc)
                 )
-                failures.append(failure_text(exc))
-                kept_ids.update(shown)
-                continue
+                failure = failure_text(exc)
+                break
             parsed, reason = selection.parse_decision(answer, allow_recall=False)
             if parsed is None:
-                failures.append(f"the selection could not be read: {reason}")
-                kept_ids.update(shown)
-                continue
+                services.logger.info("live_selector_unreadable reason=%s", reason)
+                failure = f"the selection could not be read: {reason}"
+                break
             unknown = [mid for mid in parsed.keep if mid not in shown]
             if unknown:
                 services.logger.info("live_selector_keep_ids_unknown ids=%s", unknown)
             known = [mid for mid in parsed.keep if mid in shown]
             if parsed.keep and not known:
-                failures.append("the keep-list named no message in the document")
-                kept_ids.update(shown)
-            else:
-                kept_ids.update(known)
-        decision = failures[0] if failures else ""
+                services.logger.info("live_selector_nothing_known ids=%s", parsed.keep)
+                failure = "the keep-list named no message in the document"
+                break
+            kept_ids.update(known)
+        if failure:
+            tokens_text = context_usage(
+                head_tokens + sum(row.tokens for row in rows),
+                services.prompt_window,
+            )[0]
+            services.logger.info(
+                "live_trim seen=%d dropped=0 decision=%s", len(rows), failure
+            )
+            return {
+                "dropped": [],
+                "hidden": sorted(hidden_set),
+                "seen": len(rows),
+                "decision": failure,
+                "tokens": tokens_text,
+            }
         fixed = fixed_rows(rows)
         closed = selection.close(
             rows,
@@ -1285,16 +1341,15 @@ class MessageGranularityRuntime:
         kept_tokens = head_tokens + sum(row.tokens for row in rows if row.id in closed)
         tokens_text = context_usage(kept_tokens, services.prompt_window)[0]
         services.logger.info(
-            "live_trim seen=%d dropped=%d decision=%s",
+            "live_trim seen=%d dropped=%d decision=ok",
             len(rows),
             len(dropped),
-            decision or "ok",
         )
         return {
             "dropped": dropped,
             "hidden": sorted(hidden_set | set(dropped)),
             "seen": len(rows),
-            "decision": decision,
+            "decision": "",
             "tokens": tokens_text,
         }
 
@@ -1458,7 +1513,12 @@ def _saved_address(mid: str) -> bool:
 
 
 def _turn_ids(raw: Any) -> list[int] | None:
-    """A list of turn ids, normalised; `None` when any entry is not a whole int."""
+    """A list of turn ids, normalised; `None` when any entry is not a whole int.
+
+    An id past SQLite's signed 64-bit range names no row that can exist, so it
+    is dropped (with a warning) rather than handed to a bind that would raise
+    `OverflowError` on restore — the same rule `dual_granularity`'s codec applies.
+    """
     if not isinstance(raw, list):
         return None
     ids: list[int] = []
@@ -1467,7 +1527,16 @@ def _turn_ids(raw: Any) -> list[int] | None:
             return None
         if value not in ids:
             ids.append(value)
-    return ids
+    bindable = [value for value in ids if _row_id(value) is not None]
+    if len(bindable) != len(ids):
+        logger.warning(
+            "%d of %d live-context id(s) are outside SQLite's integer range "
+            "and were dropped: %s",
+            len(ids) - len(bindable),
+            len(ids),
+            [value for value in ids if _row_id(value) is None],
+        )
+    return bindable
 
 
 def _turn_of(mid: str) -> int | None:

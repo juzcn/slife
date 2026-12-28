@@ -470,6 +470,65 @@ async def test_recall_adds_turns_and_the_screen_keeps_messages() -> None:
 
 
 @pytest.mark.asyncio
+async def test_screen_dropped_counts_saved_messages_not_running_rows() -> None:
+    """A screen that leaves cur.* out of its keep-list drops nothing historical."""
+
+    async def ask(
+        agent: str, subagent: str, model: str, messages: list[Any], *, usage: str = ""
+    ) -> str:
+        return json.dumps(
+            {
+                "keep": _shown_ids(messages[-1]["content"]),
+                "recall": {"query": "trump"},
+            }
+        )
+
+    async def screen_hist(
+        agent: str, subagent: str, model: str, messages: list[Any]
+    ) -> str:
+        return json.dumps(
+            {
+                "keep": [
+                    mid
+                    for mid in _shown_ids(messages[-1]["content"])
+                    if not mid.startswith(CURRENT_PREFIX)
+                ]
+            }
+        )
+
+    async with Client(
+        build_context(_config(), embedder=EMBEDDER, ask=ask, screen=screen_hist)
+    ) as client:
+        ids = await _seed(
+            client, "jack", ("about trump", "1"), ("other", "2"), ("trump again", "3")
+        )
+        answer = await client.call_tool(
+            "rebuild",
+            {
+                "agent": "jack",
+                "messages": [
+                    SYSTEM,
+                    _mid(f"{ids[0]}.0", "user", "about trump"),
+                    _mid(f"{ids[0]}.1", "assistant", "1"),
+                    {"role": "user", "content": "now"},
+                ],
+                "state": {"kept": [f"{ids[0]}.0", f"{ids[0]}.1"]},
+                "carried": 1,
+                "prompt_window": 4000,
+            },
+        )
+    data = answer.data
+    assert data["recalled_turns"] >= 1
+    assert data["screen_dropped"] == 0, "the running row is carried, not screen-dropped"
+    assert set(data["state"]["state"]["kept"]) == {
+        f"{ids[0]}.0",
+        f"{ids[0]}.1",
+        f"{ids[2]}.0",
+        f"{ids[2]}.1",
+    }
+
+
+@pytest.mark.asyncio
 async def test_over_budget_whole_turns_are_trimmed_earliest_first() -> None:
     """The message budget drops whole turns' kept blocks from the front."""
     keep_everything = Replies()
@@ -1037,6 +1096,171 @@ async def test_the_dead_end_regression_a_turn_larger_than_the_window_is_reduced(
     assert len(rows) >= 5, "the opening, the select pair, the exchange, the answer"
     closing = rows[-1]
     assert closing["role"] == "assistant" and closing["content"] == "first done"
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_against_a_whole_turns_state_reports_the_real_change() -> None:
+    """A dual-style state names whole turns; keeping or dropping them is measured against them."""
+    ask = Replies(
+        '{"keep": [], "recall": {}}',
+        '{"keep": ["1.0", "1.1"], "recall": {}}',
+    )
+    async with Client(
+        build_context(_config(), embedder=EMBEDDER, ask=ask, screen=Screen())
+    ) as client:
+        ids = await _seed(client, "jack", ("one", "1"))
+        messages = [
+            SYSTEM,
+            _mid(f"{ids[0]}.0", "user", "one"),
+            _mid(f"{ids[0]}.1", "assistant", "1"),
+            {"role": "user", "content": "now"},
+        ]
+        request = {
+            "agent": "jack",
+            "messages": messages,
+            "state": {"turn_ids": [ids[0]]},
+            "carried": 1,
+            "prompt_window": 4000,
+        }
+        dropped = await client.call_tool("rebuild", request)
+        kept = await client.call_tool("rebuild", request)
+    assert dropped.data["state"]["state"]["kept"] == []
+    assert dropped.data["changed"] is True, "dropping a turn named whole is a change"
+    assert kept.data["state"]["state"]["kept"] == [
+        f"{ids[0]}.0",
+        f"{ids[0]}.1",
+    ]
+    assert kept.data["changed"] is False, (
+        "keeping every message of the whole turn is not a change"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_trim_page_failure_keeps_the_whole_view() -> None:
+    """Two pages, a drop on the first and a failure on the second: no trim applies."""
+    calls = 0
+
+    async def selector(
+        agent: str,
+        subagent: str,
+        model: str,
+        messages: list[Any],
+        selectable: list[str],
+        *,
+        usage: str = "",
+    ) -> str:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise RuntimeError("the selector is down")
+        rows = [
+            json.loads(line)
+            for line in messages[-1]["content"].splitlines()
+            if line.startswith('{"id"')
+        ]
+        return json.dumps(
+            {"keep": [row["id"] for row in rows if not row["id"].endswith(".1")]}
+        )
+
+    n = 30
+    config = _config(window=950, decision_output=100)
+    async with Client(
+        build_context(config, embedder=EMBEDDER, select=selector)
+    ) as client:
+        ids = await _seed(
+            client,
+            "jack",
+            ("first q " * n, "first a " * n),
+            ("second q " * n, "second a " * n),
+        )
+        answer = await client.call_tool(
+            "trim",
+            {
+                "agent": "jack",
+                "messages": [
+                    SYSTEM,
+                    _mid(f"{ids[0]}.0", "user", "first q " * n),
+                    _mid(f"{ids[0]}.1", "assistant", "first a " * n),
+                    _mid(f"{ids[1]}.0", "user", "second q " * n),
+                    _mid(f"{ids[1]}.1", "assistant", "second a " * n),
+                    {"role": "user", "content": "now"},
+                    {"role": "assistant", "content": "done"},
+                ],
+                "state": {
+                    "kept": [
+                        f"{ids[0]}.0",
+                        f"{ids[0]}.1",
+                        f"{ids[1]}.0",
+                        f"{ids[1]}.1",
+                    ]
+                },
+                "hidden": [],
+                "carried": 2,
+                "prompt_window": 950,
+            },
+        )
+    assert calls >= 2, "the trim was paged"
+    assert answer.data["dropped"] == [], "one failed page keeps the whole view"
+    assert answer.data["hidden"] == []
+    assert "selector is down" in answer.data["decision"]
+
+
+@pytest.mark.asyncio
+async def test_a_whitespace_query_leaves_a_time_anchor_in_force() -> None:
+    ask = Replies('{"keep": [], "recall": {"query": "   ", "anchor": "newest"}}')
+    async with Client(
+        build_context(
+            _config(recall_page_limit=1),
+            embedder=EMBEDDER,
+            ask=ask,
+            screen=ScreenKeeper(),
+        )
+    ) as client:
+        ids = await _seed(client, "jack", ("first", "1"), ("second", "2"))
+        answer = await client.call_tool(
+            "rebuild",
+            {
+                "agent": "jack",
+                "messages": [SYSTEM, {"role": "user", "content": "now"}],
+                "state": {"kept": []},
+                "carried": 1,
+                "prompt_window": 4000,
+            },
+        )
+    data = answer.data
+    assert data["recalled_turns"] == 1
+    assert data["state"]["state"]["kept"] == [f"{ids[1]}.0", f"{ids[1]}.1"]
+
+
+@pytest.mark.asyncio
+async def test_the_frontier_kept_under_budget_is_never_trimmed_away() -> None:
+    ask = Replies('{"keep": [], "recall": {}}')
+    async with Client(
+        build_context(
+            _config(window=2000, ceiling=0.001),
+            embedder=EMBEDDER,
+            ask=ask,
+            screen=Screen(),
+        )
+    ) as client:
+        ids = await _seed(client, "jack", ("one", "1"))
+        answer = await client.call_tool(
+            "rebuild",
+            {
+                "agent": "jack",
+                "messages": [
+                    SYSTEM,
+                    _mid(f"{ids[0]}.0", "user", "one"),
+                    _mid(f"{ids[0]}.1", "assistant", "1"),
+                ],
+                "state": {"kept": [f"{ids[0]}.0", f"{ids[0]}.1"]},
+                "carried": 0,
+                "prompt_window": 2000,
+            },
+        )
+    data = answer.data
+    assert data["state"]["state"]["kept"] == [f"{ids[0]}.0", f"{ids[0]}.1"]
+    assert data["trimmed"] == 0
 
 
 @pytest.mark.asyncio
