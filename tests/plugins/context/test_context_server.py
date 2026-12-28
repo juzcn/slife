@@ -513,23 +513,35 @@ async def test_an_offset_past_every_row_is_the_empty_page() -> None:
 
 @pytest.mark.asyncio
 async def test_a_bound_the_grammar_does_not_know_is_a_refusal() -> None:
-    """A `ToolError` the model reads and corrects, not an empty page."""
+    """A `ToolError` the model reads and corrects, not an empty page.
+
+    **The tool's own sentence**, not `Error calling tool 'turn_list': …` — a
+    refusal is a refusal, not an escaping `InvalidTimeBound` with a traceback.
+    """
 
     async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
-        with pytest.raises(ToolError, match="invalid since bound"):
-            await client.call_tool(
-                "turn_list", {"since": "whenever"}, meta=conversation_meta("jack")
-            )
+        for tool, arguments in (
+            ("turn_list", {"since": "whenever"}),
+            ("turn_search", {"keywords": ["trump"], "since": "whenever"}),
+        ):
+            with pytest.raises(ToolError) as caught:
+                await client.call_tool(tool, arguments, meta=conversation_meta("jack"))
+            said = str(caught.value)
+            assert said.startswith("invalid since bound"), said
+            assert "Error calling tool" not in said
 
 
 @pytest.mark.asyncio
 async def test_reading_a_turn_that_is_not_there_says_which_one() -> None:
+    """A miss is the tool's `ToolError`, not a `ValueError` with the same words."""
 
     async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
-        with pytest.raises(ToolError, match="no turn 7"):
+        with pytest.raises(ToolError) as caught:
             await client.call_tool(
                 "turn_read", {"turn_id": 7}, meta=conversation_meta("jack")
             )
+
+    assert str(caught.value) == "no turn 7 in jack"
 
 
 @pytest.mark.asyncio
@@ -748,6 +760,33 @@ async def test_a_search_can_leave_the_context_out() -> None:
 
     assert {entry["turn_id"] for entry in whole.data["results"]} == set(ids)
     assert [entry["turn_id"] for entry in outside.data["results"]] == [ids[1]]
+
+
+@pytest.mark.asyncio
+async def test_a_search_excluding_a_context_with_an_unaddressable_id_answers() -> None:
+    """An out-of-range id in a stored keep-list excludes nothing and must not
+    reach a SQL bind.
+
+    A message-granularity keep-list read by the dual kind names its turns
+    directly; an id past SQLite's signed 64-bit range names no row, so the
+    search's `exclude_context` must not pour it into a `NOT IN` placeholder and
+    raise `OverflowError`.
+    """
+    async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
+        ids = await _seed(client, "jack", ("trump one", "1"))
+        TurnStore(agent_dir("jack") / "turns.db").set_context(
+            {
+                "kind": "message_granularity",
+                "state": {"kept": ["9223372036854775808.0"]},
+            }
+        )
+        found = await client.call_tool(
+            "turn_search",
+            {"keywords": ["trump"], "exclude_context": True},
+            meta=conversation_meta("jack"),
+        )
+
+    assert [entry["turn_id"] for entry in found.data["results"]] == ids
 
 
 @pytest.mark.asyncio

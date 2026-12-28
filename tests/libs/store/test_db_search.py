@@ -27,6 +27,7 @@ from slife2.libs.store.db import (
 )
 from slife2.libs.store.index import (
     EMBED_CHUNK_CHARS,
+    MAX_SQL_VARS,
     VectorIndexUnavailable,
     embed_chunks,
     fuse_ranked,
@@ -687,6 +688,96 @@ async def test_a_period_recall_leaves_out_the_turns_already_in_hand(tmp_path) ->
     ranked = await store.recall(anchor="newest", limit=2, exclude=[2, 3])
 
     assert [turn_id for turn_id, _ in ranked] == [1]
+
+
+@pytest.mark.asyncio
+async def test_a_large_keep_list_is_excluded_from_the_keyword_leg_too(
+    tmp_path,
+) -> None:
+    """**The keyword leg skipped its exclusion past `MAX_SQL_VARS`.**
+
+    A bound `NOT IN` list could not be split across statements, so a live
+    context larger than one statement may bind was left to the Python filter
+    after fusion — but the keyword leg had already spent its whole page on
+    turns the caller held.  Turn 1 is the better keyword hit and is excluded;
+    turn 2 matches only by keyword (a tool result, so it has no vector and the
+    semantic leg cannot rescue it).  A smaller keep-list leaves turn 2, and the
+    larger one used to drop it.
+    """
+    store = TurnStore(tmp_path / "jack.turn.db")
+    embedder = StubEmbedder()
+    await store.save_turn(
+        embedder=embedder, messages=[{"role": "user", "content": "trump"}]
+    )
+    await store.save_turn(
+        embedder=embedder,
+        messages=[{"role": "tool", "content": "trump 工具 计算 测试"}],
+    )
+    big = [1, *range(10_000, 10_000 + MAX_SQL_VARS)]
+    assert len(big) > MAX_SQL_VARS
+
+    small = await store.recall(query="trump", embedder=embedder, limit=1, exclude=[1])
+    large = await store.recall(query="trump", embedder=embedder, limit=1, exclude=big)
+
+    assert [turn_id for turn_id, _ in small] == [2]
+    assert [turn_id for turn_id, _ in large] == [2]
+
+
+@pytest.mark.asyncio
+async def test_an_excluded_id_past_sqlite_is_dropped_not_bound(tmp_path) -> None:
+    """An id no row can have excludes nothing and must not reach a bind."""
+    store = TurnStore(tmp_path / "jack.turn.db")
+    embedder = StubEmbedder()
+    await store.save_turn(
+        embedder=embedder, messages=[{"role": "user", "content": "trump"}]
+    )
+    huge = 2**70
+
+    by_word = await store.recall(query="trump", embedder=embedder, exclude=[huge])
+    by_meaning = await store.recall(
+        sentences=["trump"], embedder=embedder, exclude=[huge]
+    )
+    by_time = await store.recall(since="2020-01-01", exclude=[huge])
+
+    assert [turn_id for turn_id, _ in by_word] == [1]
+    assert [turn_id for turn_id, _ in by_meaning] == [1]
+    assert [turn_id for turn_id, _ in by_time] == [1]
+    assert store.matched_words("trump", [1, huge]) == {1}
+
+
+class _Utf8Embedder(StubEmbedder):
+    """A stand-in that fails the way the real hop does on an unencodable query."""
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        for text in texts:
+            text.encode("utf-8")
+        return await super().embed(texts)
+
+
+@pytest.mark.asyncio
+async def test_a_lone_surrogate_question_is_repaired_before_the_embedder(
+    tmp_path,
+) -> None:
+    """**The keyword expression repaired a lone surrogate; the meaning leg did not.**
+
+    A provider's JSON can hand one in a tool argument, and the embedding request
+    is UTF-8 at its hop (`httpx` refuses a lone surrogate), so a sentence or a
+    keywords-only query must reach the embedder as `storable` text, the same
+    repair stored text and `match_expression` already apply.
+    """
+    store = TurnStore(tmp_path / "jack.turn.db")
+    embedder = _Utf8Embedder()
+    await store.save_turn(
+        embedder=embedder, messages=[{"role": "user", "content": "工具"}]
+    )
+    embedder.calls.clear()
+
+    await store.recall(sentences=["bad\ud800term"], embedder=embedder)
+    await store.recall(query="bad\ud800word", embedder=embedder)
+
+    asked = [text for call in embedder.calls for text in call]
+    assert len(asked) == 2
+    assert all("\ufffd" in text for text in asked)
 
 
 # --- fusion, as a pure function -----------------------------------------------

@@ -103,6 +103,7 @@ import slife2.helpers.timeouts as _T
 from slife2.clients.embedder import EmbedderConnection
 from slife2.clients.model import StreamStallError
 from slife2.helpers.threads import off_loop
+from slife2.helpers.timeutil import InvalidTimeBound
 from slife2.lab.trace import write_event
 from slife2.libs.host.config import (
     API_SERVER_NAMES,
@@ -158,6 +159,20 @@ CONFIG_KEY = "context"
 #: listing in this system uses (`slife2.libs.paging.page_window`): a caller
 #: that names no size must not get the smallest legal page.
 DEFAULT_TURN_PAGE = 20
+
+
+def _checked_window(since: str | None, until: str | None) -> None:
+    """Judge a time window as the tool's refusal, not an internal error.
+
+    The boundary's own exception is a `ValueError`; left alone it reaches the
+    model behind FastMCP's `Error calling tool` prefix and logs a traceback for
+    a typo the model can correct itself.
+    """
+    try:
+        time_window(since, until)
+    except InvalidTimeBound as exc:
+        raise ToolError(str(exc)) from None
+
 
 INSTRUCTIONS = (
     "One conversation's memory, addressed by `(agent, subagent)`. Call "
@@ -956,8 +971,9 @@ def build_server(
         """Browse what was said before, newest first, one line per turn.
 
         Each line carries `turn_id`, when the turn was, and what was asked and
-        answered, both cut short. Read one whole with `turn_read`. Your own
-        history: no argument names whose memory to read.
+        answered, both cut short; a damaged row says `unreadable: true` with
+        both halves empty. Read one whole with `turn_read`. Your own history:
+        no argument names whose memory to read.
 
         Args:
             since: Lower bound on when the turn was written — an ISO date or
@@ -973,8 +989,8 @@ def build_server(
             offset: How many turns to skip — that is how you page back.
 
         Returns:
-            `entries` (`turn_id`, `created_at`, `user_message`, `assistant_message`
-            per turn), `total`, `limit` and `offset`.
+            `entries` (`turn_id`, `created_at`, `user_message`, `assistant_message`,
+            `unreadable` per turn), `total`, `limit` and `offset`.
         """
         # `read_store_for` and not `store_of`: reading history needs the turn
         # table and nothing else, so it must not need an embedding model.  A
@@ -989,7 +1005,7 @@ def build_server(
         # is.**  A spelling the grammar cannot place is refused even when the
         # conversation has never run and the page is empty — the refusal is
         # about what was asked, not about what was found.
-        time_window(since, until)
+        _checked_window(since, until)
         # The applied numbers are the answer's, so a caller pages by the size
         # this call actually used (`page_window`'s convention).
         size, start = page_window(limit, offset, unset=DEFAULT_TURN_PAGE, cap=MAX_PAGE)
@@ -1024,7 +1040,7 @@ def build_server(
         store = await off_loop(read_store_for, agent, subagent)
         record = await off_loop(store.turn, turn_id) if store is not None else None
         if record is None:
-            raise ValueError(f"no turn {turn_id} in {describe((agent, subagent))}")
+            raise ToolError(f"no turn {turn_id} in {describe((agent, subagent))}")
         if record.body_unreadable:
             # **Damage is not an empty turn.**  The row exists and its body does
             # not; returning an empty message list would read as a turn that
@@ -1095,9 +1111,9 @@ def build_server(
 
         Returns:
             The one search answer: `results` (`turn_id`, `created_at`, `user_message`,
-            `assistant_message`, `similarity`), `best`, `confidence` (`sure`, `weak`,
-            `none`), `browsed` (always false here; `turn_list` is the browse) and
-            `limit`.
+            `assistant_message`, `unreadable`, `similarity`), `best`, `confidence`
+            (`sure`, `weak`, `none`), `browsed` (always false here; `turn_list` is
+            the browse) and `limit`.
         """
         agent, subagent = _caller(ctx)
         words = [word for word in (keywords or []) if terms(word)]
@@ -1111,7 +1127,7 @@ def build_server(
         # history is** — `turn_list`'s rule.  Reaching the store first would
         # make a bad `since` wait behind an index sync and report that failure
         # instead of this refusal.
-        time_window(since, until)
+        _checked_window(since, until)
         store = await read_store_of(agent, subagent)
         if store is None:
             # A conversation that was never written has no history to search,

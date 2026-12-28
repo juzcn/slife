@@ -211,6 +211,12 @@ async def test_turns_are_newest_first(tmp_path) -> None:
         '[{"role": "assistant", "content": "hi", "tool_calls": "oops"}]',
         '[{"role": "assistant", "content": "hi", "tool_calls": [1]}]',
         '[{"role": "assistant", "content": "hi", "tool_calls": [{"function": "x"}]}]',
+        # A call with no readable function or name is refused by
+        # `ToolCall.from_wire` (`KeyError`), so a body holding one is damage too.
+        '[{"role": "assistant", "content": "hi", "tool_calls": [{}]}]',
+        '[{"role": "assistant", "content": "hi", "tool_calls": [{"function": {}}]}]',
+        '[{"role": "assistant", "content": "hi", "tool_calls": [{"function": {"name": ""}}]}]',
+        '[{"role": "assistant", "content": "hi", "tool_calls": [{"function": {"name": 7}}]}]',
     ],
 )
 async def test_a_damaged_row_does_not_hide_the_others(tmp_path, caplog, damage) -> None:
@@ -1035,7 +1041,13 @@ async def test_a_listing_carries_both_halves_of_the_exchange(tmp_path) -> None:
         embedder=EMBEDDER,
         messages=[
             {"role": "user", "content": "what is 2+2?"},
-            {"role": "assistant", "content": "", "tool_calls": [{"id": "c1"}]},
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [
+                    {"id": "c1", "function": {"name": "calc", "arguments": "{}"}}
+                ],
+            },
             {"role": "tool", "content": "4", "tool_call_id": "c1"},
             {"role": "assistant", "content": "It is 4."},
         ],
@@ -1057,6 +1069,29 @@ async def test_a_listing_carries_both_halves_of_the_exchange(tmp_path) -> None:
     }
     assert listing["unreadable"] is False
     assert listing["created_at"] and listing["turn_id"] == record.turn_id
+
+
+@pytest.mark.asyncio
+async def test_a_whitespace_assistant_message_is_not_the_answer(tmp_path) -> None:
+    """The answer is the last assistant message with prose in it.
+
+    A trailing whitespace-only message is no more an answer than a tool-calling
+    message with empty content, so it is skipped while a real answer keeps the
+    whitespace it opened or ended with.
+    """
+    store = TurnStore(tmp_path / "jack.turn.db")
+    await store.save_turn(
+        embedder=EMBEDDER,
+        messages=[
+            {"role": "user", "content": "q"},
+            {"role": "assistant", "content": "  the answer\n"},
+            {"role": "assistant", "content": " \n "},
+        ],
+    )
+
+    (record,), _ = store.turns(limit=1)
+
+    assert record.to_listing()["assistant_message"] == "  the answer\n"
 
 
 @pytest.mark.asyncio
@@ -1200,6 +1235,31 @@ async def test_a_turn_is_read_back_by_its_id(tmp_path) -> None:
     found = store.turn(first)
     assert found is not None and found.messages[0]["content"] == "first"
     assert store.turn(999) is None
+
+
+@pytest.mark.asyncio
+async def test_a_stored_turn_id_past_sqlite_is_reported_missing_not_an_overflow(
+    tmp_path,
+) -> None:
+    """`fetch_turns` binds an `IN` list, and an id past SQLite's range used to
+    raise `OverflowError` from the bind instead of answering the missing id.
+
+    It names no row that can exist, so it is damage reported the same way as an
+    id no row has — and `turns_by_ids` names it in `MissingTurns`.
+    """
+    store = TurnStore(tmp_path / "jack.turn.db")
+    await store.save_turn(
+        embedder=EMBEDDER, messages=[{"role": "user", "content": "hi"}]
+    )
+    huge = 2**70
+
+    records, missing = store.fetch_turns([1, huge])
+
+    assert [record.turn_id for record in records] == [1]
+    assert missing == [huge]
+    with pytest.raises(MissingTurns) as refused:
+        store.turns_by_ids([huge])
+    assert refused.value.ids == [huge]
 
 
 @pytest.mark.asyncio

@@ -95,7 +95,6 @@ from slife2.libs.paging import MAX_SQLITE_INT, page_window
 from slife2.libs.store import textindex
 from slife2.libs.store.index import (
     MAX_PAGE,
-    MAX_SQL_VARS,
     SYNC_BATCH,
     Embedder,
     _marks,
@@ -636,17 +635,19 @@ def _first(messages: list[dict[str, Any]], role: str) -> str:
 
 
 def _last(messages: list[dict[str, Any]], role: str) -> str:
-    """The last message of a role **that has text**.
+    """The last message of a role **that has prose**.
 
     Backwards rather than forwards, and skipping empties, because a turn's last
     assistant message is not always its answer: a model that called a tool has
     an assistant message carrying the call and no prose at all, and the loop
-    only stops when one of them says something.
+    only stops when one of them says something.  Whitespace is no prose either
+    — a trailing newline is not the answer the turn settled on — while the
+    returned text keeps the whitespace a real answer opened or ended with.
     """
     for message in reversed(messages):
         if message.get("role") == role:
             text = message_text(message.get("content"))
-            if text:
+            if text.strip():
                 return text
     return ""
 
@@ -859,20 +860,23 @@ def _search_text_version() -> str:
     return f"{SEARCH_TEXT_VERSION}|{textindex.RULES_VERSION}"
 
 
-def _exclusion_clause(excluded: set[int]) -> tuple[list[str], list[int]]:
-    """A `NOT IN` clause for turns already in hand, or nothing when it will not bind.
+def _excluded_table(
+    connection: sqlite3.Connection, excluded: set[int] | frozenset[int]
+) -> None:
+    """Materialise the turns a search already holds, for a `NOT IN` subquery.
 
-    A `NOT IN` cannot be split across statements the way an `IN` filter can, and
-    `MAX_SQL_VARS` is the house bound under SQLite's own.  A kept list larger
-    than one statement may bind is therefore left to the Python filters in
-    `_time_ranked` and `recall`, which hold the same set and remove it exactly;
-    the clause only keeps the candidate legs from spending their depth on turns
-    already in hand.  It is never what makes the answer correct.
+    **A temp table rather than a bound list.**  A live context can name more
+    turns than one statement may bind, and the bound form had to be skipped
+    past that size — which let the keyword leg spend its whole page on turns
+    already in hand while the semantic leg kept excluding them inside its KNN.
+    Every leg uses this one table, at any length, and each call owns its
+    connection so the temp table lives exactly as long as the query.
     """
-    if not excluded or len(excluded) > MAX_SQL_VARS:
-        return [], []
-    values = sorted(excluded)
-    return [f"t.rowid NOT IN ({_marks(values)})"], values
+    connection.execute("CREATE TEMP TABLE excluded_turn (id INTEGER PRIMARY KEY)")
+    connection.executemany(
+        "INSERT INTO excluded_turn (id) VALUES (?)",
+        [(turn_id,) for turn_id in excluded],
+    )
 
 
 def _fuse_questions(
@@ -1346,9 +1350,13 @@ class TurnStore:
         testing and raises in a long session.
         """
         wanted = normalise_ids(turn_ids)
+        # **An id past SQLite's signed 64-bit range names no row**, so it is
+        # reported missing below rather than reaching a bind that would raise
+        # `OverflowError` (`_row_id`).
+        bindable = [turn_id for turn_id in wanted if _row_id(turn_id) is not None]
         found: dict[int, TurnRecord] = {}
         with self._connect() as connection:
-            for chunk in chunks(wanted):
+            for chunk in chunks(bindable):
                 marks = _marks(chunk)
                 rows = connection.execute(
                     f"SELECT rowid AS turn_id, * FROM turn WHERE rowid IN ({marks})",
@@ -1394,29 +1402,25 @@ class TurnStore:
         lets the caller exempt these from a similarity floor rather than drop
         them all (see `recall`).
 
-        **The scan is widened by the excluded ids, not the answer.**  A period
-        recall asks for the newest (or oldest) turns; an excluded turn in that
-        list is one the caller already holds, so the window is read past it and
-        the filter below is the guarantee that `limit` *new* turns come back.
-        The SQL clause is skipped when the excluded list is too large to bind,
-        and the filter is exact either way.
+        **An excluded turn is left out inside the query**, so the window holds
+        `limit` turns the caller does not already hold and the count is spent on
+        new turns rather than skipped over.
         """
         clauses, params = time_window(since, until)
-        exclude_clauses, exclude_params = _exclusion_clause(set(excluded))
-        where = filter_clause([*clauses, *exclude_clauses])
+        conditions = list(clauses)
+        if excluded:
+            conditions.append("t.rowid NOT IN (SELECT id FROM excluded_turn)")
+        where = filter_clause(conditions)
         order = "DESC" if newest_first else "ASC"
         with self._connect() as connection:
+            if excluded:
+                _excluded_table(connection, excluded)
             rows = connection.execute(
                 f"SELECT t.rowid AS turn_id FROM turn t {where}"
                 f" ORDER BY t.rowid {order} LIMIT ?",
-                (*params, *exclude_params, limit + len(excluded)),
+                (*params, limit),
             ).fetchall()
-        found: list[tuple[int, float | None]] = [
-            (int(row["turn_id"]), None)
-            for row in rows
-            if int(row["turn_id"]) not in excluded
-        ]
-        return found[:limit]
+        return [(int(row["turn_id"]), None) for row in rows]
 
     async def recall(
         self,
@@ -1504,7 +1508,14 @@ class TurnStore:
                 speaks, for the reason `turns` gives.
         """
         limit = page_limit(limit)
-        excluded = set(normalise_ids(exclude))
+        # **An id no row can have excludes nothing.**  It cannot reach a bind
+        # (a value past SQLite's range raises `OverflowError` there), so it is
+        # dropped the way every other id input drops one (`_row_id`).
+        excluded = {
+            rowid
+            for value in normalise_ids(exclude)
+            if (rowid := _row_id(value)) is not None
+        }
         meaning = [sentence for sentence in sentences if sentence.strip()]
         words = query.strip()
         if not meaning and not words:
@@ -1525,7 +1536,6 @@ class TurnStore:
                 "embedder was given"
             )
         clauses, params = time_window(since, until)
-        exclude_clauses, exclude_params = _exclusion_clause(excluded)
         # **`k` stays `limit`.**  The excluded turns occupy no KNN place: the
         # semantic leg excludes them inside its rowid restriction
         # (`_nearest_turns`), so the page is all candidates the caller asked
@@ -1553,8 +1563,9 @@ class TurnStore:
                     self._keyword_hits,
                     expression,
                     over,
-                    [*clauses, *exclude_clauses],
-                    [*params, *exclude_params],
+                    clauses,
+                    params,
+                    excluded,
                 )
         lists = await self._semantic_lists(
             meaning or [words], embedder, over, clauses, params, excluded
@@ -1596,7 +1607,11 @@ class TurnStore:
         has already dropped words that carry none (`turn_search`).
         """
         expression = textindex.match_expression(query)
-        wanted = normalise_ids(turn_ids)
+        wanted = [
+            turn_id
+            for turn_id in normalise_ids(turn_ids)
+            if _row_id(turn_id) is not None
+        ]
         found: set[int] = set()
         with self._connect() as connection:
             for chunk in chunks(wanted):
@@ -1862,18 +1877,28 @@ class TurnStore:
         limit: int,
         clauses: list[str],
         params: Sequence[Any],
+        excluded: set[int] | frozenset[int] = frozenset(),
     ) -> list[int]:
         """Turn ids by `bm25`, best first.
 
         The window is applied here in SQL rather than to the fused answer, which
         is the one place it can be exact: `rank` orders *all* the matches, so
         limiting after the window still returns the best turns inside it.
+
+        **The excluded turns are left out here too**, through the same temp
+        table the semantic leg uses: the keyword leg spends `limit` places, and
+        a turn the caller already holds must not take one of them.
         """
+        conditions = list(clauses)
+        if excluded:
+            conditions.append("t.rowid NOT IN (SELECT id FROM excluded_turn)")
         with self._connect() as connection:
+            if excluded:
+                _excluded_table(connection, excluded)
             rows = connection.execute(
                 "SELECT f.rowid AS turn_id FROM turn_fts f"
                 " JOIN turn t ON t.rowid = f.rowid"
-                f" WHERE turn_fts MATCH ? {where_clause(clauses)}"
+                f" WHERE turn_fts MATCH ? {where_clause(conditions)}"
                 " ORDER BY rank LIMIT ?",
                 (expression, *params, limit),
             ).fetchall()
@@ -1915,8 +1940,12 @@ class TurnStore:
         every pair of CJK characters, which is what makes them tokens there and
         is nonsense as text handed to a model.  Measured: the normalized query
         landed nearest the turns sharing *no* word with it.
+
+        The text handed to the embedder goes through `storable`, like stored
+        text and the keyword expression: a provider's JSON can hand a lone
+        surrogate, and it must not reach the UTF-8 request that carries it.
         """
-        asked = [query for query in queries if query.strip()]
+        asked = [storable(query) for query in queries if query.strip()]
         if not asked:
             return []
         vectors = await checked_vectors(
@@ -1987,13 +2016,7 @@ class TurnStore:
         )
         with self._connect() as connection:
             if excluded:
-                connection.execute(
-                    "CREATE TEMP TABLE excluded_turn (id INTEGER PRIMARY KEY)"
-                )
-                connection.executemany(
-                    "INSERT INTO excluded_turn (id) VALUES (?)",
-                    [(turn_id,) for turn_id in excluded],
-                )
+                _excluded_table(connection, excluded)
             rows = connection.execute(
                 "SELECT c.turn_id AS turn_id, v.distance AS distance"
                 " FROM turn_vec v JOIN turn_chunk c ON c.id = v.rowid"
@@ -2192,9 +2215,10 @@ def _readable_message(message: Mapping[str, Any]) -> bool:
     the one damaged turn `_messages` exists to contain.
 
     The fields checked are exactly the ones that reader assumes: `tool_calls`
-    absent or a list, each entry a mapping, and its `function` absent or a
-    mapping (a mapping with no `function` is read as an empty one, which is what
-    an id-less or name-less call already means).
+    absent or a list, each entry a mapping whose `function` is a mapping with a
+    non-empty string `name` (`ToolCall.from_wire` refuses a call without a
+    readable name, so a body it would raise out of is damage here rather than a
+    `KeyError` out of restore).
     """
     # **A role this build does not know is damage here, before the reader
     # raises.**  The body is then a damaged row (`body_unreadable`), reported by
@@ -2211,7 +2235,10 @@ def _readable_message(message: Mapping[str, Any]) -> bool:
         if not isinstance(call, Mapping):
             return False
         function = call.get("function")
-        if function is not None and not isinstance(function, Mapping):
+        if not isinstance(function, Mapping):
+            return False
+        name = function.get("name")
+        if not isinstance(name, str) or not name:
             return False
     return True
 

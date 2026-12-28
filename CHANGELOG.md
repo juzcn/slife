@@ -57,6 +57,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `work.stall` (120 s) now fails with `StreamStallError` and takes its kind's
   fail-open path, instead of holding the rebuild until the agent's 300 s RPC
   clock reports a raw transport timeout.
+- Turn log save/read/list/search: a stored tool call with no readable
+  `function`/`name` is damage (so `turn_read` refuses it and restore reports
+  it) rather than a `KeyError` out of the message reader; `fetch_turns`,
+  `recall` and `matched_words` treat a turn id past SQLite's integer range as
+  missing/no-op instead of raising `OverflowError`; a recall's excluded turns
+  stay out of the keyword and time-ranked legs at any size (not only up to
+  `MAX_SQL_VARS`); a lone surrogate in a semantic query is repaired before the
+  embedder; a captured `turn_summarize` annotation honours an explicit empty
+  field as a clear; a whitespace-only assistant message is not a listing's
+  answer; and `turn_list`/`turn_search`/`turn_read` raise `ToolError` for an
+  invalid time bound or a missing turn instead of leaking an internal error.
 
 ## [0.9.1] - 2026-12-27
 

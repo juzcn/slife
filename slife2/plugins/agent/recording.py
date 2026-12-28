@@ -81,12 +81,16 @@ def turn_annotation(
                 continue
             if arguments.get("turn_id") is not None:
                 continue
+            # **An explicit empty string clears; an omitted key keeps.**  The
+            # tool's contract is `None` == not named and `""` == clear, and the
+            # capture has to honour both: a later call's `summary: ""` (or
+            # blank tags) removes what an earlier call in the same turn set.
             found = arguments.get("summary")
-            if isinstance(found, str) and found.strip():
-                summary = found.strip()
+            if isinstance(found, str):
+                summary = found.strip() or None
             found = arguments.get("tags")
-            if isinstance(found, str) and found.strip():
-                tags = found.strip()
+            if isinstance(found, str):
+                tags = found.strip() or None
     return summary, tags
 
 
