@@ -268,7 +268,9 @@ def unused(settings: ToolServerSettings) -> Any:
 # --- the two families nothing connects to -------------------------------------
 
 
-def hub_with_documents(cli: Mapping[str, Any] | None = None) -> FastMCP:
+def hub_with_documents(
+    cli: Mapping[str, Any] | None = None, *, autoload: tuple[str, ...] = ()
+) -> FastMCP:
     """A hub whose config also carries `cli:` entries.
 
     A mapping rather than keywords, because the interesting names have hyphens
@@ -284,6 +286,8 @@ def hub_with_documents(cli: Mapping[str, Any] | None = None) -> FastMCP:
             for name, entry in (cli or {}).items()
         },
     )
+    if autoload:
+        config = with_tool_load(config, *autoload)
     return build_hub(
         config, transports=plugin_transports(config), embedder=StubEmbedder()
     )
@@ -1466,6 +1470,49 @@ async def test_a_load_past_the_cap_evicts_the_least_recently_used_tool(
 
 
 @pytest.mark.asyncio
+async def test_reloading_an_already_loaded_tool_refreshes_its_recency(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """**A load that names a tool already held still is a load.**
+
+    `set_load` answered `already` without moving `last_loaded`, so the load
+    that explicitly named the oldest tool counted it as loaded and then let
+    `evict` take it in the same answer — one name reported as both moved in and
+    moved out.  Refreshing the stamp keeps the explained request in the list
+    and evicts the tool nobody asked for.
+    """
+    when = "2026-01-01T00:00:00+00:00"
+    monkeypatch.setattr("slife2.libs.store.catalogue.now", lambda: when)
+    async with Client(
+        hub_for(
+            connected={
+                "fake": lambda settings: upstream_server(),
+                "more": lambda settings: upstream_server(),
+            },
+            threshold=2,
+            load_fake_tools=False,
+            required_autoload=False,
+        )
+    ) as hub:
+        await hub.call_tool("list_tools", {})
+
+        when = "2026-01-02T00:00:00+00:00"
+        assert (await call(hub, "func_tool_load", {"names": ["fake__echo"]}))["ok"]
+        when = "2026-01-03T00:00:00+00:00"
+        assert (await call(hub, "func_tool_load", {"names": ["fake__boom"]}))["ok"]
+        when = "2026-01-04T00:00:00+00:00"
+        loaded = await call(
+            hub, "func_tool_load", {"names": ["fake__echo", "more__echo"]}
+        )
+
+    answer = json.loads(loaded["text"])
+    assert answer["loaded"] == ["fake__echo", "more__echo"]
+    assert answer["unloaded"] == ["fake__boom"], (
+        "the tool nobody named in this load is the oldest one"
+    )
+
+
+@pytest.mark.asyncio
 async def test_a_load_past_a_small_cap_can_evict_several_tools_at_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1590,6 +1637,97 @@ async def test_loading_too_many_names_at_once_is_refused_whole() -> None:
 
     assert answer["ok"] is False
     assert str(MAX_LOAD_NAMES) in answer["text"], "the message says the bound"
+
+
+@pytest.mark.asyncio
+async def test_a_lone_surrogate_argument_is_repaired_not_a_codec_error() -> None:
+    """A provider's JSON can hand a lone surrogate in a tool argument.
+
+    Every tool here hands model strings to SQLite or the embedder, whose UTF-8
+    boundary refuses one.  The repair belongs at that boundary, so the tools
+    answer their own verdict about the name or phrase instead of an internal
+    `UnicodeEncodeError` (and `func_tool_unload` does not claim a trim whose
+    outcome is unknown when nothing was attempted).
+    """
+
+    class Utf8Embedder(StubEmbedder):
+        async def embed(self, texts: list[str]) -> list[list[float]]:
+            for text in texts:
+                text.encode("utf-8")
+            return await super().embed(texts)
+
+    bad = "bad\ud800name"
+    repaired = "bad\ufffdname"
+    async with Client(hub_for(embedder=Utf8Embedder())) as hub:
+        sentences = await call(hub, "tool_search", {"keywords": [], "sentences": [bad]})
+        load = await call(hub, "func_tool_load", {"names": [bad]})
+        unload = await call(hub, "func_tool_unload", {"names": [bad]})
+        listing = await call(hub, "tool_list", {"source": bad})
+        called = await call(hub, bad, {})
+
+    assert sentences["ok"] is True, sentences["text"]
+    assert load["ok"] is True, load["text"]
+    assert [entry["name"] for entry in json.loads(load["text"])["refused"]] == [
+        repaired
+    ]
+    assert unload["ok"] is True, unload["text"]
+    assert json.loads(unload["text"])["unknown"] == [repaired]
+    assert listing["ok"] is True, listing["text"]
+    assert json.loads(listing["text"])["total"] == 0
+    assert called["ok"] is False
+    assert "unknown tool" in called["text"]
+
+
+@pytest.mark.asyncio
+async def test_tool_search_does_not_open_the_embedder_when_no_index_exists(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**A keyword search with no meaning leg does not need the embedder.**
+
+    The store skips the meaning leg when no vector index was ever built, but
+    the hub resolved the embedder before calling it — so a keyword-only search
+    still failed when the embedder was unreachable, for a leg that does not
+    exist.  Opening the embedder is the meaning leg's cost, paid only when
+    `meaning_state` says there is one.
+    """
+    monkeypatch.setenv("SLIFE2_DATA_DIR", str(tmp_path / "home"))
+    path = catalogue_db()
+    store = ToolStore(path, threshold=100)
+    await store.merge(
+        "browser",
+        "mcp",
+        [
+            {
+                "name": "browser__open",
+                "description": "open a page",
+                "remote_name": "open",
+                "schema": "",
+            }
+        ],
+        embedder=StubEmbedder(),
+    )
+    from slife2.libs.store.index import connection_to
+
+    with connection_to(path) as connection:
+        connection.execute("DROP TABLE tool_vec")
+        connection.execute("DELETE FROM meta WHERE key = 'vector_identity'")
+    opened: list[bool] = []
+
+    async def open_store() -> ToolStore:
+        return store
+
+    async def embedder() -> Any:
+        opened.append(True)
+        raise AssertionError(
+            "the embedder was opened for a meaning leg that does not exist"
+        )
+
+    catalogue = Catalogue(open_store, embedder)
+    answer = await catalogue.search(keywords=["open"], sentences=[])
+
+    assert [row["name"] for row in answer["results"]] == ["browser__open"]
+    assert answer["meaning"] == "not_indexed"
+    assert opened == []
 
 
 @pytest.mark.asyncio
@@ -1925,6 +2063,51 @@ async def test_tool_list_pages_by_offset_and_says_what_it_left_behind() -> None:
     assert (first["limit"], first["offset"]) == (1, 0)
     assert (second["limit"], second["offset"]) == (1, 1)
     assert first["tools"][0]["name"] != second["tools"][0]["name"], "the page moved"
+
+
+@pytest.mark.asyncio
+async def test_a_broken_job_is_not_advertised_even_when_loaded() -> None:
+    """**A job's own error verdict is part of the gate.**
+
+    The jobs source is always `up`, so liveness alone cannot hide a job whose
+    file will not load.  `func_tool_load` refuses it, and the gate must agree:
+    a job row seeded loaded by `autoload` (or loaded before it broke) is not
+    in `list_tools`, and its search/listing row does not claim `loaded`.
+    """
+    server = FastMCP(plugin("job-server").name)
+
+    @server.tool(name=LIST_SOURCES)
+    def list_sources() -> dict[str, Any]:
+        return one_source(
+            name="job",
+            category="job",
+            rows=[
+                {
+                    "name": "job__broken",
+                    "description": "broken job",
+                    "status": "error",
+                }
+            ],
+        )
+
+    async with Client(
+        hub_for(
+            connected={"job-server": lambda settings: server},
+            autoload=("job__broken",),
+        )
+    ) as hub:
+        listed = await hub.call_tool("list_tools", {})
+        search = await call(
+            hub, "tool_search", {"keywords": ["broken"], "sentences": []}
+        )
+        listing = await call(hub, "tool_list", {"source": "job"})
+
+    assert "job__broken" not in names(listed.data)
+    rows = json.loads(search["text"])["results"]
+    assert any(row["name"] == "job__broken" and row["loaded"] is False for row in rows)
+    page = json.loads(listing["text"])
+    assert page["total"] == 1
+    assert page["tools"][0]["loaded"] is False
 
 
 def test_a_listing_that_cannot_be_read_is_not_an_empty_catalogue() -> None:
@@ -2577,6 +2760,34 @@ async def test_the_four_trim_outcomes_are_four_different_words() -> None:
     assert found["refused"] == ["fake__echo", "tool_search"], (
         "the operator's list and the system's, and nothing else"
     )
+
+
+@pytest.mark.asyncio
+async def test_a_protected_name_is_refused_only_when_it_is_a_function_row() -> None:
+    """**Protection is a fact about a row, not about a string in `autoload`.**
+
+    The list may name a tool no source offers, and a document row has no load
+    state to protect.  Reporting either as `refused` told the model the system
+    needs a tool it never had — the same false sentence `_load_refusal` avoids
+    for `unknown` and `no_load_state` on the non-protected path.
+    """
+    async with Client(hub_for(autoload=("ghost__tool",))) as hub:
+        ghost = await call(hub, "func_tool_unload", {"names": ["ghost__tool"]})
+
+    hub = hub_with_documents(
+        {"yt-dlp": {"command": "yt-dlp", "description": "Download video."}},
+        autoload=("cli:yt-dlp",),
+    )
+    async with Client(hub) as client:
+        await call(client, "tool_search", {"keywords": ["yt-dlp"], "sentences": []})
+        document = await call(client, "func_tool_unload", {"names": ["cli:yt-dlp"]})
+
+    ghost_found = json.loads(ghost["text"])
+    assert ghost_found["unknown"] == ["ghost__tool"]
+    assert ghost_found["refused"] == []
+    document_found = json.loads(document["text"])
+    assert document_found["no_load_state"] == ["cli:yt-dlp"]
+    assert document_found["refused"] == []
 
 
 @pytest.mark.asyncio
@@ -4274,6 +4485,94 @@ async def test_a_verdict_is_written_into_every_homes_catalogue(
 
     assert status(mine) == "error"
     assert status(theirs) == "error", "the other home still reads that tool as up"
+
+
+@pytest.mark.asyncio
+async def test_a_verdict_held_before_a_home_opens_is_seeded_into_it(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**A machine verdict reaches a home that asks later.**
+
+    `source_state` wrote the open stores, but a home opened afterwards was
+    seeded from `_held` rows with no verdict and inserted them `enabled` — the
+    broken source's tools were loaded and searchable in that home.  The
+    machine-wide error travels with the held rows and is applied by `seed`; a
+    later listing clears it.
+    """
+    from slife2.libs.host.paths import home_key
+    from slife2.plugins.toolhub.server import Catalogue
+
+    mine, theirs = tmp_path / "mine", tmp_path / "theirs"
+    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
+
+    async def open_store() -> ToolStore:
+        store = ToolStore(catalogue_db(), threshold=100)
+        await catalogue.seed(home_key(), store)
+        return store
+
+    async def embedder() -> Any:
+        return StubEmbedder()
+
+    catalogue = Catalogue(open_store, embedder)
+    rows = [{"name": "serper__search", "description": "Search the web."}]
+    with in_home(mine):
+        await catalogue.remember("serper", "mcp", rows)
+        await catalogue.source_state("serper", "error")
+
+    with in_home(theirs):
+        store = await catalogue.store()
+        failed = store.route("serper__search")
+    assert failed is not None and failed["status"] == "error"
+
+    with in_home(mine):
+        await catalogue.remember("serper", "mcp", rows)
+    with in_home(theirs):
+        store = await catalogue.store()
+        recovered = store.route("serper__search")
+    assert recovered is not None and recovered["status"] == "enabled"
+
+
+@pytest.mark.asyncio
+async def test_closing_the_catalogue_forgets_the_failures_of_the_store_it_closed(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**A failure describes the file it failed against.**
+
+    `close` discarded the stores but kept `_failed`, so a fresh store opened in
+    the same process still failed `list_tools` with the old catalogue's disk
+    error.
+    """
+    from slife2.plugins.toolhub.server import Catalogue
+
+    monkeypatch.setenv("SLIFE2_DATA_DIR", str(tmp_path / "home"))
+
+    async def open_store() -> ToolStore:
+        return ToolStore(catalogue_db(), threshold=100)
+
+    async def embedder() -> Any:
+        return StubEmbedder()
+
+    catalogue = Catalogue(open_store, embedder)
+    real_merge = ToolStore.merge
+    broken = {"on": True}
+
+    async def flaky(self: ToolStore, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        if broken["on"]:
+            raise RuntimeError("the disk hiccup")
+        return await real_merge(self, *args, **kwargs)
+
+    monkeypatch.setattr(ToolStore, "merge", flaky)
+    with pytest.raises(RuntimeError, match="disk hiccup"):
+        await catalogue.merge(
+            "serper", "mcp", [{"name": "serper__search", "description": "d"}]
+        )
+    assert "disk hiccup" in catalogue.failure
+
+    await catalogue.close()
+    broken["on"] = False
+    await catalogue.store()
+
+    assert catalogue.failure == ""
 
 
 @pytest.mark.asyncio

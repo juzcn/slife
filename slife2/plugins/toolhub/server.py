@@ -242,11 +242,12 @@ from slife2.libs.plugin.protocol import (
 from slife2.libs.store.answer import search_answer
 from slife2.libs.store.catalogue import (
     CATEGORIES,
+    STATUS_ENABLED,
     ToolStore,
     tool_row,
     unknown_category,
 )
-from slife2.libs.store.index import Embedder
+from slife2.libs.store.index import Embedder, storable
 from slife2.libs.store.textindex import terms
 from slife2.libs.tool_load.contract import MAX_LOAD_NAMES, ToolLoadTool
 from slife2.libs.turn import attachments
@@ -461,6 +462,12 @@ class Catalogue:
         #: rows.  See `remember`, which is the only writer, and `seed`, which is
         #: what a home that has not asked yet is built from.
         self._held: dict[str, tuple[str, list[Mapping[str, Any]]]] = {}
+        #: The machine-wide verdict (`error`) on a held source, for the homes
+        #: that have not opened yet — `source_state` writes every open store,
+        #: and this is what `seed` applies when one opens later.  A successful
+        #: listing (`remember`) clears it; `disabled` never enters it because
+        #: that is one home's config, not a fact about the machine.
+        self._held_verdict: dict[str, str] = {}
 
     @property
     def failure(self) -> str:
@@ -662,6 +669,9 @@ class Catalogue:
         # same fact `Declarations.lock` is built on).
         async with self._opening:
             self._held[source] = (category, rows)
+            # A listing that recorded is the source answering: the error
+            # verdict held for homes not opened yet is no longer true.
+            self._held_verdict.pop(source, None)
             for key, store in list(self._stores.items()):
                 if key != here:
                     try:
@@ -709,7 +719,8 @@ class Catalogue:
         below, or held after the open published this file and written by that
         fan-out.  Neither half covers both orders on its own, and the window
         between them is a `seed`'s length — every source the machine holds, each
-        with an embedding call behind it.
+        with an embedding call behind it.  A machine verdict recorded while this
+        home did not exist is applied after the source's rows (`_held_verdict`).
         """
         for source, (category, rows) in list(self._held.items()):
             try:
@@ -723,6 +734,21 @@ class Catalogue:
                     source,
                     exc,
                 )
+                continue
+            verdict = self._held_verdict.get(source)
+            if verdict:
+                try:
+                    await off_loop(store.set_source_state, source, verdict)
+                except Exception as exc:  # noqa: BLE001 - kept, and the file opens
+                    self._failed.setdefault(key, {})[source] = (
+                        f"{type(exc).__name__}: {exc}"
+                    )
+                    logger.warning(
+                        "the catalogue at %s did not take the verdict on %s: %s",
+                        store.path,
+                        source,
+                        exc,
+                    )
 
     async def _write(
         self,
@@ -809,6 +835,11 @@ class Catalogue:
         store refuses to overwrite `disabled`, a fan-out made it permanent in
         homes whose config says the source is on.  The declaring home writes its
         own verdict; every other home keeps its own.
+
+        **A machine verdict also waits for the homes that have not opened yet**:
+        an `error` on a held source is kept with the rows and `seed` applies it
+        when one opens; a later `enabled`, or a successful listing (`remember`),
+        clears it.
         """
         here = home_key()
         await off_loop((await self.store()).set_source_state, source, state)
@@ -821,6 +852,13 @@ class Catalogue:
         if not fan_out:
             return
         async with self._opening:
+            # A verdict for the homes that have not opened yet.  Only a held
+            # (machine) source has rows to seed; `enabled` is the healthy state
+            # those rows start in, so it clears the record.
+            if state == "error" and source in self._held:
+                self._held_verdict[source] = state
+            elif state == "enabled":
+                self._held_verdict.pop(source, None)
             for key, store in list(self._stores.items()):
                 if key == here:
                     continue
@@ -959,10 +997,15 @@ class Catalogue:
 
         The two inputs travel separately because the legs want different things
         (`ToolStore.search` argues it): the model's *words* are matched exactly
-        and its *sentences* by meaning.
+        and its *sentences* by meaning.  **The embedder is opened only when the
+        meaning leg exists**: with no vector index a keyword-only search is
+        answered by the keyword leg and must not depend on the embedder being
+        reachable (`ToolStore.meaning_state`).
         """
         store = await self.store()
-        return await store.search(embedder=await self._embedder(), **arguments)
+        state = await off_loop(store.meaning_state)
+        embedder = await self._embedder() if state == "ok" else None
+        return await store.search(embedder=embedder, **arguments)
 
     async def page(self, **arguments: Any) -> dict[str, Any]:
         """One page of the catalogue.  See `ToolStore.page`.
@@ -1015,9 +1058,13 @@ class Catalogue:
 
         Every home's, because the stores are per home
         (`slife2.libs.plugin.audience.conversation_key` is the same fact one
-        plugin over).
+        plugin over).  The failure record belongs to the stores just discarded
+        — it says what writing to *those* files failed — so it goes with them;
+        a reopened store must not report the old failure as its own.
         """
         self._stores.clear()
+        self._configs.clear()
+        self._failed.clear()
 
 
 def _unpacked(
@@ -2006,7 +2053,7 @@ def local_tools(
         )
 
     async def page(arguments: dict[str, Any]) -> dict[str, Any]:
-        category = str(arguments.get("category") or "").strip()
+        category = storable(str(arguments.get("category") or "")).strip()
         if category and category not in CATEGORIES:
             # **Refused, unlike a search's filters**, and before any work: a
             # search with a typo in a filter is a page a model reads and
@@ -2024,7 +2071,7 @@ def local_tools(
         await refresh_declared()
         found = await catalogue.page(
             category=category,
-            source_id=str(arguments.get("source") or "").strip(),
+            source_id=storable(str(arguments.get("source") or "")).strip(),
             limit=_whole(arguments, "limit"),
             offset=_whole(arguments, "offset"),
         )
@@ -2210,7 +2257,17 @@ async def unload_tools(
     not_loaded: list[str] = []
     for name in names:
         if name in autoload:
-            refused.append(name)
+            # **Protection is a fact about a row, not about a string.**  The
+            # list may name a tool no source offers, and a document row has no
+            # load state to protect: saying "refused — the system needs them"
+            # about either is false (`_load_refusal` states the same rule).
+            row = await catalogue.route(name)
+            if row is None:
+                unknown.append(name)
+            elif str(row.get("category") or "") in (SKILL, CLI):
+                no_load_state.append(name)
+            else:
+                refused.append(name)
             continue
         outcome = str((await catalogue.set_load(name, "unloaded")).get("outcome") or "")
         if outcome == "unknown":
@@ -2311,7 +2368,12 @@ def _listed(given: Any) -> list[str]:
     # `TypeError: unhashable type: 'list'` out of a tool whose answer then read
     # as an internal error.  `str` is what the old comprehension returned
     # anyway; taking it before the hash is the same list without the crash.
-    keys = dict.fromkeys(map(str, given))
+    #
+    # **And every element goes through `storable`**: a provider's JSON can hand
+    # a lone surrogate in a tool argument, and an unrepaired one raises
+    # `UnicodeEncodeError` at the next SQLite bind or UTF-8 embedding request
+    # instead of answering the tool's verdict about that name or phrase.
+    keys = dict.fromkeys(storable(str(item)) for item in given)
     return [text for text in keys if text.strip()]
 
 
@@ -2350,6 +2412,25 @@ def _whole(arguments: Mapping[str, Any], key: str) -> int:
         return int(str(given).strip())
     except ValueError:
         raise ToolError(f"`{key}` is a whole number; {given!r} is not one") from None
+
+
+def _row_held(row: Mapping[str, Any], live: Collection[str] | None) -> bool:
+    """Whether this row is in the model's list now.
+
+    **The same facts `_injectable_sql` gates on**: the row says loaded, its
+    owner is live (a source that is not answering hands the model none of its
+    tools), and it is not a job whose own error verdict says it did not load.
+    A job has no connection whose comeback would clear that verdict, so a
+    broken job is not held even when its stored load state says `loaded`.
+    """
+    if row.get("load_status") != "loaded":
+        return False
+    if (
+        str(row.get("category") or "") == JOB
+        and str(row.get("status") or "") != STATUS_ENABLED
+    ):
+        return False
+    return live is None or str(row.get("source_id") or "") in live
 
 
 def _record(
@@ -2400,8 +2481,7 @@ def _record(
         # **A load flag on a source that is not answering is not a tool the
         # model has.**  `list_tools` gates on the live sources, so the row
         # still says `loaded` in the catalogue; the model's answer must not.
-        "loaded": row.get("load_status") == "loaded"
-        and (live is None or str(row.get("source_id") or "") in live),
+        "loaded": _row_held(row, live),
         "matched": found_by,
         "meaning": similarity if isinstance(similarity, float) else None,
         "description": str(row.get("description") or ""),
@@ -2432,8 +2512,7 @@ def _listing(
         "category": str(row.get("category") or ""),
         "source": str(row.get("source_id") or ""),
         "status": str(row.get("status") or ""),
-        "loaded": row.get("load_status") == "loaded"
-        and (live is None or str(row.get("source_id") or "") in live),
+        "loaded": _row_held(row, live),
         "description": str(row.get("description") or ""),
     }
 
@@ -3568,6 +3647,10 @@ def build_server(
         Returns:
             `text` — the result, or why there is none — and `ok`.
         """
+        # A provider's JSON can hand a lone surrogate in a tool name; every
+        # bind and comparison below takes text SQLite can carry, so the repair
+        # happens once, here.
+        name = storable(name)
         # Local first: a tool with no server behind it is answered here, and
         # this is the only branch in the hub that does not end in a connection.
         one = local_route(name)
@@ -3791,6 +3874,7 @@ def build_server(
             so a missing row may arrive without anything being wrong; `tool` —
             the row's advertised definition, or null.
         """
+        name = storable(name)
         found = await catalogue.route(name)
         definition: dict[str, Any] | None = None
         if found is not None:
@@ -3815,7 +3899,7 @@ def build_server(
         them.  The answer is the same verdict `func_tool_load` gives —
         `loaded`, `refused`, and `unloaded` if passing the cap evicted a tool.
         """
-        return await load_tools(catalogue, [name], live_sources())
+        return await load_tools(catalogue, [storable(name)], live_sources())
 
     @mcp.tool
     async def servers(fresh: bool = True) -> dict[str, Any]:

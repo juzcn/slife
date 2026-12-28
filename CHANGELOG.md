@@ -68,6 +68,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   field as a clear; a whitespace-only assistant message is not a listing's
   answer; and `turn_list`/`turn_search`/`turn_read` raise `ToolError` for an
   invalid time bound or a missing turn instead of leaking an internal error.
+- Toolhub catalogue tools: a lone surrogate in a `tool_search` question, a
+  `tool_list` filter, a `func_tool_load`/`func_tool_unload` name or a routed
+  call is repaired at the boundary instead of raising `UnicodeEncodeError` at
+  SQLite or the embedder; a keywords-only `tool_search` answers with
+  `meaning: not_indexed` without opening or calling the embedder when no vector
+  index was built; `func_tool_unload` reports an `autoload` name with no row as
+  `unknown` and a document row as `no_load_state` instead of `refused`; a
+  repeated load of an already-loaded tool refreshes its `last_loaded` stamp so
+  the same load cannot report it both loaded and unloaded; a job whose own
+  error verdict says it did not load is not held, injected, counted as loaded
+  or advertised even when `autoload` or an earlier load marked it loaded; a
+  machine-wide source error recorded before another home opens is applied when
+  that home's catalogue is seeded; and closing the catalogue drops the previous
+  stores' failure record.
 
 ## [0.9.1] - 2026-12-27
 

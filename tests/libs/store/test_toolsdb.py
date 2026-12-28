@@ -1408,6 +1408,63 @@ def test_a_recorded_vector_index_that_lost_its_table_is_refused(tmp_path) -> Non
         asyncio.run(store.search(sentences=["open"], embedder=EMBEDDER))
 
 
+def test_a_keywords_only_search_without_an_index_does_not_need_the_embedder(
+    tmp_path,
+) -> None:
+    """**A keyword leg that stands alone is not a reason to call the embedder.**
+
+    With no vector index recorded, the meaning leg has nothing to ask — the
+    answer says `meaning: not_indexed` and carries the keyword rows.  Calling
+    the embedding model anyway made a keyword search fail when the embedder was
+    down, for a leg that was never built.
+    """
+
+    class FailingEmbedder(StubEmbedder):
+        async def embed(self, texts: list[str]) -> list[list[float]]:
+            raise RuntimeError(f"the embedder is down ({len(texts)} texts)")
+
+    store = store_at(tmp_path)
+    merge(store, "browser", "mcp", [tool("browser__open", "open a page")])
+    with connection_to(store.path) as connection:
+        connection.execute("DROP TABLE tool_vec")
+        connection.execute("DELETE FROM meta WHERE key = 'vector_identity'")
+
+    answer = asyncio.run(store.search(keywords=["open"], embedder=FailingEmbedder()))
+
+    assert [row["name"] for row in answer["results"]] == ["browser__open"]
+    assert answer["meaning"] == "not_indexed"
+
+
+def test_a_lone_surrogate_question_is_repaired_before_the_embedder(
+    tmp_path,
+) -> None:
+    """The keyword expression repaired a lone surrogate; the meaning leg did not.
+
+    A provider's JSON can hand one in a tool argument, and the embedding request
+    is UTF-8 at its hop (`httpx` refuses a lone surrogate), so a sentence or a
+    keywords-only query must reach the embedder as `storable` text, the same
+    repair stored text and `match_expression` already apply.
+    """
+
+    class Utf8Embedder(StubEmbedder):
+        async def embed(self, texts: list[str]) -> list[list[float]]:
+            for text in texts:
+                text.encode("utf-8")
+            return await super().embed(texts)
+
+    store = store_at(tmp_path)
+    embedder = Utf8Embedder()
+    merge(store, "browser", "mcp", [tool("browser__open", "open a page")])
+    embedder.calls.clear()
+
+    asyncio.run(store.search(sentences=["bad\ud800term"], embedder=embedder))
+    asyncio.run(store.search(keywords=["bad\ud800word"], embedder=embedder))
+
+    asked = [text for call in embedder.calls for text in call]
+    assert len(asked) == 2
+    assert all("\ufffd" in text for text in asked)
+
+
 def test_unloaded_only_means_not_in_the_list_and_keeps_the_document_families(
     tmp_path,
 ) -> None:
@@ -1964,6 +2021,52 @@ def test_a_job_that_did_not_load_keeps_its_row_and_cannot_be_injected(
 
     assert rows_in(store) == [("job__broken", STATUS_ERROR, UNLOADED)]
     assert store.injectable(["job"])["tools"] == []
+
+
+def test_a_broken_job_is_not_held_even_when_loaded_or_autoloaded(tmp_path) -> None:
+    """**A job's error verdict overrides its stored load state.**
+
+    A job has no connection whose comeback would clear the error, so a broken
+    job is not injected or counted as held — even when `autoload` named it (the
+    row is seeded `loaded`, but hidden) or the model had loaded it before the
+    file broke.  `func_tool_load` already refuses it; the gate may not disagree.
+    `unloaded_only` agrees too: a tool not in the model's list is what it asks
+    for.
+    """
+    store = store_at(tmp_path, autoload=("job__broken",))
+    merge(
+        store,
+        "job",
+        "job",
+        [
+            tool("job__broken", "broken job", status=STATUS_ERROR),
+            tool("job__working", "working job"),
+        ],
+    )
+    store.set_load("job__working", LOADED)
+    merge(
+        store,
+        "job",
+        "job",
+        [
+            tool("job__broken", "broken job", status=STATUS_ERROR),
+            tool("job__working", "working job", status=STATUS_ERROR),
+        ],
+    )
+
+    assert rows_in(store) == [
+        ("job__broken", STATUS_ERROR, LOADED),
+        ("job__working", STATUS_ERROR, LOADED),
+    ]
+    assert store.injectable(["job"])["tools"] == []
+    assert store.source_counts(["job"])["job"] == {"tools": 2, "loaded": 0}
+    unloaded = asyncio.run(
+        store.search(keywords=["job"], embedder=EMBEDDER, unloaded_only=True)
+    )
+    assert {row["name"] for row in unloaded["results"]} == {
+        "job__broken",
+        "job__working",
+    }
 
 
 def test_a_page_with_no_size_is_the_default_page_not_one_row(tmp_path) -> None:

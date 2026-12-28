@@ -1449,10 +1449,15 @@ class ToolStore:
         **A load stamps the list and nothing else.**  `last_loaded` moves and
         `last_used` does not, because loading is not a use: the model asked to
         *see* the tool, and the budget's ordering depends on the two staying
-        apart.  See `touch`.
+        apart.  See `touch`.  **A repeated load of a name already held is still
+        a load**: it is answered `already`, and it refreshes `last_loaded`, so
+        the load that explicitly named it cannot immediately evict it as the
+        oldest (and the answer cannot report one name as both loaded and
+        unloaded).
         """
         if load_status not in (LOADED, UNLOADED):
             raise ValueError(f"{load_status!r} is not a load state")
+        name = storable(name)
         with self._connect(write=True) as connection:
             row = connection.execute(
                 "SELECT * FROM tool WHERE name = ?", (name,)
@@ -1461,6 +1466,13 @@ class ToolStore:
                 return {"outcome": "unknown", "tool": None}
             found = _tool_dict(row)
             outcome = _load_outcome(found, load_status)
+            if outcome == "already" and load_status == LOADED:
+                connection.execute(
+                    "UPDATE tool SET last_loaded = ?"
+                    " WHERE name = ? AND load_status = ?",
+                    (now(), name, LOADED),
+                )
+                return {"outcome": outcome, "tool": found}
             if outcome not in (LOADED, UNLOADED):
                 return {"outcome": outcome, "tool": found}
             bump = ", last_loaded = ?" if load_status == LOADED else ""
@@ -1496,6 +1508,7 @@ class ToolStore:
         `tool_search` without loading it, and that call is evidence about the
         tool the next eviction should see.
         """
+        name = storable(name)
         with self._connect(write=True) as connection:
             cursor = connection.execute(
                 "UPDATE tool SET last_used = ? WHERE name = ?", (now(), name)
@@ -1515,12 +1528,14 @@ class ToolStore:
         in hand — and this file has no way to ask.  So the caller says which
         sources it is holding a list from, and this answers with those.
 
-        **The row's `status` deliberately does not gate this.**  It is the
-        record of the last verdict, which is what `tool_search` reports and what
-        a person reads when something is missing; the *gate* is the live-source
-        list, and the two disagreeing — a source that has just answered while
-        its rows still carry the last `error` verdict — must not be able to
-        empty the model's tool list.
+        **The row's `status` deliberately does not gate this** — except for a
+        job, whose error verdict is its own rather than a connection's and is
+        the one status no reconnection will clear (`_held_sql`).  For every
+        other row it is the record of the last verdict, which is what
+        `tool_search` reports and what a person reads when something is
+        missing; the *gate* is the live-source list, and the two disagreeing —
+        a source that has just answered while its rows still carry the last
+        `error` verdict — must not be able to empty the model's tool list.
 
         The budget is **not** enforced here.  It is enforced by `evict` when a
         load passes the cap, and a gate that also evicted would be trimming the
@@ -1643,6 +1658,7 @@ class ToolStore:
         state — loading is about what the model can *see*, and a name it just
         found with `tool_search` is a name it can use.
         """
+        name = storable(name)
         with self._connect() as connection:
             row = connection.execute(
                 "SELECT * FROM tool WHERE name = ?", (name,)
@@ -1710,7 +1726,7 @@ class ToolStore:
         with self._connect() as connection:
             rows = connection.execute(
                 f"SELECT source_id, COUNT(*) AS tools,"
-                f" SUM(CASE WHEN load_status = '{LOADED}'{gate}"
+                f" SUM(CASE WHEN {_held_sql()}{gate}"
                 f" THEN 1 ELSE 0 END) AS loaded"
                 f" FROM tool WHERE {where} GROUP BY source_id",
                 live,
@@ -1730,7 +1746,7 @@ class ToolStore:
         *,
         keywords: Sequence[str] = (),
         sentences: Sequence[str] = (),
-        embedder: Embedder,
+        embedder: Embedder | None = None,
         limit: int = 10,
         category: str = "",
         source_id: str = "",
@@ -1781,10 +1797,17 @@ class ToolStore:
         switched off" becomes answerable rather than a guess.
 
         **`unloaded_only` means "not in the model's list", not an equality.**
-        The clause is `load_status != 'loaded'`, so `n/a` — a skill or a CLI
-        entry, which has no load state and is never in the list — is included.
-        Writing it as `load_status = 'unloaded'` would silently drop both, and
-        the caller asking for what it does not have would be shown neither.
+        The predicate is the negation of `_held_sql`, so `n/a` — a skill or a
+        CLI entry, which has no load state and is never in the list — is
+        included, as is a broken job whose stored load state still says
+        `loaded`.  Writing it as `load_status = 'unloaded'` would silently drop
+        the document families, and the caller asking for what it does not have
+        would be shown neither.
+
+        **`embedder` is only read when the meaning leg is asked**, so a
+        keywords-only search on a catalogue with no vector index may pass
+        `None`: the meaning leg is absent, the keyword leg answers, and the
+        answer carries `meaning: not_indexed`.
         """
         limit = page_limit(limit, MAX_TOOL_PAGE)
         clauses, values = _tool_filters(
@@ -1794,7 +1817,7 @@ class ToolStore:
             load_status=load_status,
         )
         if unloaded_only:
-            clauses.append(f"load_status != '{LOADED}'")
+            clauses.append(f"NOT ({_held_sql()})")
         if not keywords and not any(s.strip() for s in sentences):
             raise ValueError(
                 "a search needs a word or a sentence; the catalogue's own "
@@ -1808,7 +1831,7 @@ class ToolStore:
         # answers and says `meaning: not_indexed` — the register's damage-is-
         # not-absence rule, applied to a derived index.
         requested_meaning = any(s.strip() for s in sentences)
-        meaning_state = await off_loop(self._meaning_state)
+        meaning_state = await off_loop(self.meaning_state)
         if requested_meaning and meaning_state != "ok":
             raise RuntimeError(
                 f"{self.path}: the semantic index is not built, so a "
@@ -1857,9 +1880,22 @@ class ToolStore:
 
         # **The shortlist, its numbers and its order are `fuse_shortlist`'s**,
         # so the cabinet puts its page together by the same rule this one does.
-        queries, lists = await self._semantic_lists(
-            sentences, embedder, over, clauses, values
-        )
+        #
+        # **A meaning leg that was never built is not asked**, so a keyword-only
+        # search does not depend on the embedder being up: with no index its
+        # answer is the keyword leg alone, and `meaning: not_indexed` says so.
+        # One empty question list lets the fusion still read the keyword hits.
+        if meaning_state == "ok":
+            if embedder is None:
+                raise RuntimeError(
+                    f"{self.path}: the semantic index is built, and the search "
+                    f"was given no embedder to ask it with"
+                )
+            queries, lists = await self._semantic_lists(
+                sentences, embedder, over, clauses, values
+            )
+        else:
+            queries, lists = [], ([[]] if keyword_hits is not None else [])
         # `fuse_shortlist` scores the shortlist through `_meaning_of`, which
         # opens a connection and computes cosines in Python — blocking work that
         # belongs off the hub's shared loop, like every other DB call here.
@@ -1896,7 +1932,7 @@ class ToolStore:
             "meaning": meaning_state,
         }
 
-    def _meaning_state(self) -> str:
+    def meaning_state(self) -> str:
         """Whether the semantic leg can be asked: `ok` or `not_indexed`.
 
         **A recorded index whose table is gone is damage and raises**, the same
@@ -2124,8 +2160,12 @@ class ToolStore:
         leg's rule, and it inserts a space between every pair of CJK characters,
         which is what makes them tokens there and is nonsense as text handed to a
         model.
+
+        The text handed to the embedder goes through `storable`, like stored
+        text and the keyword expression: a provider's JSON can hand a lone
+        surrogate, and it must not reach the UTF-8 request that carries it.
         """
-        wanted = [sentence for sentence in sentences if sentence.strip()]
+        wanted = [storable(sentence) for sentence in sentences if sentence.strip()]
         if not wanted:
             return [], []
         vectors = await checked_vectors(
@@ -2446,6 +2486,23 @@ def _load_outcome(row: Mapping[str, Any], load_status: str) -> str:
     return str(load_status)
 
 
+def _held_sql() -> str:
+    """SQL predicate: the row is in the model's list by its own state.
+
+    **A broken job is not held.**  A job's `status` is its own declaration —
+    there is no connection whose comeback would clear an `error` — so its row
+    cannot be injected or counted as held while the job file will not load,
+    even if the model (or `autoload`) had marked it loaded.  For every other
+    category `status` is a connection verdict and deliberately not part of
+    this predicate: a source that has just answered must not lose its list
+    because its rows still carry the last `error` until the merge lands.
+    """
+    return (
+        f"load_status = '{LOADED}'"
+        f" AND NOT (category = '{JOB}' AND status != '{STATUS_ENABLED}')"
+    )
+
+
 def _injectable_sql(sources: Sequence[str], visible: Iterable[str] = ()) -> str:
     """The gate, in SQL: a loaded function tool whose owner is live.
 
@@ -2476,7 +2533,7 @@ def _injectable_sql(sources: Sequence[str], visible: Iterable[str] = ()) -> str:
     allowed = _in_list(names)
     return (
         f"category IN ({_in_list(FUNCTION_CATEGORIES)})"
-        f" AND load_status = '{LOADED}'"
+        f" AND {_held_sql()}"
         f" AND source_id IN ({_marks(sources)})"
         f" AND (name NOT LIKE '\\_%' ESCAPE '\\' OR name IN ({allowed}))"
     )
@@ -2502,7 +2559,7 @@ def _tool_filters(
     ):
         if value:
             clauses.append(f"{column} = ?")
-            values.append(str(value))
+            values.append(storable(str(value)))
     return clauses, values
 
 
