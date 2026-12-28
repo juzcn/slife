@@ -1972,7 +1972,9 @@ row adds is that the command can be found.
 A **job** is a row that *is* callable and loadable, because its implementation is
 code rather than a document or an installed program. Its name is `job__<name>`
 because the bare name is a user's Python identifier and the prefix keeps it out
-of the system's namespace. Its row is the same shape as any function tool's.
+of the system's namespace. Its row is the same shape as any function tool's. A
+job that does not load carries its own `error` verdict and is not in the model's
+list, whatever its stored load state says (`autoload` or an earlier load).
 
 ### 7.4 Loaded set and budget
 
@@ -2016,15 +2018,17 @@ or the model's own unload of an unprotected name, does.
 The loaded set is bounded by `tool_schema.tool_load`'s `threshold` (default 100
 function tools). Loading past the limit evicts the least recently **called**
 tools; the names in its `autoload` are never evicted, and a tool never called
-since it was loaded is ordered by its load time. The eviction happens as part of
-the load: the load's answer names what was `unloaded`, so the model learns
-which tools left. The same list bounds the model's own unloads:
-`func_tool_unload` refuses a name in `autoload`, so the tools that start loaded,
-the tools the
-budget may not evict and the tools the model may not unload are one list.
-Editing the list changes only that protection. Recency is learned by the hub: it
-stamps `last_used` beside the call it just routed, including a refused call,
-before returning the answer.
+since it was loaded is ordered by its load time. A load that names a tool
+already held is still a load: it is answered `already` and refreshes that load
+time, so it cannot be evicted by the same load that named it. The eviction
+happens as part of the load: the load's answer names what was `unloaded`, so
+the model learns which tools left. The same list bounds the model's own
+unloads: `func_tool_unload` refuses a callable tool whose name is in `autoload`
+(a name no row holds is `unknown`, a document row `no_load_state`), so the
+tools that start loaded, the tools the budget may not evict and the tools the
+model may not unload are one list. Editing the list changes only that
+protection. Recency is learned by the hub: it stamps `last_used` beside the
+call it just routed, including a refused call, before returning the answer.
 
 ### 7.5 Catalogue search
 
@@ -2045,9 +2049,10 @@ and the call is refused.
 
 **A corpus with no vector index is not a corpus where nothing is similar.** If no
 index was ever recorded, a sentences-only search fails, naming the missing index
-and the sync/restart; a keywords-only search still answers and carries
-`meaning: not_indexed`, so a keyword page is not read as the meaning leg's
-verdict. A *recorded* index whose table is gone is damage and fails either way.
+and the sync/restart; a keywords-only search still answers without consulting
+the embedder and carries `meaning: not_indexed`, so a keyword page is not read
+as the meaning leg's verdict. A *recorded* index whose table is gone is damage
+and fails either way.
 
 The two legs are fused by rank, not by raw score: `bm25` is unbounded and a
 cosine depends on the embedding model, while a rank is comparable by
@@ -3455,8 +3460,9 @@ A home is created when an agent starts in it. The client records the directory,
 creates `agents/`, `skills/` and `jobs/`, and asks the hub for the home's tool
 list. That call creates `agents/tools.db`, because the hub is the file's only
 writer. A catalogue is complete when it is opened: the hub's own links are the
-machine's, and what they last listed is written into every home's catalogue,
-seeded as the home opens. Only declarations are per home.
+machine's, and what they last listed — with any machine-wide `error` verdict
+recorded since — is written into every home's catalogue, seeded as the home
+opens. Only declarations are per home.
 
 ### 11.6 Family connections and per-home state
 

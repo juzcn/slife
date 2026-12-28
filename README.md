@@ -842,8 +842,8 @@ The hub serves four set-level tools:
 - `tool_list` pages the catalogue with `category`/`source` filters.
 - `func_tool_load` puts tools into the list shown to the model; loading past
   the cap evicts the least recently used tool(s) and names them in `unloaded`.
-- `func_tool_unload` removes the named tools; `names` is required and a name in
-  `tool_load`'s `autoload` is refused.
+- `func_tool_unload` removes the named tools; `names` is required and a
+  callable tool in `tool_load`'s `autoload` is refused.
 
 A model can call any catalogued name without loading it: the harness loads it
 and runs the call in the same turn, so a name it knows from its history still
