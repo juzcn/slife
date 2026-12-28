@@ -28,18 +28,23 @@ embeddings server exactly as a live turn does.
 **Recording is part of the run.**  Every agent model call goes through
 `RecordingBackend`, which writes one JSONL record per call (request messages,
 tool names, the reply's text, tool calls, usage and elapsed time) under the
-run directory.  The context plugin's rebuild trace is enabled for the run too
-under a run-specific path, so the same run can be fed to `slife2.lab.replay`
-later; for single-turn cases with `relevant` turns, a labels file is written
-beside the trace for that replay.
+run directory.  Each policy condition's rebuild trace is enabled under its own
+directory (`runtime/eval-trace/<tag>/<n>-<policy>/`), so the events replay
+with the policy's own kind; for single-turn cases with `relevant` turns, a
+labels file is written for that policy's replay.  Cases may declare `tags`;
+`--tag` keeps the cases carrying at least one of the named tags, and every
+row records its case's tags.
 
 **Paired, like replay.**  Policies are compared over the same `(case, repeat)`
-runs: success by exact McNemar, context recall and token cost by a paired
-bootstrap interval and a sign-flip permutation test (`slife2.lab.analysis`).
+runs: success by exact McNemar; context recall, token cost and the other cost
+measures (estimated and measured context size, iterations, rebuilds, wall
+time) by a paired bootstrap interval and a sign-flip permutation test
+(`slife2.lab.analysis`).
 
 Run it as `python -m slife2.lab.eval --home <data> --cases <cases.yaml>
-[--policy NAME ...] [--repeat N] [--out FILE]`.  Live runs need the machine's
-servers; `main` brings them up with the launcher unless `--no-start` is given.
+[--policy NAME ...] [--repeat N] [--tag TAG ...] [--out FILE]`.  Live runs need
+the machine's servers; `main` brings them up with the launcher unless
+`--no-start` is given.
 """
 
 from __future__ import annotations
@@ -52,7 +57,7 @@ import json
 import sys
 import time
 import uuid
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, cast
@@ -85,9 +90,28 @@ from . import analysis
 from .cases import Case, CaseError, evaluate_expectation, load_cases
 from .trace import event_key, read_events, rendered_tokens, trace_file
 
-REPORT_VERSION = 1
+REPORT_VERSION = 2
 
 _USAGE_KEYS = ("prompt_tokens", "completion_tokens", "cache_read", "cache_creation")
+
+#: The per-run cost measures paired across policies, beside success and recall.
+_PAIRED_METRICS: tuple[tuple[str, Callable[[Mapping[str, Any]], float]], ...] = (
+    (
+        "total_tokens",
+        lambda row: float((row.get("usage") or {}).get("total_tokens") or 0),
+    ),
+    (
+        "estimated_context_tokens",
+        lambda row: float(row.get("estimated_context_tokens") or 0),
+    ),
+    (
+        "max_context_tokens",
+        lambda row: float(row.get("max_context_tokens") or 0),
+    ),
+    ("iterations", lambda row: float(row.get("iterations") or 0)),
+    ("rebuilds", lambda row: float(row.get("rebuilds") or 0)),
+    ("wall_seconds", lambda row: float(row.get("wall_seconds") or 0)),
+)
 
 
 class RecordingBackend:
@@ -199,7 +223,6 @@ async def _run_case(
     Returns the result row and the trace events the case wrote, so the caller
     can write relevance labels for replay.
     """
-    started = time.monotonic()
     history_ids: list[int] = []
     for exchange in case.history:
         stored = await ctx_client.call_tool(
@@ -225,6 +248,8 @@ async def _run_case(
         }
         state = runtime.initial_state(wanted, counts)
         store.set_context(runtime.encode_state(state))
+    # Wall time is the task turns' loop, not the history seeding before it.
+    started = time.monotonic()
     answers: list[str] = []
     usages: list[dict[str, Any]] = []
     iterations = 0
@@ -251,10 +276,7 @@ async def _run_case(
     stored_context = store.context()
     final_context: list[int] = []
     if stored_context is not None:
-        try:
-            final_context = runtime.state_turns(runtime.decode_state(stored_context))
-        except ValueError:
-            final_context = []
+        final_context = runtime.state_turns(runtime.decode_state(stored_context))
     records = _read_turns(store)
     history_set = set(history_ids)
     task_records = [record for record in records if record.turn_id not in history_set]
@@ -273,6 +295,7 @@ async def _run_case(
     )
     row = {
         "case": case.id,
+        "tags": list(case.tags),
         "policy": "",
         "repeat": 0,
         "agent": agent,
@@ -325,6 +348,12 @@ def _aggregate(
         float((row.get("usage") or {}).get("completion_tokens") or 0)
         for row in completed
     ]
+    cache_read = [
+        float((row.get("usage") or {}).get("cache_read") or 0) for row in completed
+    ]
+    cache_creation = [
+        float((row.get("usage") or {}).get("cache_creation") or 0) for row in completed
+    ]
     walls = [float(row.get("wall_seconds") or 0.0) for row in completed]
     intervals: dict[str, list[float]] = {}
     success_ci = analysis.bootstrap_interval(
@@ -362,12 +391,18 @@ def _aggregate(
         "tokens_total": {
             "prompt_tokens": int(sum(prompt)),
             "completion_tokens": int(sum(completion)),
+            "cache_read": int(sum(cache_read)),
+            "cache_creation": int(sum(cache_creation)),
             "total_tokens": int(sum(totals)),
         },
         "tokens_mean": {
             "prompt_tokens": round(analysis.mean(prompt), 1) if prompt else 0.0,
             "completion_tokens": (
                 round(analysis.mean(completion), 1) if completion else 0.0
+            ),
+            "cache_read": (round(analysis.mean(cache_read), 1) if cache_read else 0.0),
+            "cache_creation": (
+                round(analysis.mean(cache_creation), 1) if cache_creation else 0.0
             ),
             "total_tokens": round(analysis.mean(totals), 1) if totals else 0.0,
         },
@@ -410,6 +445,10 @@ def _aggregate(
 
 def _pair(
     rows_by_policy: Mapping[str, Sequence[Mapping[str, Any]]],
+    *,
+    confidence: float,
+    resamples: int,
+    seed: int,
 ) -> list[dict[str, Any]]:
     names = list(rows_by_policy)
     found: list[dict[str, Any]] = []
@@ -441,19 +480,17 @@ def _pair(
                 if first.get("status") == "ok" and second.get("status") == "ok"
             ]
             if both_ok:
-                entry["total_tokens"] = analysis.paired_continuous(
-                    [
-                        float((first.get("usage") or {}).get("total_tokens") or 0)
-                        for first, _ in both_ok
-                    ],
-                    [
-                        float((second.get("usage") or {}).get("total_tokens") or 0)
-                        for _, second in both_ok
-                    ],
-                )
+                for metric, measure in _PAIRED_METRICS:
+                    entry[metric] = analysis.paired_continuous(
+                        [measure(first) for first, _ in both_ok],
+                        [measure(second) for _, second in both_ok],
+                        confidence=confidence,
+                        resamples=resamples,
+                        seed=seed,
+                    )
             recalled = [
                 (first, second)
-                for first, second in zip(a, b, strict=True)
+                for first, second in both_ok
                 if first.get("context_recall") is not None
                 and second.get("context_recall") is not None
             ]
@@ -461,6 +498,9 @@ def _pair(
                 entry["context_recall"] = analysis.paired_continuous(
                     [float(first["context_recall"]) for first, _ in recalled],
                     [float(second["context_recall"]) for _, second in recalled],
+                    confidence=confidence,
+                    resamples=resamples,
+                    seed=seed,
                 )
             found.append(entry)
     return found
@@ -494,9 +534,13 @@ def _write_summary_csv(aggregates: Sequence[Mapping[str, Any]], path: Path) -> N
         "context_recall_ci_high",
         "tokens_total_prompt",
         "tokens_total_completion",
+        "tokens_total_cache_read",
+        "tokens_total_cache_creation",
         "tokens_total",
         "tokens_mean_prompt",
         "tokens_mean_completion",
+        "tokens_mean_cache_read",
+        "tokens_mean_cache_creation",
         "tokens_mean_total",
         "total_tokens_mean_ci_low",
         "total_tokens_mean_ci_high",
@@ -528,9 +572,13 @@ def _write_summary_csv(aggregates: Sequence[Mapping[str, Any]], path: Path) -> N
                 ],
                 "tokens_total_prompt": total.get("prompt_tokens"),
                 "tokens_total_completion": total.get("completion_tokens"),
+                "tokens_total_cache_read": total.get("cache_read"),
+                "tokens_total_cache_creation": total.get("cache_creation"),
                 "tokens_total": total.get("total_tokens"),
                 "tokens_mean_prompt": mean.get("prompt_tokens"),
                 "tokens_mean_completion": mean.get("completion_tokens"),
+                "tokens_mean_cache_read": mean.get("cache_read"),
+                "tokens_mean_cache_creation": mean.get("cache_creation"),
                 "tokens_mean_total": mean.get("total_tokens"),
                 "total_tokens_mean_ci_low": intervals.get(
                     "total_tokens_mean", [None, None]
@@ -551,6 +599,7 @@ def _write_summary_csv(aggregates: Sequence[Mapping[str, Any]], path: Path) -> N
 def _write_rows_csv(rows: Sequence[Mapping[str, Any]], path: Path) -> None:
     columns = (
         "case",
+        "tags",
         "policy",
         "repeat",
         "agent",
@@ -697,6 +746,7 @@ async def _run_condition(
                         except Exception as exc:  # noqa: BLE001 — one failed run is a row
                             row = {
                                 "case": case.id,
+                                "tags": list(case.tags),
                                 "policy": policy_name,
                                 "repeat": repeat_index,
                                 "agent": agent,
@@ -744,13 +794,23 @@ async def _run_condition(
     return rows
 
 
+def _slug(text: str) -> str:
+    """A filename-fit spelling of *text*: unsafe characters become `-`."""
+    return "".join(
+        character if character.isalnum() or character in "-_." else "-"
+        for character in text
+    ).strip("-.")
+
+
 async def run(
     home_dir: Path,
     cases: Sequence[Case] | Path,
     *,
+    cases_path: Path | None = None,
     policies: Sequence[str] | None = None,
     repeat: int = 1,
     agent_prefix: str = "eval",
+    tags: Sequence[str] | None = None,
     config: Config | None = None,
     embedder: Any = None,
     ask: Any = None,
@@ -768,18 +828,30 @@ async def run(
 
     Writes the JSON matrix report to *out* (default `runtime/eval-matrix.json`),
     and optional summary/row CSV files.  The run directory
-    `runtime/eval-runs/<tag>/` keeps the backend recordings and the labels
-    file; the context trace is written under `runtime/eval-trace/<tag>/`.
+    `runtime/eval-runs/<tag>/` keeps each policy's backend recording and
+    labels file; each policy's context trace is written under its own
+    `runtime/eval-trace/<tag>/<n>-<policy>/` directory so it replays with the
+    policy's kind.  *cases_path* names the file a pre-loaded *cases* suite came
+    from, for the report's provenance.
     """
     home_dir = Path(home_dir)
-    cases_path: Path | None = None
+    source: Path | None = Path(cases_path) if cases_path is not None else None
     if isinstance(cases, (str, Path)):
-        cases_path = Path(cases)
-        suite = load_cases(cases_path)
+        source = Path(cases)
+        suite = load_cases(source)
     else:
         suite = tuple(cases)
+    if source is not None and not source.is_file():
+        raise ValueError(f"no cases file at {source}")
     if not suite:
         raise ValueError("the case suite is empty")
+    if tags:
+        wanted = set(tags)
+        suite = tuple(case for case in suite if wanted & set(case.tags))
+        if not suite:
+            raise ValueError(
+                "no case carries any of the tags: " + ", ".join(sorted(wanted))
+            )
     if isinstance(repeat, bool) or not isinstance(repeat, int) or repeat < 1:
         raise ValueError(f"repeat {repeat!r} is not a positive integer")
     if not 0 < confidence < 1:
@@ -790,10 +862,7 @@ async def run(
         raise ValueError(f"resamples {resamples!r} is not a positive integer")
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise ValueError(f"seed {seed!r} is not an integer")
-    prefix = "".join(
-        character if character.isalnum() or character in "-_." else "-"
-        for character in agent_prefix
-    ).strip("-.")
+    prefix = _slug(agent_prefix)
     if not prefix:
         raise ValueError(f"agent prefix {agent_prefix!r} is empty")
     if config is None:
@@ -801,24 +870,36 @@ async def run(
     loaded = config.context_config
     if loaded.path is None:
         loaded = load_context_config(home_dir / CONTEXT_CONFIG_NAME)
-    names = list(policies) if policies else list(loaded.eval.policies)
+    names = list(loaded.eval.policies) if policies is None else list(policies)
+    if not names:
+        raise ValueError(
+            "no live_context policies selected: name one with --policy or eval.policies"
+        )
+    repeated = sorted({name for name in names if names.count(name) > 1})
+    if repeated:
+        raise ValueError(f"policy name(s) repeated: {', '.join(repeated)}")
     resolved = {name: loaded.messages_named(name) for name in names}
     run_tag = uuid.uuid4().hex[:8]
-    trace_dir = home_dir / "runtime" / "eval-trace" / run_tag
+    trace_root = home_dir / "runtime" / "eval-trace" / run_tag
     run_dir = home_dir / "runtime" / "eval-runs" / run_tag
     run_dir.mkdir(parents=True, exist_ok=True)
-    labels: list[dict[str, Any]] = []
     rows: list[dict[str, Any]] = []
     recordings: dict[str, str] = {}
+    traces: dict[str, str] = {}
+    labels_by_policy: dict[str, list[dict[str, Any]]] = {}
     with paths.in_home(home_dir):
         for policy_index, name in enumerate(names, start=1):
             recording_path = run_dir / f"recording-{policy_index}.jsonl"
             recordings[name] = str(recording_path)
+            policy_trace = trace_root / f"{policy_index}-{_slug(name) or 'policy'}"
+            traces[name] = str(policy_trace)
+            policy_labels: list[dict[str, Any]] = []
+            labels_by_policy[name] = policy_labels
             cond_config = replace(
                 config,
                 context_config=replace(
                     loaded.selecting("messages.live_context", name),
-                    trace=TraceSettings(enabled=True, path=str(trace_dir)),
+                    trace=TraceSettings(enabled=True, path=str(policy_trace)),
                 ),
             )
             rows.extend(
@@ -826,7 +907,7 @@ async def run(
                     cond_config,
                     name,
                     suite,
-                    trace_dir=trace_dir,
+                    trace_dir=policy_trace,
                     recording_path=recording_path,
                     agent_prefix=prefix,
                     run_tag=run_tag,
@@ -837,19 +918,22 @@ async def run(
                     backend=backend,
                     hub_transports=hub_transports,
                     policy_index=policy_index,
-                    labels=labels,
+                    labels=policy_labels,
                 )
             )
-    labels_path: Path | None = None
-    if labels:
-        labels_path = run_dir / "labels.jsonl"
-        labels_path.write_text(
+    label_paths: dict[str, str] = {}
+    for policy_index, name in enumerate(names, start=1):
+        if not labels_by_policy[name]:
+            continue
+        path = run_dir / f"labels-{policy_index}.jsonl"
+        path.write_text(
             "".join(
                 json.dumps(item, ensure_ascii=False, separators=(",", ":")) + "\n"
-                for item in labels
+                for item in labels_by_policy[name]
             ),
             encoding="utf-8",
         )
+        label_paths[name] = str(path)
     by_policy: dict[str, list[dict[str, Any]]] = {
         name: [row for row in rows if row["policy"] == name] for name in names
     }
@@ -871,6 +955,8 @@ async def run(
         )
         for name in names
     ]
+    provider_name, _, model_settings = config.resolve()
+    embedding = config.embeddings.active_provider()
     report: dict[str, Any] = {
         "version": REPORT_VERSION,
         "kind": "eval",
@@ -879,8 +965,21 @@ async def run(
         "provenance": {
             "slife2_version": __version__,
             "report_version": REPORT_VERSION,
-            "cases_file": str(cases_path) if cases_path is not None else "",
-            "cases_digest": _digest(cases_path) if cases_path is not None else "",
+            "context_config": str(loaded.path) if loaded.path is not None else "",
+            "cases_file": str(source) if source is not None else "",
+            "cases_digest": _digest(source) if source is not None else "",
+            "tags": sorted(set(tags)) if tags else [],
+            "model": {
+                "provider": provider_name,
+                "model": model_settings.model,
+                "context_window": model_settings.context_window,
+                "max_tokens": model_settings.max_tokens,
+            },
+            "embeddings": {
+                "provider": embedding.name,
+                "model": embedding.model,
+                "rerank_model": embedding.rerank_model,
+            },
             "policies": {
                 name: {
                     "kind": policy.kind,
@@ -901,10 +1000,10 @@ async def run(
                 }
                 for path, surface in sorted(loaded.surfaces.items())
             },
-            "trace_dir": str(trace_dir),
+            "traces": traces,
             "run_dir": str(run_dir),
             "recordings": recordings,
-            "labels": str(labels_path) if labels_path is not None else "",
+            "labels": label_paths,
         },
         "statistics": {
             "confidence": confidence,
@@ -913,7 +1012,9 @@ async def run(
             "repeat": repeat,
         },
         "aggregates": aggregates,
-        "comparisons": _pair(by_policy),
+        "comparisons": _pair(
+            by_policy, confidence=confidence, resamples=resamples, seed=seed
+        ),
         "rows": rows,
     }
     report_path = (
@@ -951,6 +1052,19 @@ def _print_report(report: Mapping[str, Any]) -> None:
             f"tokens_mean={row.get('tokens_mean', {}).get('total_tokens')} "
             f"wall_mean={row.get('wall_seconds_mean')}"
         )
+    for pair in report.get("comparisons") or []:
+        success = pair.get("success") or {}
+        recall = pair.get("context_recall") or {}
+        tokens = pair.get("total_tokens") or {}
+        estimated = pair.get("estimated_context_tokens") or {}
+        print(
+            f"compare {pair.get('a')} vs {pair.get('b')} "
+            f"runs={pair.get('runs')} success_p={success.get('p_value')} "
+            f"recall_diff={recall.get('mean_diff')} p={recall.get('p_value')} "
+            f"tokens_diff={tokens.get('mean_diff')} p={tokens.get('p_value')} "
+            f"context_diff={estimated.get('mean_diff')} "
+            f"p={estimated.get('p_value')}"
+        )
     print(f"report: {report.get('report_path')}")
 
 
@@ -984,6 +1098,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--repeat", type=int, default=1, help="runs per case per policy (default: 1)"
     )
     parser.add_argument(
+        "--tag",
+        action="append",
+        dest="tags",
+        default=None,
+        help="keep cases carrying at least one of these tags; repeatable",
+    )
+    parser.add_argument(
         "--agent-prefix", default="eval", help="prefix for the evaluation agents"
     )
     parser.add_argument("--out", default=None, help="where the JSON report goes")
@@ -1011,9 +1132,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             run(
                 home_dir,
                 suite,
+                cases_path=Path(args.cases),
                 policies=args.policies,
                 repeat=args.repeat,
                 agent_prefix=args.agent_prefix,
+                tags=args.tags,
                 config=config,
                 out=Path(args.out) if args.out else None,
                 csv_out=Path(args.csv) if args.csv else None,

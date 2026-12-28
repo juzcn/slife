@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The context lab's eval lane records each case's `tags` in every row and the
+  per-run CSV, filters the suite with `--tag` (a case carrying any named tag),
+  reports the token cache split in its aggregates and summary CSV, and pairs
+  every per-run cost measure across policies (estimated and measured context
+  size, iterations, rebuilds, wall time) beside success and context recall
+  using the report's confidence, resamples and seed. The report provenance
+  (version 2) records the cases file and digest, `context.yaml` path, the
+  configured model and embedding/reranker facts, each policy's trace directory
+  and labels file, and the tag filter.
 - Delta coalescing: the model server's `stream_chat` and the agent servers'
   turn-event streams (the caller's progress stream and a task's watcher
   publisher) merge consecutive text and thinking deltas over
@@ -35,6 +44,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The eval lane keeps each policy condition's rebuild trace and labels in its
+  own directory/file (`provenance.traces` and `provenance.labels` map policy
+  names to paths), so a matrix mixing policy kinds replays each condition with
+  its own kind instead of refusing the other kind's events. The CLI keeps the
+  cases file and digest in its report provenance, paired comparisons use the
+  report's confidence, resamples and seed instead of the analysis defaults,
+  paired means are computed over the paired observations, `wall_seconds`
+  measures the task turns rather than history seeding, and a damaged live
+  state surfaces as an error row instead of an empty final context.
 - Decision calls are one-shot structured-data calls: no decision tool is
   advertised and no `tool_choice` is forced; the instruction asks the model for
   one JSON object and the harness parses it and executes the work itself (both

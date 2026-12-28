@@ -746,13 +746,17 @@ kind. `--labels` adds relevance-labeled recall metrics, `--csv` and `--outcomes`
 export summary and per-event tables.
 
 `python -m slife2.lab.eval --home <data> --cases <file> [--policy NAME ...]
-[--repeat N]` runs the eval lane: every case goes through the real turn
-pipeline under each named `messages.live_context` policy, with recorded model calls, rebuild
-traces and per-policy success, context recall and cost metrics. Each condition
-runs that definition's rebuild arithmetic with the `messages.live_context`
-surface's shared `compact_at` compaction threshold — and the report's provenance
-records the definition's settings, the surface settings and the selected
-policies of every surface. A case file is YAML:
+[--repeat N] [--tag TAG ...]` runs the eval lane: every case goes through the
+real turn pipeline under each named `messages.live_context` policy, with
+recorded model calls, per-policy rebuild traces and labels, and per-policy
+success, context recall and cost metrics (including paired comparisons over
+success, recall and every cost measure). Each condition runs that definition's
+rebuild arithmetic with the `messages.live_context` surface's shared
+`compact_at` compaction threshold — and the report's provenance records the
+cases file and digest, the context config, the configured model and embeddings,
+the definition's settings, the surface settings and the selected policies of
+every surface. A case may carry `tags`; each row records them and `--tag`
+keeps the cases carrying any named tag. A case file is YAML:
 
 ```yaml
 version: 1

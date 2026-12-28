@@ -128,21 +128,25 @@ def paired_continuous(
 ) -> dict[str, Any]:
     """Paired comparison of two continuous series, aligned by position.
 
-    Pairs where either side is `None` are dropped; the remaining differences
-    `a - b` feed a percentile bootstrap interval for the mean difference and a
-    sign-flip permutation test for whether that difference could be zero.
+    Pairs where either side is `None` are dropped; the remaining pairs' means
+    and differences `a - b` feed a percentile bootstrap interval for the mean
+    difference and a sign-flip permutation test for whether that difference
+    could be zero.  Both means are over the paired observations, not over each
+    series' own non-`None` values, so they describe the same sample the
+    difference does.
     """
-    diffs = [
-        float(left) - float(right)
+    pairs = [
+        (float(left), float(right))
         for left, right in zip(a, b, strict=True)
         if left is not None and right is not None
     ]
-    if not diffs:
+    if not pairs:
         return {"events": 0}
+    diffs = [left - right for left, right in pairs]
     return {
-        "events": len(diffs),
-        "a_mean": round(mean([float(x) for x in a if x is not None]), 4),
-        "b_mean": round(mean([float(x) for x in b if x is not None]), 4),
+        "events": len(pairs),
+        "a_mean": round(mean([left for left, _ in pairs]), 4),
+        "b_mean": round(mean([right for _, right in pairs]), 4),
         "mean_diff": round(mean(diffs), 4),
         "ci": bootstrap_interval(
             diffs, confidence=confidence, resamples=resamples, seed=seed

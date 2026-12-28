@@ -3824,23 +3824,29 @@ through the real turn pipeline — agent server, context plugin, tool hub — un
 each named `messages.live_context` policy definition, with an isolated conversation per case
 and repeat. Each condition runs that definition's rebuild arithmetic with the
 `messages.live_context` surface's shared `compact_at` compaction threshold, so
-two policies may differ in their parameters or the kind's granularity; the
-report's provenance records each definition's kind and settings, the surface
-settings and the selected policies of every surface. A case names an optional stored history, the
-starting live context
+two policies may differ in their parameters or the kind's granularity. The
+report's provenance records the cases file and digest, the `context.yaml` path,
+the configured model and embedding/reranker facts, each definition's kind and
+settings, the surface settings and the selected policies of every surface. A
+case names an optional stored history, the starting live context
 (`context`: omitted keeps every history turn; `[]` leaves the history archived
 for recall), the task turns, a deterministic `expect` check over the final
-answer, and optional `relevant` history turn ids. The runner records every
-agent model call through `RecordingBackend`, enables the rebuild trace under a
-run-specific directory, and writes a JSON matrix with per-run rows and per
-policy aggregates for success, context recall and cost (measured token usage,
-iterations, context size, rebuilds, wall time), plus paired comparisons. Cost is
-the turn loop's measured usage as §5.3 records it; the context decision and
-screen calls are logged under their own kinds and are not in a turn's usage.
-An errored run is an error row and counts as not successful.
-Single-turn cases with `relevant` turns also write a labels file for replay.
-The CLI brings the machine's servers up through the launcher unless
-`--no-start` is given.
+answer, optional `relevant` history turn ids and optional `tags`; `--tag`
+keeps the cases carrying any named tag, and every row records its tags. The
+runner records every agent model call through `RecordingBackend`, writes each
+policy's rebuild trace under its own directory
+(`runtime/eval-trace/<tag>/<n>-<policy>/`) and labels file
+(`runtime/eval-runs/<tag>/labels-<n>.jsonl`), and writes a JSON matrix with
+per-run rows and per-policy aggregates for success, context recall and cost
+(measured token usage with its cache split, iterations, rendered and measured
+context size, rebuilds, task-turn wall time), plus paired comparisons for
+success, context recall and every cost measure using the report's confidence,
+resamples and seed. Cost is the turn loop's measured usage as §5.3 records it;
+the context decision and screen calls are logged under their own kinds and are
+not in a turn's usage. An errored run is an error row and counts as not
+successful. Single-turn cases with `relevant` turns also write a labels file
+for that policy's replay. The CLI brings the machine's servers up through the
+launcher unless `--no-start` is given.
 
 **Labels, statistics and exports.** `slife2.lab.labels` reads a JSONL relevance
 file (`{"event": "<event id or database@at>", "relevant": [turn ids]}`); replay

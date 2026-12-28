@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import AsyncIterator
@@ -206,6 +207,12 @@ async def test_the_matrix_measures_success_recall_and_cost(
     assert report["statistics"]["seed"] == 7
     assert report["provenance"]["cases_file"] == str(cases_path)
     assert len(report["provenance"]["cases_digest"]) == 64
+    assert report["provenance"]["tags"] == []
+    assert report["provenance"]["context_config"] == str(home / "context.yaml")
+    assert report["provenance"]["model"]["provider"] == "deepseek"
+    assert report["provenance"]["model"]["model"] == "deepseek-flash"
+    assert report["provenance"]["model"]["context_window"] == 1000
+    assert report["provenance"]["embeddings"]["provider"] == "local"
     assert report["provenance"]["policies"]["dual_granularity"]["kind"] == (
         "dual_granularity"
     )
@@ -229,18 +236,22 @@ async def test_the_matrix_measures_success_recall_and_cost(
     recall_none = by_case_policy[("recall-trump", "dual_granularity_tiny")]
     assert recall_ok["status"] == "ok" and recall_ok["success"] is True
     assert recall_ok["context_recall"] == 1.0
+    assert recall_ok["tags"] == ["recall"]
     assert recall_none["context_recall"] == 0.0
     assert recall_ok["usage"]["total_tokens"] == 12
     assert recall_ok["iterations"] == 1
     plain = by_case_policy[("plain", "dual_granularity")]
     assert plain["success"] is True and plain["context_recall"] is None
+    assert plain["tags"] == []
 
     whole, tiny = report["aggregates"]
     assert whole["success_rate"] == 1.0 and whole["errors"] == 0
     assert whole["context_recall"] == 1.0 and whole["recall_runs"] == 1
     assert tiny["context_recall"] == 0.0
     assert whole["tokens_total"]["total_tokens"] == 24
+    assert whole["tokens_total"]["cache_read"] == 0
     assert whole["tokens_mean"]["total_tokens"] == 12.0
+    assert whole["tokens_mean"]["cache_creation"] == 0.0
     assert whole["intervals"]["success_rate"] == [1.0, 1.0]
 
     assert len(report["comparisons"]) == 1
@@ -248,12 +259,22 @@ async def test_the_matrix_measures_success_recall_and_cost(
     assert comparison["success"]["events"] == 2
     assert comparison["context_recall"]["mean_diff"] == 1.0
     assert comparison["total_tokens"]["mean_diff"] == 0.0
+    assert comparison["estimated_context_tokens"]["events"] == 2
+    assert comparison["max_context_tokens"]["events"] == 2
+    assert comparison["iterations"]["mean_diff"] == 0.0
+    assert comparison["rebuilds"]["mean_diff"] == 0.0
+    assert comparison["wall_seconds"]["events"] == 2
 
     written = json.loads(out.read_text(encoding="utf-8"))
     assert written["aggregates"] == report["aggregates"]
     assert csv_out.is_file() and rows_out.is_file()
-    assert "context_recall" in csv_out.read_text(encoding="utf-8").splitlines()[0]
-    assert len(rows_out.read_text(encoding="utf-8").splitlines()) == 5
+    summary_header = csv_out.read_text(encoding="utf-8").splitlines()[0]
+    assert "context_recall" in summary_header
+    assert "tokens_total_cache_read" in summary_header
+    rows_lines = rows_out.read_text(encoding="utf-8").splitlines()
+    assert len(rows_lines) == 5
+    assert "tags" in rows_lines[0].split(",")
+    assert any(line.startswith("recall-trump,recall,") for line in rows_lines[1:])
 
     run_dir = Path(report["provenance"]["run_dir"])
     recording = Path(report["provenance"]["recordings"]["dual_granularity"])
@@ -264,12 +285,14 @@ async def test_the_matrix_measures_success_recall_and_cost(
     assert calls[0]["model"] == "fake"
     assert calls[0]["reply"]["text"] == "yes 1"
     assert calls[0]["reply"]["usage"]["prompt_tokens"] == 10
-    trace_dir = Path(report["provenance"]["trace_dir"])
+    trace_dir = Path(report["provenance"]["traces"]["dual_granularity"])
     assert any(trace_dir.glob("*.jsonl"))
-    labels_path = Path(report["provenance"]["labels"])
+    assert trace_dir != Path(report["provenance"]["traces"]["dual_granularity_tiny"])
+    labels_path = Path(report["provenance"]["labels"]["dual_granularity"])
     labels = load_labels(labels_path)
-    assert len(labels) == 2
+    assert len(labels) == 1
     assert labels_path.parent == run_dir
+    assert Path(report["provenance"]["labels"]["dual_granularity_tiny"]).is_file()
     events = []
     for file in trace_dir.glob("*.jsonl"):
         events.extend(read_events(file))
@@ -360,6 +383,9 @@ def test_analysis_reports_paired_intervals_and_ranking_metrics() -> None:
     assert paired["mean_diff"] == 2.0
     assert paired["events"] == 3
     assert paired["p_value"] < 0.5
+    unpaired = analysis.paired_continuous([1.0, None, 3.0], [0.0, 5.0, None])
+    assert unpaired["events"] == 1
+    assert unpaired["a_mean"] == 1.0 and unpaired["b_mean"] == 0.0
 
     assert analysis.recall_at([3, 1, 2], [1, 2], 1) == 0.0
     assert analysis.recall_at([1, 3, 2], [1, 2], 1) == 0.5
@@ -408,9 +434,11 @@ cases:
     ) -> str:
         return '{"keep": {"turn_ids": [1]}, "recall": {}}'
 
+    suite = case_format.load_cases(path)
     report = await lab_eval.run(
         home,
-        path,
+        suite,
+        cases_path=path,
         policies=["dual_granularity"],
         config=config,
         embedder=EMBEDDER,
@@ -424,6 +452,11 @@ cases:
     assert row["context_recall"] == 1.0
     assert 1 in row["final_context"]
     assert row["rebuilds"] == 1
+    assert report["provenance"]["cases_file"] == str(path)
+    assert (
+        report["provenance"]["cases_digest"]
+        == hashlib.sha256(path.read_bytes()).hexdigest()
+    )
 
 
 def test_main_refuses_a_missing_case_file(
@@ -441,6 +474,129 @@ def test_main_refuses_a_missing_case_file(
     )
     assert code == 2
     assert "no cases file" in capsys.readouterr().err
+
+
+def test_main_hands_the_cases_file_and_tags_to_the_run(
+    isolated_runtime: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _home(isolated_runtime)
+    cases_path = tmp_path / "cases.yaml"
+    cases_path.write_text(CASES, encoding="utf-8")
+    captured: dict[str, Any] = {}
+
+    async def fake_run(home_dir: Path, cases: Any, **kwargs: Any) -> dict[str, Any]:
+        captured["home"] = home_dir
+        captured["cases"] = cases
+        captured.update(kwargs)
+        return {
+            "rows": [],
+            "aggregates": [],
+            "comparisons": [],
+            "report_path": "matrix.json",
+        }
+
+    monkeypatch.setattr(lab_eval, "run", fake_run)
+    code = lab_eval.main(
+        [
+            "--home",
+            str(isolated_runtime),
+            "--cases",
+            str(cases_path),
+            "--no-start",
+            "--tag",
+            "recall",
+            "--policy",
+            "dual_granularity",
+        ]
+    )
+    assert code == 0
+    assert Path(captured["cases_path"]) == cases_path
+    assert [case.id for case in captured["cases"]] == ["recall-trump", "plain"]
+    assert captured["tags"] == ["recall"]
+    assert captured["policies"] == ["dual_granularity"]
+
+
+@pytest.mark.asyncio
+async def test_the_matrix_filters_by_tag_and_refuses_bad_policy_lists(
+    isolated_runtime: Path, tmp_path: Path
+) -> None:
+    home = _home(isolated_runtime)
+    cases_path = tmp_path / "cases.yaml"
+    cases_path.write_text(CASES, encoding="utf-8")
+    config = replace(
+        _config_with_window(1000),
+        context_config=load_context_config(home / "context.yaml"),
+    )
+    with pytest.raises(ValueError, match="no live_context policies"):
+        await lab_eval.run(home, cases_path, policies=[], config=config)
+    with pytest.raises(ValueError, match="repeated"):
+        await lab_eval.run(
+            home,
+            cases_path,
+            policies=["dual_granularity", "dual_granularity"],
+            config=config,
+        )
+    with pytest.raises(ValueError, match="no case carries"):
+        await lab_eval.run(
+            home,
+            cases_path,
+            policies=["dual_granularity"],
+            tags=["absent"],
+            config=config,
+        )
+    report = await lab_eval.run(
+        home,
+        cases_path,
+        policies=["dual_granularity"],
+        tags=["recall"],
+        config=config,
+        embedder=EMBEDDER,
+        ask=_decide,
+        screen=Screen(),
+        backend=AlwaysAnswer(),
+        hub_transports=plugin_transports(config),
+        out=tmp_path / "matrix.json",
+        resamples=100,
+    )
+    assert [row["case"] for row in report["rows"]] == ["recall-trump"]
+    assert report["rows"][0]["tags"] == ["recall"]
+    assert report["provenance"]["tags"] == ["recall"]
+
+
+def test_pair_passes_statistics_and_pairs_cost_measures() -> None:
+    def row(case: str, tokens: int, context: int) -> dict[str, Any]:
+        return {
+            "case": case,
+            "repeat": 1,
+            "status": "ok",
+            "success": True,
+            "usage": {"total_tokens": tokens},
+            "estimated_context_tokens": context,
+            "max_context_tokens": context * 2,
+            "iterations": 1,
+            "rebuilds": 1,
+            "wall_seconds": 1.0,
+            "context_recall": 1.0,
+        }
+
+    a = [row("one", 10, 100), row("two", 20, 200), row("three", 30, 300)]
+    b = [row("one", 12, 110), row("two", 18, 220), row("three", 26, 330)]
+    entry = lab_eval._pair({"a": a, "b": b}, confidence=0.5, resamples=50, seed=9)[0]
+    assert entry["total_tokens"] == analysis.paired_continuous(
+        [10.0, 20.0, 30.0],
+        [12.0, 18.0, 26.0],
+        confidence=0.5,
+        resamples=50,
+        seed=9,
+    )
+    assert entry["estimated_context_tokens"]["mean_diff"] == -20.0
+    assert entry["max_context_tokens"]["mean_diff"] == -40.0
+    assert entry["iterations"]["mean_diff"] == 0.0
+    assert entry["rebuilds"]["mean_diff"] == 0.0
+    assert entry["wall_seconds"]["mean_diff"] == 0.0
+    assert entry["context_recall"]["mean_diff"] == 0.0
 
 
 def _is_mg_document(text: str) -> bool:
