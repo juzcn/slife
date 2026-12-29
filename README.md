@@ -736,23 +736,29 @@ render (or, for `message_granularity`, the recalled funnel re-gate, closure,
 message budget and budget trim) — and writes
 the report named by `eval.out`: decision counts, the message-corpus profile and
 composition, per-policy overflow, token, message, over-budget, headroom and
-match counts with bootstrap intervals, and paired comparisons across policies.
-`keyword_weight` and `recall_page_limit` come from the recorded retrieval and a
-definition that changes them is flagged; an event is replayed only by its own
-kind. `--labels` adds relevance-labeled recall metrics, `--csv` and `--outcomes`
-export summary and per-event tables.
+match counts with bootstrap intervals, and paired comparisons across policies
+(tokens, message count, utilization, over-budget messages, overflow and labeled
+recall). A trace directory is searched recursively, so the eval lane's nested
+per-policy trace trees replay directly. `keyword_weight` and
+`recall_page_limit` come from the recorded retrieval and a definition that
+changes them is flagged; an event is replayed only by its own kind. `--labels`
+adds relevance-labeled recall metrics, `--csv` and `--outcomes` export summary
+and per-event tables.
 
 `python -m slife.lab.eval --home <data> --cases <file> [--policy NAME ...]
 [--repeat N] [--tag TAG ...]` runs the eval lane: every case goes through the
 real run pipeline under each named `messages.live_context` policy, with
 recorded model calls, per-policy rebuild traces and labels, and per-policy
-success, context recall and cost metrics (including paired comparisons over
-success, recall and every cost measure). Each condition runs that definition's
+success, context recall, context precision, hit rate and cost metrics
+(including bootstrap intervals and paired comparisons over success, recall,
+precision and every cost measure). Every relevant case writes labels for each
+trace event, multi-message cases included, and each row keeps all task answers.
+Each condition runs that definition's
 rebuild arithmetic with the `messages.live_context` surface's shared
 `compact_at` compaction threshold — and the report's provenance records the
-cases file and digest, the context config, the configured model and embeddings,
-the definition's settings, the surface settings and the selected policies of
-every surface. A case may carry `tags`; each row records them and `--tag`
+cases file and digest, the selected cases, the context config and digest, the
+configured model and embeddings, the definition's settings, the surface settings
+and the selected policies of every surface. A case may carry `tags`; each row records them and `--tag`
 keeps the cases carrying any named tag. A case file is YAML:
 
 ```yaml

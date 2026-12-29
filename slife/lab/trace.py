@@ -71,7 +71,7 @@ def trace_files(path: Path) -> list[Path]:
     than failing to open the directory as a file.
     """
     if path.is_dir():
-        return sorted(path.glob("*.jsonl"))
+        return sorted(path.rglob("*.jsonl"))
     if path.is_file():
         return [path]
     return []

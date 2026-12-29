@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Lab and eval lane: per-policy report rows add context precision and hit rate
+  (with bootstrap intervals), rows keep every task answer, labels are written
+  for every trace event of a relevant case, and reports record their exported
+  paths and context-config/case digests.
+- Replay searches trace directories recursively (including the eval lane's
+  nested per-policy trees), records intervals for message/recall/match and
+  labeled metrics, and pairs message count, utilization and over-budget counts.
+
 ## [0.10.2] - 2026-12-29
 
 ### Changed

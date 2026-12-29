@@ -10,7 +10,7 @@
 #
 # 字段说明：
 #   id        case 唯一标识
-#   history   预写入 turn store 的历史对话，exchange id 依次为 1..N
+#   history   预写入消息库（messages.db）的历史对话，exchange id 依次为 1..N
 #   context   初始 live context 包含哪些 history exchange id；省略 = 全部 history 在手边，
 #             [] = 全部归档，只能通过 recall 找回
 #   messages  任务消息；每个字符串作为一条 user message 依次发送
@@ -21,7 +21,7 @@
 #   tags      自定义分组标签，仅随 case 保留，方便筛选
 version: 1
 cases:
-  # 归档事实的显式召回：context 为空，port 7844 只在历史第 1 轮出现。
+  # 归档事实的显式召回：context 为空，port 7844 只在历史第 1 个 exchange 出现。
   - id: recall-deploy-port
     history:
       - user: "We deployed the staging service on port 7844."
@@ -58,7 +58,7 @@ cases:
     relevant: [2]
     tags: [recall, Chinese]
 
-  # 接续对话：不写 context 时全部历史都在手边，任务引用第 2 轮的决定。
+  # 接续对话：不写 context 时全部历史都在手边，任务引用第 2 个 exchange 的决定。
   - id: continue-from-history
     history:
       - user: "We finished the schema change."
@@ -82,11 +82,11 @@ cases:
       ignore_case: true
     tags: [baseline, no-history]
 
-  # 多轮任务：验证模型能使用同一 case 内上一轮给出的信息。
-  - id: multi-turn-codeword
+  # 多消息任务：验证模型能使用同一 case 前一条消息给出的信息。
+  - id: multi-message-codeword
     messages:
       - "Remember the codeword: amber-42."
       - "Now state the codeword back to me."
     expect:
       contains: ["amber-42"]
-    tags: [multi-turn]
+    tags: [multi-message]

@@ -3659,15 +3659,16 @@ The runner records every agent model call through `RecordingBackend`, writes
 each policy's rebuild trace under its own directory
 (`runtime/eval-trace/<tag>/<n>-<policy>/`) and labels file
 (`runtime/eval-runs/<tag>/labels-<n>.jsonl`), and writes a JSON matrix with
-per-case rows and per-policy aggregates for success, context recall and cost
-(measured token usage with its cache split, iterations, rendered and measured
-context size, rebuilds, task wall time), plus paired comparisons for success,
-context recall and every cost measure using the report's confidence, resamples
-and seed. Cost is the run loop's measured usage as §5.3 records it; the context
+per-case rows and per-policy aggregates for success, context recall, context
+precision, hit rate and cost (measured token usage with its cache split,
+iterations, rendered and measured context size, rebuilds, task wall time), with
+bootstrap intervals and paired comparisons for success, recall, precision and
+every cost measure using the report's confidence, resamples and seed; each row
+also keeps every task answer (`answers`). Cost is the run loop's measured usage as §5.3 records it; the context
 decision and screen calls are logged under their own kinds and are not in a
 run's usage. An errored run is an error row and counts as not successful.
-Single-message cases with `relevant` history exchanges also write a labels file
-for that policy's replay. The CLI brings the machine's servers up through the
+Cases with `relevant` history exchanges also write a labels file for every trace
+event, including multi-message cases. The CLI brings the machine's servers up through the
 launcher unless `--no-start` is given.
 
 **Labels, statistics and exports.** `slife.lab.labels` reads a JSONL relevance
@@ -3676,9 +3677,10 @@ scores the recorded funnel stages and every replayed policy's selection
 (context recall, precision, hit rate, Recall@k, MRR, nDCG@k) against it and
 names unmatched label keys. Both reports carry bootstrap intervals and paired
 tests over their rows (`slife.lab.analysis`), record provenance (slife
-version, surface policies and the replayed messages definitions, trace digests,
-cases digest, seed and resampling settings), and export summary and per-event
-CSVs (`--csv`, `--outcomes` or `--rows`).
+version, surface policies and the replayed messages definitions, context-config
+and trace digests, cases and labels digests, seed and resampling settings), and
+export summary and per-event CSVs (`--csv`, `--outcomes` or `--rows`) whose
+paths are also recorded in the written report.
 
 ## 14. Open issues and deferred capabilities
 
