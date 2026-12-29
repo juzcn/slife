@@ -43,6 +43,7 @@ from fakes import (
     keep_the_context,
     plugin_transports,
     text_turn,
+    wait_until_settled,
     with_tool_load,
 )
 from fastmcp import Client, FastMCP
@@ -242,6 +243,10 @@ class _Binding:
             build_hub(config, transports=transports, embedder=StubEmbedder())
         )
         await self._client.__aenter__()
+        # The run's own list ask settles for only `ready.list_settle`; on a
+        # slow runner every in-memory plugin can still be connecting then.
+        # Wait for the hub here so the test starts from a settled catalogue.
+        await wait_until_settled(self._client)
         self._ready.set()
         try:
             await self._stop.wait()
@@ -1769,6 +1774,7 @@ async def test_a_message_sent_to_a_busy_loop_is_folded_into_the_running_run(
     hub_client, server = wired(backend, context)
 
     async with hub_client:
+        await wait_until_settled(hub_client)
         first = asyncio.create_task(send(server, "one"))
         await wait_for_streams(backend)
         second = asyncio.create_task(send(server, "two"))
@@ -1820,6 +1826,7 @@ async def test_a_call_from_another_run_cannot_use_this_runs_live_loop(
     foreign = {**conversation_meta(DEFAULT_AGENT), ROUND: "a-task's-own-run"}
 
     async with hub_client:
+        await wait_until_settled(hub_client)
         first = asyncio.create_task(send(server, "one"))
         await wait_for_streams(backend)
         second = asyncio.create_task(send(server, "two"))
@@ -1863,6 +1870,7 @@ async def test_a_model_asking_for_input_is_told_an_image_message_waits(
     hub_client, server = wired(backend, context, cabinet_client=cabinet)
 
     async with hub_client:
+        await wait_until_settled(hub_client)
         first = asyncio.create_task(send(server, "one"))
         await wait_for_streams(backend)
         second = asyncio.create_task(
@@ -1907,6 +1915,7 @@ async def test_a_cut_in_says_where_it_came_from_and_which_submission_it_drew(
             seen.append(event)
 
     async with hub_client:
+        await wait_until_settled(hub_client)
         async with Client(server) as first_client:
             first = asyncio.create_task(
                 first_client.call_tool(
@@ -1965,6 +1974,7 @@ async def test_a_cancelled_run_still_delivered_the_cut_in_it_folded(context) -> 
     hub_client, server = wired(backend, context)
 
     async with hub_client:
+        await wait_until_settled(hub_client)
         first = asyncio.create_task(send(server, "one"))
         await wait_for_streams(backend)
         second = asyncio.create_task(send(server, "two"))
@@ -2019,6 +2029,7 @@ async def test_a_cancellation_in_the_final_reports_keeps_the_folded_answer(
                 await asyncio.Event().wait()
 
     async with hub_client:
+        await wait_until_settled(hub_client)
         async with Client(server) as first_client:
             first = asyncio.create_task(
                 first_client.call_tool(
@@ -2072,6 +2083,7 @@ async def test_a_cancellation_in_the_final_reports_adds_no_marker(context) -> No
                 await asyncio.Event().wait()
 
     async with hub_client:
+        await wait_until_settled(hub_client)
         async with Client(server) as first_client:
             first = asyncio.create_task(
                 first_client.call_tool(
@@ -2206,6 +2218,7 @@ async def test_a_run_that_failed_still_delivered_the_cut_in_it_folded(
     hub_client, server = wired(backend, context)
 
     async with hub_client:
+        await wait_until_settled(hub_client)
         first = asyncio.create_task(send(server, "one"))
         await wait_for_streams(backend)
         second = asyncio.create_task(send(server, "two"))
@@ -4011,6 +4024,7 @@ async def test_the_models_own_attachment_is_repaired_the_same_way(context) -> No
     )
 
     async with hub_client:
+        await wait_until_settled(hub_client)
         with pytest.raises(Exception, match="unsupported image"):
             await send(server, "看看这张图 D:\\shots\\a.png")
         answer = await send(server, "hi")
