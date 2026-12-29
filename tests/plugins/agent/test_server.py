@@ -2463,9 +2463,7 @@ async def test_a_cancelled_run_records_the_calls_that_completed(
         # The row and the line are written by the cancelled run's ending;
         # wait for the line rather than racing it with a fixed sleep.
         loop = asyncio.get_running_loop()
-        deadline = (
-            loop.time() + 15.0
-        )  # timeouts: a test's patience for the written ending
+        deadline = loop.time() + 15.0  # timeouts: test patience for the write
         while loop.time() < deadline:
             if any(
                 record_.getMessage().startswith("run_done ")
