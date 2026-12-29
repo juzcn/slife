@@ -57,7 +57,7 @@ def test_the_policy_owns_the_message_id_scheme() -> None:
     assert policy.compact_schema() == schema
     view = policy.compact_view(messages, set(), opening)
     assert view == messages
-    assert policy.compact_selectable(view, opening) == ["7", "cur.0"]
+    assert policy.compact_selectable(view, opening) == ["7"]
     assert policy.compact_unknown(["7", "cur.0"], ["7", "9"]) == ["9"]
 
 
@@ -93,7 +93,7 @@ def test_the_policy_compacts_with_the_shipped_view_rules() -> None:
     )
     assert asked is not None
     view, candidates = asked
-    assert candidates == ["7", "cur.0", "cur.1"]
+    assert candidates == ["7", "cur.1"]
     # Below the threshold, or after a held pass, the same view is not asked.
     for facts in (
         {"last_tokens": 899, "compact_at": 0.9, "held": False},
@@ -119,10 +119,14 @@ def test_the_policy_compacts_with_the_shipped_view_rules() -> None:
         view, {"cur.1"}, ["cur.1", "cur.2"], opening=opening
     ) == (["cur.2"], [])
     shown = MESSAGE_GRANULARITY.compact_view(messages, hidden, opening)
-    assert MESSAGE_GRANULARITY.compact_usage(messages, hidden, 1000, opening) == (
-        context_usage(
-            estimate_messages_tokens([message.to_record() for message in shown]), 1000
-        )[0]
+    assert (
+        MESSAGE_GRANULARITY.compact_usage(messages, hidden, 1000, opening)
+        == (
+            context_usage(
+                estimate_messages_tokens([message.to_record() for message in shown]),
+                1000,
+            )[0]
+        )
     )
 
 

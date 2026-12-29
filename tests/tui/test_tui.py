@@ -28,36 +28,36 @@ from textual.widgets import Static
 
 import slife.helpers.timeouts as _T
 from slife.clients.toolclient import ServerCounts, ToolCounts
-from slife.libs.host import configfile
-from slife.libs.host.config import load
-from slife.libs.live_context.kinds.message_granularity.tools import CONTEXT_TRIM
-from slife.libs.plugin.vocabulary import NOTE, Handover
 from slife.libs.agent.context import run_failed_note, run_interrupted_note
 from slife.libs.agent.events import (
     PREVIEW_CHARS,
     ContextRebuilt,
     MessageCutIn,
+    RunFinished,
     TextDelta,
     ThinkingDelta,
     ToolApprovalRequested,
     ToolCallFinished,
     ToolCallStarted,
     ToolsCounted,
-    RunFinished,
     UsageReported,
     ViewCompacted,
 )
-from slife.libs.agent.messages import Message, ToolCall, Usage
 from slife.libs.agent.loop import harness_call
+from slife.libs.agent.messages import Message, ToolCall, Usage
 from slife.libs.agent.tools import (
     CHECK_NEW_ANSWER,
     CHECK_NEW_INPUT,
     FUNC_TOOL_UNLOAD,
     HARNESS_CALL_PREFIX,
 )
+from slife.libs.agent.watch import Closed, RunStarted, Snapshot, TaskBrief
+from slife.libs.host import configfile
+from slife.libs.host.config import load
+from slife.libs.live_context.kinds.message_granularity.tools import CONTEXT_TRIM
+from slife.libs.plugin.vocabulary import NOTE, Handover
 from slife.libs.store.db import message_kind
-from slife.libs.agent.watch import Closed, Snapshot, TaskBrief, RunStarted
-from slife.tui.app import SlifeApp, RunEventMessage
+from slife.tui.app import RunEventMessage, SlifeApp
 from slife.tui.client import MCPAgentClient, RunReply
 from slife.tui.theme import GLYPHS, PALETTE
 from slife.tui.watch import WatchScreen
@@ -91,9 +91,9 @@ def make_app(respond, *, connect_error: Exception | None = None) -> SlifeApp:
 def answering(text: str, *, tokens: int = 0, context: int | None = None):
     """A scripted client that streams `text` one character at a time.
 
-    `tokens` is what the turn cost and `context` is the size it left the
+    `tokens` is what the run cost and `context` is the size it left the
     conversation at.  They are the same number unless a test says otherwise,
-    which is the truth for a turn that took one model call — and a test that
+    which is the truth for a run that took one model call — and a test that
     cares about the difference is the only way to tell a display that reads the
     right one from a display that reads the other.
     """
@@ -177,11 +177,11 @@ async def repainted(app: SlifeApp, pilot, previous: list[str], tries: int = 20):
 
 
 async def settled(pilot, condition, *, tries: int = 20) -> bool:
-    """`condition` once it holds — polled, because a scroll lands a turn late.
+    """`condition` once it holds — polled, because a scroll lands a cycle late.
 
     `scroll_to` and `scroll_end` do not move the offset when they are called:
     both defer, and the deferred scroll runs once the widget is next idle — a
-    turn *after* the `pilot.pause` written to cover it.  The read right after
+    cycle *after* the `pilot.pause` written to cover it.  The read right after
     that pause therefore compared the old position with itself.
     """
     for _ in range(tries):
@@ -214,9 +214,9 @@ def wheel_over(widget, *, up: bool):
 
 
 async def settle(pilot, app: SlifeApp, *, tries: int = 200) -> None:
-    """Let every queued turn finish, however many there are.
+    """Let every queued run finish, however many there are.
 
-    A single `pause()` is not enough once the app owns a queue: each turn ends
+    A single `pause()` is not enough once the app owns a queue: each run ends
     by handing control back to the drain, which starts the next one, and the
     whole chain has to be pumped.  Polling the flag rather than sleeping a fixed
     time keeps this from being a race that passes on a fast machine.
@@ -273,18 +273,18 @@ async def test_the_answer_carries_its_token_count() -> None:
 
 
 async def test_a_turn_with_nothing_to_say_leaves_nothing_behind() -> None:
-    """No empty block, and no bill hung on the previous turn's answer.
+    """No empty block, and no bill hung on the previous run's answer.
 
-    `begin_assistant` promises a turn that says nothing leaves nothing behind,
+    `begin_assistant` promises a run that says nothing leaves nothing behind,
     and the block is opened by the *answer* — so an empty one has to open
-    nothing.  It used to open an `AssistantMessage` regardless, whose dim `…` is
-    the widget's "still working" affordance: a turn that had finished, saying it
-    was working, forever.
+    nothing.  Opening an `AssistantMessage` regardless would leave its dim `…` —
+    the widget's "still working" affordance — on a run that had finished,
+    saying it was working, forever.
 
-    The bill is the other half of the same turn.  `RunFinished` arrives before
-    the answer does, so the count was aimed at a block that did not exist and
-    fell back to `_last_assistant` — the *previous* turn's — printing the silent
-    turn's tokens under somebody else's words.
+    The bill is the other half of the same run.  `RunFinished` arrives before
+    the answer does, so a count aimed at a block that does not exist falls back
+    to `_last_assistant` — the *previous* run's — printing the silent run's
+    tokens under somebody else's words.
     """
 
     def respond(prompt: str, on_event):
@@ -300,7 +300,7 @@ async def test_a_turn_with_nothing_to_say_leaves_nothing_behind() -> None:
                 )
             )
             return "hello"
-        # A turn that ended having said nothing: no deltas, no text.
+        # A run that ended having said nothing: no deltas, no text.
         on_event(
             RunFinished(
                 text="",
@@ -444,7 +444,7 @@ async def test_reasoning_is_never_mixed_into_the_answer() -> None:
     """The two are displayed differently, so they must arrive separately.
 
     Asserted on the fields rather than on the rendered transcript: reasoning is
-    *visible* now, so its presence in the output proves nothing.  What matters
+    *visible*, so its presence in the output proves nothing.  What matters
     is that it is the widget's reasoning and not part of its answer — an adapter
     that let it through as text would put the model's private working into the
     middle of its reply, which is hard to notice and impossible to undo.
@@ -566,7 +566,7 @@ async def test_a_model_called_check_new_input_is_a_panel() -> None:
 
     The message may come from any channel, and a model's own poll of the inbox
     is the model's tool call: a panel.  The delivered message's own note is the
-    `MessageCutIn` line, which this turn did not emit.
+    `MessageCutIn` line, which this run did not emit.
     """
 
     def respond(prompt: str, on_event):
@@ -875,12 +875,12 @@ async def test_a_tool_call_is_a_panel_showing_what_it_ran() -> None:
 
 
 async def test_a_tool_panel_says_which_step_of_the_turn_it_is() -> None:
-    """**The turn's counter**, on the row a reader already has in front of them.
+    """**The run's counter**, on the row a reader already has in front of them.
 
-    Two spellings, and each is a different answer to "how far into this turn
+    Two spellings, and each is a different answer to "how far into this run
     are we": a bare `(2)` for an iteration, and nothing at all for a call that
     arrived without one: a rebuilt transcript keeps no such column, and `(0)`
-    would be an iteration the turn never had.
+    would be an iteration the run never had.
     """
 
     def respond(prompt: str, on_event):
@@ -995,12 +995,11 @@ async def test_a_failed_tool_says_error() -> None:
 async def test_a_running_tool_says_running() -> None:
     """Before the result lands the row has to say something is happening.
 
-    **Read while the turn is still going**, which is the only time this state is
-    true of a panel.  A turn that is over settles whatever it left open
-    (`ChatView.settle_tools`), so the same panel read after the turn ended says
-    `interrupted` — see the two tests above.  The earlier spelling of this test
-    had the client return immediately, so the turn it read the panel in was
-    already over.
+    **Read while the run is still going**, which is the only time this state is
+    true of a panel.  A run that is over settles whatever it left open
+    (`ChatView.settle_tools`), so the same panel read after the run ended says
+    `interrupted` — see the two tests above.  A client that returned immediately
+    would make the run it reads the panel in already over.
     """
     started = asyncio.Event()
 
@@ -1027,7 +1026,7 @@ async def test_a_running_tool_says_running() -> None:
 
 
 async def test_text_after_a_tool_panel_opens_a_new_block() -> None:
-    """A tool panel ends the text block, not the turn — text resumes below it."""
+    """A tool panel ends the text block, not the run — text resumes below it."""
     app = make_app(tool_turn())
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "6*7?")
@@ -1039,16 +1038,16 @@ async def test_text_after_a_tool_panel_opens_a_new_block() -> None:
 async def test_tool_panels_do_not_pile_up_across_turns() -> None:
     """Every panel stays on screen; the map holds only calls still in flight.
 
-    The map the transcript keeps is what a result finds its panel through, and it
-    was never pruned: one widget handle per call, for the life of the window, so
-    a day of agent work — thousands of calls, each with its own id — retained
+    The map the transcript keeps is what a result finds its panel through; without
+    pruning, one widget handle per call would stay for the life of the window, so
+    a day of agent work — thousands of calls, each with its own id — would retain
     thousands of handles that nothing would ever look up again.  A completed call
-    is removed when its result lands, and a new turn clears whatever is left
+    is removed when its result lands, and a new run clears whatever is left
     (`add_user`), which is also what settles what a reused id means: a call id is
-    unique only within the turn that used it, so a later turn registering `c1`
-    cannot complete the earlier turn's panel of the same name.
+    unique only within the run that used it, so a later run registering `c1`
+    cannot complete the earlier run's panel of the same name.
 
-    Distinct ids per turn are the point of the count — one id reused five times
+    Distinct ids per run are the point of the count — one id reused five times
     overwrites itself and would read as bounded even while leaking.
     """
 
@@ -1111,8 +1110,8 @@ async def test_page_up_and_page_down_move_the_transcript() -> None:
 
     `TextArea` claims both keys to page through its *own* text, and the prompt
     is what always has focus — so without a binding here to take them back, the
-    transcript's only ways to move were the wheel and a scrollbar the stylesheet
-    hides.  The keys were simply dead.
+    transcript's only ways to move would be the wheel and a scrollbar the
+    stylesheet hides, and the keys would be dead.
     """
     app = make_app(answering(SCROLLABLE))
     async with app.run_test(size=SIZE) as pilot:
@@ -1272,9 +1271,10 @@ async def test_a_scroll_repaints_what_is_on_screen() -> None:
 
     `ChatView.watch_scroll_y` overrides Textual's watcher, and the override has
     to delegate: the base one is what repaints the widget at the new offset.
-    Dropping the delegation moved the offset and left the screen exactly as it
-    was — which is why this section reads the compositor rather than `scroll_y`,
-    and why every assertion on the offset stayed green through the bug.
+    Dropping the delegation would move the offset and leave the screen exactly
+    as it was — which is why this section reads the compositor rather than
+    `scroll_y`, and why every assertion on the offset would stay green through
+    the bug.
     """
     app = make_app(answering(SCROLLABLE))
     async with app.run_test(size=SIZE) as pilot:
@@ -1313,11 +1313,11 @@ async def test_the_wheel_over_the_prompt_moves_the_transcript() -> None:
 
 
 async def test_a_streaming_turn_does_not_drag_a_reader_back_to_the_tail() -> None:
-    """The other half of the bug: tokens undid every page the reader turned.
+    """The other half: tokens must not undo a page the reader turned.
 
-    Every token and every mounted widget landed on an unconditional
-    `scroll_end`, so the wheel and the keys both looked dead while the model was
-    working and worked again once it was idle.  Following is sticky — it holds
+    Every token and every mounted widget landing on an unconditional
+    `scroll_end` would make the wheel and the keys look dead while the model is
+    working and work again once it is idle.  Following is sticky — it holds
     while the reader asks for the end, and stops the moment they ask for
     anything else.
     """
@@ -1361,7 +1361,7 @@ async def test_a_streaming_turn_does_not_drag_a_reader_back_to_the_tail() -> Non
 async def test_sending_a_message_returns_to_the_tail() -> None:
     """The reader's own send goes to the end, however far up they had read.
 
-    Sticky following is what keeps a streaming turn from pulling the page out
+    Sticky following is what keeps a streaming run from pulling the page out
     from under a reader in history; the other half of it is that the reader's
     own message is not held back with the stream.  Without the re-arm the
     message is written below the fold and the answer under that, so a reader who
@@ -1473,27 +1473,44 @@ def stored(
         )
         next_id += 1
 
-    def pair(name: str, text, result_channel: str = "") -> None:
-        call = harness_call(name)
-        add(Message(role="assistant", content=None, tool_calls=[call]))
-        add(
-            Message(
-                role="tool",
-                content=text,
-                tool_call_id=call.id,
-                channel=result_channel,
-            )
-        )
-
     items = list(messages)
-    if items and items[0].role == "user":
-        first = items.pop(0)
-        pair(CHECK_NEW_INPUT, first.content, result_channel=channel)
-    if items and items[-1].role == "assistant" and not items[-1].tool_calls:
-        last = items.pop()
-        pair(CHECK_NEW_ANSWER, last.content)
-    for message in items:
-        add(message)
+    first_is_user = bool(items and items[0].role == "user")
+    last_is_answer = bool(
+        items and items[-1].role == "assistant" and not items[-1].tool_calls
+    )
+    last_index = len(items) - 1
+    for index, message in enumerate(items):
+        if index == 0 and first_is_user:
+            call = harness_call(CHECK_NEW_INPUT)
+            add(Message(role="assistant", content=None, tool_calls=[call]))
+            add(
+                Message(
+                    role="tool",
+                    content=message.content,
+                    tool_call_id=call.id,
+                    channel=channel,
+                )
+            )
+        elif index == last_index and last_is_answer:
+            call = harness_call(CHECK_NEW_ANSWER)
+            add(
+                Message(
+                    role="assistant",
+                    content=None,
+                    thinking=message.thinking,
+                    reasoning=message.reasoning,
+                    tool_calls=[call],
+                )
+            )
+            add(
+                Message(
+                    role="tool",
+                    content=message.content,
+                    tool_call_id=call.id,
+                )
+            )
+        else:
+            add(message)
     if rows:
         rows[-1]["context_tokens"] = context
         rows[-1]["token_count"] = context
@@ -1548,9 +1565,9 @@ async def test_a_restarted_window_shows_the_conversation_it_left() -> None:
     """The whole point: nothing about the screen should say "restart".
 
     The server has restored the *context* the moment it builds a loop, so a
-    window that drew nothing was the only part of the system acting as though
-    the conversation were over — blank, while the model went on answering from a
-    history the user could not see.
+    window that drew nothing would be the only part of the system acting as
+    though the conversation were over — blank, while the model went on answering
+    from a history the user could not see.
     """
     client = answering_with(*CONVERSATION)
     app = window(client)
@@ -1652,7 +1669,7 @@ async def test_live_mode_hides_what_a_compaction_hides_and_shows_it_on_a_rebuild
         assert "Calc" not in hidden_text
         assert "jack> it is 42" in hidden_text
 
-    # A second window whose turn compacts and then rebuilds the context: the
+    # A second window whose run compacts and then rebuilds the context: the
     # rebuild's reset makes the hidden exchange visible again.
     client = answering_with(*CONVERSATION)
     gate = asyncio.Event()
@@ -1680,8 +1697,8 @@ async def test_live_mode_hides_what_a_compaction_hides_and_shows_it_on_a_rebuild
 
 
 async def test_live_mode_hides_a_compacted_exchange_of_the_running_turn() -> None:
-    """**The running turn's messages are addressable too.**  A compaction names
-    the live ids of this turn's tool exchange; its streamed text and panel go
+    """**The in-flight run's messages are addressable too.**  A compaction names
+    the live ids of this run's tool exchange; its streamed text and panel go
     with it."""
     gate = asyncio.Event()
     client = FakeAgentClient(answering("unused"))
@@ -1753,9 +1770,9 @@ async def test_switching_classic_to_live_applies_a_compaction_already_seen() -> 
 
 
 async def test_live_mode_hides_a_later_turns_compaction_of_an_earlier_turn() -> None:
-    """**A turn that ran live is redrawn under its historical ids.**  A
-    compaction in the next turn names `{message_id}.{index}`; the redraw on the
-    view change gives the earlier turn's widgets those ids before hiding."""
+    """**A run that started live is redrawn under its historical ids.**  A
+    compaction in the next run names `{message_id}.{index}`; the redraw on the
+    view change gives the earlier run's widgets those ids before hiding."""
     client = FakeAgentClient(answering("unused"))
     gate = asyncio.Event()
     turns_run = 0
@@ -1782,7 +1799,7 @@ async def test_live_mode_hides_a_later_turns_compaction_of_an_earlier_turn() -> 
                 )
             )
             on_event(TextDelta("it is 42"))
-            # The server stores the turn before answering its caller.
+            # The server stores the run before answering its caller.
             client.messages = list(CONVERSATION[0])
             return RunReply("checkingit is 42")
         on_event(ViewCompacted(("3", "4")))
@@ -1810,8 +1827,8 @@ async def test_live_mode_hides_a_later_turns_compaction_of_an_earlier_turn() -> 
 
 async def test_switching_live_back_to_classic_restores_the_classic_transcript() -> None:
     """**The classic transcript is kept, not replaced.**  A live rebuild drops
-    a turn and recalls another, and a compaction hides a message; switching to
-    classic shows the original classic history and the running turn whole, and
+    a run and recalls another, and a compaction hides a message; switching to
+    classic shows the original classic history and the run in flight whole, and
     switching back to live re-applies the live view."""
     recalled = stored(
         Message(role="user", content="recalled question"),
@@ -1874,8 +1891,8 @@ async def test_live_mode_redraws_the_history_after_a_rebuild_and_keeps_the_turn(
     None
 ):
     """**The rebuild redraw.**  The window reads the rebuilt stored context and
-    replaces the history above the running turn: dropped turns disappear,
-    recalled turns appear, and the turn's own bubble and answer stay."""
+    replaces the history above the run in flight: dropped runs disappear,
+    recalled runs appear, and the run's own bubble and answer stay."""
     recalled = stored(
         Message(role="user", content="recalled question"),
         Message(role="assistant", content="recalled answer"),
@@ -1886,8 +1903,8 @@ async def test_live_mode_redraws_the_history_after_a_rebuild_and_keeps_the_turn(
     client.prompts = []
 
     async def run_message(prompt, on_event, **kwargs):
-        # The rebuild lands mid-turn: the history is replaced while the running
-        # turn's own widgets must stay.
+        # The rebuild lands mid-run: the history is replaced while the run's
+        # own widgets must stay.
         client.messages = [*CONVERSATION[1], *recalled]
         on_event(ContextRebuilt((7, 8, 9, 10)))
         on_event(TextDelta("answer"))
@@ -1919,8 +1936,8 @@ async def test_live_mode_redraws_the_history_after_a_rebuild_and_keeps_the_turn(
 async def test_a_restored_failed_run_reads_as_the_harness_line_not_an_answer() -> None:
     """The ending the harness wrote is the harness's, and the screen says so.
 
-    The record carries a turn's failure as an assistant message, because that is
-    where a turn's ending lives and there is no column for it; drawing that as
+    The record carries a run's failure as an assistant message, because that is
+    where a run's ending lives and there is no column for it; drawing that as
     an answer would show the model saying something it never said.  What the
     person sees is the same kind of line as `[interrupted]`, with the reason
     quoted.
@@ -1947,9 +1964,9 @@ async def test_a_restored_failed_run_reads_as_the_harness_line_not_an_answer() -
 async def test_a_restored_interrupted_run_reads_as_the_harness_line_not_an_answer() -> (
     None
 ):
-    """A cancelled turn's marker is the harness's line, not the model's words.
+    """A cancelled run's marker is the harness's line, not the model's words.
 
-    The record closes every turn with an assistant message; a turn cut short
+    The record closes every run with an assistant message; a run cut short
     closes with `[RUN-INTERRUPTED:…]` and its reason.  Drawing that as an
     answer would show the model saying something it never said, so the restored
     transcript draws the same kind of line as `[interrupted]`.
@@ -1967,9 +1984,7 @@ async def test_a_restored_interrupted_run_reads_as_the_harness_line_not_an_answe
 
     assert "You> one" in text
     assert "run interrupted: cancelled" in text
-    assert "jack> [RUN-INTERRUPTED" not in text, (
-        "the harness's line is not the model's"
-    )
+    assert "jack> [RUN-INTERRUPTED" not in text, "the harness's line is not the model's"
 
 
 async def test_an_unload_note_is_drawn_mid_turn() -> None:
@@ -2057,7 +2072,7 @@ async def test_a_restored_compaction_reads_as_the_tools_own_output() -> None:
 
 
 async def test_a_name_that_has_never_run_shows_nothing() -> None:
-    """No empty heading, and no "restored 0 turns": that is inventing an event."""
+    """No empty heading, and no "restored 0 messages": that is inventing an event."""
     app = window(answering_with())
     async with app.run_test(size=SIZE) as pilot:
         await restored(pilot, app)
@@ -2075,9 +2090,9 @@ PLAN_ITEMS = [
 async def test_the_plan_comes_back_with_the_history() -> None:
     """The plan is conversation state, and a window that opens must show it.
 
-    It is read with the history rather than scavenged from the restored turns:
-    a rebuild may have dropped the turn that wrote it, and the file is what the
-    model's next turn will be given regardless.
+    It is read with the history rather than scavenged from the restored runs:
+    a rebuild may have dropped the run that wrote it, and the file is what the
+    model's next run will be given regardless.
     """
     client = answering_with(*CONVERSATION)
     client.plan = PLAN_ITEMS
@@ -2095,7 +2110,7 @@ async def test_the_plan_comes_back_with_the_history() -> None:
 
 
 def plan_turn(items: list[dict[str, str]], *, ok: bool = True):
-    """A scripted turn that writes one plan and then answers."""
+    """A scripted run that writes one plan and then answers."""
 
     def respond(prompt: str, on_event):
         on_event(
@@ -2181,11 +2196,11 @@ async def test_a_refused_plan_write_is_not_drawn() -> None:
 
 
 async def test_a_cancelled_turn_leaves_no_parked_plan_write() -> None:
-    """A write whose outcome never came is parked no longer than its turn.
+    """A write whose outcome never came is parked no longer than its run.
 
-    The parking is by call id, and only a matching finish pops it — a turn
-    cancelled mid-write left the entry for the session's life, and a later
-    turn's reused id popped it and drew a stale plan as a committed one.  The
+    The parking is by call id, and only a matching finish pops it — a run
+    cancelled mid-write left the entry for the conversation's life, and a later
+    run's reused id popped it and drew a stale plan as a committed one.  The
     settle every ending passes through clears it; the old plan stands.
     """
     started = asyncio.Event()
@@ -2220,7 +2235,7 @@ async def test_a_cancelled_turn_leaves_no_parked_plan_write() -> None:
         assert not view._started, "the cancelled turn's write leaked"
         assert not view.display, "a write never committed draws no plan"
 
-        # A later turn reuses the id and finishes it without a start of its
+        # A later run reuses the id and finishes it without a start of its
         # own: nothing is parked for it, so the stale items are not drawn.
         async def finishes_only(
             prompt, on_event, *, channel="tui", images=None, receipt=""
@@ -2249,7 +2264,7 @@ async def test_a_cancelled_turn_leaves_no_parked_plan_write() -> None:
 
 
 def rebuild_of(report: str):
-    """A scripted client whose turn carries the rebuild's answer first."""
+    """A scripted client whose run carries the rebuild's answer first."""
 
     def respond(prompt: str, on_event):
         on_event(MessageCutIn(text=report))
@@ -2307,17 +2322,17 @@ async def test_the_restored_history_says_how_much_came_back() -> None:
 
 
 async def test_a_restored_conversation_shows_how_full_the_window_is() -> None:
-    """The bar was the one part of the window that did not know it had a history.
+    """**The bar must know the restored history too.**
 
-    Measured on a restart: the transcript said `[restored 14 turns]` and the bar
-    directly under it said `0 (0.0%)`, because `_context_tokens` is set from a
-    live turn's `last_usage` and a window that has only restored has run no turn.
-    `context_of` reads it from the last restored turn instead — the same
-    quantity, since a turn records how large the conversation had become by the
+    On a restart the transcript says `[restored 14 messages]` while the bar
+    directly under it would say `0 (0.0%)`, because `_context_tokens` is set from
+    a live run's `last_usage` and a window that has only restored has run nothing
+    live.  `context_of` reads it from the last restored run instead — the same
+    quantity, since a run records how large the conversation had become by the
     end of it, which is what a percentage of the window is a percentage of.
 
-    The newest turn carries the larger number on purpose: a bar filled from the
-    first restored turn, or from a sum over all of them, would read differently.
+    The newest run carries the larger number on purpose: a bar filled from the
+    first restored run, or from a sum over all of them, would read differently.
     """
     app = window(
         answering_with(
@@ -2351,11 +2366,11 @@ async def test_a_restored_message_is_stamped_when_it_was_sent() -> None:
 async def test_a_stored_moment_that_will_not_parse_is_no_moment_at_all() -> None:
     """A damaged timestamp is not the moment the window opened.
 
-    `_timestamp` accepts the ISO string a turn records so a rebuilt line can
-    carry when it was sent; a value that would not parse fell through to "now",
-    so yesterday's turns wore the moment the window opened — the transcript
-    making a claim about the record that the record contradicts (SDD
-    SDD §5.5).  The line is drawn with no stamp rather than a false one — and the
+    `_timestamp` accepts the ISO string a run records so a rebuilt line can
+    carry when it was sent; a value that would not parse falling through to
+    "now" would make yesterday's runs wear the moment the window opened — the
+    transcript making a claim about the record that the record contradicts (SDD
+    §5.5).  The line is drawn with no stamp rather than a false one — and the
     live path still stamps, because an *absent* moment is this one.
     """
     client = answering_with(
@@ -2380,7 +2395,7 @@ async def test_a_stored_moment_that_will_not_parse_is_no_moment_at_all() -> None
 
 
 async def test_a_restored_message_from_another_channel_wears_it() -> None:
-    """A WeChat turn is not the person's own line, and it does not print its ids.
+    """A WeChat run is not the person's own line, and it does not print its ids.
 
     The marker is for the model — it is how a reply learns which peer and which
     thread — and it is *stored*, so a rebuild reads it back out of the row.  On
@@ -2412,9 +2427,9 @@ async def test_a_restored_subagent_message_unwraps_its_own_envelope() -> None:
     The local network is a second envelope rather than a second name for the
     remote one — `[Subagent:` against `[PeerAgent:` — and the window already
     knows the channel, because `channel_prefix` gives it `Subagent(jill)> `. The
-    strip list held the four prefixes the plugins export and missed this one, so
-    a subagent's handed-over answer was drawn with its raw envelope in front of
-    it: the exact failure that list exists to prevent.
+    strip list must include this one as well as the four prefixes the plugins
+    export, or a subagent's handed-over answer is drawn with its raw envelope in
+    front of it: the exact failure that list exists to prevent.
     """
     client = answering_with(
         stored(
@@ -2434,7 +2449,7 @@ async def test_a_restored_subagent_message_unwraps_its_own_envelope() -> None:
 
 
 async def test_a_restored_image_reference_is_not_drawn() -> None:
-    """The `[Image:…]` address is the model's, like `[TURN:…]`.
+    """The `[Image:…]` address is the model's, not the transcript's.
 
     A kept picture leaves a cabinet address in the row.  The transcript shows
     what was *said*; the JSON is what the model reads to attach the picture
@@ -2466,8 +2481,8 @@ async def test_a_restored_image_reference_is_not_drawn() -> None:
 async def test_the_persons_own_words_are_never_unwrapped() -> None:
     """Typing a marker-shaped message is not a way to lose the front of it.
 
-    Unwrapping is for a turn that arrived over *another* channel.  This window's
-    own turns are the person's words — a question about the marker, a paste, a
+    Unwrapping is for a run that arrived over *another* channel.  This window's
+    own runs are the person's words — a question about the marker, a paste, a
     line of a log — and they are shown as typed, which is the one place the guard
     can be checked from: through the window, on its own channel.
     """
@@ -2489,10 +2504,10 @@ async def test_a_row_with_no_channel_keeps_the_persons_words_whole() -> None:
     The bubble is decided by `channel_prefix`, which reads `""` as `You> ` —
     the only rows without a channel are rows this window wrote before there was
     a column for one (`DEFAULT ''`), and it is also what a caller that names no
-    channel sends.  The marker-strip guard had its own test for the same
-    question (`channel != "tui"`), so an absent channel *was* unwrapped: a
-    person's own message that happened to start with a marker lost its front on
-    the way back — the one outcome the guard beside this one exists to prevent.
+    channel sends.  A marker-strip guard that treated an absent channel as
+    `channel != "tui"` would unwrap it: a person's own message that happened to
+    start with a marker would lose its front on the way back — the one outcome
+    the guard beside this one exists to prevent.
     """
     typed = '[Wechat:{"peer_wechat_id": "peer-1"}] hello'
     client = answering_with(stored(Message(role="user", content=typed), channel=""))
@@ -2568,7 +2583,7 @@ async def test_a_restored_cut_in_strips_the_channel_marker() -> None:
     """The rebuilt line is the live one, marker taken back off.
 
     The stored tool message is what the model read — the marker included — and
-    the rebuild draws it through the same note the live turn used.  A rebuild
+    the rebuild draws it through the same note the live run used.  A rebuild
     that passed the envelope through would make the same message read two ways
     depending on whether the window was open when it arrived.
     """
@@ -2650,7 +2665,7 @@ async def test_a_restored_step_that_only_called_a_tool_gets_no_empty_block() -> 
     async with app.run_test(size=SIZE) as pilot:
         await restored(pilot, app)
         rows = shown(app).splitlines()
-        # One block per turn: the callee's "it is 42", and "84".  Not three.
+        # One block per run: the callee's "it is 42", and "84".  Not three.
         assert len(list(app.query(AssistantMessage))) == 2
 
     assert [row for row in rows if row.strip() in ("jack>", "…")] == []
@@ -2662,7 +2677,7 @@ async def test_a_restored_step_shows_the_reasoning_it_had() -> None:
     It is not on the API wire — a model is never sent its own earlier reasoning
     — so a store written as `to_wire` output loses it, and the transcript comes
     back with a hole exactly where the reader was looking.  It rides the
-    message, which is what the turn log stores.
+    message, which is what the message log stores.
     """
     client = answering_with(
         stored(
@@ -2881,7 +2896,7 @@ async def test_a_live_harness_tool_call_is_a_note_not_a_panel() -> None:
 
 
 async def test_a_restored_history_ends_at_its_tail() -> None:
-    """The reader is put where a live session would have left them."""
+    """The reader is put where a live conversation would have left them."""
     many = [
         stored(
             Message(role="user", content=f"question {n}"),
@@ -2923,11 +2938,11 @@ async def test_a_history_that_cannot_be_read_does_not_close_the_window() -> None
 async def test_a_stored_row_that_is_not_a_mapping_does_not_kill_the_drain() -> None:
     """`restore` drops a row it cannot draw; the bar must drop it too.
 
-    `transcript` validates that `turns` is a list, never its elements, and
-    `context_of` read the *last* one directly — so a None (or a number) in that
-    position raised out of `_restore`, which `_drain` awaits before popping the
-    queue: the worker died and the message the person was waiting on was never
-    run.
+    `transcript` validates that `runs` is a list, never its elements, and
+    `context_of` must not read the *last* one directly: a None (or a number) in
+    that position would raise out of `_restore`, which `_drain` awaits before
+    popping the queue — the worker dies and the message the person is waiting on
+    is never run.
     """
     from slife.tui.app import context_of
 
@@ -2949,7 +2964,7 @@ async def test_a_stored_row_that_is_not_a_mapping_does_not_kill_the_drain() -> N
 
 
 async def test_one_unreadable_stored_row_does_not_kill_the_drain() -> None:
-    """A row the screen cannot parse costs that row, not the turn behind it.
+    """A row the screen cannot parse costs that row, not the run behind it.
 
     `_restore` is awaited at the top of `_drain`, before the queue is popped
     from — so an exception out of the rebuild does not merely lose the history.
@@ -2978,7 +2993,7 @@ async def test_one_unreadable_stored_row_does_not_kill_the_drain() -> None:
 
 
 async def test_a_turn_whose_body_is_unreadable_is_drawn_as_damage() -> None:
-    """**Damage is not an empty turn on the screen either.**
+    """**Damage is not an empty run on the screen either.**
 
     The store reports a row whose body it could not read (`unreadable`), and the
     window draws the error rather than an empty exchange; the count is what was
@@ -3007,7 +3022,7 @@ async def test_a_turn_whose_body_is_unreadable_is_drawn_as_damage() -> None:
 
 
 async def test_the_history_is_read_once() -> None:
-    """Not once per turn: a second read would draw a second copy of it."""
+    """Not once per run: a second read would draw a second copy of it."""
     client = answering_with(*CONVERSATION)
     app = window(client)
     async with app.run_test(size=SIZE) as pilot:
@@ -3021,15 +3036,15 @@ async def test_the_history_is_read_once() -> None:
 
 
 async def test_a_turn_that_begins_during_the_rebuild_waits_for_it() -> None:
-    """The history cannot land under a turn that started while it was read.
+    """The history cannot land under a run that started while it was read.
 
     `_drain` asks `_ensure_connected` before it mounts anything, and that call
-    used to stop at "connected" — but the connect sets the connected flag
-    *before* it reads the history, so a prompt typed in that window mounted its
-    line and its answer first and the whole restored conversation arrived
+    must not stop at "connected": the connect sets the connected flag *before*
+    it reads the history, so a prompt typed in that window would mount its line
+    and its answer first and the whole restored conversation would arrive
     underneath them.  The read is held open here the way a large one really
     takes a moment, and the prompt is typed into it: the transcript may not show
-    a single line of the new turn until the history is up.
+    a single line of the new run until the history is up.
     """
     client = answering_with(*CONVERSATION, text="new answer")
     reading = asyncio.Event()
@@ -3050,7 +3065,7 @@ async def test_a_turn_that_begins_during_the_rebuild_waits_for_it() -> None:
         )  # timeouts: the value this test is built around, not a budget
         await submit(pilot, "hi")
         # The drain is parked on the read that is still in flight, so nothing of
-        # the new turn may be on screen yet.
+        # the new run may be on screen yet.
         assert "You> hi" not in shown(app)
 
         release.set()
@@ -3058,7 +3073,7 @@ async def test_a_turn_that_begins_during_the_rebuild_waits_for_it() -> None:
         text = shown(app)
 
     assert text.index("You> what is 6*7?") < text.index("You> hi"), (
-        "the restored history landed under a turn that started during the read"
+        "the restored history landed under a run that started during the read"
     )
     assert text.index("[restored 5 messages]") < text.index("You> hi")
     assert "jack> new answer" in text
@@ -3068,8 +3083,8 @@ async def test_a_prompt_typed_before_the_servers_were_up_still_restores() -> Non
     """The cold-start case, and the reason the read sits on `_connect`.
 
     A window opened first and the daemons started after is ordinary.  The lazy
-    reconnect inside the first turn is the first moment there is anything to
-    ask, and it is also the last moment it may happen — the turn opens its
+    reconnect inside the first run is the first moment there is anything to
+    ask, and it is also the last moment it may happen — the run opens its
     block next.
     """
     client = answering_with(*CONVERSATION, text="new answer")
@@ -3134,7 +3149,7 @@ async def test_a_dead_server_does_not_kill_the_app() -> None:
 
 
 class DroppingTurn(FakeAgentClient):
-    """A client whose turn dies at the transport once the drain is waiting on it."""
+    """A client whose run dies at the transport once the drain is waiting on it."""
 
     def __init__(self) -> None:
         super().__init__(answering("never"))
@@ -3147,20 +3162,21 @@ class DroppingTurn(FakeAgentClient):
 
 
 async def test_a_turn_that_loses_the_transport_disconnects_the_bar() -> None:
-    """**The transcript says the turn failed; the bar says the link did.**
+    """**The transcript says the run failed; the bar says the link did.**
 
-    A turn that dies at the transport closes the client, and nothing wrote the
-    window's own flag but a connect or a failed history read — so the bar went
-    on looking healthy until the next prompt reconnected, which is the one thing
-    it exists to prevent.  The client's `connected` is the authority: a server
-    that answered with a failure keeps the link, and a dropped one does not.
+    A run that dies at the transport closes the client, and nothing writes the
+    window's own flag but a connect or a failed history read — so the bar would
+    go on looking healthy until the next prompt reconnected, which is the one
+    thing it exists to prevent.  The client's `connected` is the authority: a
+    server that answered with a failure keeps the link, and a dropped one does
+    not.
     """
     client = DroppingTurn()
     app = window(client)
     async with app.run_test(size=SIZE) as pilot:
         await restored(pilot, app)
         await submit(pilot, "hi")
-        # The drain is now parked on the turn; the drop lands under it.
+        # The drain is parked on the run; the drop lands under it.
         assert await settled(pilot, lambda: app._run is not None)
         client.drop.set()
         assert await settled(pilot, lambda: "disconnected" in status(app))
@@ -3186,8 +3202,8 @@ async def test_a_pending_connection_is_not_painted_as_an_error() -> None:
     """The first frame is a start, not a failure.
 
     `connected` is false while the window is opening, exactly as it is after
-    the server refuses, and the bar used to paint both red — a normal start
-    flashed `connecting` in the error colour, which reads as a failure and
+    the server refuses, and the bar must not paint both red — a normal start
+    would flash `connecting` in the error colour, which reads as a failure and
     leaves nothing behind in a log to confirm it.  Red stays for the attempt
     that came back with nothing.
     """
@@ -3206,12 +3222,12 @@ async def test_a_pending_connection_is_not_painted_as_an_error() -> None:
 
 
 async def test_a_dropped_connection_is_retried_by_the_next_prompt() -> None:
-    """One lost stream must not cost the session.
+    """One lost stream must not cost the conversation.
 
-    A turn that fails at the transport drops the connection inside the client,
+    A run that fails at the transport drops the connection inside the client,
     so the window has to ask the client rather than trust a flag of its own:
     with a latch it stays "connected" to a server nothing is talking to and
-    every later turn fails the same way.
+    every later run fails the same way.
     """
     calls = {"n": 0}
 
@@ -3304,7 +3320,7 @@ async def test_status_bar_shows_the_agent_the_model_and_the_context() -> None:
 
 
 async def test_the_status_bar_shows_loaded_and_total_from_the_start() -> None:
-    """Both numbers are the hub's, and they are there before the first turn.
+    """Both numbers are the hub's, and they are there before the first run.
 
     The start-up ask that makes the catalogue is what knows them
     (`slife._open_catalogue`), so a window opened the ordinary way has them
@@ -3401,11 +3417,11 @@ async def test_the_status_bar_counts_the_servers_and_names_the_one_that_is_down(
 
 
 async def test_the_window_reads_the_server_count_on_mount() -> None:
-    """The count is there before the first turn, from the hub's own answer.
+    """The count is there before the first run, from the hub's own answer.
 
     The read is started with the connect rather than behind it — it needs the
     hub, not the agent — and the client it used is closed with the window.  No
-    timer asks again: a turn's ending is the next ask, which is the freshness
+    timer asks again: a run's ending is the next ask, which is the freshness
     the bar promises.
     """
     servers = FakeServersClient(
@@ -3429,8 +3445,8 @@ async def test_the_server_count_settles_while_servers_are_still_connecting(
 ) -> None:
     """The first count is a cold start's snapshot, not the final answer.
 
-    Nineteen external servers take seconds to connect, so a bar that read once
-    at mount froze on `2/23` until a turn ended.  While anything is still
+    Nineteen external servers take seconds to connect, so a bar that reads once
+    at mount would freeze on `2/23` until a run ends.  While anything is still
     connecting the read repeats; the moment the last one answers it stops —
     this is a settle loop, not a heartbeat.
     """
@@ -3483,11 +3499,11 @@ async def test_a_catalogue_count_from_a_turn_moves_the_bar() -> None:
 
 
 async def test_a_usage_report_moves_the_bar_per_model_call() -> None:
-    """**The context figure follows a turn's calls**, not only its ending.
+    """**The context figure follows a run's calls**, not only its ending.
 
-    A turn that calls tools makes several model calls, so waiting for
-    `RunFinished` held the previous turn's number for the whole run — exactly
-    when a long loop makes the figure worth watching.  This turn scripts the
+    A run that calls tools makes several model calls, so waiting for
+    `RunFinished` would hold the previous run's number for the whole run —
+    exactly when a long loop makes the figure worth watching.  This run scripts the
     per-call report and no `RunFinished` at all (a stream whose last line was
     dropped), so only the report can have moved the bar.
     """
@@ -3514,9 +3530,9 @@ async def test_the_status_bar_wraps_instead_of_clipping_at_a_narrow_width() -> N
     """**The bar is a row of facts, not a row of the screen.**
 
     At 60 columns the agent, the model, the token count and the key hints do
-    not fit on one line.  `height: 1` clipped the tail — the hints, as it
+    not fit on one line.  `height: 1` would clip the tail — the hints, as it
     happened — with nothing saying they were there.  The bar's height follows
-    the wrapped content now, and the transcript (`1fr`) gives up the rows.
+    the wrapped content, and the transcript (`1fr`) gives up the rows.
     """
     app = make_app(answering("hello", tokens=25_000))
     async with app.run_test(size=(60, 20)) as pilot:
@@ -3547,10 +3563,10 @@ async def test_the_context_is_shown_as_a_percentage_of_the_window() -> None:
 
 
 async def test_the_context_is_the_latest_turn_not_a_running_total() -> None:
-    """A sum over every turn only ever grows, so it cannot be a context.
+    """A sum over every run only ever grows, so it cannot be a context.
 
     What the percentage is a percentage *of* is the conversation as it stands,
-    which is the last turn's count and not the total of all of them.
+    which is the last run's count and not the total of all of them.
     """
     client = FakeAgentClient(answering("hello", tokens=30))
     app = SlifeApp(
@@ -3567,10 +3583,10 @@ async def test_the_context_is_the_latest_turn_not_a_running_total() -> None:
 
 
 async def test_the_context_is_the_last_call_not_the_turn_s_bill() -> None:
-    """What a turn *cost* and how big it *is* are two numbers, and only one of
+    """What a run *cost* and how big it *is* are two numbers, and only one of
     them belongs in the status bar.
 
-    A turn that called a tool twice made three model calls: the bill is the sum
+    A run that called a tool twice made three model calls: the bill is the sum
     of all three, while the conversation is the size of the last one.  Showing
     the bill reads as a context near three times fuller than it is — and it is
     the tempting mistake, because `usage` is the number that is right there.
@@ -3585,15 +3601,15 @@ async def test_the_context_is_the_last_call_not_the_turn_s_bill() -> None:
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "hi")
         assert "135 (13.5%)" in status(app)
-        # ...while the line under the answer still reports what the turn cost.
+        # ...while the line under the answer still reports what the run cost.
         assert "245 tokens" in shown(app)
 
 
 async def test_a_named_file_is_left_to_the_model(tmp_path) -> None:
     """The terminal sends the prompt as written and attaches nothing itself.
 
-    **`@` is gone, and this is what replaced it**: a path in a sentence is text,
-    and the model attaching it is the one call that `attach_image` is for.  A
+    **There is no `@` attachment syntax**: a path in a sentence is text, and
+    the model attaching it is the one call that `attach_image` is for.  A
     terminal that resolved paths itself would be a second implementation of one
     rule, and the place the two would disagree is which file a person meant.
     """
@@ -3617,8 +3633,8 @@ async def test_only_one_connection_is_opened_at_a_time(
 
     A prompt typed while the mount-time connect worker is still handshaking
     overlaps in that gap — the ordinary case on a slow start — and both callers
-    used to enter a client, leaving whichever finished last to be the only one
-    that `close` could reach.
+    entering a client would leave whichever finished last as the only one
+    `close` could reach.
     """
     from slife.tui import client as client_module
 
@@ -3654,9 +3670,9 @@ async def test_the_status_bar_stops_saying_working_when_the_turn_ends() -> None:
 
     The drain's `finally` refreshes the status, and that line runs while the
     worker is still `RUNNING` — it is the last statement of the worker's own
-    body.  So it reports "working" for the turn that has just finished, and
-    nothing afterwards corrects it: the bar says working until the next turn,
-    and then until the one after that.
+    body.  So a refresh run that way would report "working" for the run that
+    has just finished, and nothing afterwards corrects it: the bar would say
+    working until the next run, and then until the one after that.
     """
     app = make_app(answering("hello"))
     async with app.run_test(size=SIZE) as pilot:
@@ -3669,7 +3685,7 @@ async def test_the_status_bar_stops_saying_working_when_the_turn_ends() -> None:
 
 
 async def test_ctrl_c_cancels_a_running_turn() -> None:
-    """A terminal where you cannot stop a runaway turn is not usable."""
+    """A terminal where you cannot stop a runaway run is not usable."""
     started = asyncio.Event()
 
     async def never_finishes(
@@ -3736,7 +3752,7 @@ async def test_ctrl_c_interrupts_a_turn_that_is_still_connecting() -> None:
 
         await pilot.press("ctrl+c")
         await pilot.pause()
-        assert app.is_running, "ctrl+c quit over a turn that was still in flight"
+        assert app.is_running, "ctrl+c quit over a run that was still in flight"
         assert app._interrupting is True
 
         gate.set()
@@ -3749,7 +3765,7 @@ async def test_ctrl_c_interrupts_a_turn_that_is_still_connecting() -> None:
 
 async def test_ctrl_c_does_not_quit_while_a_replys_tail_is_flushed() -> None:
     """The post-reply window: the answer arrived, and the drain is applying the
-    turn's last events before it finalises the entry.
+    run's last events before it finalises the entry.
 
     `_turn` is done but `_order` still holds the submission — work is in flight,
     so ctrl+c is not the "nothing to stop" that quits.  The reply already
@@ -3768,9 +3784,9 @@ async def test_ctrl_c_does_not_quit_while_a_replys_tail_is_flushed() -> None:
 
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "hi")
-        assert await settled(
-            pilot, lambda: app._run is not None and app._run.done()
-        ), "the reply never came back"
+        assert await settled(pilot, lambda: app._run is not None and app._run.done()), (
+            "the reply never came back"
+        )
         assert app._order, "the entry was finalised before the flush"
 
         await pilot.press("ctrl+c")
@@ -3784,15 +3800,15 @@ async def test_ctrl_c_does_not_quit_while_a_replys_tail_is_flushed() -> None:
 
 
 async def test_a_cancelled_turn_accepts_nothing_more() -> None:
-    """The tail of a cancelled turn is dropped, ticket and turn alike.
+    """The tail of a cancelled run is dropped, ticket and run alike.
 
-    A delta can be handled after the turn it belongs to is over — the module
+    A delta can be handled after the run it belongs to is over — the module
     docstring says so about `finish_assistant`, and the cancel is the same seam
     from the other side: an event already in Textual's pump, or one the client's
-    reader task posted as it unwound.  Leaving the ticket on the cancelled turn
+    reader task posted as it unwound.  Leaving the ticket on the cancelled run
     accepted them, and `[interrupted]` is drawn by `add_note`, which does not close
-    a turn — so a late delta opened a fresh block under the cancel line and a late
-    tool call mounted a panel there, a transcript reading as though the turn had
+    a run — so a late delta opened a fresh block under the cancel line and a late
+    tool call mounted a panel there, a transcript reading as though the run had
     gone on after the person stopped it.
     """
     started = asyncio.Event()
@@ -3823,7 +3839,7 @@ async def test_a_cancelled_turn_accepts_nothing_more() -> None:
         assert "[interrupted]" in shown(app)
         assert app.query_one(ChatView)._run_open is False
 
-        # Both halves of the seam, on the ticket the turn really used.
+        # Both halves of the seam, on the ticket the run really used.
         app.post_message(RunEventMessage(ticket, TextDelta("LATE-FRAGMENT")))
         app.post_message(RunEventMessage(ticket, ToolCallStarted("late", "sneak", {})))
         await pilot.pause()
@@ -3836,20 +3852,20 @@ async def test_a_cancelled_turn_accepts_nothing_more() -> None:
 
 
 async def test_a_tool_panel_still_running_is_settled_by_the_cancel() -> None:
-    """A call the turn was waiting on must not claim to be running afterwards.
+    """A call the run was waiting on must not claim to be running afterwards.
 
     **The panel's only ending is a `ToolCallFinished` event**, and a cancelled
-    turn stops receiving them — so the panel that opened for the call keeps
-    saying "running" for the rest of the session, which is the ordinary "cancel
+    run stops receiving them — so the panel that opened for the call keeps
+    saying "running" for the rest of the conversation, which is the ordinary "cancel
     a slow render" path rather than an edge case.  A status is a claim about
-    right now, and this one stops being true the moment the turn is given up on.
+    right now, and this one stops being true the moment the run is given up on.
 
     What it becomes is **not** an error: the tool did not fail, and the window
     never learned whether it finished on the server.  So the fourth state says
-    the one thing that is known — the turn ended first — and the glyph and the
+    the one thing that is known — the run ended first — and the glyph and the
     wording are both apart from the two that carry a verdict.
 
-    The second half is the same seam from the failure side: a turn that raises
+    The second half is the same seam from the failure side: a run that raises
     is as over as one that was cancelled, so its late `ToolCallStarted` must not
     mount a fresh panel either — it would mount *under* the error line, after
     the settling pass, and say "running" for ever.
@@ -3905,17 +3921,17 @@ async def test_a_tool_panel_still_running_is_settled_by_the_cancel() -> None:
 
 
 async def test_a_tool_panel_still_running_is_settled_by_the_failure() -> None:
-    """A failed turn is as over as a cancelled one, and settles the same way.
+    """A failed run is as over as a cancelled one, and settles the same way.
 
-    The failure branch used to leave the ticket live, so a `ToolCallStarted` the
-    client posted as it unwound mounted a panel under the `[✗ …]` line — below the
-    settling pass, and so never settled itself, saying "running" for the rest of
-    the session.  This is that panel.
+    The failure branch must not leave the ticket live: a `ToolCallStarted` the
+    client posts as it unwinds would mount a panel under the `[✗ …]` line —
+    below the settling pass, and so never settle itself, saying "running" for
+    the rest of the conversation.  This is that panel.
 
-    **The failure is held open until the ticket has been read**, because the turn
+    **The failure is held open until the ticket has been read**, because the run
     ending is what moves the ticket: posting the late call afterwards is what
-    makes it late, and a test that read the ticket after the turn failed would be
-    posting an event for *this* turn and proving the opposite.
+    makes it late, and a test that read the ticket after the run failed would be
+    posting an event for *this* run and proving the opposite.
     """
     started = asyncio.Event()
     fail = asyncio.Event()
@@ -3960,7 +3976,7 @@ async def test_escape_cancels_and_stops_there() -> None:
     Slife's rule.  Escape is pressed by reflex — to back out of a half-typed
     thought, to dismiss what is not there — and a terminal where that reflex
     closes the window is one nobody dares press it in.  Ctrl+C is the way out;
-    with no turn running this leaves the app up.
+    with no run in flight this leaves the app up.
     """
     app = make_app(answering("ok"))
     async with app.run_test(size=SIZE) as pilot:
@@ -4002,7 +4018,7 @@ async def test_ctrl_n_clears_the_transcript_and_tells_the_server() -> None:
 
 
 async def test_ctrl_n_empties_the_restored_history_and_plan() -> None:
-    """A restored conversation is cleared like a live one: turns, plan and all."""
+    """A restored conversation is cleared like a live one: runs, plan and all."""
     client = answering_with(*CONVERSATION)
     client.plan = [{"text": "step one", "status": "active"}]
     app = window(client)
@@ -4020,9 +4036,9 @@ async def test_ctrl_n_empties_the_restored_history_and_plan() -> None:
 
 
 async def test_ctrl_n_stops_the_running_turn_and_drops_what_waited() -> None:
-    """The running turn and every submission behind it are cancelled.
+    """The run in flight and every submission behind it are cancelled.
 
-    The window is emptied rather than given `[interrupted]`: the turn being
+    The window is emptied rather than given `[interrupted]`: the run being
     stopped belonged to the conversation that ends here.  A message sent after
     the clear runs on its own, in an empty transcript.
     """
@@ -4072,7 +4088,7 @@ async def test_ctrl_n_survives_a_reset_that_fails() -> None:
     Textual's message pump turns an exception out of an action into a fatal
     error, so `Ctrl+N` against a server that has just died would close the
     window — the one outcome a window built to survive a dead server must not
-    have.  The bar goes offline like a turn's, and the window is still there.
+    have.  The bar goes offline like a run's, and the window is still there.
     """
     client = FakeAgentClient(answering("ok"))
 
@@ -4165,7 +4181,7 @@ async def test_a_message_typed_during_ctrl_n_waits_for_the_clear() -> None:
 
 
 def asking(call_id: str = "call-1", name: str = "sensitive", request_id: str = "req-1"):
-    """A scripted turn that puts one tool call to the person, then answers.
+    """A scripted run that puts one tool call to the person, then answers.
 
     The request arrives as a progress event and the answer cannot travel back on
     it, so the window draws a row and answers it on its own call.  What is under
@@ -4185,15 +4201,15 @@ def asking(call_id: str = "call-1", name: str = "sensitive", request_id: str = "
 async def test_a_keystroke_while_a_call_awaits_an_answer_does_not_refuse_it() -> None:
     """Typing your next thought is not an answer, and must not be read as one.
 
-    `ApprovalPrompt` treated losing focus as a denial, and two things take focus
+    If `ApprovalPrompt` treats losing focus as a denial, two things take focus
     on purpose: every printable key (`redirect_printable` lands it in the
-    prompt) and `Ctrl+S`.  So an `a`, or a paste, silently refused the call the
-    model was parked on — the person's next keystroke deciding a question they
-    had not been asked to answer.  A blur now leaves the row up and pending; the
-    keys `y`/`n`/`Esc` and a cancelled turn are the answers.
+    prompt) and `Ctrl+S`.  So an `a`, or a paste, would silently refuse the call
+    the model was parked on — the person's next keystroke deciding a question
+    they had not been asked to answer.  A blur leaves the row up and pending;
+    the keys `y`/`n`/`Esc` and a cancelled run are the answers.
 
-    The row is also the one thing the transcript's own `plain_text` used not to
-    read — its class was drawn by nothing and selected by nothing — so the last
+    The row is also the one thing the transcript's own `plain_text` must read —
+    its class is drawn by nothing and selected by nothing — so the last
     assertion is that the question is part of what the screen reports.
     """
     client = FakeAgentClient(asking())
@@ -4216,7 +4232,7 @@ async def test_a_keystroke_while_a_call_awaits_an_answer_does_not_refuse_it() ->
 
 
 async def test_ctrl_n_clears_an_approval_question_with_the_conversation() -> None:
-    """The approval row belongs to the turn being stopped.
+    """The approval row belongs to the run being stopped.
 
     The clear denies the future so its worker ends, and the conversation epoch
     keeps that worker from sending an answer or drawing a note into the
@@ -4239,14 +4255,14 @@ async def test_ctrl_n_clears_an_approval_question_with_the_conversation() -> Non
 
 
 async def test_a_turn_that_fails_under_an_approval_settles_the_question() -> None:
-    """A prompt whose turn died is a question nobody is waiting on.
+    """A prompt whose run died is a question nobody is waiting on.
 
     The server refuses an unanswered request after its own bound, but a
-    transport that drops while the turn is parked reaches the window as a
-    failed turn and never as a `RunFinished`.  The row otherwise stays
-    `pending`: `y`/`n` answer a dead turn and `Ctrl+O` refuses to open while it
-    is up — the state both `RunFinished` and the cancel path settle, and the
-    third ending was missing it.
+    transport that drops while the run is parked reaches the window as a
+    failed run and never as a `RunFinished`.  The row otherwise stays
+    `pending`: `y`/`n` answer a dead run and `Ctrl+O` refuses to open while it
+    is up — a state `RunFinished` and the cancel path settle, and the failure
+    ending must settle it too.
     """
     client = FakeAgentClient(answering("unused"))
     app = SlifeApp("http://test/mcp", client_factory=lambda: client, agent="jack")
@@ -4259,7 +4275,7 @@ async def test_a_turn_that_fails_under_an_approval_settles_the_question() -> Non
         )
         # The row has to be mounted before the failure, or `_run_over` drops
         # the request and there is no pending question to settle.  The pump
-        # runs while this task yields, so this is a matter of turns rather than
+        # runs while this task yields, so this is a matter of iterations rather than
         # of wall time; the bound only keeps a broken app from hanging.
         for _ in range(500):
             if app._approval is not None:
@@ -4358,11 +4374,11 @@ async def test_ctrl_s_lists_the_models_and_opens_on_the_one_in_use() -> None:
 async def test_ctrl_s_lists_the_models_the_server_answers_with_now() -> None:
     """**The list is read at the key**, so a model removed a moment ago is gone.
 
-    A list captured when the window opened outlived the config it came from: the
-    model could run `model_remove` in a turn, and the next Ctrl+S still offered
-    the model it had deleted — a row that `model_switch` would then refuse.  The
-    key asks the agent server, which reads the file, so the picker draws the
-    config as it is now.
+    A list captured when the window opened would outlive the config it came
+    from: the model could run `model_remove` in a run, and the next Ctrl+S
+    would still offer the model it had deleted — a row that `model_switch`
+    would then refuse.  The key asks the agent server, which reads the file, so
+    the picker draws the config as it is.
     """
     client = FakeAgentClient(answering("ok"))
     client.models_answer = MODEL_ROWS
@@ -4569,10 +4585,9 @@ async def test_the_other_key_is_ignored_while_a_question_is_open() -> None:
 async def test_a_question_waits_in_the_fixed_strip_not_the_transcript() -> None:
     """**A question is current state, not history, while it asks.**
 
-    A picker mounted in the transcript scrolled away under a running turn: the
-    keys kept reaching it while the list stopped being readable.  It now waits
-    in the fixed strip, so what the loop draws lands above it and moves
-    nothing.
+    A picker mounted in the transcript would scroll away under a run in flight:
+    the keys keep reaching it while the list stops being readable.  It waits in
+    the fixed strip, so what the loop draws lands above it and moves nothing.
     """
     client = FakeAgentClient(answering("ok"))
     client.subagents_answer = [{"name": "scout"}]
@@ -4670,10 +4685,10 @@ async def test_a_long_picker_scrolls_to_keep_the_cursor_in_view() -> None:
 async def test_ctrl_s_over_an_approval_does_not_refuse_the_call() -> None:
     """The other focus-stealer: the switch, opened while a call waits.
 
-    `action_switch_model` focuses the picker it mounts, and that blur used to
-    deny the call — which sent a refocus back to the prompt, which blurred *the
-    picker*, which cancelled the question ctrl+s had just opened.  So the one
-    key refused a call the model was parked on and then threw away its own
+    `action_switch_model` focuses the picker it mounts; if that blur denied the
+    call, it would send a refocus back to the prompt, which would blur *the
+    picker*, which would cancel the question ctrl+s had just opened.  So the one
+    key would refuse a call the model was parked on and then throw away its own
     question; both are read as nothing here.
     """
     client = FakeAgentClient(asking())
@@ -4735,7 +4750,7 @@ async def test_a_refused_switch_moves_nothing_and_says_why() -> None:
 
 
 async def test_ctrl_s_says_so_when_there_is_nothing_to_switch_to() -> None:
-    """An empty picker is a key that looks broken; the fix is a tool with a name."""
+    """An empty picker is a key that looks broken; the answer is a tool with a name."""
     app = SlifeApp(
         "http://test/mcp",
         client_factory=lambda: FakeAgentClient(answering("ok")),
@@ -4809,10 +4824,10 @@ async def test_copying_from_the_padding_of_a_wrapped_row_carries_its_tail() -> N
     """The left cell of a wrapped row is padding, and Textual records its row.
 
     A click there lands before the content, so the content offset falls back to
-    the rendered row — `(0, 1)` — which is not a line of the text.  The copy
-    used to index the text with it and take the window down; the row's first
-    segment knows the source offset it began at, so the selection starts there
-    and the wrapped tail is copied instead of dropped.
+    the rendered row — `(0, 1)` — which is not a line of the text.  Indexing the
+    text with it would take the window down; the row's first segment knows the
+    source offset it began at, so the selection starts there and the wrapped
+    tail is copied instead of dropped.
     """
     footnote = (
         '{"message_id": 9, "channel": "peer_agent:slife", '
@@ -4846,12 +4861,12 @@ async def test_copying_from_the_padding_of_a_wrapped_row_carries_its_tail() -> N
 
 
 async def test_a_selection_keeps_ctrl_c_off_a_running_turn() -> None:
-    """The price of the key being copy first: the turn keeps running.
+    """The price of the key being copy first: the run keeps running.
 
     Escape is the way out of exactly this state — nothing claims it, and it
     never quits — unlike ctrl+c, which the focused widget takes whenever it has
     something to copy.  A terminal that cannot copy is worse than one that asks
-    for a second key to stop a runaway turn; the second key is checked here
+    for a second key to stop a runaway run; the second key is checked here
     rather than in a test of its own because *this* is the state that needs it.
     """
     started = asyncio.Event()
@@ -4887,13 +4902,12 @@ async def test_a_selection_keeps_ctrl_c_off_a_running_turn() -> None:
 
 
 async def test_a_second_prompt_waits_and_both_are_answered() -> None:
-    """The behaviour this whole change exists for, seen from the window.
+    """The queueing behaviour, seen from the window.
 
-    What it replaced: a second Enter ran `exclusive=True`, which cancelled the
-    turn already running and threw it away — its text stayed on screen, and
-    neither it nor the user's message ever reached the conversation.  Now the
-    second prompt queues, and the order the turns happened in is the order they
-    are drawn in.
+    A second prompt must queue, not run `exclusive=True`: that would cancel the
+    run already running and throw it away — its text stays on screen, and
+    neither it nor the user's message ever reaches the conversation.  The order
+    the runs happened in is the order they are drawn in.
     """
     started = asyncio.Event()
     release = asyncio.Event()
@@ -4922,7 +4936,7 @@ async def test_a_second_prompt_waits_and_both_are_answered() -> None:
 
         # Waiting, and said so rather than shown in the wrong place: a queued
         # message drawn above the answer still being written would report the
-        # turns out of order.
+        # runs out of order.
         assert "1 queued" in status(app)
         assert "You> beta" not in shown(app)
 
@@ -4942,11 +4956,10 @@ async def test_a_second_prompt_waits_and_both_are_answered() -> None:
 async def test_a_second_prompt_is_sent_while_the_first_turn_runs() -> None:
     """The window does not hold the message; the server's inbox does.
 
-    This is the defect the whole arrangement exists to fix: a message typed
-    while a turn ran used to sit in the window until the turn *ended*, so the
-    one caller the person can see was the only one whose messages could not cut
-    in.  The proof is the client's own call list: `beta` has been handed to the
-    server before `alpha` has been released.
+    A message typed while a run is running must not sit in the window until the run
+    *ends*: that would make the one caller the person can see the only one whose
+    messages cannot cut in.  The proof is the client's own call list: `beta` has
+    been handed to the server before `alpha` has been released.
     """
     started = asyncio.Event()
     release = asyncio.Event()
@@ -4985,10 +4998,10 @@ async def test_a_second_prompt_is_sent_while_the_first_turn_runs() -> None:
 
 
 async def test_a_cut_in_is_drawn_inside_the_running_turn_and_answered_once() -> None:
-    """The one display rule for a folded message: a line, not a second turn.
+    """The one display rule for a folded message: a line, not a second run.
 
     `beta`'s call produces no events of its own — the server folded it into
-    `alpha`'s turn and said so on *that* stream, with `receipt` naming which
+    `alpha`'s run and said so on *that* stream, with `receipt` naming which
     submission it took.  The line is drawn under the answer still being written,
     the block stays open, and `beta`'s `injected` reply draws no second answer.
     """
@@ -5000,13 +5013,13 @@ async def test_a_cut_in_is_drawn_inside_the_running_turn_and_answered_once() -> 
             started.set()
             await cut_in.wait()
             # Exactly what the agent server emits when its inbox hands a
-            # waiting message to the running turn: the words, the channel, and
+            # waiting message to the run in flight: the words, the channel, and
             # the receipt of the submission it answered.
             on_event(MessageCutIn(text="beta", channel="tui", receipt="2"))
             on_event(TextDelta("answer to both"))
             return RunReply("answer to both")
-        # The folded caller: no events, the absorbing turn's answer, and the
-        # flag that says it ran no turn of its own.
+        # The folded caller: no events, the absorbing run's answer, and the
+        # flag that says it had no run of its own.
         cut_in.set()
         return RunReply("answer to both", injected=True)
 
@@ -5076,7 +5089,7 @@ async def test_a_handed_over_cut_in_is_drawn_and_answered_once() -> None:
 
 
 async def test_a_cancelled_turn_does_not_take_the_queue_with_it() -> None:
-    """Ctrl+C stops one turn.  The messages behind it are still wanted."""
+    """Ctrl+C stops one run.  The messages behind it are still wanted."""
     started = asyncio.Event()
 
     async def first_hangs(prompt, on_event, *, channel="tui", images=None, receipt=""):
@@ -5102,7 +5115,7 @@ async def test_a_cancelled_turn_does_not_take_the_queue_with_it() -> None:
         await pilot.press("ctrl+c")
         await settle(pilot, app)
 
-        # The turn the user gave up on stopped; the one they are still waiting
+        # The run the user gave up on stopped; the one they are still waiting
         # for ran.
         assert "[interrupted]" in shown(app)
         assert "answer to beta" in shown(app)
@@ -5112,7 +5125,7 @@ async def test_a_cancelled_turn_does_not_take_the_queue_with_it() -> None:
 async def test_the_model_s_capabilities_are_shown_beside_its_name() -> None:
     """Reasoning and vision, from the model's config, before anything is typed.
 
-    Both are facts about the model rather than about a turn, so they are there
+    Both are facts about the model rather than about a run, so they are there
     from the first frame.  Vision especially: a picture the person names is
     either going to work or be refused, and a person should know which before
     they type it.
@@ -5164,9 +5177,9 @@ async def test_a_message_handed_over_by_another_channel_runs_as_if_typed() -> No
     """The pass-through, and the whole of it: words in this window's queue.
 
     `deliver` is what the window's inbox calls.  What it does is what the person
-    typing does — nothing more — so the line, the turn and the record are the ones
+    typing does — nothing more — so the line, the run and the record are the ones
     this window already draws, and the channel rides along for the two things that
-    depend on it: the bubble and where the turn came from.
+    depend on it: the bubble and where the run came from.
     """
     client = FakeAgentClient(answering("你好"))
     app = SlifeApp("http://test/mcp", client_factory=lambda: client, agent="jack")
@@ -5177,7 +5190,7 @@ async def test_a_message_handed_over_by_another_channel_runs_as_if_typed() -> No
         channels = client.channels
 
     assert "Wechat> hi" in text
-    # The marker is the model's and not the reader's, exactly as for a turn read
+    # The marker is the model's and not the reader's, exactly as for a run read
     # back out of the record.
     assert "peer_wechat_id" not in text
     assert "jack> 你好" in text
@@ -5199,11 +5212,11 @@ async def test_images_handed_over_by_a_channel_travel_with_the_turn() -> None:
 
 
 async def test_the_window_attaches_to_its_inbox_and_a_push_reaches_the_queue() -> None:
-    """The half above `deliver`: the window holds a session open, and is pushed to.
+    """The half above `deliver`: the window holds its inbox call open, and is pushed to.
 
-    A window no longer *serves* anything — it attaches to `slife-tui` on mount
-    and keeps that call open for its life, which is what makes a message able to
-    find one window out of several.  The plugin is faked here because the real
+    A window serves nothing — it attaches to `slife-tui` on mount and keeps that
+    call open for its life, which is what makes a message able to find one
+    window out of several.  The plugin is faked here because the real
     one is a socket and a second process; `tests/plugins/tui/test_tui_control.py`
     runs that end to end over a port.
 
@@ -5258,7 +5271,7 @@ async def test_a_pushed_note_is_drawn_and_does_not_wait_for_a_turn() -> None:
 
     Both kinds arrive on the same held call (`slife.plugins.tui.server`), and this is
     the branch between them.  `push` here is deliberately *not* followed by a
-    turn: a presence line that waited for the queue would be telling the person
+    run: a presence line that waited for the queue would be telling the person
     about a peer who has since gone.
     """
     client = FakeAgentClient(answering("ok"))
@@ -5289,7 +5302,7 @@ async def test_a_pushed_note_is_drawn_by_the_pump_not_by_the_push() -> None:
     can jump ahead of a `TextDelta` already queued in Textual's pump: a line
     about a peer arriving lands above text that streamed before it.  The
     hand-over is carried in a `Message` and branched in its handler, which is
-    the road every turn event already takes — so the callback itself leaves the
+    the road every run event already takes — so the callback itself leaves the
     transcript alone, and the pump draws the line in queue order.
     """
     client = FakeAgentClient(answering("ok"))
@@ -5512,7 +5525,7 @@ async def test_ctrl_o_offers_running_tasks_beside_subagents() -> None:
 
 
 async def test_choosing_a_task_watches_its_brief_and_its_turn() -> None:
-    """A task's screen is its description, then the one turn it runs.
+    """A task's screen is its description, then the one run it performs.
 
     `TaskBrief` is drawn as a block above the transcript rather than as a user
     message: the description is what the task was given, and nobody in the
@@ -5581,7 +5594,7 @@ async def test_choosing_a_task_watches_its_brief_and_its_turn() -> None:
 async def test_a_late_cut_in_callback_does_not_swallow_the_folded_message() -> None:
     """**The displayed flag is set where the event is applied, not where it is
     announced.**  The MCP dispatcher runs progress callbacks in spawned tasks,
-    so a cut-in can be announced after the absorbing turn's ticket is retired —
+    so a cut-in can be announced after the absorbing run's ticket is retired —
     the pump then drops the event by the `_last_finished` rule.  Marking the
     submission drawn in the callback instead suppressed its own line too, and
     the person's message vanished from the transcript with no note and no error.
@@ -5622,7 +5635,7 @@ async def test_a_late_cut_in_callback_does_not_swallow_the_folded_message() -> N
         assert await settled(pilot, lambda: app._last_finished >= 1), (
             "alpha's ticket was never retired"
         )
-        # The callback lands now: after alpha's ticket is over, before beta's
+        # The callback lands after alpha's ticket is over, before beta's
         # line is drawn.
         app._on_event(1, MessageCutIn(text="beta", channel="tui", receipt="2"))
         await pilot.pause()

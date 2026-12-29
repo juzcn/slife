@@ -198,9 +198,7 @@ def _policy_settings(config, **changes):
 def _rows_of(document: str) -> list[dict[str, Any]]:
     """The JSON row lines a decision document carries."""
     return [
-        json.loads(line)
-        for line in document.splitlines()
-        if line.startswith('{"id"')
+        json.loads(line) for line in document.splitlines() if line.startswith('{"id"')
     ]
 
 
@@ -418,9 +416,7 @@ async def test_a_run_is_stored_one_row_per_message() -> None:
     # The input row carries the run's start time and where it came from.
     assert by_id[2].channel == "tui"
     assert by_id[2].created_at == "2026-01-01T00:00:00"
-    assert all(
-        by_id[mid].channel == "" for mid in (1, 3, 4, 5, 6)
-    )
+    assert all(by_id[mid].channel == "" for mid in (1, 3, 4, 5, 6))
     assert by_id[3].created_at == "2026-01-01T00:01:00"
     # The annotation lands on the answer row and nowhere else.
     assert (by_id[6].summary, by_id[6].tags) == ("the weather run", "weather")
@@ -551,8 +547,12 @@ async def test_a_model_reads_the_history_it_is_calling_from() -> None:
             },
         )
 
-        jack = await client.call_tool("message_list", {}, meta=conversation_meta("jack"))
-        jill = await client.call_tool("message_list", {}, meta=conversation_meta("jill"))
+        jack = await client.call_tool(
+            "message_list", {}, meta=conversation_meta("jack")
+        )
+        jill = await client.call_tool(
+            "message_list", {}, meta=conversation_meta("jill")
+        )
         # Message 1 exists in all three files, and is a different message in each.
         read = await client.call_tool(
             "message_read", {"message_id": 1}, meta=conversation_meta("jack")
@@ -773,14 +773,13 @@ async def test_search_answers_with_the_browse_line_and_a_score() -> None:
 async def test_an_exact_word_match_is_evidence_even_when_meaning_also_scored_it() -> (
     None
 ):
-    """**`worded` was read off a missing similarity, which is not the same fact.**
-
-    A message found by both legs carries its meaning score, so a page whose
-    every hit really does contain the caller's words has no `None` similarity —
-    and the old answer reported `confidence: none` for an exact match whose
-    cosine happened to sit under the weak floor.  The keyword leg itself is
-    asked now, over the page's own ids, which is the only answer that is about
-    the words.
+    """**`worded` must be read from the keyword leg, not off a missing
+    similarity.**  A message found by both legs carries its meaning score, so a
+    page whose every hit really does contain the caller's words has no `None`
+    similarity — reading confidence off similarity would report
+    `confidence: none` for an exact match whose cosine happened to sit under
+    the weak floor.  The keyword leg itself is asked over the page's own ids,
+    which is the only answer that is about the words.
 
     The message is built to have both: it carries `trump` (so the keyword leg
     finds it) and repeats another vocabulary word, which pulls its cosine under
@@ -810,12 +809,12 @@ async def test_a_page_the_words_do_not_reach_is_not_worded() -> None:
     """**The words are evidence only when the keyword leg finds them.**
 
     `worded` is asked of the leg over the page's own ids.  An `async def` left
-    on the blocking side of the thread hop answered with an un-awaited
+    on the blocking side of the thread hop would answer with an un-awaited
     coroutine — truthy whatever it found — so every search that passed words
-    reported evidence, and a meaning-only page under the weak floor read
-    `weak` where the honest tier is `none`.  The message below shares no word
-    with the query and is orthogonal to it, so the meaning leg still brings it
-    with a cosine of zero.
+    would report evidence, and a meaning-only page under the weak floor would
+    read `weak` where the honest tier is `none`.  The message below shares no
+    word with the query and is orthogonal to it, so the meaning leg still brings
+    it with a cosine of zero.
     """
     async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
         await _seed(client, "jack", ("计算 计算", "a0"))
@@ -886,7 +885,9 @@ async def test_a_search_with_nothing_to_look_for_points_at_the_browse(
     async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
         with pytest.raises(ToolError, match="message_list"):
             await client.call_tool(
-                "message_search", {"keywords": [keyword]}, meta=conversation_meta("jack")
+                "message_search",
+                {"keywords": [keyword]},
+                meta=conversation_meta("jack"),
             )
 
 
@@ -929,9 +930,9 @@ async def test_a_search_can_leave_the_context_out() -> None:
 
     assert {entry["message_id"] for entry in whole.data["results"]} == set(ids)
     assert {entry["message_id"] for entry in outside.data["results"]} == set(ids[1:])
-    assert ids[0] not in [
-        entry["message_id"] for entry in outside.data["results"]
-    ], "the kept message is left out"
+    assert ids[0] not in [entry["message_id"] for entry in outside.data["results"]], (
+        "the kept message is left out"
+    )
 
 
 @pytest.mark.asyncio
@@ -1024,7 +1025,9 @@ async def test_a_summary_makes_an_old_message_findable_by_its_words() -> None:
             "message_read", {"message_id": 1}, meta=conversation_meta("jack")
         )
         found = await client.call_tool(
-            "message_search", {"keywords": ["quarterly"]}, meta=conversation_meta("jack")
+            "message_search",
+            {"keywords": ["quarterly"]},
+            meta=conversation_meta("jack"),
         )
 
     assert wrote.data == {"status": "updated", "message_id": 1}
@@ -1057,7 +1060,9 @@ async def test_an_annotation_keeps_the_half_it_did_not_name() -> None:
         )
         tags_only = await client.call_tool("message_read", {"message_id": 1}, meta=meta)
         await client.call_tool(
-            "message_summarize", {"message_id": 1, "summary": "the annual plan"}, meta=meta
+            "message_summarize",
+            {"message_id": 1, "summary": "the annual plan"},
+            meta=meta,
         )
         summary_only = await client.call_tool(
             "message_read", {"message_id": 1}, meta=meta
@@ -1124,7 +1129,10 @@ async def test_a_captured_annotation_lands_on_the_runs_answer_row() -> None:
         ]
 
     assert [row["kind"] for row in rows] == ["tool_call", "user", "tool_call", "answer"]
-    assert (rows[-1]["summary"], rows[-1]["tags"]) == ("the weather answer", "weather,sun")
+    assert (rows[-1]["summary"], rows[-1]["tags"]) == (
+        "the weather answer",
+        "weather,sun",
+    )
     assert all(row["summary"] == "" and row["tags"] == "" for row in rows[:-1])
 
 
@@ -1181,11 +1189,11 @@ async def test_a_read_of_a_conversation_that_was_never_written_creates_nothing()
     """**A removed subagent is a name with no record, and a read must not revive it.**
 
     `agent_dir` makes a conversation's directory, and `MessageStore` makes its file,
-    so a `restore`, a browse or a search against a stale name used to leave a
-    directory with no `subagent.yaml` behind — which `subagent_create` and
-    `subagent_remove` then both refuse until somebody cleans the filesystem by
-    hand.  A conversation that has genuinely never run is the same absent file,
-    and the empty answer is the honest one for both.
+    so a read against a stale name must not create either: a directory with no
+    `subagent.yaml` behind would then make `subagent_create` and `subagent_remove`
+    both refuse until somebody cleans the filesystem by hand.  A conversation
+    that has genuinely never run is the same absent file, and the empty answer is
+    the honest one for both.
     """
     async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
         restored = await client.call_tool(
@@ -1202,7 +1210,9 @@ async def test_a_read_of_a_conversation_that_was_never_written_creates_nothing()
         )
         with pytest.raises(ToolError, match="no message 1"):
             await client.call_tool(
-                "message_read", {"message_id": 1}, meta=conversation_meta("jack", "ghost")
+                "message_read",
+                {"message_id": 1},
+                meta=conversation_meta("jack", "ghost"),
             )
 
     assert restored.data == {
@@ -1287,7 +1297,6 @@ async def test_a_restore_replays_the_keep_list_in_its_order() -> None:
     assert messages[0] == SYSTEM
     assert [m.get("_mid") for m in messages] == [None, *[str(mid) for mid in ids]]
     assert [m["content"] for m in messages[1:]] == ["first", "one", "second", "two"]
-    assert "[TURN:" not in json.dumps(messages), "no footnote rides a restored row"
 
 
 @pytest.mark.asyncio
@@ -1310,9 +1319,7 @@ async def test_a_restore_keeps_the_lists_order_and_not_the_rowids() -> None:
 
     messages = answer.data["messages"]
     assert answer.data["state"] == {"kept": list(reversed(ids))}
-    assert [m.get("_mid") for m in messages[1:]] == [
-        str(mid) for mid in reversed(ids)
-    ]
+    assert [m.get("_mid") for m in messages[1:]] == [str(mid) for mid in reversed(ids)]
     assert [m["content"] for m in messages[1:]] == ["2", "second", "1", "first"]
 
 
@@ -1407,9 +1414,9 @@ async def test_the_rebuild_uses_the_callers_homes_config(
     """A shared context daemon serves every home, and models are per home.
 
     The decision model's model reference comes from the caller's conversation,
-    but the daemon resolved it against the config it started with — a
-    `ConfigError` in a second home, swallowed as "keep the context", so recall
-    never ran there.
+    so the daemon must resolve it against the caller's home config: resolving it
+    against the config it started with would raise a `ConfigError` in a second
+    home, swallowed as "keep the context", so recall would never run there.
     """
     seen: list[Any] = []
 
@@ -1717,7 +1724,8 @@ async def test_a_recall_does_not_bring_back_a_message_already_kept() -> None:
             client,
             state={"kept": [ids[0], ids[1]]},
             messages=_hold(
-                _saved(ids[0], "user", "trump 工具"), _saved(ids[1], "assistant", "计算")
+                _saved(ids[0], "user", "trump 工具"),
+                _saved(ids[1], "assistant", "计算"),
             ),
         )
 
@@ -1753,7 +1761,8 @@ async def test_a_recall_does_not_bring_back_a_message_the_decision_dropped() -> 
             client,
             state={"kept": [ids[0], ids[1]]},
             messages=_hold(
-                _saved(ids[0], "user", "trump 工具"), _saved(ids[1], "assistant", "计算")
+                _saved(ids[0], "user", "trump 工具"),
+                _saved(ids[1], "assistant", "计算"),
             ),
         )
 
@@ -1893,7 +1902,9 @@ async def test_a_recall_runs_on_a_sentence_when_the_query_has_no_term() -> None:
             screen=Screen(),
         )
     ) as client:
-        ids = await _seed(client, "jack", ("trump first", "计算"), ("工具 second", "测试"))
+        ids = await _seed(
+            client, "jack", ("trump first", "计算"), ("工具 second", "测试")
+        )
         answer = await _rebuild(
             client,
             state={"kept": [ids[2], ids[3]]},
@@ -1961,7 +1972,9 @@ async def test_a_recall_bound_the_grammar_does_not_know_keeps_the_context_and_na
         build_server(
             default_config(),
             embedder=EMBEDDER,
-            ask=Replies('{"keep": [], "recall": {"query": "one", "since": "whenever"}}'),
+            ask=Replies(
+                '{"keep": [], "recall": {"query": "one", "since": "whenever"}}'
+            ),
         )
     ) as client:
         await _seed(client, "jack", ("one", "1"))
@@ -2160,11 +2173,11 @@ async def test_a_context_list_that_cannot_be_written_fails_the_rebuild(
 ) -> None:
     """The list is authoritative, so a publish that did not land must not pass.
 
-    The in-memory rebuild used to be returned with only a warning while the
-    *persisted* list — the state a restart replays — did not move, so the next
-    start came back a message short, silently.  The caller adopts this answer as
-    its context, so returning it while the write failed leaves the two
-    disagreeing; the write is now unguarded and the failure reaches the caller.
+    Returning an in-memory rebuild with only a warning while the *persisted*
+    list — the state a restart replays — does not move would leave the next
+    start a message short, silently.  The caller adopts this answer as its
+    context, so returning it while the write failed leaves the two disagreeing;
+    the write is unguarded and the failure reaches the caller.
     """
 
     def refuse(self, value, **kwargs):
@@ -2352,13 +2365,15 @@ async def test_the_second_keep_sees_the_complete_context_kept_then_recalled(
         "the first-keep rows lead, then the recalled ones in hit-rank order"
     )
     assert "trump one" in document
-    assert _LONG_ANSWER in document, "a recalled message travels whole, not as a preview"
+    assert _LONG_ANSWER in document, (
+        "a recalled message travels whole, not as a preview"
+    )
     assert "the current question" in document, "the running row is carried with them"
     assert [m.get("_mid") for m in data["messages"]] == [None, "1", None]
     said = [record.getMessage() for record in caplog.records]
     assert any(
         line.startswith("message_screen_decided")
-        and "offered=3 dropped=2 kept=[\"1\"] status=ok" in line
+        and 'offered=3 dropped=2 kept=["1"] status=ok' in line
         for line in said
     ), said
 
@@ -2797,11 +2812,10 @@ async def test_a_stalled_decision_stream_fails_at_the_stall_watchdog(
 ) -> None:
     """No chunk for `work.stall` fails with the loop's own stall error.
 
-    The context plugin's decision calls had no watchdog, so a quiet provider
-    held the whole rebuild until the agent's 300 s RPC clock gave up with a
-    bare transport timeout.  Now the call fails at the same `work.stall`
-    boundary the run's own model calls do, and the caller's fail-open path
-    reports it.
+    The context plugin's decision calls must fail on a quiet provider at the
+    same `work.stall` boundary the run's own model calls do, rather than
+    holding the whole rebuild until the agent's 300 s RPC clock gives up with a
+    bare transport timeout; the caller's fail-open path reports it.
     """
     monkeypatch.setattr(context_server._T.timeouts.work, "stall", 0.05)
     fake = _FakeChatClient(delay=5.0)
@@ -2851,7 +2865,7 @@ async def test_a_model_answer_carrying_nothing_is_refused_not_read_as_empty() ->
 
     `StreamChatResult.from_wire(None)` builds a result with no text, so a model
     server from another build reached the decision path as "the model answered
-    with nothing" and every rebuild for the rest of the session kept its
+    with nothing" and every rebuild for the rest of the conversation kept its
     context — pointing whoever read the log at the model's output rather than at
     the transport.  `slife.clients.model` raises for this on the loop's own hop,
     and this is the same check with the same sentence.
@@ -2950,8 +2964,8 @@ async def test_an_old_schema_is_refused_where_it_is_used() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_previous_schema_run_table_is_refused_with_the_migration() -> None:
-    """A file that holds the previous schema's `run` table is migrated, not read."""
+async def test_a_foreign_run_table_is_refused() -> None:
+    """A file that holds another schema's `run` table is refused, not read."""
     stale = agent_dir("jack") / "messages.db"
     with sqlite3.connect(stale) as connection:
         connection.execute("CREATE TABLE run (id INTEGER PRIMARY KEY, prompt TEXT)")
@@ -2962,7 +2976,7 @@ async def test_a_previous_schema_run_table_is_refused_with_the_migration() -> No
 
     message = str(refused.value)
     assert str(stale) in message
-    assert "migrate_turns_to_messages" in message
+    assert "delete it" in message
 
 
 @pytest.mark.asyncio
@@ -2973,9 +2987,9 @@ async def test_a_start_does_not_read_another_homes_config(tmp_path) -> None:
     refuses; that is its business until a call is made for it.  The call is
     where the refusal belongs, and it names the file.
 
-    This is the failure that was seen: a dev checkout, whose own config was
-    valid, would not start because a recorded production home's config had
-    drifted a release behind — and the sentence did not even say which file.
+    Without the rule, a dev checkout whose own config is valid would not start
+    because a recorded production home's config had drifted a release behind —
+    and the sentence would not even say which file.
     """
     old = tmp_path / "old-home"
     config_file(old, "default: not-a-section\n")
@@ -3023,10 +3037,9 @@ async def test_a_failed_decision_is_logged_with_its_reason(
         await _seed(client, "jack", ("one", "1"))
         answer = await _rebuild(client, state={"kept": [1, 2]})
 
-    assert (
-        "message_select_failed reason=RuntimeError: the model server is down"
-        in [record.getMessage() for record in caplog.records]
-    )
+    assert "message_select_failed reason=RuntimeError: the model server is down" in [
+        record.getMessage() for record in caplog.records
+    ]
     assert "RuntimeError: the model server is down" in answer.data["decision"]
     assert answer.data["state"] == {"kept": [1, 2]}
 
@@ -3080,9 +3093,7 @@ async def test_the_decisions_fields_are_logged(caplog) -> None:
         answer = await _rebuild(client, state={"kept": [1, 2]})
 
     said = [record.getMessage() for record in caplog.records]
-    decided = next(
-        line for line in said if line.startswith("message_select_decided ")
-    )
+    decided = next(line for line in said if line.startswith("message_select_decided "))
     assert "pages=1 in_hand=3 kept=1 " in decided, decided
     assert 'keep=["cur.0"] recall={"query": null, ' in decided, decided
     recall = json.loads(decided.partition("recall=")[2])
@@ -3090,5 +3101,3 @@ async def test_the_decisions_fields_are_logged(caplog) -> None:
     assert any(line.startswith("message_recall_funnel ") for line in said)
     assert any(line.startswith("message_screen_decided ") for line in said)
     assert answer.data["state"] == {"kept": []}
-
-

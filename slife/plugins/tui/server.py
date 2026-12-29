@@ -18,23 +18,23 @@ online, a run was cancelled — so it is drawn where every such line is drawn
 (`ChatView.add_note`, `slife.libs.harness.notes`) and the conversation never learns of
 it.  Same stream, same acknowledgement, one branch at the far end.
 
-**This is a plugin, and the window is a client of it.**  It used to be the one
-server here that was not: the window served it in-process, on a `tui:` section
-of its own, and `slife-wechat` dialled that address.  That made the address one
-per *machine*, so a call could not say which window it meant — with two windows
-open, the second one silently failed to bind and could never be reached.  Now it
-is started and shared by the launcher like every other plugin (`slife.libs.host.launcher`,
-`Config.plugins`), and what it holds is **a session per agent**: the agent is the
-key, exactly as a WeChat login is keyed by agent (`slife.plugins.wechat.server`), so two
-windows are two sessions and each is addressed by name.
+**This is a plugin, and the window is a client of it.**  It is started and
+shared by the launcher like every other plugin (`slife.libs.host.launcher`,
+`Config.plugins`) rather than served in-process by the window on a `tui:`
+section of its own: a single address per *machine* would leave a call unable to
+say which window it meant — with two windows open, the second one would
+silently fail to bind and could never be reached.  What it holds is **a session
+per agent**: the agent is the key, exactly as a WeChat login is keyed by agent
+(`slife.plugins.wechat.server`), so two windows are two sessions and each is
+addressed by name.
 
 **A session is an open call, and that is what keeps the message off a queue.**  A
 window calls `attach` when it mounts and holds it for its life; the plugin pushes
 each handed-over message down that call as a progress notification, and the
 window's handler hands it to `deliver` — the same method its own typing goes
-through.  There is deliberately **no inbox to poll**: SDD §9.1 records why that
-seam went, since a message that becomes a run in the window is worth more than
-one that becomes a row somewhere else.  Holding the call open is also what
+through.  There is deliberately **no inbox to poll**: SDD §9.1 records why,
+since a message that becomes a run in the window is worth more than one that
+becomes a row somewhere else.  Holding the call open is also what
 makes a session self-cleaning — a window that dies takes its stream with it,
 which cancels the handler behind it, which is the detach.
 
@@ -346,9 +346,9 @@ def build_server(_config: Config | None = None) -> FastMCP:
             # the default is ERROR — so a readiness probe that asks "is a window
             # there yet?" wrote an ERROR traceback-shaped line every two
             # seconds until one was, turning a normal cold start's log into
-            # something that reads like a fault.  The caller is told exactly
-            # what it was told before; only the server's own copy is demoted,
-            # and the caller's INFO line is where this fact is recorded.
+            # something that reads like a fault.  The caller gets the message
+            # anyway; only the server's own copy is demoted, and the caller's
+            # INFO line is where this fact is recorded.
             raise ToolError(
                 f"{NO_WINDOW} {agent}'s conversation; "
                 f"start `slife --agent {agent}` and hand it over again",
@@ -514,8 +514,8 @@ def build_server(_config: Config | None = None) -> FastMCP:
             session.signatures.pop(handover.ticket, None)
             # **A person who did not answer is not a person who said no.**
             # `reached` is what tells the writer to keep the request for the
-            # next attended join; without it a slow reader's silence settled
-            # the task `rejected` and the signature was gone.
+            # next attended join; without it a slow reader's silence would
+            # settle the task `rejected` and the signature would be gone.
             return {
                 "approved": False,
                 "reason": "the person did not answer the signature in time",

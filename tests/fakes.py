@@ -64,7 +64,7 @@ class ListObserver:
 class RaisingObserver:
     """An observer that fails on every event.
 
-    Exists to prove the loop survives a broken UI: a turn that returns the right
+    Exists to prove the loop survives a broken UI: a run that returns the right
     answer while nobody is watching is the behaviour under test.
     """
 
@@ -90,7 +90,7 @@ class ScriptedTurn:
 class FakeBackend:
     """An :class:`~slife.libs.model.base.LLMBackend` that replays a script.
 
-    Each call to :meth:`stream` consumes the next scripted turn.  Running off
+    Each call to :meth:`stream` consumes the next scripted run.  Running off
     the end raises rather than looping or returning empty: a test that makes
     more model calls than it scripted has a bug, and a silent empty response
     would turn that bug into a confusing assertion failure somewhere else.
@@ -120,7 +120,7 @@ class FakeBackend:
 
     async def _result(self, turn: ScriptedTurn) -> StreamChatResult:
         # Awaited after the chunk loop by the real caller; the sleep here is
-        # what lets a cancellation test interrupt a turn that is still going.
+        # what lets a cancellation test interrupt a run that is still going.
         if turn.delay:
             await asyncio.sleep(turn.delay)
         return turn.result
@@ -132,7 +132,7 @@ def text_turn(
     chunks: list[str] | None = None,
     delay: float = 0.0,  # timeouts: the value this test is built around, not a budget
 ):  # timeouts: the value this test is built around, not a budget
-    """A scripted turn that answers with text and calls no tools.
+    """A scripted run that answers with text and calls no tools.
 
     `chunks` defaults to splitting the text one character at a time, which is
     the worst case for the streaming path and therefore the useful default.
@@ -621,14 +621,9 @@ class FailingEmbedder:
 def upstream_server() -> FastMCP:
     """A stand-in for somebody else's MCP server.
 
-    **Here rather than in the module that used to own it.**  `test_toolhub.py`
-    defined it and `tests/plugins/agent/test_server.py` reached for it with a
-    bare `from test_toolhub import …` — an import that only resolves once that
-    file's *directory* has been put on `sys.path`, which pytest does when it
-    collects the module.  In a full run it always had been; in a targeted run
-    (`pytest tests/plugins/agent`) it had not, and the test died with
-    `ModuleNotFoundError`.  A double two modules need belongs where the other
-    shared ones are.
+    **Here rather than in a test module.**  A double two modules need belongs
+    where the other shared ones are, so every test can import it without
+    depending on another test module's directory being on `sys.path`.
     """
     server = FastMCP("upstream")
 
@@ -655,7 +650,7 @@ def upstream_server() -> FastMCP:
 #: `embeddings:` are the sections a file does not inherit** (SDD §4.1), so a
 #: home needs at least these; everything else is left out and takes its built-in
 #: default.  Both rows are `default_config()`'s, so a test that reads this file
-#: gets the configuration the suite had before the sections were required.
+#: gets the default configuration with those sections spelled out.
 A_HOME_CONFIG = """\
 providers:
   deepseek:
@@ -824,12 +819,11 @@ def a_home(directory: Path) -> Path:
 def config_file(data_dir: Path, text: str) -> Path:
     """Write one config file where the loader will look for it, in a home.
 
-    **One copy, because four modules had one each.**  Four test modules write a
-    `slife.yaml` into the isolated data directory before building a server over
-    it, and each had grown its own four-line function to do it (three called
-    `write_config`, one `config_on_disk`).  What each of those really owns is its
-    own `CONFIG` text, so each keeps one line — a `partial` binding that default
-    — and the writing happens here.
+    **One copy for every module that writes a home config.**  A test module
+    writes a `slife.yaml` into the isolated data directory before building a
+    server over it, and what it really owns is its own `CONFIG` text, so each
+    keeps one line — a `partial` binding that default — and the writing happens
+    here.
 
     **The guide goes beside it** (`a_home`), because a config written by a test
     is meant to stand in for a home — a directory with one document and not the
@@ -864,7 +858,7 @@ def plugin_transports(
 
     **Five are the real servers**, because the hub is not merely a client of
     them — each is the only process that knows something the hub has to ask
-    for.  `context` holds the turn log, on the deterministic `StubEmbedder`, so
+    for.  `context` holds the message log, on the deterministic `StubEmbedder`, so
     a test gets the real merge, the real search and the real budget with no
     embedding endpoint behind them.  `skills-server` and `cli-server` are where
     the rows in a default config come from, and `mcp-tools` and `restapi-tools`
@@ -938,7 +932,7 @@ async def wait_until_settled(hub: Any, *, timeout: float = 60.0) -> None:
     runner slow enough to exceed that bound answers with a source that is still
     connecting or has just failed an attempt — and a test that reads the
     catalogue there sees a half-written one, or is refused outright.  The bound
-    is the design (a turn must not wait for an `npx`), so a test that needs the
+    is the design (a run must not wait for an `npx`), so a test that needs the
     whole catalogue waits for it explicitly rather than assuming the machine was
     fast.
 
@@ -992,12 +986,10 @@ _OPERATORS = {
 def evaluate(expression: str) -> int | float:
     """The four operations, for tests that want *a* tool and not a calculator.
 
-    `calc` used to be served by `slife.builtins`, and two test modules used its
-    evaluator to build a local tool whose result they can assert (`2+2` is `4`)
-    and whose failure they can provoke (`1/0` raises `ZeroDivisionError`).  The
-    plugin is gone and the evaluator went with it; this is the little of it those
-    tests need — no security bounds, because the only expression it ever sees is
-    a test's own.
+    Tests use this evaluator to build a local tool whose result they can assert
+    (`2+2` is `4`) and whose failure they can provoke (`1/0` raises
+    `ZeroDivisionError`) — no security bounds, because the only expression it
+    ever sees is a test's own.
     """
 
     def walk(node: ast.AST) -> int | float:

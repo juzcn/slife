@@ -104,12 +104,12 @@ The tool result is the renderer's action:
 
 ## After the answer
 
-The action's `context` is what the user chose. Continue the turn with it — read
+The action's `context` is what the user chose. Continue the run with it — read
 the value, call another tool, or reply. If the user cancelled, say so and ask
 whether they want to try again; do not call the same surface unchanged.
 
-Only a turn with a watched terminal window can answer one. A WeChat, peer,
-scheduled, or subagent turn has nobody to draw it on; the call is refused, so
+Only a run with a watched terminal window can answer one. A WeChat, peer,
+scheduled, or subagent run has nobody to draw it on; the call is refused, so
 use plain text there.
 
 ## Recipes

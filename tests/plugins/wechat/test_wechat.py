@@ -166,13 +166,13 @@ class Delivery:
     """What the plugin says to the agent, recorded rather than run.
 
     The other seam, and the one that makes this testable as a *plugin*: what is
-    asserted is what would have become a turn, with no agent server, no
+    asserted is what would have become a run, with no agent server, no
     conversation and no model anywhere.
     """
 
     def __init__(self) -> None:
         self.prompts: list[tuple[str, str]] = []
-        #: A test that wants a turn still running when it looks sets this.
+        #: A test that wants a run still running when it looks sets this.
         self.gate: asyncio.Event | None = None
 
     async def __call__(self, agent: str, prompt: str) -> None:
@@ -280,8 +280,8 @@ async def ask(client: Client, tool: str, agent: str = "jack", **arguments: Any) 
 
     `result.data` is the object FastMCP parsed out of the tool's JSON — the
     answer itself, so an assertion built on it is about a fact rather than about
-    the sentence that used to carry that fact.  A refusal raises `ToolError`,
-    which is what the tests about refusals assert.
+    a sentence carrying that fact.  A refusal raises `ToolError`, which is what
+    the tests about refusals assert.
     """
     result = await client.call_tool(
         tool, arguments, meta=conversation_meta(agent) if agent else None
@@ -405,12 +405,12 @@ async def test_a_login_whose_save_failed_still_polls(
 ) -> None:
     """**The loop is the login; the file is its record for the next start.**
 
-    `save_session` ran before `watch`, so a full disk at the confirmation left
-    a valid token with nothing polling it: `ready` short-circuits on the token,
-    no later call starts the loop, and `wechat_check_status` answered
+    If `save_session` runs before `watch`, a full disk at the confirmation
+    leaves a valid token with nothing polling it: `ready` short-circuits on the
+    token, no later call starts the loop, and `wechat_check_status` answers
     `connected` with `polling` false and an empty error — a zombie with no
-    visible cause and no recovery.  The loop now starts first, the failed save
-    is a warning naming the file, and the next cursor write saves it again.
+    visible cause and no recovery.  The loop starts first, the failed save is a
+    warning naming the file, and the next cursor write saves it again.
     """
     bridge = Bridge()
     bridge.scan = {
@@ -460,12 +460,12 @@ async def test_a_login_whose_save_failed_still_polls(
 async def test_a_watch_that_cannot_poll_ends_the_login_rather_than_waiting(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """**Every exit from the watch is a state, and the raising one was not.**
+    """**Every exit from the watch is a state, including the raising one.**
 
-    A poll that failed killed the spawned task: `qr_state` stayed `waiting` and
-    `wechat_check_status` went on telling the model that a login QR was waiting
-    to be scanned — by a watch that had already died, so it could wait for ever
-    and the person would be told to scan again and again.  The login ends
+    A poll that fails would kill the spawned task: `qr_state` stays `waiting`
+    and `wechat_check_status` goes on telling the model that a login QR is
+    waiting to be scanned — by a watch that has already died, so it could wait
+    for ever and the person be told to scan again and again.  The login ends
     instead, naming what happened.
     """
     bridge = Bridge()
@@ -496,9 +496,10 @@ async def test_a_refreshed_qr_is_handed_out_by_the_status(
 ) -> None:
     """An expired code is replaced in the background, and the new one is reachable.
 
-    `_qr_follow` fetched a fresh code and watched it, but the code itself was
-    handed only to the watch: `wechat_check_status` kept saying `waiting` about
-    a code nobody could show, and the person's only code was the expired one.
+    `_qr_follow` fetches a fresh code and watches it, and the code itself must
+    be handed to the status too: otherwise `wechat_check_status` keeps saying
+    `waiting` about a code nobody can show, and the person's only code is the
+    expired one.
     """
     bridge = Bridge()
     made = rig(monkeypatch, bridge=bridge)
@@ -639,7 +640,7 @@ def test_the_qr_is_drawn_as_something_that_can_be_scanned() -> None:
     assert set(drawn) & {"█", "▀", "▄"}
 
 
-# --- messages become turns ----------------------------------------------------
+# --- messages become runs ----------------------------------------------------
 
 
 def test_the_marker_a_person_is_shown_is_not_the_one_the_model_reads() -> None:
@@ -678,7 +679,7 @@ def test_unwrapping_takes_a_leader_and_leaves_everything_else() -> None:
 async def test_a_message_becomes_a_turn_with_the_marker(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """**The plugin delivers its own turns**, which is what replaced the drain.
+    """**The plugin delivers its own runs.**
 
     The prompt carries the peer and the conversation's token in a marker whose
     JSON keys are `wechat_send_message`'s argument names, so that replying is
@@ -705,7 +706,7 @@ def test_the_dedup_window_evicts_by_last_sighting(limit: int) -> None:
     The window's insertion order is its eviction order.  A key the bridge
     re-serves is seen again, so its window starts again — leaving it at its
     original position let a burst evict a key that was still inside its TTL,
-    and the next re-delivery of it became a second turn.
+    and the next re-delivery of it became a second run.
     """
     window = wechat.Window(window=60.0, limit=limit)
     seen = ["a", "b", "c"][:limit]
@@ -746,7 +747,7 @@ async def test_a_redelivery_is_dropped_and_a_real_repeat_is_not(
         await until(lambda: made.bridge.polls() >= 4)
         assert len(made.delivery.prompts) == 1
 
-        # And now two *new* identical texts together, which are two messages.
+        # And then two *new* identical texts together, which are two messages.
         made.bridge.messages = []
         await until(lambda: made.bridge.polls() >= 5)
         made.bridge.messages = [message("收到"), message("收到")]
@@ -796,12 +797,12 @@ async def test_a_photo_is_skipped_without_burning_the_conversation(
 async def test_the_typing_hint_is_up_until_the_reply(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Somebody holding the phone is told so for as long as the turn runs.
+    """Somebody holding the phone is told so for as long as the run lasts.
 
-    The hand-over returning is the turn *starting*: the window runs it after
+    The hand-over returning is the run *starting*: the window runs it after
     the words are down its stream.  Taking the hint down there would take it
     down before the agent read the message, so the reply is the stop — and the
-    keep-alive's own lifetime is the bound for a turn that never answers.
+    keep-alive's own lifetime is the bound for a run that never answers.
     """
     signed_in("jack")
     made = rig(monkeypatch)
@@ -852,7 +853,7 @@ async def test_the_typing_ticket_is_minted_for_the_peer(
 async def test_a_cursor_write_does_not_restamp_the_login(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The bug this would have been, and why the age is kept apart.
+    """Why the age is kept apart.
 
     The cursor is written whenever it moves — every few seconds — and the login
     expires on `saved_at`.  A writer that stamped `saved_at` as it wrote would
@@ -882,9 +883,9 @@ async def test_a_cursor_that_could_not_be_written_is_said_out_loud(
 
     The file is the only thing that tells a restart where the stream had got to,
     so a write that failed leaves the bridge's whole replay window to be
-    re-ingested and answered as fresh turns.  That was a `debug` line — the one
-    level an operator never reads — and it is a warning naming the file now,
-    with `persisted` left where it was so the next poll tries again.
+    re-ingested and answered as fresh runs.  It is a warning naming the file —
+    not a `debug` line, the one level an operator never reads — with `persisted`
+    left where it was so the next poll tries again.
     """
     signed_in("jack")
     made = rig(monkeypatch)
@@ -974,10 +975,11 @@ async def test_a_failed_poll_is_a_warning_naming_the_session(
 ) -> None:
     """**A poll that failed is findable, not merely inferable.**
 
-    A poll failure was a `debug` line, so the only way to see that the loop had
-    stopped collecting was `last_error` inside a later `wechat_check_status` —
-    the fact was in the log all along, at the one level nobody reads.  The
-    warning names the session, and the loop still keeps going.
+    A poll failure must be a warning, not a `debug` line: at debug, the only way
+    to see that the loop had stopped collecting is `last_error` inside a later
+    `wechat_check_status` — the fact is in the log all along, at the one level
+    nobody reads.  The warning names the session, and the loop still keeps
+    going.
     """
     signed_in("jack")
     made = rig(monkeypatch)
@@ -1084,7 +1086,7 @@ async def test_a_reply_carries_the_peer_and_the_conversation(
     sent = made.bridge.sent[0]["msg"]
     assert (sent["to_user_id"], sent["context_token"]) == ("peer-1", "ctx-1")
     assert sent["item_list"][0]["text_item"]["text"] == "在的"
-    # The indicator comes down with the reply rather than with the turn: a model
+    # The indicator comes down with the reply rather than with the run: a model
     # that has answered and keeps working should stop looking busy.
     assert 2 in made.bridge.typing
 
@@ -1192,9 +1194,9 @@ async def test_the_message_is_handed_to_the_window_with_its_channel(
     """The delivery goes to the terminal, and says which channel it came in on.
 
     Both halves matter and they are the same fact: the window runs these words as
-    if the person typed them, so the turn's channel is what tells the model — and
+    if the person typed them, so the run's channel is what tells the model — and
     the bubble — that these came off a phone.  Nothing here parses it; it is
-    recorded with the turn and shows in the footnote.
+    recorded with the run and shows in the footnote.
     """
     seen: dict[str, Any] = {}
 
@@ -1321,11 +1323,11 @@ async def test_a_window_that_is_not_there_fails_the_hand_over(
 async def test_logging_out_forgets_the_login_and_the_scan(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """And the QR state goes with it, which is a fix rather than tidiness.
+    """And the QR state goes with it, which is a rule rather than tidiness.
 
     A status read asks about a pending scan *first*, so a `confirmed` left over
-    from the login just ended reported a scan still waiting — and told the model
-    to wait for one that had already happened.
+    from the login just ended would report a scan still waiting — and tell the
+    model to wait for one that has already happened.
     """
     signed_in("jack")
     made = rig(monkeypatch)
@@ -1353,10 +1355,11 @@ async def test_a_login_that_could_not_be_removed_is_not_reported_as_gone(
 ) -> None:
     """**"The saved login is gone" is a promise the next start keeps for you.**
 
-    `clear_session` suppressed the unlink failure and answered `False`, which
-    every caller threw away — so the tool said the login was gone over a file
-    still on disk, and the next start adopted the account the logout was asked
-    to end.  The answer now says what actually happened, with the path to remove.
+    `clear_session` suppresses the unlink failure and answers `False`; a caller
+    that threw that away would leave the tool saying the login was gone over a
+    file still on disk, and the next start adopting the account the logout was
+    asked to end.  The answer says what actually happened, with the path to
+    remove.
     """
     signed_in("jack")
     made = rig(monkeypatch)
@@ -1421,7 +1424,7 @@ async def test_a_resume_that_could_not_run_at_all_is_said(
 
     `_resume` swallows everything, and it runs from a spawned task whose only
     reporter is `_spawn`'s callback — so a fourth failure, past the three
-    `_adopt` tells apart (too old, refused, unreachable), was invisible: no
+    `_adopt` tells apart (too old, refused, unreachable), would be invisible: no
     note, no line, and a status read that says "not connected" about a login
     nobody tried to take up.  The swallow stays (a boot must not take the
     plugin down); the silence does not.
@@ -1528,10 +1531,10 @@ async def test_a_second_login_of_the_same_account_retires_the_first(
     second agent with the same phone retires the older login, and the retired one
     is answered `{"errcode": -14, "errmsg": "session timeout"}` — instantly, to
     its polls and to its sends.  That is a rejection wearing a `200`, which is
-    what this module already has a name for; what it did not have was `errcode`.
-    Read as an empty poll the retired session kept its loop, kept a window
-    saying `online`, and reported sends the bridge had thrown away, which is
-    exactly the sound of a link that is fine and a channel that is not.
+    what this module already has a name for; reading it as an empty poll would
+    keep the retired session's loop alive, keep a window saying `online`, and
+    report sends the bridge had thrown away — exactly the sound of a link that
+    is fine and a channel that is not.
     """
     signed_in("jack")
     made = rig(monkeypatch)
@@ -1561,8 +1564,8 @@ async def test_a_retired_login_that_had_just_been_scanned_says_why(
     """The QR state left by a successful scan must not outlive the login.
 
     `status` reads `qr_state` before it reads a failed login, so a `confirmed`
-    left from the scan reported a scan still in progress with an empty error —
-    hiding the rejection `restore_note` had just written, indefinitely.
+    left from the scan would report a scan still in progress with an empty
+    error — hiding the rejection `restore_note` has just written, indefinitely.
     """
     bridge = Bridge()
     bridge.scan = {
@@ -1577,7 +1580,7 @@ async def test_a_retired_login_that_had_just_been_scanned_says_why(
     ) as client:
         await ask(client, "wechat_login")
         await until(lambda: session_path("jack").exists())
-        # The scan was confirmed and the poll loop is on the bridge; now another
+        # The scan was confirmed and the poll loop is on the bridge; then another
         # login of the same account retires it.  Wait for polls past the one
         # that read the envelope before asking.
         # Another login of the same account retires it.  The poll loop records
@@ -1697,11 +1700,11 @@ async def test_a_damaged_login_file_is_named_rather_than_read_as_no_login(
 ) -> None:
     """**A file that will not parse is damage, not the absence of a login.**
 
-    A torn cache answered `{}`, and the status sentence built from that said
-    "no login is saved" over a file that was right there — telling somebody who
-    had already scanned to scan a fresh code (SDD Appendix C).  The outcome is
-    kept, because a login is still had by scanning, but the file and its damage
-    are named in what the model reads, through `restore_note`.
+    A torn cache answering `{}` would make the status sentence built from that
+    say "no login is saved" over a file that is right there — telling somebody
+    who has already scanned to scan a fresh code (SDD Appendix C).  The outcome
+    is kept, because a login is still had by scanning, but the file and its
+    damage are named in what the model reads, through `restore_note`.
     """
     path = session_path("jack")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1726,8 +1729,8 @@ async def test_a_login_file_that_parses_to_a_non_mapping_is_damage_too(
     """A list parses, but it is not a login this build wrote.
 
     The only writer is `save_session`, which writes a mapping, so answering
-    `{}` with no note here told somebody who already scanned to scan a first
-    code — the same damage-read-as-absence the parse failure refuses.
+    `{}` with no note here would tell somebody who already scanned to scan a
+    first code — the same damage-read-as-absence the parse failure refuses.
     """
     path = session_path("jack")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1751,10 +1754,10 @@ async def test_a_bridge_that_is_unreachable_at_boot_is_retried(
 
     The launcher starts this plugin at boot, which is exactly when a network can
     be unreachable — and `try_restore_session` adopts the token *before* anything
-    confirms it.  So a validation that fails on the network used to leave a
-    client that reported itself logged in, and `ready` short-circuits on that:
-    nothing ever retried and the poll loop never started, while the status answer
-    said the link was merely quiet.  The token is let go instead (the *file* is
+    confirms it.  So a validation that fails on the network must not leave a
+    client that reports itself logged in: `ready` short-circuits on that,
+    nothing retries, and the poll loop never starts, while the status answer
+    says the link is merely quiet.  The token is let go instead (the *file* is
     not touched), so the next read re-reads it — which is what "keep retrying"
     has to mean to be worth saying.
     """
@@ -1787,10 +1790,10 @@ async def test_a_message_off_the_wire_is_handed_to_the_window(
 
     The tests above drive the delivery *seam* (`deliver=`), which is the poll
     loop's edge — and the window is reached by a method of this class *after* that
-    edge, so both halves were "tested" while disagreeing about the call.  That is
-    how a method whose name was already taken in this class replaced the poll
-    loop's own hand-over, and it left sending working (that path is a tool) while
-    receiving was dead (this one is not).
+    edge, so both halves could be "tested" while disagreeing about the call: a
+    method whose name is taken in this class would shadow the poll loop's own
+    hand-over, leaving sending working (that path is a tool) while receiving is
+    dead (this one is not).
 
     So this goes the whole way and nothing less: a message off the wire →
     `_queued` → the task `_answer` awaits → the window's `submit`.
@@ -1843,12 +1846,12 @@ async def test_a_message_off_the_wire_is_handed_to_the_window(
 async def test_a_hand_over_that_does_not_come_back_is_not_repeated(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """**A lost reply must not become two turns.**
+    """**A lost reply must not become two runs.**
 
     The window takes the message and the response is lost — a timeout inside
     `submit`, which is what `transport.window` bounds — so the words may already
     be down the stream.  Retrying on *any* exception is how one WeChat message
-    runs as two turns and draws two replies, the failure SDD §9.1 and §6.4 call
+    becomes two runs and draws two replies, the failure SDD §9.1 and §6.4 call
     worse than a late answer.  `slife.libs.harness.handover` classifies this as
     *unknown* rather than a refusal, so no retry is taken.
     """
@@ -1885,14 +1888,14 @@ async def test_a_hand_over_that_does_not_come_back_is_not_repeated(
 async def test_a_login_is_keyed_by_the_name_the_file_states(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """**The directory holds the sanitised name, so a login keyed by it was a
-    second key for one login.**
+    """**The directory holds the sanitised name, so keying a login by it would
+    make a second key for one login.**
 
     `a/b` saves to `agents/a_b/wechat.yaml`, but every other entry point — the
     tools, off the call's conversation id — uses `a/b`.  Keyed by the directory,
-    `start()` created `Session("a_b")` and the first tool call created a second
+    `start()` creates `Session("a_b")` and the first tool call creates a second
     `Session("a/b")` on the same token: two poll loops on one login, so every
-    message was delivered twice, one copy to a window that was not showing.
+    message is delivered twice, one copy to a window that is not showing.
     """
     signed_in("a/b")
     assert session_path("a/b").parent.name != "a/b", "the directory is sanitised"
@@ -1923,12 +1926,12 @@ async def test_one_login_is_one_session_however_the_home_is_spelled(
     "exactly as written" and `_for_the_wire` deliberately leaves an absolute
     path alone — while `_resume_login` keys by the directory `known_homes`
     answered with, which is `Path.resolve()`d.  Both read the *same file*
-    (`agent_dir` resolves the two to one directory), so the mismatch is
-    invisible everywhere except in the key — and what it bought was a second
+    (`agent_dir` resolves the two to one directory), so the mismatch would be
+    invisible everywhere except in the key — and what it would buy is a second
     `Session` for one login, which is a second `ready()` → `_adopt` →
     `try_restore_session` on the same token and then a second `watch()`: two
     poll loops, each with its own cursor and its own `seen` window, handing every
-    inbound message to the conversation twice, two turns and two replies, one of
+    inbound message to the conversation twice, two runs and two replies, one of
     them to a window that is not showing.  That is the failure `AGENT_KEY` exists
     to prevent, arriving by the other door.
 
@@ -1966,9 +1969,8 @@ async def test_the_two_getupdates_readers_agree_about_a_rejection() -> None:
     ways**, and the envelope handling is shared so the two cannot come to disagree
     about what a rejection is — the failure this module's docstring was written
     about."""
-    # Both spellings of "no", because the second is how this came back after
-    # being fixed once: a retired login answers `errcode` / `errmsg`, and a
-    # reader that knew only `errno` read that as a healthy empty poll.
+    # Both spellings of "no": a retired login answers `errcode` / `errmsg`, and
+    # a reader that knew only `errno` would read that as a healthy empty poll.
     for envelope in (
         {},
         {"errno": 11000, "error": "token revoked"},
@@ -1993,12 +1995,12 @@ async def test_the_two_getupdates_readers_agree_about_a_rejection() -> None:
 
 @pytest.mark.asyncio
 async def test_a_body_that_is_not_json_is_a_broken_link_not_an_empty_poll() -> None:
-    """**The third way to fail**, which used to read as the second.
+    """**The third way to fail**, which must not read as the second.
 
     A proxy's error page and a captive portal arrive as a `200` carrying HTML.
-    Decoded to `{}` that was the same answer as an empty poll — no envelope, so
-    `last_error` was cleared and the session validated — and the model was told
-    about a connected bridge by whatever had answered instead of it.
+    Decoded to `{}` that would be the same answer as an empty poll — no
+    envelope, so `last_error` is cleared and the session validated — and the
+    model is told about a connected bridge by whatever answered instead of it.
     """
     bridge = Bridge()
     bridge.raw = "<html><body>502 Bad Gateway</body></html>"

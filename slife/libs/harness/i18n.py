@@ -130,7 +130,7 @@ def set_language(lang: str) -> None:
 #: differently from English is a value change rather than a code change.
 _STRINGS: dict[str, dict[str, str]] = {
     # ── the harness's own lines (`slife.libs.harness.notes`) ──────────────────────
-    # The count of runs, in the two spellings the notes below are written in.
+    # The count of messages, in the two spellings the notes below are written in.
     "message_one": {
         "en": "{n} message",
         "zh": "{n} 条消息",
@@ -144,9 +144,6 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "restored {messages}",
         "zh": "已恢复 {messages}",
     },
-    # What one run's context decision chose to run on.  Two counts that are not
-    # the same number: what it kept of the conversation in hand, and how many
-    # earlier runs it went to the log for.
     # The trim's five lists, as the one sentence the transcript shows.  The
     # verdict a name carries is its list's, so each label is that verdict.
     "trim_unloaded": {
@@ -173,10 +170,6 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "nothing to unload",
         "zh": "没有可卸载的",
     },
-    # A recall that could not use its cross-encoder.  The status is the context
-    # server's (`"unavailable"`, `"failed"`, `"empty"`); the sentence is the
-    # window's, and it says what the person actually lost — the fused order
-    # stands in place of the ranker's.
     # A run the person stopped.
     "interrupted": {
         "en": "interrupted",

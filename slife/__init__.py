@@ -64,7 +64,7 @@ from __future__ import annotations
 #: daemon is.  Defined after the imports below, that read depends on nothing
 #: imported while this module's body ran ever reaching `protocol.py`; defined
 #: first, there is no order to get wrong.
-__version__ = "0.9.1"
+__version__ = "0.10.2"
 
 import argparse
 import json
@@ -135,14 +135,14 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     **And a flag is spelled the way it is written down**, which is
     `allow_abbrev=False` — argparse's default is the opposite, and it is worth
     knowing exactly what it buys and costs.  A prefix of a long option is taken
-    for that option when it is unambiguous, so `--headles` (a missing `s`) was
-    not a typo anybody was told about: it *was* `--headless`, and the stack came
-    up as though it had been asked for.  The cost of refusing is that a spelling
-    somebody has got used to stops working; what it buys is that a typo is a
-    usage error naming the flags rather than a command that ran, and that an
-    abbreviation which is unambiguous **today** cannot be broken by a longer flag
-    added beside it later — `--keep` would be two flags the day anything else
-    starts with those letters, and nobody would have been told to stop typing it.
+    for that option when it is unambiguous, so `--headles` (a missing `s`) would
+    silently become `--headless` and the stack would come up as though it had
+    been asked for.  The cost of refusing is that a spelling somebody has got
+    used to stops working; what it buys is that a typo is a usage error naming
+    the flags rather than a command that ran, and that an abbreviation which is
+    unambiguous **today** cannot be broken by a longer flag added beside it
+    later — `--keep` would be two flags the day anything else starts with those
+    letters, and nobody would have been told to stop typing it.
     """
     rest = list(sys.argv[1:] if argv is None else argv)
 
@@ -425,9 +425,8 @@ def _ensure(config: Config, config_path) -> int:
                 outcome.spec.name,
                 outcome.spec.url,
                 # `.value` and not the member: `Status` is a plain `Enum`, so
-                # `str` of it is `Status.CONFLICT` — which is what this line
-                # said until the timing work put a reader next to it.  Its two
-                # siblings below and in `_status` have always used the value.
+                # `str` of it is `Status.CONFLICT`; its two siblings below and
+                # in `_status` use the value.
                 outcome.status.value,
                 outcome.seconds,
             )
@@ -520,8 +519,8 @@ def _open_home() -> None:
     **the home's own shape is made** — `agents/`, `skills/` and `jobs/`, the
     parts of it that are not the config — because a client that has started an
     agent here and left no trace of it is a directory that looks like a mistake,
-    while every file the agent wrote went to the home the servers happened to be
-    started from.
+    while every file the agent writes would go to the home the servers happened
+    to be started from.
 
     One shape for a home and not half of one: `agents/` starts empty because no
     agent by a name this client did not use has anything in it, `skills/` starts
@@ -646,9 +645,9 @@ def _broker_settings(config: Config) -> list[Any]:
 
     **Both networks may be configured, and each has its own address.**  The
     local server starts `subagent.network`'s broker; reading only `peer_agent`
-    here left a local-only config's broker invisible to `status`, `down` and
-    `logs`.  The same address named by both sections is one broker, so it is
-    returned once.
+    here would leave a local-only config's broker invisible to `status`, `down`
+    and `logs`.  The same address named by both sections is one broker, so it
+    is returned once.
     """
     from slife.plugins.a2a.broker import log_url
 
@@ -876,9 +875,9 @@ def _down(config: Config, *, force: bool = False, everything: bool = False) -> i
         elif outcome.status is not Status.NOT_RUNNING:
             # **Anything reported is something running** — failed to stop,
             # running but not ours, in conflict — so "nothing running" after
-            # these lines would contradict the line above it.  The flag used to
-            # be set by STOPPED alone, and a `down` that could not stop a
-            # server ended by telling the operator nothing was there.
+            # these lines would contradict the line above it.  Setting the flag
+            # by STOPPED alone would end a `down` that could not stop a server
+            # by telling the operator nothing was there.
             anything = True
             _report(
                 "",
@@ -1107,8 +1106,8 @@ def _probe(
             # **The probe's loop needs socket callbacks.**  aiomqtt drives
             # paho through `loop.add_reader`/`loop.add_writer`, and Windows'
             # default Proactor loop implements neither: the connection's
-            # callbacks raised `NotImplementedError`, the request never left,
-            # and the probe timed out behind a wall of tracebacks.  The
+            # callbacks raise `NotImplementedError`, the request never leaves,
+            # and the probe times out behind a wall of tracebacks.  The
             # selector loop is the one that has both — the a2a plugin serves
             # on it for the same reason — and the factory changes this run's
             # loop only, not the process's policy (the TUI channel keeps the
@@ -1153,7 +1152,7 @@ def main(argv: list[str] | None = None) -> int:
         # ensured, so that a window is never opened in one language and finished
         # in another.  The import is here rather than at module scope for this
         # module's usual reason: `slife.libs.host.config` and the servers stay
-        # importable without a UI: the table lives in the libraries now
+        # importable without a UI: the table lives in the libraries
         # (`slife.libs.harness.i18n`), which needs nothing but the stdlib.
         from slife.libs.harness.i18n import set_language
 
@@ -1170,8 +1169,7 @@ def main(argv: list[str] | None = None) -> int:
         post, post_profile = post_reference(
             args.post or "", config.organization.profiles
         )
-        # **A post is the run's choice, and the charter must exist.**  The name
-        # this command is about to claim no longer has to be a post — an agent
+        # **A post is the run's choice, and the charter must exist.**  An agent
         # takes one with `--post coder.dev`, and the claim records it for the
         # servers that render the prompt and decide approvals.  A run without
         # `--post` is classic, which is never refused.  Only `run` starts an
@@ -1189,7 +1187,8 @@ def main(argv: list[str] | None = None) -> int:
 
         # **`status`, `down` and `logs` run before the model is resolved.**
         # They are what an operator runs to recover from a stale `default:`;
-        # resolving it first made those commands exit 2 without running at all.
+        # resolving it first would make those commands exit 2 without running
+        # at all.
         if args.command == "status":
             return _status(config, as_json=args.json)
         if args.command == "down":

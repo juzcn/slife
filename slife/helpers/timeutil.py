@@ -9,19 +9,19 @@ documentation repeats.
 `clock.py` writes the same timestamp format for the same reason: the same
 strings go into the same schema, so a window has to mean the same thing wherever
 it is read.  Two things are deliberately absent — `relativedelta` (see
-`_shift_months`) and the `granularity` argument that went with it, because
-slife has one kind of time column and it is a timestamp.
+`_shift_months`) and a `granularity` argument, because slife has one kind of
+time column and it is a timestamp.
 
 **A period word anchors to the period's edge, not to today.**
 `since=last month` is the first of last month and `until=last month` is its last
 day — the same word is two different instants, and neither is "today minus a
 month", which for a mid-month today lands twenty-odd days off.
 
-**Anything unrecognized raises.**  It used to pass through unchanged, on the
-theory that the SQL layer would reject it — and SQLite does not reject it:
+**Anything unrecognized raises.**  Passing it through unchanged, on the theory
+that the SQL layer would reject it, fails: SQLite does not reject it —
 `created_at >= '上个月'` is a string comparison that matches nothing, so a bound
-nobody understood produced the same empty answer as a real no-match.  That is
-the one outcome a window must never produce silently.
+nobody understood would produce the same empty answer as a real no-match.  That
+is the one outcome a window must never produce silently.
 """
 
 from __future__ import annotations
@@ -153,8 +153,8 @@ def _canonical(value: str) -> str | None:
     `YYYY-MM-DDTHH:MM:SS+HH:MM`, and `fromisoformat` accepts several other
     spellings of the same instant — `20261007`, `2026-W41-2` — which a model
     does write.  Compared as written, `20261007` is shorter than every row's
-    stamp and sorts *before* all of them: `since=20261007` matched nothing and
-    `until=20261007` matched everything, which is a window silently empty one
+    stamp and sorts *before* all of them: `since=20261007` matches nothing and
+    `until=20261007` matches everything, which is a window silently empty one
     way and silently unbounded the other.  The module's own rule is that
     anything it cannot place raises.
 
@@ -239,8 +239,8 @@ def normalize_bound(value: str, *, role: str = "since") -> str:
     # **A date-only bound is still a moment someone has to place.**  The
     # comparison readers give it the local day's offset (`instant_bound`), and
     # a year the platform's calendar conversion cannot restate — Windows fails
-    # from year 4000 — was an `OSError` out of a query rather than a bound this
-    # grammar refuses.  The string itself stays a date: text-prefix readers
+    # from year 4000 — would be an `OSError` out of a query rather than a bound
+    # this grammar refuses.  The string itself stays a date: text-prefix readers
     # still compare it as written.
     if "T" not in resolved:
         try:
@@ -256,9 +256,9 @@ def normalize_bound(value: str, *, role: str = "since") -> str:
     # `2026-10-07T09:31:02` means the second the wall clock in this zone read,
     # which is the column's own reckoning — but as a *string* it is a prefix of
     # the column's `2026-10-07T09:31:02+08:00` and sorts just before the instant
-    # it names.  That made `until` fall one second short (the run at the named
-    # second was excluded) while `since` did not, so two spellings of one instant
-    # gave two windows and the spelling a model is likeliest to write dropped the
+    # it names.  That makes `until` fall one second short (the run at the named
+    # second is excluded) while `since` does not, so two spellings of one instant
+    # give two windows and the spelling a model is likeliest to write drops the
     # run.  `at` attaches the local offset, which is the shape the column holds
     # and the only one where the comparison means the second it says.
     if "T" in resolved:

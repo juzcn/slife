@@ -1993,9 +1993,10 @@ def build_server(
         **The caller holds the session's lock.**  That is the same lock every
         connect and departure takes, so the mesh cannot be swapped under a call
         deciding whether it is up.  The section is read per use, but a member is
-        built once; without this an edit reached only members built afterwards,
-        and an existing one kept the old broker and namespace until a restart —
-        two members of one network talking past each other.  The old mesh is
+        built once; without this an edit would reach only members built
+        afterwards and an existing one would keep its old broker and namespace
+        until a restart — two members of one network talking past each other.
+        The old mesh is
         abandoned, not revived: a send on it is over, and its ladder is told so
         like any other teardown.  A pending departure belonged to the mesh being
         replaced and is cancelled with it.

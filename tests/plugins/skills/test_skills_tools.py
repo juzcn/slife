@@ -154,7 +154,7 @@ async def test_a_file_that_leaves_the_skill_directory_is_refused(
 
     A playbook is written by a model, and one of its `path` values becomes a path
     on the operator's machine — so `../` in one of them is how a skill would
-    rewrite the config that describes it, or the turn log beside it.  Resolved
+    rewrite the config that describes it, or the message log beside it.  Resolved
     before the check, because `scripts/../../..` is only outside once it has been
     resolved, and refused *before* anything is created, so a refused install
     leaves nothing at all behind.
@@ -232,18 +232,18 @@ async def test_a_dot_name_is_refused_because_nothing_would_list_it(
 async def test_a_name_that_resolves_into_a_dot_directory_is_refused_too(
     isolated_runtime: Path,
 ) -> None:
-    """**The dot rule is about where the name lands, and it was about its spelling.**
+    """**The dot rule is about where the name lands, not its spelling.**
 
     `_within` resolves a name before comparing it — that is its own argument, and
-    the file guard next door is built on it — while the dot check ran on the raw
-    string.  So `a/../.notes` walked past it and installed into
-    `<data>/skills/.notes`, and the answer was the confident one this tool
-    gives on success ("`a/../.notes` is installed (1 file(s))…"): `scan` skips
-    every dot-directory by rule, so there was no `skill_list` line, no catalogue
-    row, and `skill_use` answered "no skill called '.notes'" — an install that
-    reported success and installed nothing anything could find, which is exactly
-    what the rule exists to prevent.  Checked on the resolved path, every
-    spelling of the same directory is refused, and before anything is created.
+    the file guard next door is built on it — so running the dot check on the raw
+    string would let `a/../.notes` walk past it and install into
+    `<data>/skills/.notes`, with the confident answer this tool gives on success
+    ("`a/../.notes` is installed (1 file(s))…"): `scan` skips every dot-directory
+    by rule, so there would be no `skill_list` line, no catalogue row, and
+    `skill_use` would answer "no skill called '.notes'" — an install that reports
+    success and installs nothing anything could find, which is exactly what the
+    rule exists to prevent.  Checked on the resolved path, every spelling of the
+    same directory is refused, and before anything is created.
     """
     config_on_disk(isolated_runtime)
 
@@ -270,18 +270,18 @@ async def test_a_name_that_is_not_one_directory_is_refused(
     """**A skill is one directory directly under `skills/`, and `scan` says so.**
 
     `scan` lists the folder's *direct children*, so a name carrying a separator
-    installed where nothing looks: `skill_set("a/b", …)` wrote `skills/a/b` —
-    the per-file `mkdir(parents=True)` had made `skills/a` on the way — renamed
-    it into place successfully and answered "`a/b` is installed … a search finds
-    it from your next one", while there was no `skill_list` line, no catalogue
-    row, and `skill_use("a/b")` answered that no skill was called that.  A
-    trailing separator was the same failure one step along: the name landed in
-    `one` while the staging directory was built from the spelling, so `one/`
-    staged through `skills/.one` — a dot-directory `scan` skips by rule — and
-    the `finally` removed the stage while leaving that behind for good.
+    installs where nothing looks: `skill_set("a/b", …)` would write `skills/a/b`
+    — the per-file `mkdir(parents=True)` making `skills/a` on the way — rename
+    it into place successfully and answer "`a/b` is installed … a search finds
+    it from your next one", while there is no `skill_list` line, no catalogue
+    row, and `skill_use("a/b")` answers that no skill is called that.  A
+    trailing separator is the same failure one step along: the name lands in
+    `one` while the staging directory is built from the spelling, so `one/`
+    stages through `skills/.one` — a dot-directory `scan` skips by rule — and
+    the `finally` removes the stage while leaving that behind for good.
 
-    Both are refused now, before anything is created, which is what makes the
-    last assertion here the whole of the guarantee: a refused install leaves no
+    Both are refused before anything is created, which is what makes the last
+    assertion here the whole of the guarantee: a refused install leaves no
     directory at all, not even the one the staging path would have made.
     """
     config_on_disk(isolated_runtime)
@@ -359,10 +359,10 @@ async def test_a_skill_parked_by_an_interrupted_swap_is_recovered(
 
     The swap is two renames: live → `.name.replacing`, then staged → live.  A
     process killed between them leaves the only copy in the parked directory.
-    The next write used to delete that directory before looking, so the playbook
-    it was about to replace — the only one left — was destroyed.  This is that
-    state, and a renamed-in write that fails afterwards: the old body must still
-    be the installed skill.
+    The next write must not delete that directory before looking, or the
+    playbook it is about to replace — the only one left — would be destroyed.
+    This is that state, and a renamed-in write that fails afterwards: the old
+    body must still be the installed skill.
     """
     folder = skill(isolated_runtime, "one", body="The old body.")
     parked = isolated_runtime / "skills" / ".one.replacing"
@@ -458,10 +458,10 @@ async def test_a_removal_whose_folder_cannot_be_deleted_is_a_tool_error(
 ) -> None:
     """The entry is removed first, so the folder step must speak the same language.
 
-    An `OSError` there — a file held open, a read-only folder — escaped as a raw
-    traceback over a removal that had already taken the `skills:` entry.  The
-    refusal names the state and the retry, which is a call that finishes the job
-    because removing an entry that is already gone is harmless.
+    An `OSError` there — a file held open, a read-only folder — must not escape
+    as a raw traceback over a removal that has already taken the `skills:`
+    entry.  The refusal names the state and the retry, which is a call that
+    finishes the job because removing an entry that is already gone is harmless.
     """
     config_on_disk(isolated_runtime, CONFIG + "skills:\n  one: {}\n")
     skill(isolated_runtime, "one")
@@ -483,10 +483,10 @@ async def test_installing_a_skill_writes_the_env_it_is_given(
 ) -> None:
     """**The `skills:` entry is half of what installing a skill means.**
 
-    The other half is the folder.  `skill_set` used to write only files, so a
-    model that installed a playbook declaring `requires.env` had no way to
-    supply the value and the next `skill_use` reported a key nobody could set.
-    The entry is read-modify-written rather than replaced: the switch is
+    The other half is the folder.  Writing only files would leave a model that
+    installed a playbook declaring `requires.env` with no way to supply the
+    value, and the next `skill_use` would report a key nobody could set.  The
+    entry is read-modify-written rather than replaced: the switch is
     `skill_set_enabled`'s and a reinstall must not turn a skill back on.
 
     An install that omits `env` keeps what is there, and `{}` is the explicit
@@ -786,9 +786,9 @@ async def test_a_reinstall_by_the_header_name_replaces_its_directory(
     """**A skill answers to two names, and a replacement must respect both.**
 
     `skill_list` prints the frontmatter `name:`, while the folder may be called
-    something else.  Installing under the caller's string created a second
-    directory — `find` kept returning the first, so `skill_use` served the OLD
-    document and the catalogue kept the old row while the call reported success.
+    something else.  Installing under the caller's string would create a second
+    directory — `find` keeps returning the first, so `skill_use` serves the OLD
+    document and the catalogue keeps the old row while the call reports success.
     """
     config_on_disk(isolated_runtime)
     folder = isolated_runtime / "skills" / "the-folder"

@@ -69,7 +69,7 @@
 
 ## 5. 当前实现：消息粒度策略 message_granularity
 
-`context.yaml` 的 `messages.live_context` 只有一个策略 kind：`message_granularity`。会话是一条连续的消息流：没有 turn 边界，也没有 session。用户消息（无论来自哪个 channel）通过 harness 工具 `_check_new_input` 的结果进入上下文，模型一次运行的最终 assistant 消息通过 `_check_new_answer` 的结果进入上下文，其余工具调用与结果作为普通消息对记录；上下文因此永远只有一段连续的序列。**每一条经 `_check_new_input` 进入的消息都会触发一次消息粒度策略的选择**（不再只有 TUI 输入才触发）。`message_granularity` 的持久重建与运行内压缩都以单条消息为选择单位。本节说明它的状态、重建、压缩与可观测性。
+`context.yaml` 的 `messages.live_context` 只有一个策略 kind：`message_granularity`。会话是一条连续的消息流：没有 turn 边界，也没有 session。用户消息（无论来自哪个 channel）通过 harness 工具 `_check_new_input` 的结果进入上下文，模型一次运行的最终 assistant 消息通过 `_check_new_answer` 的结果进入上下文，其余工具调用与结果作为普通消息对记录；上下文因此永远只有一段连续的序列。**每一条经 `_check_new_input` 进入的消息都会触发一次消息粒度策略的选择**。`message_granularity` 的持久重建与运行内压缩都以单条消息为选择单位。本节说明它的状态、重建、压缩与可观测性。
 
 ### 5.1 策略定义与参数
 
@@ -79,7 +79,7 @@
 messages:
   live_context:
     compact_at: 0.9
-    decision_thinking: disabled
+    decision_thinking: enabled
     policy: message_granularity
     policies:
       message_granularity:
@@ -194,7 +194,7 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存消�
 
 ### 5.7 小结：与设计方向的对应
 
-回到 4.3 的设计方向：View 就是由 `kept` 消息 id 集合决定的持久保留消息加上固定头部与当前运行尾部，始终受 `ceiling` 预算约束；合法性由闭合规则统一保证；View 跨启动由 `context.message_ids` 持久化、按 id 从消息库重建；策略与参数写在 `context.yaml`，并通过 trace、离线重放与 eval lane 进入研究闭环。每条消息单独入库，也避免了运行被中断时整轮丢失：中断的运行保留它已经产生的每一条消息。取消 turn 与 session 也与人类行为一致——人没有 turn 的概念，可以在任何时刻插话。
+回到 4.3 的设计方向：View 就是由 `kept` 消息 id 集合决定的持久保留消息加上固定头部与当前运行尾部，始终受 `ceiling` 预算约束；合法性由闭合规则统一保证；View 跨启动由 `context.message_ids` 持久化、按 id 从消息库重建；策略与参数写在 `context.yaml`，并通过 trace、离线重放与 eval lane 进入研究闭环。每条消息单独入库，也避免了运行被中断时整轮丢失：中断的运行保留它已经产生的每一条消息。不设 turn 与 session 的概念也与人类行为一致——人没有 turn 的概念，可以在任何时刻插话。
 
 ## 参考文献
 

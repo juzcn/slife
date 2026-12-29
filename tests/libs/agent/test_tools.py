@@ -190,7 +190,7 @@ async def test_a_name_the_catalogue_does_not_hold_is_told_to_search() -> None:
 async def test_a_catalogue_still_starting_is_told_to_retry() -> None:
     """**A row that is still being written is not a capability the machine lacks.**
 
-    The hub merges one source's tools at a time, and a session's first run can
+    The hub merges one source's tools at a time, and a conversation's first run can
     land inside that pass: the tool's server has answered and its row has not
     been written yet.  Answering "no such tool" there sends the model searching
     for a name it is about to have; the next move is to ask again.
@@ -477,14 +477,14 @@ async def test_a_harness_call_that_never_ran_states_the_unchanged_state() -> Non
 
 
 @pytest.mark.asyncio
-async def test_a_check_new_answer_call_that_never_ran_states_the_unchanged_state() -> None:
+async def test_a_check_new_answer_call_that_never_ran_states_the_unchanged_state() -> (
+    None
+):
     text, ok = await harness_registry().execute(
         ToolCall(id="c1", name=CHECK_NEW_ANSWER, arguments={}, error="bad arguments")
     )
     assert ok is False
-    assert text == (
-        "Error: bad arguments; the run's answer was not recorded"
-    ), text
+    assert text == ("Error: bad arguments; the run's answer was not recorded"), text
 
 
 async def _missing(_name: str) -> CatalogueAnswer:

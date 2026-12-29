@@ -164,8 +164,8 @@ def _is_fake_ip_answer(address: object) -> bool:
     **The address is read before the resolver is asked.**  The probe is a
     synchronous `getaddrinfo`, and `tunnel_status` reads this property on the
     event loop; asking it for an ngrok or localhost.run tunnel (which report no
-    edge address, or a public one) stalled every share download in flight on a
-    question whose answer could not change the verdict.  Only an address that is
+    edge address, or a public one) would stall every share download in flight on
+    a question whose answer cannot change the verdict.  Only an address that is
     not public can be a fake-ip answer.
     """
     try:
@@ -199,10 +199,9 @@ def _import_ngrok() -> Any:
 #: text would be sent as the token and come back as an authentication failure
 #: naming nobody's mistake.  So the unresolved form is recognised here with
 #: `unresolved_reference` — the one rule for "is this credential still a
-#: reference" — and reported as the missing credential it is.  The regex this
-#: module used to carry was anchored to the whole value, so `Bearer ${VAR}` (a
-#: reference `resolve_secret` substitutes inside a larger string) travelled as
-#: the token.
+#: reference" — and reported as the missing credential it is.  A regex anchored
+#: to the whole value would miss `Bearer ${VAR}` (a reference `resolve_secret`
+#: substitutes inside a larger string), so that value would travel as the token.
 
 
 def _auth_token(options: dict) -> str | None:
@@ -465,12 +464,12 @@ class _TunnelProviderBase:
     def reachability(self) -> bool | None:
         """Whether the published URL can be served: true, false, or unknown.
 
-        **The third answer is the point.**  A probe that cannot answer used to
-        be reported as `True`, so `tunnel_status` said a broken probe was a
+        **The third answer is the point.**  A probe that cannot answer must
+        not be reported as `True`: `tunnel_status` would call a broken probe a
         working URL — a failure read as a success.  The decision stays the
         safe one (`is_reachable` treats unknown as reachable: a false dead tears
-        the tunnel down and mints a new hostname), but the fact is now
-        `None` and every caller can say "unknown" instead of asserting health.
+        the tunnel down and mints a new hostname), but the fact is `None` and
+        every caller can say "unknown" instead of asserting health.
 
         `None` is a broken probe — a missing listener API, an SDK that changed,
         an exception.  A transport the provider proves dead answers `False`, and
@@ -552,9 +551,10 @@ class _TunnelProviderBase:
 
         with self._start_lock:
             # **`_closed` is read under the same lock `stop` sets it under.**
-            # Read before the lock, a `stop` landing in between was invisible:
-            # this attempt then bumped the generation past stop's bump, became
-            # the current owner, and published a tunnel after shutdown.
+            # Read before the lock, a `stop` landing in between would be
+            # invisible: this attempt would then bump the generation past stop's
+            # bump, become the current owner, and publish a tunnel after
+            # shutdown.
             if self._closed:
                 return ""
             if self._starting:

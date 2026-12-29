@@ -362,7 +362,11 @@ async def test_restore_replays_the_kept_rows_through_the_selected_policy(
             "restore", {"agent": "jack", "messages": [SYSTEM, OPENING]}
         )
     assert restored.data["state"] == {"kept": [ids[1]]}
-    assert [m.get("_mid") for m in restored.data["messages"]] == [None, None, str(ids[1])]
+    assert [m.get("_mid") for m in restored.data["messages"]] == [
+        None,
+        None,
+        str(ids[1]),
+    ]
     assert restored.data["messages"][-1]["content"] == "1"
 
 

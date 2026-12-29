@@ -2,10 +2,9 @@
 
 A transcript holds three kinds of line — what the person said, what the model
 said, and what the *harness* did — and the third is the one nothing in the
-conversation itself accounts for: history came back when the window opened, the
-decision model kept some runs and went to the log for others, a run was
-cancelled, a peer came online or went away.  This is the one place their words
-are written, so a reader who has learned `[restored 3 runs]` meets the same
+conversation itself accounts for: history came back when the window opened, a run
+was cancelled, a peer came online or went away.  This is the one place their words
+are written, so a reader who has learned `[restored 3 messages]` meets the same
 shape everywhere and a producer cannot quietly invent a fourth spelling.
 
 **The brackets are not here, and that is the point.**  `ChatView.add_note`
@@ -21,7 +20,7 @@ announce itself in a vocabulary of its own: what it supplies is the name.
 
 **And the words are the interface's, so they are the language's.**  Every line
 here goes through `t()` (`slife.libs.harness.i18n`), which is why a Chinese
-window reads `[已恢复 3 轮]` where an English one reads `[restored 3 runs]`.
+window reads `[已恢复 3 条消息]` where an English one reads `[restored 3 messages]`.
 That the two arrival lines are written by *daemons* rather than by the window is
 a wrinkle worth knowing: a plugin composes its note in its own process, so
 `--lang` — a flag on the window's own command line — does not reach it, and a
@@ -49,16 +48,13 @@ POST = GLYPHS["post"]
 
 
 def as_messages(count: int) -> str:
-    """`3 messages`, or `1 message` — the phrase the counting notes are written in.
-
-    Shared rather than spelled twice: the restored-history note and the
-    decision model's note are the same kind of line, and a reader who has learned
-    to read one should not meet `1 messages` in the other.
+    """`3 messages`, or `1 message` — the phrase a counting note is written in.
 
     **The choice between the two spellings is made here**, in the one place that
     has the count: the table has no plural machinery and neither should it
     (`slife.libs.harness.i18n`), and a language whose noun does not inflect gives both
-    keys the same value.
+    keys the same value.  Keeping it here is how no counting note produces
+    `1 messages`.
     """
     return t("message_one", n=count) if count == 1 else t("message_many", n=count)
 

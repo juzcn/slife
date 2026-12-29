@@ -283,9 +283,9 @@ async def test_a_harness_tool_is_called_through_the_registry() -> None:
 
     observer = ListObserver()
     messages: list[Message] = []
-    result = await AgentLoop(
-        backend, ToolRegistry(harness_tools), live_id=live_id
-    ).run(messages, observer, auto=auto)
+    result = await AgentLoop(backend, ToolRegistry(harness_tools), live_id=live_id).run(
+        messages, observer, auto=auto
+    )
 
     assert result.text == "It is 4."
     # Called once, with no arguments: there is nothing for the harness to choose.
@@ -337,15 +337,13 @@ async def test_a_harness_tool_is_called_through_the_registry() -> None:
     ] == ["c1"]
 
 
-async def test_a_large_cut_in_is_fitted_like_any_other_result() -> None:
-    """**The harness's own pair is a tool result too** (SDD §5.2.4).
+async def test_a_large_cut_in_is_written_verbatim() -> None:
+    """**A person's message is not tool output.**
 
     A message typed while a run runs arrives through `auto`, and the pair the
-    loop writes carries its text.  That road used to skip `_fit` entirely while
-    the same tool called by the model went through it — so a large paste entered
-    the conversation, its row and every later request whole, and the dump the
-    window exists for was never written.  The event still carries the person's
-    words for the live line; only the conversation's copy is bounded.
+    loop writes carries its text whole: `_check_new_input`'s result is the
+    message itself, never compressed or dumped by the `messages.tool_result`
+    policy.  The other harness results are fitted like any tool result.
     """
     big = "a log line\n" * 900
 
@@ -357,6 +355,7 @@ async def test_a_large_cut_in_is_fitted_like_any_other_result() -> None:
     observer = ListObserver()
     messages: list[Message] = []
     asked = 0
+    compressed: list[str] = []
 
     async def auto() -> AutoCall | None:
         nonlocal asked
@@ -365,7 +364,8 @@ async def test_a_large_cut_in_is_fitted_like_any_other_result() -> None:
             return AutoCall("_check_new_input", channel="tui", receipt="s-1")
         return None
 
-    async def compress(_call: ToolCall, _text: str) -> str:
+    async def compress(_call: ToolCall, text: str) -> str:
+        compressed.append(text)
         return "the fitted head"
 
     await AgentLoop(
@@ -373,7 +373,8 @@ async def test_a_large_cut_in_is_fitted_like_any_other_result() -> None:
     ).run(messages, observer, auto=auto)
 
     answered = [m for m in messages if m.role == "tool" and m.channel == "tui"]
-    assert [m.content for m in answered] == ["the fitted head"]
+    assert [m.content for m in answered] == [big]
+    assert compressed == [], "a person's message never reaches the fitter"
     assert [e for e in observer.events if isinstance(e, MessageCutIn)] == [
         MessageCutIn(text=big, channel="tui", receipt="s-1", mids=("cur.0", "cur.1"))
     ]
@@ -425,8 +426,8 @@ async def test_a_message_the_model_takes_early_is_the_same_cut_in() -> None:
 
     The early call must not be a poorer account of the same message: the tool
     message keeps the channel and the loop emits the `MessageCutIn` with the
-    submission's receipt.  Without that the window had no cut-in to mark the
-    submission drawn, and drew the line again below the run's answer.
+    submission's receipt.  Without that the window has no cut-in to mark the
+    submission drawn, and draws the line again below the run's answer.
     """
     taken: list[str] = []
 
@@ -442,9 +443,7 @@ async def test_a_message_the_model_takes_early_is_the_same_cut_in() -> None:
     observer = ListObserver()
     messages: list[Message] = []
 
-    result = await AgentLoop(
-        backend, ToolRegistry(harness_tools), live_id=live_id
-    ).run(
+    result = await AgentLoop(backend, ToolRegistry(harness_tools), live_id=live_id).run(
         messages,
         observer,
         folded=lambda: ("wechat", "submission-9"),
@@ -639,9 +638,7 @@ async def test_a_broken_observer_cannot_end_a_run() -> None:
     backend = FakeBackend(text_turn("hello"))
     messages: list[Message] = []
 
-    result = await AgentLoop(backend, registry()).run(
-        messages, RaisingObserver()
-    )
+    result = await AgentLoop(backend, registry()).run(messages, RaisingObserver())
 
     assert result.text == "hello"
     assert messages[-1].content == "hello"
@@ -910,9 +907,9 @@ async def test_an_interrupted_cut_in_that_never_answered_is_not_a_delivery() -> 
 async def test_an_interruption_in_the_closing_event_keeps_the_answer() -> None:
     """The tool has returned before the event is emitted, so its answer stands.
 
-    `ToolCallFinished` is an await.  A cancellation landing in it used to lose
-    the pair the call had already produced: the batch was completed with
-    `INTERRUPTED`, so the model read that a tool which ran never answered — and
+    `ToolCallFinished` is an await.  A cancellation landing in it must not lose
+    the pair the call has already produced: completing the batch with
+    `INTERRUPTED` would tell the model that a tool which ran never answered — and
     a resume could run its side effect a second time.
     """
 
@@ -990,11 +987,11 @@ async def test_each_model_call_reports_the_size_it_left() -> None:
     """**The bar follows the conversation per call, not per run.**
 
     A run that calls a tool makes several model calls, and the context grows
-    with each.  Waiting for `RunFinished` held the previous run's figure for
-    the whole run — on a long tool loop, minutes of a bar describing a
-    conversation nobody is in any more.  Each report is that call's own usage,
-    never the running bill, and it arrives after the call's answer and before
-    the tool it asked for runs.
+    with each.  Waiting for `RunFinished` would hold the previous run's figure
+    for the whole run — on a long tool loop, minutes of a bar describing a
+    conversation the model has left behind.  Each report is that call's own
+    usage, never the running bill, and it arrives after the call's answer and
+    before the tool it asked for runs.
     """
     first = Usage(prompt_tokens=10, completion_tokens=2)
     second = Usage(prompt_tokens=20, completion_tokens=3)

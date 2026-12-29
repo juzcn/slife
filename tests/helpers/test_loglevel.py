@@ -45,6 +45,6 @@ def test_an_unknown_name_is_info_and_comes_back_for_saying(
 def test_the_daemon_and_the_status_warning_read_one_answer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Two decoders were two rules for one lever; the daemon now asks this one."""
+    """The daemon and the status warning ask the same decoder, so one rule governs the lever."""
     monkeypatch.setenv(loglevel.ENV_VAR, "loud")
     assert _log_level() == loglevel.configured_level()

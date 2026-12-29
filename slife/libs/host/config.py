@@ -79,8 +79,9 @@ and on the command line, and it is unambiguous in a file where several providers
 may offer a model of the same name.
 
 **Every model parameter is optional.**  Omitted means "say nothing and let the
-gateway decide", which is not the same as passing a default — slife learned that
-the hard way, and the fields carry the same meaning here.
+gateway decide", which is not the same as passing a default: several gateways
+reject a `temperature` they did not ask for, and the fields carry the same
+meaning here.
 
 Secrets
 -------
@@ -232,8 +233,8 @@ LIST = "list"
 BROADCAST = "broadcast"
 #: **The fifth of the set.**  A task is a thing this conversation is waiting on
 #: or owes an answer to, and after a restart — or after an answer that arrived
-#: as a message nobody connected to the id — the only way to ask what is still
-#: open was to remember.
+#: as a message nobody connected to the id — `task_list` is the way to ask what
+#: is still open.
 TASK_LIST = "task_list"
 #: **The two task verbs that are not sends.**  `task_response` settles a run
 #: somebody sent us (completed/failed/rejected, or the interrupted states that
@@ -468,11 +469,10 @@ REMOTE = Net(
 #: the *sender* rather than the network — there are two of them on this side —
 #: and the `from` inside still names which member it was.
 #:
-#: **And its list tool is `subagent_list`**, which is the one name here that is
-#: not the shared verb under this prefix (`Net.roster`): what that roster holds
-#: are subagents, so `list_agents` would name the one thing they are not — and
-#: every caller of it is one, since a member asks for the same roster its maker
-#: does.
+#: **And its list tool is `subagent_list`**, the shared `LIST` verb under this
+#: prefix: what the roster holds are subagents, so `list_agents` would name the
+#: one thing they are not — and every caller of it is one, since a member asks
+#: for the same roster its maker does.
 LOCAL = Net(
     key="subagent",
     settings=("subagent", "network"),
@@ -517,22 +517,21 @@ PEER_AGENT_KEY = "a2a_peer_agent"
 class Plugin:
     """One server slife starts: everything about it that is a fact about *it*.
 
-    **A plugin used to be described five times over**, and this is the one place
-    that replaced them.  Its MCP name was a constant here and a `SERVER_NAME`
-    literal in its own module, held together by an assertion; its module, name
-    and identity tool were a tuple in `slife.libs.host.launcher`; the order it
-    starts in was `LOCAL_SERVERS` here; and its port was a row of
-    `default_config`'s `servers` table.  Adding a plugin meant finding all five,
-    and replacing one — the thing this arrangement is for — meant finding them
-    again.  Nothing about a plugin except *what it does* lives outside this
-    table now, and a plugin reads its own name out of it (`SERVER_NAME`), so the
-    two spellings that used to drift have one home between them.
+    **One table describes a plugin**, so adding one is a row and replacing one —
+    the thing this arrangement is for — is a single entry.  Its MCP name, module
+    and identity tool, the order it starts in and the port it listens on are all
+    facts about the plugin: spelling them in `slife.libs.host.launcher`, in a
+    `SERVER_NAME` literal in its own module, in `LOCAL_SERVERS` and in
+    `default_config`'s `servers` table would put one plugin in five places.
+    Nothing about a plugin except *what it does* lives outside this table, and a
+    plugin reads its own name out of it (`SERVER_NAME`), so there is one home
+    for the name.
 
     **Spelled out rather than read off the modules, and this is the reason it
     stays that way.**  Reading them means importing them: the TUI and the agent
     loop must not pull in a server, and the agent loop in particular must never
     reach `openai_server`.  So the module is a *string* here, exactly as
-    `API_BACKENDS` was, and the process that serves a plugin is started by name.
+    `API_BACKENDS` is, and the process that serves a plugin is started by name.
 
     The five fields are what every reader needs and nothing else:
 
@@ -573,7 +572,7 @@ class Plugin:
 #: playbook's rows and a command's, and the jobs folder's code.  They live here
 #: rather than in `slife.libs.plugin.protocol` because the loader is one of
 #: their readers: a hand-written `mcp:` entry under one of these names shadows a
-#: document source, and the file is refused at load (`_reserved_source`).  The
+#: document source, and the file is refused at load (`_assemble`).  The
 #: protocol re-exports them, so no caller has two spellings.
 SKILLS_SOURCE = "skills"
 CLI_SOURCE = "cli"
@@ -645,8 +644,8 @@ PLUGINS: tuple[Plugin, ...] = (
     # the process that owns its config section: the playbooks in `<data>/skills/`
     # and the programs the config's `cli:` section records as installed.  They
     # are plugins all the same, because a family's rows and the tool that reads
-    # them belong to the process that owns the family — and because both have
-    # model-facing tools now, and a tool needs a server to be served from.  Their
+    # them belong to the process that owns the family — and because both serve
+    # model-facing tools, and a tool needs a server to be served from.  Their
     # identifying tool is what the fallback check looks for when a server reports
     # no name of its own, so it has to be one they certainly serve: `cli-server`
     # offers the model four `cli_*` tools and no more, and `list_sources` is the
@@ -933,8 +932,8 @@ A2A_SERVER_NAME = plugin(REMOTE.plugin_key).name
 #: The plugins that are not model backends, and so have a name of their own
 #: rather than one derived from a wire protocol.  This is the *set* of ours, in
 #: the order `Config.plugins` reads them out in, and it is derived from `PLUGINS`
-#: rather than written down beside it: two lists kept in step by hand is exactly
-#: what this table replaced.
+#: rather than written down beside it: two lists kept in step by hand would
+#: drift.
 LOCAL_SERVERS: tuple[str, ...] = tuple(one.key for one in PLUGINS if not one.api)
 
 #: The wire protocols this distribution implements, and the server module that
@@ -1086,12 +1085,9 @@ def unresolved_reference(value: object) -> str:
     read.**  A value that could not be resolved is left *verbatim* by the
     function above — a `${VAR}` neither the environment nor the keyring had —
     and every caller that is about to *use* the value has to answer the same
-    question about it.  Four of them answered it separately, with four different
-    rules: the model servers tested `startswith("${")`, the tunnel and the
-    skills reader had a regex each, and `rest-api`'s note had a third.  A rule
-    that decides whether a credential is real cannot be four rules, because the
-    permissive copy is the one that sends the reference to somebody else's
-    server.
+    question about it.  A rule that decides whether a credential is real cannot
+    be spelled separately in each caller, because the permissive copy is the one
+    that sends the reference to somebody else's server.
 
     Returning the *reference* rather than a boolean is what lets a caller say
     which one did not resolve, which is the whole of what a person needs to fix
@@ -1223,8 +1219,8 @@ class ModelSettings:
     #: has to fall.**  There, saying nothing leaves the endpoint's own default in
     #: place and that is the right one.  Here it is not: usage arrives only
     #: because it was asked for, and §3.5 of SDD is the measurement that
-    #: made the counts load-bearing — an adapter reading only the documented
-    #: OpenAI shape reported zero tokens against a real endpoint.  So an absent
+    #: makes the counts load-bearing — an adapter reading only the documented
+    #: OpenAI shape reports zero tokens against a real endpoint.  So an absent
     #: value means *send*, and the escape hatch is a marked one.
     stream_usage: str = ""
     #: `compat.store` — whether the Responses API may keep the response
@@ -1374,8 +1370,9 @@ class EmbeddingsSettings:
     **No `enabled` switch, on purpose.**  One would cost a misconfiguration
     that looked exactly like a working system with nothing to recall: semantic
     search quietly off, every keyword search still answering.
-    A store cannot be built without an embedding model, so the switch had one
-    useful setting, and a setting with one useful value is a way to be wrong.
+    A store cannot be built without an embedding model, so the switch would
+    have one useful setting, and a setting with one useful value is a way to be
+    wrong.
     """
 
     #: name -> endpoint.  Never empty in a config that loaded; see `_embeddings`.
@@ -1698,10 +1695,10 @@ class SkillSettings:
     `env` resolves through the same chain as a provider key — shell, then
     credstore — **in the process that hands the playbook over, not in every
     process that loads the file**.  `load()` runs in every server of the stack,
-    and a locked keyring raised inside it outside `load`'s own catch: every
-    config load on the machine died, including `slife down`, for a skill that
-    process would never use.  So the loader keeps the `${VAR}` reference and
-    `resolved_env()` is what the skills plugin calls where the value is
+    and a locked keyring raised inside it would escape `load`'s own catch: every
+    config load on the machine would die, including `slife down`, for a skill
+    that process would never use.  So the loader keeps the `${VAR}` reference
+    and `resolved_env()` is what the skills plugin calls where the value is
     consumed — the same deferral the gateway and a tool server's `env:` use.
 
     A skill with no entry is not misconfigured: the environment alone is a real
@@ -1914,7 +1911,7 @@ class FileTunnelSettings:
     is a *reachability* decision — substituting another one makes that decision
     for the operator.  A provider named under `providers:` is checked the same
     way, because an entry nothing can construct is the same typo one line down.
-    A malformed *shape* is refused too, by `_mapping`.
+    A malformed *shape* is refused too, by `read_mapping`.
     """
 
     #: Which provider is live — the section's `default:` key.  The others stay
@@ -1980,7 +1977,7 @@ class A2ASettings:
     constraint rather than a setting**: the name is validated and not stored on
     this dataclass, because there is nothing downstream for it to select.
     Adding a provider is a second accepted name in the mesh field readers and a
-    driver in `slife/a2a/`; it is not a config value.
+    driver in the a2a plugin; it is not a config value.
     """
 
     #: Whether the operator configured this network.  Not a field in the file —
@@ -2074,11 +2071,11 @@ class ProfileSettings:
 
     A profile is a **post catalog**, not a mode: a run is an organization run
     when the agent took a post (`--post coder.dev`) and classic when it did not.
-    `mode: classic` remains accepted as a legacy empty profile — it has no posts
-    and nothing can take one from it — but no run needs it any more.
+    `mode: classic` is an empty profile — it has no posts and nothing can take
+    one from it.
     """
 
-    #: `org` is a post catalog; `classic` is the legacy no-post profile.
+    #: `org` is a post catalog; `classic` is the no-post profile.
     mode: str = "org"
     mesh: MeshNamespace = field(default_factory=MeshNamespace)
     #: Post name -> its charter.  **A post is a role, not an agent name**: an
@@ -2096,10 +2093,9 @@ class OrganizationSettings:
     because the classic behavior is the default, not because a profile is.
 
     **`source:` is where the profiles come from.**  `file` is the home's own
-    `profiles:` — the behavior every file had before a domain existed — and
-    `broker` is the domain's retained document, adopted from the machine-level
-    cache the peer plugin keeps.  A broker-sourced section writes no profiles of
-    its own: one domain, one description.
+    `profiles:`, and `broker` is the domain's retained document, adopted from
+    the machine-level cache the peer plugin keeps.  A broker-sourced section
+    writes no profiles of its own: one domain, one description.
 
     **`publish:` is a home's claim on the domain's document.**  Its `profiles:`
     are the authoritative ones and the peer plugin keeps them published; a home
@@ -2196,8 +2192,8 @@ class Config:
     tui: TuiSettings = field(default_factory=TuiSettings)
     #: The A2UI catalog family, from `a2ui:`.  Read by `slife-a2ui`, which
     #: owns the catalog and the `ui_surface`/`ui_catalog` tools, and by the TUI
-    #: renderer, which loads the same document.  v1 ships the `terminal`
-    #: catalog; a path names a custom one.
+    #: renderer, which loads the same document.  The shipped catalog is
+    #: `terminal`; a path names a custom one.
     a2ui: A2uiSettings = field(default_factory=A2uiSettings)
     #: The organization profiles, from `organization:`.  Read by the agent
     #: server (the charter paragraph in the prompt) and by the peer network
@@ -2298,13 +2294,12 @@ class Config:
         used = {p.api for p in self.providers.values()}
         return [api for api in API_BACKENDS if api in used]
 
-    # **There is no `cli_tools()` here, and there is no `tools()` beside it**,
-    # for the reason the `mcp:` section's accessor went the same way: `enabled`
-    # is one rule, and a filtered view of a section is a second spelling of it
-    # kept by whoever does not read the section.  The reader is the plugin that
-    # owns the section — `slife-cli`, `slife-mcp-tools` — and a switched-off
-    # entry is a row it declares with `status: disabled`, which is not the same
-    # as an entry nobody wrote down.
+    # **There is no `cli_tools()` here, and there is no `tools()` beside it**:
+    # `enabled` is one rule, and a filtered view of a section would be a second
+    # spelling of it kept by whoever does not read the section.  The reader is
+    # the plugin that owns the section — `slife-cli`, `slife-mcp-tools` — and a
+    # switched-off entry is a row it declares with `status: disabled`, which is
+    # not the same as an entry nobody wrote down.
 
 
 def default_config() -> Config:
@@ -2477,10 +2472,11 @@ def _is_wsl() -> bool:
     """Whether this Linux is WSL, without starting anything to ask.
 
     `platform.release()` is the kernel release the kernel reports, and it is the
-    same string `/proc/sys/kernel/osrelease` holds.  Reading the proc file made
-    an unreadable file the verdict "not WSL", which would silently leave a WSL
-    instance on the Windows port set and let the two reuse each other's loopback
-    servers (SDD Appendix C).  The release string cannot fail to be read.
+    same string `/proc/sys/kernel/osrelease` holds.  Reading the proc file would
+    make an unreadable file the verdict "not WSL", which would silently leave a
+    WSL instance on the Windows port set and let the two reuse each other's
+    loopback servers (SDD Appendix C).  The release string cannot fail to be
+    read.
     """
     if os.environ.get("WSL_DISTRO_NAME"):
         return True
@@ -2519,7 +2515,7 @@ def _wsl_mirrored() -> bool:
 
     `wslinfo --networking-mode` is the platform's own answer and is consulted
     first; `loopback0` is the interface mirrored mode creates, and is the
-    fallback for a WSL that predates the tool.  Either is read once per process.
+    fallback for a WSL without the tool.  Either is read once per process.
 
     **An answer that is not one of the two modes is no answer.**  A command
     that cannot run, exits non-zero, or prints neither `nat` nor `mirrored` is
@@ -2620,9 +2616,9 @@ def _with_port_offset(config: Config, offset: int) -> Config:
 
     **The MQTT broker is not shifted.**  It is the mesh's rendezvous, not an
     instance endpoint: a WSL stack and a Windows stack that share the broker
-    are peers, while the server ports stay apart.  Shifting it made the two
-    meshes invisible to one another, which is the opposite of what the broker
-    is for.
+    are peers, while the server ports stay apart.  Shifting it would make the
+    two meshes invisible to one another, which is the opposite of what the
+    broker is for.
     """
     if offset == 0:
         return config
@@ -2699,11 +2695,11 @@ def _read_mapping_file(path: Path, *, missing_ok: bool = False) -> dict[str, Any
     """One config file's top-level mapping, or `{}` for an absent optional one."""
     yaml = YAML(typ="safe")
     try:
-        # **Only a null document is an empty one.**  `load(...) or {}` also
-        # turned `[]`, `""`, `false` and `0` into `{}`: a file whose top level
-        # is not a mapping was then refused by the *next* check with
-        # "providers: needs at least one provider", which blames a section for
-        # a file that has none.
+        # **Only a null document is an empty one.**  `load(...) or {}` would
+        # also turn `[]`, `""`, `false` and `0` into `{}`: a file whose top
+        # level is not a mapping would then be refused by the *next* check with
+        # "providers: needs at least one provider", blaming a section for a file
+        # that has none.
         document = yaml.load(path)
     except FileNotFoundError as exc:
         if missing_ok:
@@ -2932,7 +2928,6 @@ _TOP_LEVEL_KEYS = (
     "cli",
     "skills",
     "media",
-    "peer_agent",
 )
 
 #: The sections that belong to the machine, not to a home.  The plugins are one
@@ -3027,9 +3022,9 @@ def organization_profiles_mapping(
     written: dict[str, Any] = {}
     for name, profile in profiles.items():
         # `mode: org` is the default and the only live shape; writing it would
-        # be a key that says what its absence already says.  The legacy
-        # `mode: classic` still travels, because a document read by an older
-        # build must still be the profile that build understood.
+        # be a key that says what its absence already says.  `mode: classic` is
+        # written as it stands, so a document keeps the profile every build
+        # understands.
         entry: dict[str, Any] = {"mode": profile.mode} if profile.mode != "org" else {}
         mesh = {
             key: value
@@ -3216,9 +3211,8 @@ def _profile(raw: Any, where: str) -> ProfileSettings:
     """One profile: an optional mesh namespace and its posts.
 
     **A profile is a post catalog, and `mode: org` is what a post catalog is.**
-    The default is therefore `org`, and `mode: classic` remains only so a file
-    written for the old active-profile model still loads: it has no posts and
-    no run can take one from it.
+    The default is therefore `org`; `mode: classic` is an empty profile, with no
+    posts and no run able to take one from it.
     """
     section = read_mapping(raw, where)
     refuse_unknown(section, where, _PROFILE_KEYS)
@@ -3375,7 +3369,7 @@ def _assemble(
     # plugin's rows under these names, and an `mcp:` entry with the same one
     # would shadow it: the hub drops one of the two declarations, and if the
     # document plugin happened to fail that refresh the entry's whole-list
-    # merge replaced the playbook or command rows.  The management tools
+    # merge would replace the playbook or command rows.  The management tools
     # refuse the name; a hand edit reaches the loader, so the refusal is here.
     reserved = {
         SKILLS_SOURCE: "the skills plugin files its rows under it",
@@ -3663,8 +3657,8 @@ def _media(raw: Any, base: MediaSettings) -> MediaSettings:
     # **A default is a name, and a name that resolves to nothing is refused.**
     # The loader is the judge (this module's rule), so a stale or wrong-kind
     # `defaults:` entry fails here, naming the section — not at a provider,
-    # where it would have been silently replaced by the first model of the kind
-    # and paid for.
+    # where it could be silently replaced by the first model of the kind and
+    # paid for.
     for kind, reference in settings.defaults.items():
         try:
             settings._named(reference, kind)
@@ -3769,10 +3763,9 @@ _FILE_TUNNEL_FIELDS: tuple[Field, ...] = (
 #: what varies is only the prefix naming the entry (`Field.required` completes
 #: it) and whether the conversation travels alongside the key.
 #:
-#: It was three copies, and they had already drifted — two said "client" and
-#: one "SDK" for the same fallback, and the third was added *after* a review
-#: noticed the check was missing entirely from the chat providers, which is
-#: what a sentence in two places that a third caller cannot reach looks like.
+#: Copies in each place would drift — "client" in one and "SDK" in another for
+#: the same fallback — or miss a caller entirely, which is what a sentence in
+#: two places that a third caller cannot reach looks like.
 _NEEDS_BASE_URL = (
     "needs `base_url` — without one the SDK sends this provider's key{also} to "
     "its own default host"
@@ -3876,21 +3869,20 @@ _TUI_FIELDS: tuple[Field, ...] = (
 def _embeddings(raw: Any) -> EmbeddingsSettings:
     """The `embeddings:` section, which a file must have.
 
-    **Required, and there is no built-in one.**  A file that left the section
-    out used to run the built-in local embedder — bge-m3 on `127.0.0.1:17347`,
-    an endpoint the file never named and the machine may not have.  The section
-    is the only place a vector's identity comes from (the address, the model,
-    the width), so it is stated like the providers are (SDD §4.1).  A section
-    that *is* there may not be empty, for the same reason: there is no
-    configuration in which a store runs without an embedding model.
+    **Required, and there is no built-in one.**  The section is the only place
+    a vector's identity comes from (the address, the model, the width), so it is
+    stated like the providers are (SDD §4.1); a built-in fallback would run
+    bge-m3 on `127.0.0.1:17347`, an endpoint the file never named and the
+    machine may not have.  A section that *is* there may not be empty, for the
+    same reason: there is no configuration in which a store runs without an
+    embedding model.
 
     **A `default` this config does not define is refused, naming the providers
-    that do exist.**  It used to fall back to the first provider, so vectors
-    came from an endpoint nobody chose and the index's recorded identity
-    changed underneath — a name the config does not define is not a vote for
-    the first name that does (SDD Appendix C).  A section that names no
-    `default` still takes the first, which is the designed default and not a
-    substitution.
+    that do exist.**  Falling back to the first provider would let vectors come
+    from an endpoint nobody chose and change the index's recorded identity
+    underneath — a name the config does not define is not a vote for the first
+    name that does (SDD Appendix C).  A section that names no `default` takes
+    the first, which is the designed default and not a substitution.
     """
     if raw is None:
         raise ConfigError(
@@ -4171,10 +4163,9 @@ _REST_COMMAND_FIELDS: tuple[Field, ...] = (
 def _cli_tools(raw: dict[str, Any]) -> dict[str, CliToolSettings]:
     """The `cli:` section — programs already on this machine, by name.
 
-    Absent means empty rather than an error, like every other section here: a
-    config written before this existed still loads, and there is a configuration
-    in which slife runs with no external command at all — which is the one it
-    ships with.
+    Absent means empty rather than an error, like every other section here:
+    there is a configuration in which slife runs with no external command at
+    all — which is the one it ships with.
     """
     return {
         str(name): _cli_tool(spec, str(name))
@@ -4216,9 +4207,9 @@ def _skills(raw: dict[str, Any]) -> dict[str, SkillSettings]:
 
     **An entry that is not a mapping is refused**, as it is in every other
     section that holds entries (`_cli_tools`, `_tool_server`).  Read as an empty
-    enabled entry it dropped the operator's key with nothing said, and the model
-    later ran a playbook that died on the credential this section exists to
-    supply (SDD Appendix C).
+    enabled entry, it would drop the operator's key with nothing said, and the
+    model would later run a playbook that died on the credential this section
+    exists to supply (SDD Appendix C).
     """
     entries = read_mapping(raw.get("skills"), "skills")
     return {str(name): _skills_entry(spec, str(name)) for name, spec in entries.items()}
@@ -4229,11 +4220,11 @@ def _skills_entry(spec: Any, name: str) -> SkillSettings:
 
     **An entry that is not a mapping is refused**, as it is in every other
     section that holds entries (`_cli_tools`, `_tool_server`).  Read as an empty
-    enabled entry it dropped the operator's key with nothing said, and the model
-    later ran a playbook that died on the credential this section exists to
-    supply (SDD Appendix C).  A `null` entry is that case: `read_section` reads
-    an absent *section* as empty, and an entry written with nothing is a mistake
-    rather than an absent one.
+    enabled entry, it would drop the operator's key with nothing said, and the
+    model would later run a playbook that died on the credential this section
+    exists to supply (SDD Appendix C).  A `null` entry is that case:
+    `read_section` reads an absent *section* as empty, and an entry written with
+    nothing is a mistake rather than an absent one.
     """
     if not isinstance(spec, dict):
         raise SectionError(f"skills.{name}: expected a mapping")
@@ -4287,8 +4278,8 @@ def _server_host(value: Any, where: str) -> Any:
     """A host, read stripped and refused unless it is a bare address.
 
     **The padding is not part of the host.**  A quoted `" localhost "` — an
-    easy paste — passed `is_loopback_host`, which strips before judging, and
-    then built `http:// localhost :24000/mcp`, which is not an URL anything can
+    easy paste — would pass `is_loopback_host`, which strips before judging, and
+    then build `http:// localhost :24000/mcp`, which is not an URL anything can
     dial; `read_text` strips, so the address and the judgement are about the
     same string.
 
@@ -4335,12 +4326,12 @@ def _loopback(host: str, where: str) -> None:
 def _server_path(value: Any, where: str) -> Any:
     """An endpoint path, which has to start with `/`.
 
-    **The third field, and the one that was copied through.**  `path: mcp` was
-    accepted and `ServerSettings.url` concatenates the two halves with nothing
-    between them: the endpoint became `http://127.0.0.1:24005mcp`, whose *port*
-    is the string `24005mcp`.  Nothing raised at load — the typo arrived as a
-    `ValueError` out of the start-up loop, after some servers were already up
-    and running.
+    **The third field, and the one that must not be copied through.**  Without
+    the `/` check, `path: mcp` is accepted and `ServerSettings.url` concatenates
+    the two halves with nothing between them: the endpoint becomes
+    `http://127.0.0.1:24005mcp`, whose *port* is the string `24005mcp`.  Nothing
+    raises at load — the typo arrives as a `ValueError` out of the start-up
+    loop, after some servers are already up and running.
     """
     path = read_text(value, where)
     if path is not None and not path.startswith("/"):

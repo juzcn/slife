@@ -130,12 +130,12 @@ async def test_list_sources_follows_an_edit_made_while_the_process_runs(
 ) -> None:
     """**The mirror is re-read, because the file is what the other half reads.**
 
-    `cli_list` reads the section from the file; `list_sources` served the mirror
-    copied when the home was first served.  An edit made while the process ran —
-    by another instance, or by hand — was therefore reported by one and not the
-    other, and a search built from the declaration never saw it.  The
-    declaration reads the config as it is now (`Documents.refreshed`), which is
-    the same rule Invariant 9 states for everything a turn can see.
+    `cli_list` reads the section from the file; `list_sources` must read the
+    config as it is now (`Documents.refreshed`) rather than a mirror copied when
+    the home was first served.  An edit made while the process runs — by another
+    instance, or by hand — must be reported by both and seen by a search built
+    from the declaration.  This is the same rule Invariant 9 states for
+    everything a run can see.
     """
     mine = tmp_path / "mine"
     monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
@@ -183,14 +183,14 @@ async def test_a_config_handed_in_is_the_config_every_home_gets(
 
 # --- the family's own vocabulary ----------------------------------------------
 #
-# What a family says in its own words is now a *field*: which noun a row of its
+# What a family says in its own words is a *field*: which noun a row of its
 # listing sits under, what one exposed item is called, and which listing tool a
 # refusal points at.  All three differ between the two connection families, and
-# all three used to be written out in this module with a name no family serves —
-# `set_enabled`, `_list` — so a model reading either was told to call a tool that
-# does not exist.  These drive the *real* family plugins, because what is wrong
-# is the wire from the plugin's vocabulary to the family's answer and not the
-# answer alone.
+# each must name a tool a family actually serves rather than a name no family
+# does — `set_enabled`, `_list` — or a model reading either is told to call a
+# tool that does not exist.  These drive the *real* family plugins, because what
+# is wrong is the wire from the plugin's vocabulary to the family's answer and
+# not the answer alone.
 
 
 def only_entry(config: Config, section: str, name: str) -> Config:
@@ -212,11 +212,11 @@ async def test_a_switched_off_call_names_the_tool_that_switches_it_on() -> None:
 
     A switched-off entry keeps its rows in the catalogue, so a model that holds
     one of its tools can still call it — and this is the answer it gets.  The
-    sentence said "Its `set_enabled` tool turns it on", naming a tool that
-    exists under no family: the real names are `mcp_set_enabled` and
-    `rest_api_set_enabled`, and a model that does what it was told spends a call
-    finding out that nothing serves it.  The vocabulary is the plugin's
-    (`FamilyWords.enable_tool`), so the sentence takes it from there.
+    sentence must name the real tool: `mcp_set_enabled` and
+    `rest_api_set_enabled` are the names that exist, and a model told
+    `set_enabled` spends a call finding out that nothing serves it.  The
+    vocabulary is the plugin's (`FamilyWords.enable_tool`), so the sentence takes
+    it from there.
     """
     config = only_entry(default_config(), "mcp", "off")
     async with Client(build_mcp_tools(config)) as client:
@@ -233,13 +233,14 @@ async def test_a_switched_off_call_names_the_tool_that_switches_it_on() -> None:
 async def test_an_edit_leaves_an_entry_where_the_file_has_it() -> None:
     """**File order is the order a family declares its sources in.**
 
-    `Family.put` took the old entry out and put the new one back, which is a
-    move to the *end* of the mapping: an edit to the middle entry of three
-    re-ordered the declaration, and the hub preserves that order into
-    `servers()` — so the status view reshuffled under an edit that changed
-    nothing about the order, while `mcp_list`/`rest_api_list`, which read the
-    file, kept it.  An assignment to an existing key is the one operation that
-    changes the value without changing the order.
+    `Family.put` must assign the entry in place rather than removing it and
+    putting the new one back, which would move it to the *end* of the mapping:
+    an edit to the middle entry of three would re-order the declaration, and the
+    hub preserves that order into `servers()` — so the status view would reshuffle
+    under an edit that changed nothing about the order, while
+    `mcp_list`/`rest_api_list`, which read the file, kept it.  An assignment to an
+    existing key is the one operation that changes the value without changing the
+    order.
     """
     entries = [
         ToolServerSettings(name=name, command="somewhere", enabled=False)

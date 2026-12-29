@@ -1,4 +1,4 @@
-"""A tool result too large for the conversation: what the turn carries instead.
+"""A tool result too large for the conversation: what the run carries instead.
 
 The mechanism's halves live in three places — the fitting rule and its rendering
 in the selected `messages.tool_result` kind (`slife.libs.tool_result.kinds`),
@@ -104,7 +104,7 @@ def config_over(size: int, *, kind: str = "keep_head_dump"):
 
 
 def calling(name: str, arguments: dict) -> ScriptedTurn:
-    """A scripted turn where the model calls one tool."""
+    """A scripted run where the model calls one tool."""
     return ScriptedTurn(
         result=StreamChatResult(
             text="",
@@ -115,7 +115,7 @@ def calling(name: str, arguments: dict) -> ScriptedTurn:
 
 
 def answered(text: str) -> ScriptedTurn:
-    """A scripted turn where the model says something and stops."""
+    """A scripted run where the model says something and stops."""
     return ScriptedTurn(result=StreamChatResult(text=text, stop_reason="stop"))
 
 
@@ -183,12 +183,12 @@ async def turn(
 async def test_a_result_past_the_window_becomes_a_head_and_a_file(
     tmp_path, monkeypatch
 ) -> None:
-    """**The whole mechanism, in one turn.**
+    """**The whole mechanism, in one run.**
 
     A tool answers with more than `messages.tool_result.bytes`; the harness keeps the
     whole of it in the cabinet and the conversation carries a fixed head of it,
     the file's size, and the path the rest can be read from.  No model is asked
-    what to keep: the turn's two calls are its own, and the head is the tool's
+    what to keep: the run's two calls are its own, and the head is the tool's
     own words.
     """
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
@@ -264,7 +264,7 @@ async def test_the_head_tail_policy_keeps_both_ends_and_still_dumps_the_whole(
 async def test_a_result_inside_the_window_is_left_alone(tmp_path, monkeypatch) -> None:
     """**The ordinary case costs nothing**: no dump, no truncation.
 
-    Which is what makes the mechanism affordable — the results real turns carry
+    Which is what makes the mechanism affordable — the results real runs carry
     are under the window, so none of this runs until one is not.
     """
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
@@ -289,7 +289,7 @@ async def test_a_dump_that_cannot_be_kept_fails_the_run(tmp_path, monkeypatch) -
 
     A conversation carrying a marker whose file is not there has given up the
     bound *and* broken the address, and it would look like success — so a
-    cabinet that cannot answer fails the turn.
+    cabinet that cannot answer fails the run.
     """
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
     cfg = config_over(WINDOW)
@@ -384,13 +384,13 @@ async def test_the_cabinet_is_closed_and_forgotten_with_the_session(
     FastMCP runs the lifespan once per client session over the in-memory
     transport, and every caller here reconnects per call, so a client left in
     place after being closed is one the *next* session is handed already shut.
-    The turn runtime's `close` closes **and clears** every peer it opened — the
+    The run runtime's `close` closes **and clears** every peer it opened — the
     context, hub and cabinet connections alike — and that clearing is the half
-    this test guards: the cabinet was once closed without being forgotten, and
-    a session that ran one result past the window left the next one calling
-    `dump_save` on a dead client.  `compress_for` deliberately does not catch a
-    failed write: every turn of that session with an oversized result failed at
-    its first hop.
+    this test guards: a client left in place after being closed would be one the
+    next session is handed already shut, and a session that ran one result past
+    the window would leave the next one calling `dump_save` on a dead client.
+    `compress_for` deliberately does not catch a failed write: every run of
+    that session with an oversized result failed at its first hop.
 
     Two sessions, one oversized result each: the cabinet is opened twice, and
     the one the first session opened is closed on the way out.
@@ -440,7 +440,7 @@ async def test_the_cabinet_is_closed_and_forgotten_with_the_session(
         closed.append(client)
         await real_close(client)
 
-    # Every peer is the turn runtime's now — the context, hub and cabinet
+    # Every peer is the run runtime's — the context, hub and cabinet
     # connections alike — so one module's fakes stand in for all of them.
     monkeypatch.setattr(runtime_module, "open_server", open_ours)
     monkeypatch.setattr(runtime_module, "close_server", close_ours)
@@ -460,8 +460,10 @@ async def test_the_cabinet_is_closed_and_forgotten_with_the_session(
     assert len(cabinets) == 2, "a session was handed a cabinet that was closed"
     assert all(one in closed for one in cabinets), "the cabinet was never closed"
     results = [
-        message for message in stored_messages()
-        if message.get("role") == "tool" and isinstance(message.get("content"), str)
+        message
+        for message in stored_messages()
+        if message.get("role") == "tool"
+        and isinstance(message.get("content"), str)
         and message["content"].startswith("[DUMP:")
     ]
     assert results and results[-1]["content"].startswith("[DUMP:"), (

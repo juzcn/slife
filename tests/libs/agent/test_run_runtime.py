@@ -76,7 +76,10 @@ async def test_restore_dispatches_to_the_selected_kind_and_reads_its_answer() ->
         }
     )
     runtime = wired(store)
-    head = [Message(role="system", content="sys"), Message(role="user", content="protocol")]
+    head = [
+        Message(role="system", content="sys"),
+        Message(role="user", content="protocol"),
+    ]
 
     restored = await runtime.restore(IDENTITY, head)
 
@@ -96,9 +99,7 @@ async def test_restore_dispatches_to_the_selected_kind_and_reads_its_answer() ->
 async def test_restore_refuses_an_answer_it_cannot_read() -> None:
     store = Store(restore={"messages": "not a list", "state": {"kept": []}})
     with pytest.raises(UnreadableAnswer):
-        await wired(store).restore(
-            IDENTITY, [Message(role="system", content="sys")]
-        )
+        await wired(store).restore(IDENTITY, [Message(role="system", content="sys")])
 
 
 async def test_the_context_figure_falls_back_to_the_saved_measurement() -> None:
@@ -225,7 +226,7 @@ async def test_each_endpoint_gets_its_own_context_and_hub_connection(
 async def test_close_lets_its_peers_reopen_and_leaves_injected_ones_alone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A closed client must also be forgotten, or the next session is handed
+    """A closed client must also be forgotten, or the next run is handed
     one already shut; an injected client belongs to whoever handed it in."""
     import slife.libs.agent.runtime as runtime_module
 

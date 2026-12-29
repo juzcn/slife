@@ -228,8 +228,7 @@ class MessageGranularityRuntime:
             )
         raw = payload.get("kept")
         if not isinstance(raw, list) or any(
-            isinstance(mid, bool) or not isinstance(mid, int) or mid < 0
-            for mid in raw
+            isinstance(mid, bool) or not isinstance(mid, int) or mid < 0 for mid in raw
         ):
             raise ValueError(
                 f"a stored value did not read as message ids: live state kept ({raw!r})"
@@ -599,8 +598,12 @@ class MessageGranularityRuntime:
         if not state.kept:
             return self._empty_restore(messages)
         records, missing = await off_loop(_fetch, services.store, state.kept)
-        unreadable_rows = [record.message_id for record in records if record.body_unreadable]
-        readable = [record.to_wire() for record in records if not record.body_unreadable]
+        unreadable_rows = [
+            record.message_id for record in records if record.body_unreadable
+        ]
+        readable = [
+            record.to_wire() for record in records if not record.body_unreadable
+        ]
         rebuilt = render_kept(readable, state.kept, head=messages)
         services.logger.info(
             "restored %d message(s) for %s",
@@ -804,9 +807,7 @@ class MessageGranularityRuntime:
             row for row in complete if not row.id.startswith(CURRENT_PREFIX)
         ]
         saved_kept = {row.id for row in saved_complete if row.id in final_candidates}
-        screen_dropped = (
-            len(saved_complete) - len(saved_kept) if recalled_rows else 0
-        )
+        screen_dropped = len(saved_complete) - len(saved_kept) if recalled_rows else 0
         services.logger.info(
             "message_screen_decided pages=%d offered=%d dropped=%d kept=%s status=%s",
             screen_pages,
@@ -1184,6 +1185,7 @@ class MessageGranularityRuntime:
             shown = {row.id for row in page.rows}
             material = DecisionMaterial(
                 messages=[{"role": "user", "content": page.document}],
+                selectable=[row.id for row in page.rows if not row.fixed],
                 usage=usage_text,
             )
             try:
@@ -1336,9 +1338,7 @@ class MessageGranularityRuntime:
         by_id = {int(record.message_id): record for record in records}
         unreadable_ids = [mid for mid in needed if by_id[mid].body_unreadable]
         if unreadable_ids:
-            raise ValueError(
-                f"message(s) {unreadable_ids} have an unreadable body"
-            )
+            raise ValueError(f"message(s) {unreadable_ids} have an unreadable body")
         base_rows = [
             row_of(str(mid), by_id[mid].message) for mid in base_ids if mid in by_id
         ]
@@ -1347,15 +1347,11 @@ class MessageGranularityRuntime:
         ]
         complete = _ordered_rows([*base_rows, *recalled_rows])
         keep_now = [
-            row.id
-            for row in complete
-            if _saved_id(row.id) not in screen_dropped
+            row.id for row in complete if _saved_id(row.id) not in screen_dropped
         ]
         complete_keep = selection.close(complete, keep_now, fixed=())
         saved_complete = list(complete)
-        saved_keep = [
-            row.id for row in saved_complete if row.id in complete_keep
-        ]
+        saved_keep = [row.id for row in saved_complete if row.id in complete_keep]
         final_ids, trimmed_ids = selection.trim_to_budget(
             saved_complete, saved_keep, budget=budget, fixed=()
         )
@@ -1450,9 +1446,7 @@ def _replayed_order(funnel: Mapping[str, Any], policy: Any) -> list[int]:
         message_id
         for message_id, _ in gate_ranked(ranked, policy.settings.min_similarity)
     ]
-    reranked = [
-        (int(pair[0]), float(pair[1])) for pair in funnel.get("reranked") or []
-    ]
+    reranked = [(int(pair[0]), float(pair[1])) for pair in funnel.get("reranked") or []]
     if not reranked:
         return gated
     order: list[int] = []

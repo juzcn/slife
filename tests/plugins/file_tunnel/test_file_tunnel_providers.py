@@ -320,9 +320,8 @@ def test_an_unresolved_token_is_reported_as_missing(monkeypatch) -> None:
 def test_a_reference_inside_a_larger_token_is_still_unresolved(monkeypatch) -> None:
     """**A reference in a prefix counts.**  `resolve_secret` substitutes
     `${VAR}` anywhere in a value, so `Bearer ${NGROK_AUTHTOKEN}` with the
-    variable absent stays a reference; the anchored regex this module carried
-    read it as a real token and would have sent the literal text as the
-    credential."""
+    variable absent stays a reference; an anchored regex would read it as a
+    real token and send the literal text as the credential."""
     monkeypatch.delenv("NGROK_AUTHTOKEN", raising=False)
     assert providers._auth_token({"token": "Bearer ${NGROK_AUTHTOKEN}"}) is None
 
@@ -367,9 +366,10 @@ def test_stop_clears_the_url_and_the_failed_flag(monkeypatch) -> None:
 def test_a_stop_during_a_start_tears_the_late_tunnel_down() -> None:
     """A start runs in a worker thread, so cancelling its task does not stop it.
 
-    The lifespan cancels the eager-start task and then calls `stop`, which used
-    to see no child because the worker had not spawned one yet.  The worker then
-    finished, published a URL and left the child running after shutdown.
+    The lifespan cancels the eager-start task and then calls `stop`, which must
+    tear down a worker that finishes later: if `stop` saw no child because the
+    worker had not spawned one yet, the worker would then finish, publish a URL
+    and leave the child running after shutdown.
     """
 
     class Slow(providers._TunnelProviderBase):
@@ -415,14 +415,15 @@ def test_the_url_travels_through_the_environment(monkeypatch) -> None:
 
     **And the URL is usable, not merely visible.**  The arrangement the
     constant's comment blesses is a tunnel some *other* process started, whose
-    URL this one reads from the environment.  `is_reachable` read the provider's
-    own `_public_url`, which is None for exactly that tunnel, so every inherited
-    URL was reported unreachable in the same breath as `is_active` and
-    `share_url_for` answering with it — and `expose_local_file` refused the file
-    with a sentence about the edge answering HTTP 530, a claim about a transport
-    this process is not running and never probed.  There is nothing here to
-    probe, which is why the answer is not "no"; `tunnel_status` said `idle` with
-    an empty url for the same tunnel, and says `active` with it now.
+    URL this one reads from the environment.  `is_reachable` must not read only
+    the provider's own `_public_url`, which is None for exactly that tunnel:
+    every inherited URL would be reported unreachable in the same breath as
+    `is_active` and `share_url_for` answering with it — and `expose_local_file`
+    would refuse the file with a sentence about the edge answering HTTP 530, a
+    claim about a transport this process is not running and never probed.
+    There is nothing here to probe, which is why the answer is not "no";
+    `tunnel_status` says `active` with the url for the same tunnel, not `idle`
+    with an empty one.
     """
     monkeypatch.setenv("SLIFE_FILE_TUNNEL_URL", "https://shared.test")
     tunnel = NgrokTunnel()
@@ -734,10 +735,10 @@ def test_a_superseded_readers_death_is_not_the_live_attempts_eof() -> None:
 
     `_spawn` clears `_eof_event` for the attempt it is starting and then starts a
     new reader, while the old one is still draining the old child's pipe.  When
-    that old reader finally dies its `finally` set the event — the *new*
-    attempt's — so its wait loop raised "closed its output without a tunnel
-    URL" over a child that was still coming up, and the start failed for a
-    reason that had already been fixed.
+    that old reader finally dies its `finally` sets the event — the *new*
+    attempt's — so its wait loop raises "closed its output without a tunnel
+    URL" over a child that is still coming up, and the start fails for an
+    unrelated reason.
     """
     tunnel = LocalhostRunTunnel()
     tunnel._proc = FakeProcess(LinesStdout([]))  # the attempt that is live now
@@ -753,11 +754,11 @@ def test_a_superseded_readers_death_is_not_the_live_attempts_eof() -> None:
 def test_a_reader_torn_down_with_its_child_does_not_write_to_it() -> None:
     """**`_kill_proc` sets `_proc` to None, and that is not "I am current".**
 
-    The guard on the reader used to be `self._proc is not None and proc is not
-    self._proc`, so the window between `stop()` (or a restarted attempt) setting
-    `_proc` to None and the child's pipe closing let every line still in the pipe
-    be applied: a URL from a dead child was written into `_pending_url` and could
-    satisfy the *next* start's URL event with a hostname nobody serves.
+    The guard on the reader must not be `self._proc is not None and proc is not
+    self._proc`: that window between `stop()` (or a restarted attempt) setting
+    `_proc` to None and the child's pipe closing lets every line still in the
+    pipe be applied — a URL from a dead child is written into `_pending_url` and
+    can satisfy the *next* start's URL event with a hostname nobody serves.
     """
     tunnel = LocalhostRunTunnel()
     assert tunnel._proc is None  # torn down, and the reader has not noticed yet
@@ -1011,10 +1012,10 @@ def test_a_missing_or_public_edge_does_not_probe_the_resolver(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """**The fake-ip probe is a synchronous `getaddrinfo`.**  `tunnel_status`
-    reads `edge_via_proxy` on the event loop, and the probe ran before the
-    address was even parsed — so an ngrok or localhost.run tunnel (no edge
-    address, or a public one) stalled every share download for a DNS timeout on
-    a question whose answer could not change the verdict."""
+    reads `edge_via_proxy` on the event loop, and the probe runs before the
+    address is even parsed — so an ngrok or localhost.run tunnel (no edge
+    address, or a public one) stalls every share download for a DNS timeout on
+    a question whose answer cannot change the verdict."""
     calls: list[int] = []
 
     def probe() -> bool:

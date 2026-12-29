@@ -1,11 +1,11 @@
 """`slife-mcp-tools`' own five tools: the model editing `mcp:`.
 
-The family used to hold a section and declare it; now it can be *changed*, by
-the model, through the `mcp_*` names.  What these tests are about is the
-three things that make that safe rather than clever: what is written is the file
-the operator reads, what is refused is refused before anything is written, and
-what changed takes effect here and now — with the connection rebuilt, not a flag
-flipped on an object that says one thing and does another.
+The family holds a section and declares it, and the model can *change* it through
+the `mcp_*` names.  What these tests are about is the three things that make that
+safe rather than clever: what is written is the file the operator reads, what is
+refused is refused before anything is written, and what changed takes effect
+immediately — with the connection rebuilt, not a flag flipped on an object that
+says one thing and does another.
 """
 
 from __future__ import annotations
@@ -650,11 +650,11 @@ async def test_switching_one_off_keeps_the_entry_and_stops_the_server(
 async def test_the_management_tools_are_offered_to_the_model(isolated_runtime) -> None:
     """**What `FOR_THE_MODEL` buys, and the consequence of wanting it.**
 
-    These are the first tools this plugin offers the model — until now it only
-    held other people's — so they arrive through the hub like a plugin's tools
-    do, by their own bare names.  The listing and the call pair stay invisible:
-    the model gets the tools of the *entries*, not the plugin's own API.  What
-    an entry *offers* is a hub question now (`tool_list`).
+    These are the tools this plugin offers the model — its other role is
+    holding other people's entries — so they arrive through the hub like a
+    plugin's tools do, by their own bare names.  The listing and the call pair
+    stay invisible: the model gets the tools of the *entries*, not the plugin's
+    own API.  What an entry *offers* is a hub question (`tool_list`).
 
     **Asked through the hub's own `list_tools`, and not `Client(hub).list_tools()`**:
     the hub serves its set-level tools itself and the model's list is the
@@ -663,7 +663,7 @@ async def test_the_management_tools_are_offered_to_the_model(isolated_runtime) -
     """
     write_config(isolated_runtime)
     config: Config = load()
-    # A plugin's tools are on demand now, so this test says which of them it
+    # A plugin's tools are on demand, so this test says which of them it
     # wants in front of the model.  The required set stays in: the loader
     # refuses a list without it.
     config = with_tool_load(

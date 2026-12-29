@@ -82,6 +82,7 @@ import slife.helpers.timeouts as _T
 from slife.helpers.threads import off_loop
 from slife.libs.harness import notes
 from slife.libs.harness.handover import hand_over, note_to_window
+from slife.libs.harness.markers import wrap
 from slife.libs.host import statefile
 from slife.libs.host.config import (
     CABINET_SERVER_NAME,
@@ -196,14 +197,14 @@ def marker(peer_wechat_id: str, context_token: str | None = None) -> str:
     payload: dict[str, str] = {"peer_wechat_id": peer_wechat_id}
     if context_token is not None:
         payload["context_token"] = context_token
-    return f"{MARKER_PREFIX}{json.dumps(payload, ensure_ascii=False)}]"
+    return wrap(MARKER_PREFIX, payload)
 
 
 #  Taking the marker back off is `slife.libs.harness.markers.strip`, which is the shape and
 #  not the name: the window hands in every marker it knows about and this
 #  module's is one of them, exactly as an agent task's is.  It lives there
-#  rather than here because there are two writers now, and a function per
-#  marker would be two things to keep in step.
+#  rather than here because the shape is shared by every marker writer, and a
+#  function per marker would be two things to keep in step.
 
 
 def render_qr(content: str) -> str:
@@ -267,11 +268,12 @@ class Window:
 
         **A re-sighting moves the key to the end**, because insertion order is
         the eviction order and this window's question is "how recently", not
-        "how long ago did it first appear".  Updating a key in place left it at
-        its first position, so a message the bridge re-served inside its window
-        could be evicted by a burst while older sightings stayed — and the next
-        re-delivery of it was then handed over as a new message.  The TTL and
-        the cap are the same question asked two ways, so they share one order.
+        "how long ago did it first appear".  Updating a key in place would leave
+        it at its first position, so a message the bridge re-served inside its
+        window could be evicted by a burst while older sightings stayed — and
+        the next re-delivery of it would be handed over as a new message.  The
+        TTL and the cap are the same question asked two ways, so they share one
+        order.
         """
         self._seen.pop(key, None)
         self._seen[key] = now
@@ -447,7 +449,7 @@ def _read_session(path: Path) -> tuple[dict[str, Any], str]:
     (SDD Appendix C).  The outcome stays a cache miss — a login can be had
     again by scanning, and refusing to start over one would trade the whole
     feature for it — but an empty mapping on its own is indistinguishable from
-    a machine that never scanned, so the status answer built from it told
+    a machine that never scanned, so a status answer built from it would tell
     somebody with a damaged file to scan a *first* code while the file naming
     their account sat on disk.  The damage rides back beside the mapping, and
     `ready` puts it where the status answer reads it (`restore_note`): the file,
@@ -779,8 +781,8 @@ class Wechat:
         saved, damage = _read_session(session_path(session.agent))
         if damage:
             # **The file is named, not read as no login at all** (SDD
-            # SDD Appendix C).  The status answer repeats `restore_note` verbatim, so a
-            # damaged cache now says which file it is and what was wrong with it
+            # Appendix C).  The status answer repeats `restore_note` verbatim, so
+            # a damaged cache says which file it is and what was wrong with it
             # rather than telling somebody who already scanned to scan again.
             session.restore_note = damage
         if saved.get("bot_token"):
@@ -1791,9 +1793,9 @@ class Wechat:
         session.restore_note = ""
         session.qr_state = "confirmed"
         # **The loop starts whether or not the file lands.**  The token is
-        # already the client's, so a save that raised here used to leave a
-        # login nothing polls: `ready` short-circuits on `is_logged_in`, no
-        # later call starts the loop, and `status` answered `connected` with
+        # already the client's, so a save that raised here would leave a login
+        # nothing polls: `ready` short-circuits on `is_logged_in`, no later
+        # call starts the loop, and `status` would answer `connected` with
         # `polling` false and an empty error — a zombie nobody could see the
         # cause of.  The file is the login's record for the *next* start, not
         # a condition of this one; `_persist` writes it again on the next
@@ -1850,8 +1852,9 @@ class Wechat:
         **One guard for the four tools**, because they are one rule: a shared
         process cannot guess whose login a call means, so a call that names no
         conversation is refused rather than answered about somebody else's.
-        The four bodies each spelled the read-and-raise out, which is four
-        chances for one of them to answer differently.
+        One guard keeps the four bodies from spelling the read-and-raise out
+        separately, which would be four chances for one of them to answer
+        differently.
         """
         agent = self.who(ctx)
         if not agent:

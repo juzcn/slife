@@ -32,7 +32,7 @@
 | **agent** | 由 `--agent NAME` 命名的身份。一个名字在一台机器上只能有一个活着的持有者。 |
 | **对话 id** | `(agent, subagent)`：一次调用所面向的对话身份。 |
 | **对话** | 一个 agent 自己的历史，或它的某个 subagent 的历史。 |
-| **运行（run）** | 对话循环的一次运行：送达的输入、模型发起的工具调用和最终回答；对话本身是一条连续的消息流，没有运行边界，也没有 session。 |
+| **运行（run）** | 对话循环的一次运行：送达的输入、模型发起的工具调用和最终回答；对话本身是一条连续的消息流，没有 turn 边界，也没有 session。 |
 | **计划** | 模型为一个对话准备的步骤列表，存放在该对话旁，并在每次运行重放。 |
 | **channel** | 消息到达的位置：`tui`、`wechat`、`peer_agent:<peer>`、`peer_agent_group:<group>:<sender>`、`agent:<name>`、`subagent:<name>`、`subagent_group:<group>:<sender>`、`agent-task:<name>` 或 `async-tool:<name>`。 |
 | **marker** | 发送者在消息前添加的机器可读前缀，例如 `[Wechat:{…}]`。随消息一起存储，只在显示时移除。 |
@@ -325,15 +325,15 @@ subagent 网络通过自己的入口模块 `python -m slife.plugins.a2a.local_se
 
 关闭再打开窗口、重启 server，或经过空闲清理，都不会开始新对话。对话记录会按原始时间戳、工具调用和结果恢复；推理折叠在它实时运行时折叠的位置。**`Ctrl+N`** 才会开始一个真正的新对话。
 
-状态栏开头是本次运行的名字：`jack`，担任 profile `dev` 的 `coder` 岗位时则是 `jack.coder.dev`。它还报告上一次模型调用留下的上下文大小，以及它占 **prompt 预算**（模型窗口减去 `max_tokens`，provider 把两者算在同一个窗口里）的比例。每次运行开始时，`_context_select` 的回答会点名上下文决策保留了什么、召回了什么。它还报告 `tools 26/358`：先是 hub 已加载的集合，然后是目录的大小。skill、job 和 CLI 条目都计入总数，已下线 server 的工具也计入；前半部分是下一次请求实际携带的内容。两个数字来自同一次询问。
+状态栏开头是本次运行的名字：`jack`，担任 profile `dev` 的 `coder` 岗位时则是 `jack.coder.dev`。它还报告上一次模型调用留下的上下文大小，以及它占 **prompt 预算**（模型窗口减去 `max_tokens`，provider 把两者算在同一个窗口里）的比例。每条输入送达后（包括本次运行的第一个输入），`_context_select` 的回答会点名上下文决策保留了什么、召回了什么。它还报告 `tools 26/358`：先是 hub 已加载的集合，然后是目录的大小。skill、job 和 CLI 条目都计入总数，已下线 server 的工具也计入；前半部分是下一次请求实际携带的内容。两个数字来自同一次询问。
 
-旁边的 `服务器 18/19` 是你配置的 MCP/REST server：已应答（`ready`）的数量，分母是已开启的条目数。slife 自己的插件和 jobs 目录不计入——插件坏了是一次运行失败，不是缺 server。只有一个失败时直接点名（`✗desk`），多个时给计数；`enabled: false` 的条目不计入分母。窗口在启动时和每轮结束后读取 hub 自己的 `servers` 答案；如果还有 server 在连接中，会重复读取，所以冷启动的 `2/19` 会自己收敛到 `19/19`，不用等下一次运行。
+旁边的 `服务器 18/19` 是你配置的 MCP/REST server：已应答（`ready`）的数量，分母是已开启的条目数。slife 自己的插件和 jobs 目录不计入——插件坏了是一次运行失败，不是缺 server。只有一个失败时直接点名（`✗desk`），多个时给计数；`enabled: false` 的条目不计入分母。窗口在启动时和每次运行结束后读取 hub 自己的 `servers` 答案；如果还有 server 在连接中，会重复读取，所以冷启动的 `2/19` 会自己收敛到 `19/19`，不用等下一次运行。
 
 ### 清空上下文
 
-`Ctrl+N` 清空当前对话的上下文，但不删除它的运行：窗口清空、计划条带清空，下一条消息只从 system prompt 开始。已存储的实时上下文也会被清空，所以重启窗口不会把旧上下文带回来。正在运行的运行和排在它后面的消息会被停止。
+`Ctrl+N` 清空当前对话的上下文，但不删除它的历史：窗口清空、计划条带清空，下一条消息只从 system prompt 开始。已存储的实时上下文也会被清空，所以重启窗口不会把旧上下文带回来。正在运行的运行和排在它后面的消息会被停止。
 
-当对话已经超出模型的上下文窗口、provider 返回 400 时用它——之后的每次运行都会重发同一份溢出的列表。运行仍留在消息日志里：模型仍可以用 `message_list` 和 `message_search` 找到它们。服务器拒绝的清空（例如仍有运行占着对话）会保留对话记录并说明原因。
+当对话已经超出模型的上下文窗口、provider 返回 400 时用它——之后的每次运行都会重发同一份溢出的列表。消息仍留在消息日志里：模型仍可以用 `message_list` 和 `message_search` 找到它们。服务器拒绝的清空（例如仍有运行占着对话）会保留对话记录并说明原因。
 
 ### 图片
 
@@ -345,7 +345,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 模型会为它调用 `attach_image`。没有特殊语法。一次调用可以接受本地路径、`http(s)` URL 或 `data:` URI，也可以一次接受多个。无法读取的来源会在回答中被点名，但不会让其余部分失败。URL 会交给 provider，由它去抓取。
 
-只有当模型条目在 `input` 下列出 `image` 时，图片才可用。实时对话携带像素；消息日志保留句子、工具调用与回答，以及指向文件柜副本的 `[Image:…]` 引用。之后的运行会用引用的 key 或图片的 URL 调用 `attach_image`。provider 拒绝某张图片时会丢弃它并说明；那一次运行的行是 note-only。暂态失败（超时、断连、限流、5xx）会保留图片，留给重试。
+只有当模型条目在 `input` 下列出 `image` 时，图片才可用。实时对话携带像素；消息日志保留句子、工具调用与回答，以及指向文件柜副本的 `[Image:…]` 引用。之后的运行会用引用的 key 或图片的 URL 调用 `attach_image`。provider 拒绝某张图片时会丢弃它并说明；那一条消息行是 note-only。暂态失败（超时、断连、限流、5xx）会保留图片，留给重试。
 
 ## 交互式界面（A2UI）
 
@@ -476,11 +476,11 @@ eval:
 
 ### Context engineering 实验室
 
-`context.yaml` 也是配置上下文实验的地方；不打开就什么都不运行。线上运行的是通用 agent，实验平台共享它的配置界面而不是另起一套模式，因此在这里度量的 policy 定义就是 agent 实际运行的策略。把 `trace.enabled: true` 打开后，context 插件会在 trace 路径下为每次 rebuild 写一条 JSONL 事件——事件 id、slife 版本、policy 名、kind 与 settings、决策、embedding 与 rerank 模型信息、带相似度与 rerank 分数的候选、每轮成本、预算算术、选择结果与渲染估算——不写入 `messages.db`。
+`context.yaml` 也是配置上下文实验的地方；不打开就什么都不运行。线上运行的是通用 agent，实验平台共享它的配置界面而不是另起一套模式，因此在这里度量的 policy 定义就是 agent 实际运行的策略。把 `trace.enabled: true` 打开后，context 插件会在 trace 路径下为每次 rebuild 写一条 JSONL 事件——事件 id、slife 版本、policy 名、kind 与 settings、决策、embedding 与 rerank 模型信息、带相似度与 rerank 分数的候选、头部与运行尾部的 token 成本、预算算术、选择结果与渲染估算——不写入 `messages.db`。
 
-`python -m slife.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...] [--labels FILE]` 会离线把这些事件按具名定义（ceiling、`min_similarity`、`rerank_min_score`、成本、fit 与 render；对 `message_granularity` 则是召回漏斗重新过阈值、closure、消息预算与预算裁剪）重放，并写出 `eval.out` 指定的指标报告：决策计数、消息语料画像与组成、每个 policy 的溢出、token、轮数、超预算、headroom 与匹配计数，附带 bootstrap 区间与 policy 间配对检验。`keyword_weight` 与 `recall_page_limit` 来自记录的检索结果，定义改了它们会被标记；事件只能由记录它的同一 kind 的 policy 重放。`--labels` 增加带相关性标注的 recall 指标，`--csv`、`--outcomes` 导出汇总表与逐事件表。
+`python -m slife.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...] [--labels FILE]` 会离线把这些事件按具名定义（ceiling、`min_similarity`、`rerank_min_score`、成本、fit 与 render；对 `message_granularity` 则是召回漏斗重新过阈值、closure、消息预算与预算裁剪）重放，并写出 `eval.out` 指定的指标报告：决策计数、消息语料画像与组成、每个 policy 的溢出、token、消息、超预算、headroom 与匹配计数，附带 bootstrap 区间与 policy 间配对检验（token、消息数、利用率、超预算消息、溢出与带标注的 recall）。trace 目录会递归查找，因此 eval lane 按 policy 分目录写出的 trace 可以直接重放。`keyword_weight` 与 `recall_page_limit` 来自记录的检索结果，定义改了它们会被标记；事件只能由记录它的同一 kind 的 policy 重放。`--labels` 增加带相关性标注的 recall 指标，`--csv`、`--outcomes` 导出汇总表与逐事件表。
 
-`python -m slife.lab.eval --home <data> --cases <file> [--policy NAME ...] [--repeat N] [--tag TAG ...]` 运行 eval lane：每个 case 在真实运行流水线上按每个具名 `messages.live_context` policy 执行，记录模型调用、每个 policy 各自的 rebuild trace 与标签文件，并给出每个 policy 的成功率、上下文 recall 与成本指标（成功、recall 与各项成本指标都带配对比较）。每个条件运行该定义的重建算术，并共用 `messages.live_context` surface 的 `compact_at` 压缩阈值——报告 provenance 会记录 cases 文件与摘要、context 配置、配置的模型与嵌入、该定义的设置、surface 设置以及每个 surface 选中的策略。case 可以带 `tags`；每行结果会记录它，`--tag` 保留带有任一给定 tag 的 case。case 文件是 YAML：
+`python -m slife.lab.eval --home <data> --cases <file> [--policy NAME ...] [--repeat N] [--tag TAG ...]` 运行 eval lane：每个 case 在真实运行流水线上按每个具名 `messages.live_context` policy 执行，记录模型调用、每个 policy 各自的 rebuild trace 与标签文件，并给出每个 policy 的成功率、上下文 recall、上下文 precision、命中率与成本指标（成功、recall、precision 与各项成本指标都带 bootstrap 区间和配对比较）。每个带 `relevant` 的 case 都会为每条 trace 事件写标签，包括多消息 case；每行保留所有任务消息的回答。每个条件运行该定义的重建算术，并共用 `messages.live_context` surface 的 `compact_at` 压缩阈值——报告 provenance 会记录 cases 文件与摘要、context 配置及其摘要、配置的模型与嵌入、该定义的设置、surface 设置、选中的 case 以及每个 surface 选中的策略。case 可以带 `tags`；每行结果会记录它，`--tag` 保留带有任一给定 tag 的 case。case 文件是 YAML：
 
 ```yaml
 version: 1
@@ -519,7 +519,7 @@ cases:
 
 ### 对话与记忆
 
-对话是一条连续的消息流，没有运行边界，也不会无界地累积上下文。用户输入以 harness 工具 `_check_new_input` 的结果进入流中，模型一次运行的最后一条 assistant 消息以 `_check_new_answer` 的结果进入（这两组 pair 由 harness 自己写入）。每有一条消息通过 `_check_new_input` 送达（包括本次运行的第一个输入），harness 都会询问决策模型：保留哪些已保存的消息、从日志召回哪些更早的消息（`keep`/`recall`），然后以这些选择加上本次运行自己的消息运行。模型也可以自己调用 `_context_select`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；保留的消息是对话手里的 in-hand 上下文，原样运行，recall 只能花它们留在选中 `messages.live_context` policy 的 `ceiling`（在 `context.yaml` 中）之下的余量——被保留的消息已占满预算时不做 recall，报告里会说明。
+对话是一条连续的消息流，没有 turn 边界，也不会无界地累积上下文。用户输入以 harness 工具 `_check_new_input` 的结果进入流中，模型一次运行的最后一条 assistant 消息以 `_check_new_answer` 的结果进入（这两组 pair 由 harness 自己写入）。每有一条消息通过 `_check_new_input` 送达（包括本次运行的第一个输入），harness 都会询问决策模型：保留哪些已保存的消息、从日志召回哪些更早的消息（`keep`/`recall`），有召回时再对召回的消息做一次筛选，然后以这些选择加上本次运行自己的消息运行。模型也可以自己调用 `_context_select`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；选中 `messages.live_context` policy 的 `ceiling`（在 `context.yaml` 中）把重建后的保留消息上限设为「ceiling × prompt 预算 − 固定头部与当前运行尾部」，超过预算时按时间从最早的整个工具交换开始裁剪，报告会注明 `budget trimmed N message(s)`。
 
 一次运行超过该预算的 `messages.live_context` surface 共享 `compact_at`（默认 0.9）时，会用 `_context_trim` 把自己不再需要的内容从视图中隐藏；回答会报告隐藏后视图的 `estimated message tokens ~N (P%)`，日志保留一切，下一次运行从完整对话开始。模型可以随时用 `context_usage` 查询上一次模型调用的实测 token 用量和自动压缩阈值，而不必让每次请求都携带一个数字。
 
@@ -806,19 +806,6 @@ a2a_subagent:
 ```
 
 工具目录位于 agent 目录旁边，因为它属于整个 home，而不是某一个 agent。
-
-### 迁移旧的 `turns.db` 日志
-
-旧版本在每个 `agents/**/turns.db` 里一轮存一行；当前版本在 `agents/**/messages.db`
-里每条消息存一行。一次性脚本会转换已有的日志、保留 live context，并保留旧文件：
-
-```bash
-uv run python scripts/migrate_turns_to_messages.py --from ../slife2 --to .
-```
-
-`--from` 与 `--to` 默认分别为 `../slife2` 与 `.`；`--include-eval` 同时迁移 `eval-*`
-临时 agent（默认跳过），`--cabinet` 复制每个 agent 的 `cabinet/` 让 `[Image:…]`/`[DUMP:…]`
-引用继续有效，`--force` 覆盖已有的 `messages.db`。搜索索引留空，由 context 插件在下次启动时重建。
 
 ### 运行时目录
 

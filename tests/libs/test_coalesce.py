@@ -8,17 +8,17 @@ from collections.abc import Awaitable, Callable
 import pytest
 
 from slife.helpers import timeouts as _T
-from slife.libs.coalesce import DeltaCoalescer
-from slife.libs.model.base import Chunk
-from slife.libs.model.wire import coalesce_chunks
 from slife.libs.agent.events import (
+    RunEvent,
     TextDelta,
     ThinkingDelta,
-    RunEvent,
     UsageReported,
     coalesce_run_events,
 )
 from slife.libs.agent.messages import Usage
+from slife.libs.coalesce import DeltaCoalescer
+from slife.libs.model.base import Chunk
+from slife.libs.model.wire import coalesce_chunks
 
 pytestmark = pytest.mark.unit
 

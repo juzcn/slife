@@ -16,10 +16,10 @@ from slife.lab import cases as case_format
 from slife.lab import eval as lab_eval
 from slife.lab.labels import load_labels
 from slife.lab.trace import read_events
+from slife.libs.agent.messages import StreamChatResult, Usage
 from slife.libs.host.config import default_config
 from slife.libs.host.context_config import load_context_config
 from slife.libs.model.base import Chunk, Stream
-from slife.libs.agent.messages import StreamChatResult, Usage
 from tests.fakes import StubEmbedder, plugin_transports
 
 pytestmark = pytest.mark.unit
@@ -228,29 +228,61 @@ async def test_the_matrix_measures_success_recall_and_cost(
     recall_none = by_case_policy[("recall-trump", "message_granularity_tiny")]
     assert recall_ok["status"] == "ok" and recall_ok["success"] is True
     assert recall_ok["context_recall"] == 1.0
+    assert recall_ok["context_precision"] == 1.0
+    assert recall_ok["context_hit"] is True
+    assert recall_ok["answers"] == ["yes 1"]
+    assert recall_ok["error"] == ""
     assert recall_ok["tags"] == ["recall"]
     assert recall_none["context_recall"] == 0.0
+    assert recall_none["context_precision"] == 0.0
+    assert recall_none["context_hit"] is False
     assert recall_ok["usage"]["total_tokens"] == 12
     assert recall_ok["iterations"] == 1
     plain = by_case_policy[("plain", "message_granularity")]
     assert plain["success"] is True and plain["context_recall"] is None
+    assert plain["context_precision"] is None and plain["context_hit"] is None
+    assert plain["answers"] == ["yes 1"]
     assert plain["tags"] == []
 
     whole, tiny = report["aggregates"]
     assert whole["success_rate"] == 1.0 and whole["errors"] == 0
     assert whole["context_recall"] == 1.0 and whole["recall_runs"] == 1
+    assert whole["context_precision"] == 1.0 and whole["precision_runs"] == 1
+    assert whole["hit_rate"] == 1.0 and whole["hit_runs"] == 1
     assert tiny["context_recall"] == 0.0
+    assert tiny["context_precision"] == 0.0 and tiny["hit_rate"] == 0.0
     assert whole["tokens_total"]["total_tokens"] == 24
     assert whole["tokens_total"]["cache_read"] == 0
     assert whole["tokens_mean"]["total_tokens"] == 12.0
     assert whole["tokens_mean"]["cache_creation"] == 0.0
-    assert whole["intervals"]["success_rate"] == [1.0, 1.0]
+    for key in (
+        "success_rate",
+        "context_recall",
+        "context_precision",
+        "hit_rate",
+        "total_tokens_mean",
+        "prompt_tokens_mean",
+        "completion_tokens_mean",
+        "cache_read_mean",
+        "cache_creation_mean",
+        "iterations_mean",
+        "rebuilds_mean",
+        "estimated_context_tokens_mean",
+        "wall_seconds_mean",
+    ):
+        assert key in whole["intervals"], key
 
     assert len(report["comparisons"]) == 1
     comparison = report["comparisons"][0]
     assert comparison["success"]["events"] == 2
     assert comparison["context_recall"]["mean_diff"] == 1.0
+    assert comparison["context_precision"]["mean_diff"] == 1.0
+    assert comparison["context_hit"]["events"] == 1
     assert comparison["total_tokens"]["mean_diff"] == 0.0
+    assert comparison["prompt_tokens"]["mean_diff"] == 0.0
+    assert comparison["completion_tokens"]["mean_diff"] == 0.0
+    assert comparison["cache_read"]["mean_diff"] == 0.0
+    assert comparison["cache_creation"]["mean_diff"] == 0.0
     assert comparison["estimated_context_tokens"]["events"] == 2
     assert comparison["max_context_tokens"]["events"] == 2
     assert comparison["iterations"]["mean_diff"] == 0.0
@@ -259,13 +291,22 @@ async def test_the_matrix_measures_success_recall_and_cost(
 
     written = json.loads(out.read_text(encoding="utf-8"))
     assert written["aggregates"] == report["aggregates"]
+    assert written["report_path"] == str(out)
+    assert written["exports"] == {"csv": str(csv_out), "rows": str(rows_out)}
+    assert report["provenance"]["cases"] == ["recall-trump", "plain"]
+    assert len(report["provenance"]["context_config_digest"]) == 64
     assert csv_out.is_file() and rows_out.is_file()
     summary_header = csv_out.read_text(encoding="utf-8").splitlines()[0]
     assert "context_recall" in summary_header
+    assert "context_precision" in summary_header
+    assert "hit_rate_ci_high" in summary_header
+    assert "prompt_tokens_mean_ci_low" in summary_header
     assert "tokens_total_cache_read" in summary_header
     rows_lines = rows_out.read_text(encoding="utf-8").splitlines()
     assert len(rows_lines) == 5
     assert "tags" in rows_lines[0].split(",")
+    assert "answers" in rows_lines[0].split(",")
+    assert "context_precision" in rows_lines[0].split(",")
     assert any(line.startswith("recall-trump,recall,") for line in rows_lines[1:])
 
     run_dir = Path(report["provenance"]["run_dir"])
@@ -449,6 +490,69 @@ cases:
         report["provenance"]["cases_digest"]
         == hashlib.sha256(path.read_bytes()).hexdigest()
     )
+
+
+@pytest.mark.asyncio
+async def test_a_multi_message_case_labels_every_trace_event(
+    isolated_runtime: Path, tmp_path: Path
+) -> None:
+    home = _home(isolated_runtime)
+    path = tmp_path / "cases.yaml"
+    path.write_text(
+        """\
+version: 1
+cases:
+  - id: multi-message
+    history:
+      - user: "trump one"
+        assistant: "answer one"
+    context: []
+    messages: ["remember trump", "what about trump?"]
+    expect:
+      contains: ["yes"]
+    relevant: [1]
+""",
+        encoding="utf-8",
+    )
+    config = replace(
+        _config_with_window(8000),
+        context_config=load_context_config(home / "context.yaml"),
+    )
+
+    async def keep_history(
+        agent: str,
+        subagent: str,
+        model: str,
+        messages: list[dict[str, Any]],
+        *,
+        usage: str = "",
+    ) -> str:
+        return json.dumps({"keep": _mg_row_ids(messages), "recall": {}})
+
+    report = await lab_eval.run(
+        home,
+        path,
+        policies=["message_granularity"],
+        config=config,
+        embedder=EMBEDDER,
+        ask=keep_history,
+        screen=Screen(),
+        backend=AlwaysAnswer(),
+        hub_transports=plugin_transports(config),
+        out=tmp_path / "matrix.json",
+    )
+    row = report["rows"][0]
+    assert row["answers"] == ["yes 1", "yes 1"]
+    assert row["messages"] == 2 and row["rebuilds"] >= 2
+    labels_path = Path(report["provenance"]["labels"]["message_granularity"])
+    labels = load_labels(labels_path)
+    events = []
+    for file in Path(report["provenance"]["traces"]["message_granularity"]).rglob(
+        "*.jsonl"
+    ):
+        events.extend(read_events(file))
+    assert len(labels) == len(events) >= 2
+    assert {event["id"] for event in events} == set(labels)
 
 
 def test_main_refuses_a_missing_case_file(

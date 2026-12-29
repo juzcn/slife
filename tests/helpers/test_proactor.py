@@ -89,7 +89,7 @@ def _callback():
 
 
 def test_a_reset_during_the_close_does_not_stop_the_close() -> None:
-    """**The whole fix.**  Windows answers `shutdown` on a reset connection with
+    """**The core case.**  Windows answers `shutdown` on a reset connection with
     `WinError 10054`; that one failure is what the peer already did, and the
     close, the socket release and the server detach that follow it are what the
     transport asked for.  All three have to run."""
@@ -109,7 +109,7 @@ def test_a_reset_during_the_close_does_not_stop_the_close() -> None:
 def test_a_pipe_keeps_the_shutdown_guard() -> None:
     """A pipe has no `shutdown`, and the original skips the call for it.  The
     wrapper must not count as having one, or every subprocess pipe would close
-    with an `AttributeError` where the guard used to be."""
+    with an `AttributeError` where the guard should have skipped the call."""
     pipe = _Pipe()
     transport = _Transport(pipe)
 

@@ -171,10 +171,10 @@ async def test_a_restore_that_cannot_write_says_the_file_is_broken(
 ) -> None:
     """**A restore that failed is said, not raised raw.**
 
-    The rollback wrote the previous bytes through the staging file with no
-    `except`: a disk that filled between the swap and the restore let a raw
-    `OSError` out, left the broken new file live, and lost the previous bytes
-    with the call.  The refusal now says the restore failed and the file on
+    The rollback writes the previous bytes through the staging file; without an
+    `except`, a disk that filled between the swap and the restore would let a
+    raw `OSError` out, leave the broken new file live, and lose the previous
+    bytes with the call.  The refusal says the restore failed and the file on
     disk is the broken code — `job_set` again is the repair.
     """
     config_on_disk(isolated_runtime)
@@ -413,9 +413,9 @@ async def test_a_misspelled_job_suggests_the_one_it_meant(
 @pytest.mark.asyncio
 async def test_a_job_that_exits_at_import_is_refused(isolated_runtime: Path) -> None:
     """**`sys.exit()` is a failed job, not a failed server.**  `SystemExit` is a
-    `BaseException`; it escaped the loader's `except Exception`, so `job_set`
-    never reached its rollback and `scan_jobs_dir` could take the jobs plugin —
-    a required hub upstream — down for every home.
+    `BaseException`; if it escaped the loader's `except Exception`, `job_set`
+    would never reach its rollback and `scan_jobs_dir` could take the jobs
+    plugin — a required hub upstream — down for every home.
     """
     config_on_disk(isolated_runtime)
     async with Client(build_server(load())) as client:

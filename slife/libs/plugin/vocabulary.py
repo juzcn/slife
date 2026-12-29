@@ -125,13 +125,12 @@ def decode(message: str) -> Handover | None:
     is a display that should stay up rather than a run that should die.
 
     **And a `k` that is not one of `KINDS` is such a line.**  An absent or
-    unknown kind used to read as `RUN`, argued from the older-plugin direction
-    — a hand-over before there were two kinds was always a run.  But the
-    direction that costs something is the other one: a *newer* plugin's fourth
-    kind would be executed as a conversation run rather than drawn as a line,
-    and a line executed as a run is a model call nobody asked for.  So the safer
-    branch is the refusal (SDD Appendix C: a weaker path is not a substitute
-    for a missing capability).
+    unknown kind could be read as `RUN`, argued from the older-plugin direction
+    — a hand-over without a kind would be a run.  But the direction that costs
+    something is the other one: a *newer* plugin's fourth kind would be executed
+    as a conversation run rather than drawn as a line, and a line executed as a
+    run is a model call nobody asked for.  So the safer branch is the refusal
+    (SDD Appendix C: a weaker path is not a substitute for a missing capability).
     """
     try:
         payload = json.loads(message)

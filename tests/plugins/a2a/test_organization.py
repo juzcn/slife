@@ -152,7 +152,7 @@ async def test_organization_create_writes_publishes_and_caches(broker) -> None:
     post = post_for(written, "finance", "dev")
     assert post is not None and post.description == "the finance post"
 
-    # The broker now carries the document, and this machine's cache has it.
+    # The broker carries the document, and this machine's cache has it.
     payload = await asyncio.to_thread(
         organization_doc.fetch_retained,
         "127.0.0.1",
@@ -364,7 +364,7 @@ async def test_a_subagent_cannot_take_or_leave_a_post(broker, monkeypatch) -> No
     """**A post is the maker's run role, and a subagent is not a post.**
 
     On the remote network a subagent's call speaks as its maker (`speaker`), so
-    the post tools read the whole pair first: a worker's turn must not rewrite
+    the post tools read the whole pair first: a worker's run must not rewrite
     the maker's claim — its prompt, card and approval rules.
     """
     from fastmcp.exceptions import ToolError

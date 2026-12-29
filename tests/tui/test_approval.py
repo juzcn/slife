@@ -1,6 +1,6 @@
 """The approval row, and the handshake that answers it.
 
-`_approve` is the one meta-parameter that stops a turn: the loop parks on a
+`_approve` is the one meta-parameter that stops a run: the loop parks on a
 future, the window draws a row, and a person presses a key.  So there are two
 things to pin — that the row resolves that future **once** and in the right
 direction for each key, and that the window sends the answer back on the call
@@ -10,15 +10,14 @@ The tests pin: `y` approves, `n` and `Esc` deny, and a second keypress is
 ignored.
 
 **The fourth rule is the opposite.** Denying on losing focus would follow the
-argument that the loop is waiting and a row nobody answers holds the turn open —
+argument that the loop is waiting and a row nobody answers holds the run open —
 and that argument is wrong here, because three things take focus away on
 purpose: every printable key other than `y`/`n` focuses the row
 (`redirect_printable`), `Ctrl+S` opens the model picker, and a click anywhere
 does it.  So a person starting their
-next thought refused the call the model was parked on, silently, and the row's
-own docstring could not be told from a deliberate `n`.  What is pinned now is the
-opposite: a blur leaves the row up and the answer owed, and only a decision
-resolves the future.
+next thought would refuse the call the model was parked on, silently,
+indistinguishable from a deliberate `n`.  What is pinned is the opposite: a blur
+leaves the row up and the answer owed, and only a decision resolves the future.
 """
 
 from __future__ import annotations
@@ -30,14 +29,14 @@ import pytest
 from fakes import FakeAgentClient, FakeWatchClient, FakeWindowClient
 from textual.app import App
 
-from slife.libs.harness.signature import SignatureRequest
-from slife.libs.plugin.vocabulary import SIGN, Handover
 from slife.libs.agent.events import (
     ApprovalDelegated,
-    ToolApprovalRequested,
     RunFinished,
+    ToolApprovalRequested,
 )
 from slife.libs.agent.messages import Usage
+from slife.libs.harness.signature import SignatureRequest
+from slife.libs.plugin.vocabulary import SIGN, Handover
 from slife.tui.app import SlifeApp
 from slife.tui.watch import WatchScreen
 from slife.tui.widgets import (
@@ -125,7 +124,7 @@ async def open_a_watch(pilot, app, client: FakeAgentClient) -> None:
 
 
 def asking(call_id: str = "call-1", name: str = "sensitive", request_id: str = "req-1"):
-    """A turn that drops one approval request and then answers."""
+    """A run that drops one approval request and then answers."""
 
     def respond(_prompt: str, on_event) -> str:
         on_event(
@@ -297,7 +296,7 @@ async def test_the_row_shows_what_it_is_asking_about() -> None:
 async def test_a_keypress_reaches_the_server_as_an_answer() -> None:
     """The window draws the request and answers it with `answer_approval`.
 
-    One call of its own, because the turn's progress stream runs one way — the
+    One call of its own, because the run's progress stream runs one way — the
     request arrives on it and the answer cannot.
     """
     app, client = make_app(asking())
@@ -358,9 +357,9 @@ async def test_the_answers_survive_the_focus_moving_to_the_prompt() -> None:
 async def test_escape_over_the_prompt_refuses_the_call_and_not_the_turn() -> None:
     """Esc beside a question is the answer to it, wherever the focus is.
 
-    `Esc` is the turn interrupt everywhere else (and stays one), but while the
+    `Esc` is the run interrupt everywhere else (and stays one), but while the
     model is parked on an approval it means the smaller thing: a person who
-    types a letter, moves to the draft and presses Esc must not lose the turn
+    types a letter, moves to the draft and presses Esc must not lose the run
     around the one call they meant to refuse.
     """
     app, client = make_app(asking())
@@ -384,11 +383,11 @@ async def test_escape_over_the_prompt_refuses_the_call_and_not_the_turn() -> Non
 async def test_an_approval_flushed_after_its_turn_failed_does_not_mount_a_prompt() -> (
     None
 ):
-    """**The cancel/failure flush applies what was posted before the turn died.**
+    """**The cancel/failure flush applies what was posted before the run died.**
 
-    A request the turn made just before it ended can be sitting in that queue —
-    its waiting future was dropped with the turn — so mounting the row would put
-    up a question nobody can answer.  The event is honoured only while a turn is
+    A request the run made just before it ended can be sitting in that queue —
+    its waiting future was dropped with the run — so mounting the row would put
+    up a question nobody can answer.  The event is honoured only while a run is
     still there to be waiting on it.
     """
 
@@ -413,7 +412,7 @@ async def test_an_approval_over_a_watch_screen_is_drawn_where_it_can_be_seen() -
 
     `_ask_approval` mounted the prompt in the window's own transcript.  With a
     watch screen up that transcript is behind it, so the row and its arguments
-    were invisible and the turn stayed parked until the watch closed or somebody
+    were invisible and the run stayed parked until the watch closed or somebody
     pressed the app-level `y`/`n` blind.  `_active_transcript` is the same answer
     the scroll keys use: the screen that is showing is the one that is read.
     """
@@ -425,7 +424,7 @@ async def test_an_approval_over_a_watch_screen_is_drawn_where_it_can_be_seen() -
         await asyncio.wait_for(watch.watching.wait(), timeout=5)
         assert isinstance(app.screen, WatchScreen)
 
-        # The prompt is submitted from the window's turn, which is running
+        # The prompt is submitted from the window's run, which is running
         # underneath the watch — the ordinary way an approval arrives while
         # somebody is looking at a subagent.
         app._submit("do it", WINDOW_CHANNEL)
@@ -450,7 +449,7 @@ async def test_escape_on_a_watch_denies_the_approval_it_shows() -> None:
     The screen's escape binding is priority and so is the row's, and the
     priority pass runs app → screen → focused widget — so the key reaches the
     screen's close action first.  That action denies the pending row instead
-    of closing over it: the watch stays up, the answer leaves, and the turn is
+    of closing over it: the watch stays up, the answer leaves, and the run is
     not the thing Esc stopped.  A second Esc, with nothing pending, closes the
     screen.
     """
@@ -488,7 +487,7 @@ async def test_escape_on_a_watch_denies_the_approval_it_shows() -> None:
 async def test_a_pending_approval_comes_back_when_the_watch_closes() -> None:
     """**The row is a view of the question, and a second screen is a second view.**
 
-    A prompt mounted on the watch screen is unmounted with it.  The turn is
+    A prompt mounted on the watch screen is unmounted with it.  The run is
     still parked on the same future, so a row that vanished with the screen
     leaves the person with nothing to answer; the dismissal re-mounts it on the
     window's transcript, and the app-level answer still answers it.
@@ -529,7 +528,7 @@ async def test_a_pending_approval_comes_back_when_the_watch_closes() -> None:
 
 
 async def test_ctrl_o_does_not_open_a_watch_over_a_pending_approval() -> None:
-    """**A watch opened over the row hides it**, which is the same defect again.
+    """**A watch opened over the row would hide it**, the same failure again.
 
     The key is one key away after the answer, so the answer comes first; the
     guard is the one `Ctrl+O` already applies to a watch in front.
@@ -551,7 +550,7 @@ async def test_ctrl_o_does_not_open_a_watch_over_a_pending_approval() -> None:
 
 
 async def test_a_cancelled_turn_denies_the_prompt_it_was_holding() -> None:
-    """`Esc` refuses the call and then stops the turn — the order follows the
+    """`Esc` refuses the call and then stops the run — the order follows the
     reason: a row left undecided is an answer nobody will ever give.
     """
     app, client = make_app(asking())
@@ -571,9 +570,9 @@ async def test_a_cancelled_turn_denies_the_prompt_it_was_holding() -> None:
 async def test_a_second_signature_waits_for_the_first() -> None:
     """**One row at a time, and neither requester is dropped.**
 
-    A second signature row used to overwrite the first, whose future was then
-    pending with no widget: the person could answer only the newer ticket and
-    the first `sign` call timed out with no row left to answer.  The second now
+    A second signature row must not overwrite the first, whose future would then
+    be pending with no widget: the person could answer only the newer ticket and
+    the first `sign` call would time out with no row left to answer.  The second
     waits until the first is decided.
     """
     window = FakeWindowClient()

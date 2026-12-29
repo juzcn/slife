@@ -9,10 +9,9 @@ pass while proving nothing at all.
 subprocess, and there are five real interpreters here — the lock holder, the
 holder that gets killed, the child that outlives its spawner, and the two pid
 liveness checks that need a process nobody is waiting for — so this is not a
-file that can be run somewhere processes cannot be spawned.  The module used to
-say `unit`, which put six seconds of interpreter startup into a lane documented
-as "no I/O, no subprocess"; the tests that need none of it are about the same
-subject (the record and claim files, the start token) and stay with it.
+file that can be run somewhere processes cannot be spawned.  The tests that
+need no subprocess are about the same subject (the record and claim files, the
+start token) and stay with it.
 """
 
 from __future__ import annotations
@@ -126,10 +125,10 @@ def test_a_record_write_flushes_before_it_publishes_and_cleans_its_temporary(
     """**The bytes reach the disk before the name does**, and a refused rename
     leaves nothing beside the file.
 
-    `_write_json_atomic` wrote a fixed `.tmp` with no flush or fsync, where the
-    registry and state-file writers already staged a fresh temporary and
-    fsynced it; two writers could share the name, and a crash could publish an
-    empty record.  The same mechanic now serves all four.
+    A fixed `.tmp` with no flush or fsync would let two writers share the name
+    and a crash publish an empty record; the registry and state-file writers
+    already stage a fresh temporary and fsync it.  The same mechanic serves all
+    four writers.
     """
     record = runtime.ServerRecord.now(
         name="agent",
@@ -408,10 +407,9 @@ def test_a_bookkeeping_write_that_failed_is_reported(
 ) -> None:
     """**A write that failed is not a write that happened.**
 
-    The atomic write suppressed `OSError`, so a server that started but whose
-    record never landed was invisible to `stop` and got orphaned.  The behaviour
-    is kept — the caller is not prepared to fail over — but the path is logged,
-    so the orphan is findable (SDD Appendix C).
+    The caller is not prepared to fail over, so the atomic write does not raise;
+    the path is logged so a server that started but whose record never landed —
+    invisible to `stop`, and orphaned — is findable (SDD Appendix C).
     """
     target = tmp_path / "record.json"
 
@@ -480,9 +478,8 @@ def test_a_log_that_cannot_be_rotated_is_reported(
 ) -> None:
     """**A rotation that did not happen is not one that did.**
 
-    `truncate_if_huge` suppressed the stat and the rename, so a log that could
-    not be renamed grew past the ceiling with nothing said.  The failure is now
-    logged naming the file (`SDD Appendix C).
+    When the log cannot be renamed, the failure must be logged naming the file
+    (`SDD Appendix C`), rather than growing past the ceiling with nothing said.
     """
     path = tmp_path / "daemon.log"
     path.write_text("x", encoding="utf-8")
@@ -567,11 +564,11 @@ def test_a_child_that_exited_unwaited_is_not_a_live_process() -> None:
     `Popen` it made, so nothing here ever waits on a server this process started
     (which is `_wait_ready`'s lesson, and the reason it reaps by hand).
 
-    The failure it produced is the end-to-end lane's teardown, and it was a
-    platform split: `launcher.stop` asked after eighteen daemons it had just
-    killed, was told every one of them was still there, and reported `pid N did
-    not exit` for each — on Linux and macOS, the two platforms that have
-    zombies, while Windows, which does not, passed.
+    Without the check, the end-to-end lane's teardown splits by platform:
+    `launcher.stop` asks after eighteen daemons it just killed, is told every one
+    is still there, and reports `pid N did not exit` for each — on Linux and
+    macOS, the two platforms that have zombies, while Windows, which does not,
+    passes.
 
     The wait is deliberately *not* done here.  Reaping the child would answer
     the question by destroying it, and `stop` cannot do that: it is holding a
@@ -683,12 +680,11 @@ def test_a_platform_with_no_source_of_its_own_falls_back_to_ps(
     nothing answers "cannot prove" for every pid, which is a `down` that stops
     nothing and says why to nobody.
 
-    **The fall-through is exercised rather than pointed at.**  What stood here
-    was `assert runtime._start_token_ps is not None` on an unconditional
-    module-level `def`, which is true of any process that imported this file and
-    would have gone on being true if `process_start_token` stopped calling it.
-    Emptying the table is the platform nobody has a source for, simulated
-    honestly: the call has to arrive at `ps`.
+    **The fall-through is exercised rather than pointed at.**  Asserting
+    `runtime._start_token_ps is not None` on an unconditional module-level `def`
+    is true of any process that imported this file and would stay true if
+    `process_start_token` stopped calling it.  Emptying the table is the platform
+    nobody has a source for, simulated honestly: the call has to arrive at `ps`.
     """
     assert set(runtime._START_TOKEN_SOURCES) == {"win32", "linux"}
 
@@ -980,8 +976,8 @@ def test_a_spawned_server_gets_no_console_window(tmp_path) -> None:
 def test_a_spawned_servers_log_is_written_as_utf8() -> None:
     """The log is read as UTF-8, so the child must not write the locale's codec.
 
-    On a cp936 machine a daemon's stderr was GBK, and `tail_log` decoded it as
-    UTF-8 with replacement: every non-ASCII line came back as mojibake — the
+    On a cp936 machine a daemon's stderr would be GBK, and `tail_log` decodes it
+    as UTF-8 with replacement: every non-ASCII line comes back as mojibake — the
     masked form's ellipsis included.  `PYTHONIOENCODING` is set on the child for
     the same reason the log reader fixes its own encoding: the two ends have to
     agree, and the reader's choice is the one every platform shares.

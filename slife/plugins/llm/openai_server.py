@@ -133,11 +133,11 @@ def thinking_parameter(settings: ModelSettings) -> dict[str, Any] | None:
     and `omit` to say so out loud.
 
     **A value outside those spellings is refused, not read as "send nothing".**
-    The field has a closed set, and a typo (`enabledd`) used to fall through the
-    match to `case _` — so the operator's intent was dropped with no word while
-    the request went out unchanged, the deformation SDD Appendix C names: a weaker path
-    silently standing in for the one that was asked for.  The refusal names the
-    value and the spellings this adapter knows.
+    The field has a closed set, and a typo (`enabledd`) must not fall through
+    the match to `case _` — the operator's intent would be dropped with no word
+    while the request goes out unchanged, the deformation SDD Appendix C names:
+    a weaker path silently standing in for the one that was asked for.  The
+    refusal names the value and the spellings this adapter knows.
     """
     match settings.thinking:
         case "enabled":
@@ -350,8 +350,9 @@ def translate(event: Any) -> list[ProviderEvent]:
         # dropped.**  `function_call` is what the API streamed before
         # `tool_calls` existed — one call, no index, no id — and a gateway that
         # still speaks it carries the model's *whole* tool call there.  Reading
-        # only `tool_calls` would make the call vanish: no tool ran, the run was
-        # recorded as a plain answer, and nothing said a call had been made.
+        # only `tool_calls` would make the call vanish: no tool would run, the
+        # run would be recorded as a plain answer, and nothing would say a call
+        # had been made.
         #
         # Translated rather than named, because the field is legible: it holds
         # what `tool_calls[0].function` holds, index 0 is the only index the
@@ -369,9 +370,9 @@ def translate(event: Any) -> list[ProviderEvent]:
     text = getattr(delta, "content", None) or ""
     # **A refusal is the model's answer here.**  The chat-completions protocol
     # carries it on `delta.refusal` with `content` null, and reading only the
-    # content made a refusal an empty answer — the loop fails the run saying
-    # the provider said nothing, which is the confident negative SDD §6.3
-    # forbids.  Appended rather than replaced: a provider that streams both
+    # content would make a refusal an empty answer — the loop would fail the
+    # run saying the provider said nothing, which is the confident negative SDD
+    # §6.3 forbids.  Appended rather than replaced: a provider that streams both
     # has spoken the answer in two channels.
     refusal = getattr(delta, "refusal", None)
     if isinstance(refusal, str) and refusal:

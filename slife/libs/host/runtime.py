@@ -60,8 +60,8 @@ def normalize_url(url: str) -> str:
         host = "127.0.0.1"
     port = parts.port
     # **An IPv6 host keeps its brackets.**  `urlsplit` reads `[::1]:1883`, and a
-    # canonical form that dropped them was a URL the next parse could not read
-    # — the endpoint key every record, log and lock is named by.
+    # canonical form that dropped them would be a URL the next parse could not
+    # read — the endpoint key every record, log and lock is named by.
     if ":" in host:
         host = f"[{host}]"
     if port and not (
@@ -216,10 +216,10 @@ class DamagedRecord(OSError):
 
     **Damage is not absence.**  A missing record is the ordinary first start; a
     file that is there and will not parse is a crash-truncated write, a hand
-    edit, or a record from another build.  Reading it as absent made a running
-    server look record-less — `slife down` had no pid to stop — and the repair
-    could never be asked for.  The reader raises instead, naming the path and
-    what to do.
+    edit, or a record from another build.  Reading it as absent would make a
+    running server look record-less — `slife down` would have no pid to stop —
+    and the repair could never be asked for.  The reader raises instead, naming
+    the path and what to do.
     """
 
     def __init__(self, path: Path, exc: BaseException) -> None:
@@ -239,10 +239,10 @@ def _read_json_dataclass[RecordT](
     reads are bookkeeping — a record names a pid, a claim names a holder — and
     a missing one is the ordinary first start.  A file that exists and cannot
     be parsed is damage: a crash-truncated write, a hand edit, a record from
-    another build.  Reading it as absent made a running server look record-less
-    (`down` had no pid) and a damaged claim unnameable, so it raises
-    `DamagedRecord` with the path and the repair.  `factory` is the half each
-    caller answers for itself: which fields it needs.  A field this build's
+    another build.  Reading it as absent would make a running server look
+    record-less (`down` would have no pid) and a damaged claim unnameable, so it
+    raises `DamagedRecord` with the path and the repair.  `factory` is the half
+    each caller answers for itself: which fields it needs.  A field this build's
     writer always emits is required here too — a hole is not an older record
     this reader should fill in.
 
@@ -283,10 +283,8 @@ def _write_json_atomic(path: Path, obj: Any) -> bool:
     caller refuses the start instead (`register_client`).
 
     **The mechanics are `slife.libs.host.paths.stage`'s**: a fresh temporary
-    beside the file, flushed and fsynced before the rename.  This writer used a
-    fixed `.tmp` name and never flushed, so two writers could share one
-    temporary and a crash could publish an empty record — the durability the
-    registry and state files were already given.
+    beside the file, flushed and fsynced before the rename, so two writers
+    cannot share one temporary and a crash cannot publish an empty record.
     """
     tmp: Path | None = None
     try:
@@ -325,8 +323,8 @@ def records() -> tuple[list[ServerRecord], list[DamagedRecord]]:
     **A take-down that is the last client's stops the machine's daemons, not
     one config's.**  The servers are shared, so another config may have started
     a backend this one never names — and a last client that stopped only its own
-    `specs` left that daemon running, invisible to both `status` and `down`.  The
-    files are the only machine-wide list there is.
+    `specs` would leave that daemon running, invisible to both `status` and
+    `down`.  The files are the only machine-wide list there is.
 
     **A damaged record is returned, not skipped.**  One unreadable file may
     name a live daemon nobody can stop; the caller reports it and still stops
@@ -360,7 +358,7 @@ def _pid(raw: Any) -> int:
 
     **A damaged pid is damage, not a traceback.**  `json` parses `1e400` to
     `inf` — valid JSON — and `int(inf)` raises `OverflowError`, which is not a
-    `ValueError` and used to escape every reader here.  A 20-digit integer
+    `ValueError` and would escape every reader here.  A 20-digit integer
     survives `int()` and then dies in the kernel handle call, so the range is
     checked too.  Both become `ValueError`, the shape `_read_json_dataclass`
     reads as "not this build's record".
@@ -468,7 +466,7 @@ class AgentClaim:
     #: names both, and the claim is what tells the agent server (the prompt's
     #: charter and `_approve` schema), the peer plugin (the card and the
     #: approval rules) and the roster which role this name is holding.  An empty
-    #: post is the classic run: no charter, no membership, today's behavior.
+    #: post is the classic run: no charter, no membership, the classic behavior.
     post: str = ""
     post_profile: str = ""
 
@@ -747,8 +745,8 @@ def live_clients() -> list[ClientRecord]:
         # daemon nobody is using rather than a session somebody is in.
         # **An unprovable token is not a mismatch.**  `process_start_token`
         # answers None for "cannot prove" — a `ps` that timed out, an unreadable
-        # procfs — and comparing it to the record's token deleted a live
-        # client's record: the last *other* client then stopped the shared
+        # procfs — and comparing it to the record's token would delete a live
+        # client's record: the last *other* client would then stop the shared
         # servers under somebody still working.  The other direction costs one
         # daemon outliving a recycled pid.
         current = process_start_token(record.pid) if record.start_token else None
@@ -887,8 +885,9 @@ def _start_token_windows(pid: int) -> str | None:
         exited = wintypes.FILETIME()
         # **All four are `LPFILETIME`.**  `GetProcessTimes` writes an 8-byte
         # FILETIME through each pointer; passing a 4-byte `DWORD` buffer for
-        # the two unused kernel/user times made the API write past the end of
-        # a ctypes temporary — undefined behaviour, on every start-token read.
+        # the two unused kernel/user times would make the API write past the end
+        # of a ctypes temporary — undefined behaviour, on every start-token
+        # read.
         ok = kernel32.GetProcessTimes(
             handle,
             ctypes.byref(created),
@@ -1077,8 +1076,8 @@ def record_lock(url: str, *, timeout: float | None = None) -> Generator[None]:
     it waits for the server it spawned to become ready, and the server itself
     claims its record at start-up — the same lock would deadlock it against its
     own launcher.  This one is held only for the check-and-write, which is the
-    window two simultaneous starts raced through: both read "no owner", both
-    wrote, and the loser's cleanup deleted the winner's record.
+    window two simultaneous starts could race through: both read "no owner",
+    both write, and the loser's cleanup deletes the winner's record.
     """
     with exclusive(f"record-{endpoint_key(url)}", timeout=timeout):
         yield
@@ -1189,12 +1188,12 @@ def spawn(argv: list[str], *, url: str) -> subprocess.Popen:
             "close_fds": True,
             "cwd": str(runtime_dir()),
             # **The log is read as UTF-8, so the child has to write UTF-8.**
-            # Otherwise Python picks the locale's encoding (cp936 on the
-            # machine this was found on, cp1252 elsewhere), and `tail_log`'s
-            # UTF-8 decode runs every non-ASCII line into replacement
-            # characters — a masked credential's ellipsis, and any message in
-            # the operator's own language, arrive unreadable.  Non-Python
-            # children ignore the variable.
+            # Otherwise Python picks the locale's encoding (cp936 on some
+            # machines, cp1252 elsewhere), and `tail_log`'s UTF-8 decode runs
+            # every non-ASCII line into replacement characters — a masked
+            # credential's ellipsis, and any message in the operator's own
+            # language, arrive unreadable.  Non-Python children ignore the
+            # variable.
             "env": {**os.environ, "PYTHONIOENCODING": "utf-8"},
         }
         if sys.platform == "win32":
@@ -1240,11 +1239,11 @@ def truncate_if_huge(path: Path) -> None:
     following rotation and otherwise left alone; `slife logs` reads the live
     file, and the rotated one is beside it at the path the failure already names.
 
-    **A rotation that did not happen is not one that did.**  The stat and the
-    replace were both suppressed, so a log that could not be read or renamed grew
-    past the ceiling with nothing said.  A log that is already gone is fine — the
-    rename is best-effort — but a failure is logged naming the file, because the
-    ceiling this function exists to hold is otherwise quietly exceeded
+    **A rotation that does not happen is not one that did.**  Suppressing the
+    stat and the replace would let a log that could not be read or renamed grow
+    past the ceiling with nothing said.  A log that is already gone is fine —
+    the rename is best-effort — but a failure is logged naming the file, because
+    the ceiling this function exists to hold is otherwise quietly exceeded
     (SDD Appendix C).
     """
     try:
@@ -1324,10 +1323,10 @@ def terminate(pid: int, *, grace: float | None = None) -> bool:
                 timeout=grace + _T.timeouts.ready.reap,
             )
         except (OSError, subprocess.SubprocessError) as exc:
-            # **The stop still polls, but the cause is no longer silent.**  The
-            # old `suppress` left `down` saying only "pid did not exit", which
-            # cannot be told from a process that refused to die.  A `down` is a
-            # client process, so this warning is on the terminal that asked.
+            # **The stop still polls, and the cause is not silent.**  Suppressing
+            # the failure would leave `down` saying only "pid did not exit",
+            # which cannot be told from a process that refused to die.  A `down`
+            # is a client process, so this warning is on the terminal that asked.
             logger.warning(
                 "taskkill could not run for pid %d (%s); polling the pid instead",
                 pid,
@@ -1350,9 +1349,9 @@ def terminate(pid: int, *, grace: float | None = None) -> bool:
         # **The same branch the polite signal takes, and it has to be.**  A pid
         # that is not a group leader — a server started by hand, which
         # `_signal_tree` names — has no group to signal, so an unconditional
-        # `killpg` is suppressed ESRCH and this returns False with the daemon
-        # still running: the one case where the force is needed is the one where
-        # it was never sent.
+        # `killpg` would be suppressed ESRCH and this would return False with
+        # the daemon still running: the one case where the force is needed is
+        # the one where it was never sent.
         _signal_tree(pid, signal.SIGKILL)
         time.sleep(_T.timeouts.pacing.lock_poll)
 

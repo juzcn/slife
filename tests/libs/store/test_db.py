@@ -239,7 +239,9 @@ async def test_a_summary_over_a_damaged_row_is_still_written(tmp_path) -> None:
         embedder=EMBEDDER, messages=[{"role": "user", "content": "hi"}]
     )
     with sqlite3.connect(path) as connection:
-        connection.execute("UPDATE message SET message = ? WHERE rowid = 1", ("[1, 2]",))
+        connection.execute(
+            "UPDATE message SET message = ? WHERE rowid = 1", ("[1, 2]",)
+        )
 
     assert store.update_summary(1, summary="a note", tags="filed") is True
     record = store.message(1)
@@ -376,7 +378,9 @@ def test_a_damaged_context_value_is_refused_not_read_as_absent(tmp_path) -> None
     path = tmp_path / "jack.messages.db"
     store = MessageStore(path)
     with sqlite3.connect(path) as connection:
-        connection.execute("INSERT INTO context (id, message_ids) VALUES (1, 'not json')")
+        connection.execute(
+            "INSERT INTO context (id, message_ids) VALUES (1, 'not json')"
+        )
     with pytest.raises(ValueError, match="context.message_ids"):
         store.context()
 
@@ -495,20 +499,22 @@ def test_an_insert_that_recorded_nothing_is_not_a_rowid_of_zero() -> None:
 
 
 def test_a_file_with_an_old_turn_table_is_refused(tmp_path) -> None:
-    """The old turns.db's `turn` table is refused exactly as its `run` sibling."""
+    """A file with a `turn` table is refused exactly as its `run` sibling."""
     path = tmp_path / "jack.messages.db"
     with sqlite3.connect(path) as connection:
-        connection.execute("CREATE TABLE turn (turn_id INTEGER PRIMARY KEY, messages TEXT)")
+        connection.execute(
+            "CREATE TABLE turn (turn_id INTEGER PRIMARY KEY, messages TEXT)"
+        )
 
     with pytest.raises(StaleSchema) as refusal:
         MessageStore(path)
 
     assert "`turn` table" in str(refusal.value)
-    assert "migrate_turns_to_messages" in str(refusal.value)
+    assert "delete it" in str(refusal.value)
 
 
 def test_a_file_from_the_previous_schema_is_refused(tmp_path, caplog) -> None:
-    """An old file is refused, not rebuilt beside itself."""
+    """A file this build cannot read is refused, not rebuilt beside itself."""
     path = tmp_path / "jack.messages.db"
     with sqlite3.connect(path) as connection:
         connection.execute("CREATE TABLE run (id INTEGER PRIMARY KEY, prompt TEXT)")
@@ -523,7 +529,7 @@ def test_a_file_from_the_previous_schema_is_refused(tmp_path, caplog) -> None:
     errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
     assert len(errors) == 1, errors
     assert str(path) in str(refusal.value)
-    assert "migrate_turns_to_messages" in str(refusal.value)
+    assert "delete it" in str(refusal.value)
     # The refusal runs before the DDL, so the old file is exactly as it was.
     with sqlite3.connect(path) as connection:
         tables = {
@@ -882,21 +888,16 @@ def test_message_kind_names_a_harness_pair_and_a_plain_row() -> None:
         == "tool_call"
     )
     assert (
-        message_kind(
-            {"role": "tool", "content": "x", "tool_call_id": call.id}
-        )
+        message_kind({"role": "tool", "content": "x", "tool_call_id": call.id})
         == "user"
     )
     answer = harness_call(CHECK_NEW_ANSWER)
     assert (
-        message_kind(
-            {"role": "tool", "content": "x", "tool_call_id": answer.id}
-        )
+        message_kind({"role": "tool", "content": "x", "tool_call_id": answer.id})
         == "answer"
     )
     assert (
-        message_kind({"role": "tool", "content": "x", "tool_call_id": "c1"})
-        == "result"
+        message_kind({"role": "tool", "content": "x", "tool_call_id": "c1"}) == "result"
     )
     assert (
         message_kind({"role": "assistant", "content": "", "thinking": "hmm"})

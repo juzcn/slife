@@ -556,9 +556,9 @@ async def dispatch(
     #
     # **The claim is checked.**  `record` is insert-or-nothing, so the row may
     # already be settled (`missed`, `ran`, `failed`) or in flight; starting the
-    # peer task anyway ran work the ledger said had ended, and `attach` could
-    # not write it down.  The compare-and-set is the decision: a claim this
-    # call did not win is not a run it may start.
+    # peer task anyway would run work the ledger said had ended, and `attach`
+    # could not write it down.  The compare-and-set is the decision: a claim
+    # this call did not win is not a run it may start.
     if not store.begin_dispatch(task.name, due_at):
         current = store.run(task.name, due_at)
         state = current.status if current is not None else "gone"
@@ -658,9 +658,9 @@ def _settle_from_task(store: ScheduleStore, run: Run, found: Mapping[str, Any]) 
     """Close one run from the agent task's own ending.
 
     **One mapping for the two paths that read it** — the poll's reconcile and
-    the startup sweep's dispatch resolution.  It was written out twice, so a new
-    task status or a change to which field carries the ending had to be made in
-    both, or one path closed a run differently from the other.
+    the startup sweep's dispatch resolution — so a new task status or a change
+    to which field carries the ending is made in one place, and the two paths
+    cannot close a run differently.
     """
     if found["status"] == TASK_FINISHED:
         store.settle(
@@ -1276,7 +1276,7 @@ def build_server(
         `shorten=False` is `schedule_set`'s: a listing cuts the description
         because a row is a line, but the answer to writing a task is the task —
         a model that copies the returned row back into another whole-task write
-        was silently losing the tail past 120 characters.
+        would otherwise silently lose the tail past 120 characters.
         """
         answered = task.row()
         try:

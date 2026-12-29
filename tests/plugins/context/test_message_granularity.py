@@ -67,9 +67,7 @@ def _mid(mid: str, role: str, content: Any, **extra: Any) -> dict[str, Any]:
 def _rows_of(document: str) -> list[dict[str, Any]]:
     """The JSON row lines a decision document carries."""
     return [
-        json.loads(line)
-        for line in document.splitlines()
-        if line.startswith('{"id"')
+        json.loads(line) for line in document.splitlines() if line.startswith('{"id"')
     ]
 
 
@@ -329,9 +327,7 @@ async def test_rebuild_keeps_the_message_keep_list_and_drops_the_rest() -> None:
         ("assistant", str(ids[3])),
         ("user", None),
     ]
-    assert data["messages"][-1]["content"] == "now", (
-        "the carried running tail survives"
-    )
+    assert data["messages"][-1]["content"] == "now", "the carried running tail survives"
     # Published: the restart replays the same keep-list.
     stored = MessageStore(agent_dir("jack") / "messages.db").context()
     assert stored == {"kept": [ids[2], ids[3]]}
@@ -612,8 +608,8 @@ async def test_the_first_keep_pages_every_row_even_when_kept_rows_exceed_budget(
         "the first page's kept rows spent the message budget, but paging "
         "continues under the decision input budget"
     )
-    assert answer.data["state"]["kept"] == []
-    assert answer.data["trimmed"] == 4
+    assert answer.data["state"]["kept"] == [4]
+    assert answer.data["trimmed"] == 3
 
 
 @pytest.mark.asyncio
@@ -1017,12 +1013,15 @@ async def test_the_dead_end_regression_a_run_larger_than_the_window_is_reduced(
     ]
     connection.close()
     assert stored, "the runs were recorded"
-    assert any(
-        huge[:30] in str(message.get("content")) for message in stored
-    ), "the big result is in the record"
-    assert estimate_messages_tokens(
-        [m for m in stored if huge[:30] in str(m.get("content"))]
-    ) > window, "the premise: one stored result over the window"
+    assert any(huge[:30] in str(message.get("content")) for message in stored), (
+        "the big result is in the record"
+    )
+    assert (
+        estimate_messages_tokens(
+            [m for m in stored if huge[:30] in str(m.get("content"))]
+        )
+        > window
+    ), "the premise: one stored result over the window"
 
     # The second run's first model request fits the prompt window: the
     # message-level keep dropped the big exchange and kept the input.
@@ -1093,7 +1092,7 @@ async def test_a_trim_page_failure_keeps_the_whole_view() -> None:
         )
 
     n = 30
-    config = _config(window=950, decision_output=100)
+    config = _config(window=900, decision_output=100)
     async with Client(
         build_context(config, embedder=EMBEDDER, select=selector)
     ) as client:
@@ -1119,7 +1118,7 @@ async def test_a_trim_page_failure_keeps_the_whole_view() -> None:
                 "state": {"kept": list(ids)},
                 "hidden": [],
                 "carried": 2,
-                "prompt_window": 950,
+                "prompt_window": 900,
             },
         )
     assert calls >= 2, "the trim was paged"

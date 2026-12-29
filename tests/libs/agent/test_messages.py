@@ -31,9 +31,9 @@ def test_arguments_that_are_not_an_object_are_kept_and_marked(junk: str) -> None
 
     `arguments` is a dict — everything downstream relies on it — and `[]`,
     `null` and `5` are not one however well-formed they are.  Reading them as
-    `{}` used to dispatch the tool on defaults the model never chose, and its
-    validation error then blamed a missing required argument instead of the
-    call the model got wrong; assigning them as they came was worse, an
+    `{}` must not dispatch the tool on defaults the model never chose, with a
+    validation error blaming a missing required argument instead of the call the
+    model got wrong; assigning them as they came would raise an
     `AttributeError` out of the loop.
 
     So the call keeps its id and name, its `arguments` stay empty, and `error`
@@ -46,7 +46,7 @@ def test_arguments_that_are_not_an_object_are_kept_and_marked(junk: str) -> None
     assert call.error is not None
     assert "was not run" in call.error
     assert call.raw_arguments == junk
-    # The reader that used to be handed a list: it still has a dict.
+    # The reader expects a mapping: it gets a dict even though the wire value was not one.
     assert split_meta(call.arguments)[0] == {}
 
 
@@ -98,11 +98,11 @@ def test_a_damaged_call_round_trips_with_what_the_model_wrote() -> None:
 def test_a_call_without_a_readable_name_is_refused(raw: dict) -> None:
     """**A nameless call is not a call this build invents.**
 
-    `function: null` was read as `{}` and the call was dispatched to `""`:
-    the loop recorded an assistant message with an empty-name call and an
-    "unknown tool ''" result, and the next request replayed
+    `function: null` read as `{}` would dispatch the call to `""`: the loop
+    would record an assistant message with an empty-name call and an
+    "unknown tool ''" result, and the next request would replay
     `function: {"name": ""}`, which strict providers reject — one damaged
-    stream left the whole recorded conversation unusable.
+    stream would leave the whole recorded conversation unusable.
     """
     with pytest.raises(KeyError):
         ToolCall.from_wire(raw)

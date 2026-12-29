@@ -1,6 +1,6 @@
 """The far ends the end-to-end stack expects, and a terminal to hand things to.
 
-**Every double in this module stands where a network used to be**, and each is
+**Every double in this module stands in for a network**, and each is
 the narrowest one the real stack can be driven against:
 
 * :class:`StubProvider` is an OpenAI-compatible HTTP endpoint — the one thing
@@ -176,8 +176,7 @@ class _ProviderHandler(BaseHTTPRequestHandler):
         Not decoration: the embeddings server *refuses* a model whose endpoint
         reports no input limit rather than guessing one (SDD Appendix C), and
         the limit is one field of this listing.  A stub that 404s here makes the
-        context daemon fail at startup — which is exactly what it did, and the
-        refusal named this route.
+        context daemon fail at startup, and the refusal names this route.
         """
         if self.path.endswith("/models"):
             self._answer(

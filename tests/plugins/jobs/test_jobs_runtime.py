@@ -186,7 +186,7 @@ async def test_call_tool_goes_through_the_hub_under_the_jobs_identity(
 async def test_call_reaches_any_configured_server_by_its_key(
     peers: FakeClient,
 ) -> None:
-    """**No capability is named in the runtime.**  The agent's turn and the
+    """**No capability is named in the runtime.**  The agent's run and the
     model backend are reached by the same `call`, through their config keys; a
     plugin another change adds is reachable the same way."""
     with job.running(context()):

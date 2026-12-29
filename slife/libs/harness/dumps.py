@@ -21,14 +21,14 @@ Bytes need no vocabulary and cost one expression to measure, and a UTF-8 byte
 tracks text volume across scripts better than a character does.
 
 **Why a fixed window and not a selection.**  Choosing the *interesting* lines
-is what a model call used to do here.  It was expensive — every shortened
-result paid a second model call carrying the result and the conversation — and
-it was unreliable in the way that matters: its input could itself be the whole
-output, so the step meant to protect the context could overflow it.  A
-truncation is a fixed rule with a fixed cost, and the model can undo it by
-reading the file.  The window is also what tells a model what kind of output it
-is: text, JSON, a log, or bytes that are not text at all.  A model that sees
-the latter has no reason to read on, and if it does, the readers are bounded.
+with a model call would be expensive — every shortened result would pay a
+second model call carrying the result and the conversation — and it would be
+unreliable in the way that matters: its input could itself be the whole output,
+so the step meant to protect the context could overflow it.  A truncation is a
+fixed rule with a fixed cost, and the model can undo it by reading the file.
+The window is also what tells a model what kind of output it is: text, JSON, a
+log, or bytes that are not text at all.  A model that sees the latter has no
+reason to read on, and if it does, the readers are bounded.
 
 **The address is the tool call id**, which both sides already carry: the
 conversation's own tool message holds it and the cabinet's dump is keyed by it.

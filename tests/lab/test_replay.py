@@ -12,7 +12,7 @@ import pytest
 
 from slife.lab import replay
 from slife.lab.cases import Exchange
-from slife.lab.trace import read_events, trace_file, write_event
+from slife.lab.trace import read_events, write_event
 from slife.libs.host.context_config import load_context_config
 from slife.libs.store.db import MessageStore
 from tests.fakes import StubEmbedder
@@ -405,7 +405,15 @@ async def test_two_named_definitions_are_compared_by_name(
 
 
 @pytest.mark.asyncio
-async def test_an_undefined_policy_name_is_a_clean_cli_refusal(
+async def test_a_replay_with_no_selected_policy_is_refused(
+    isolated_runtime: Path, tmp_path: Path
+) -> None:
+    home = _home(isolated_runtime)
+    with pytest.raises(ValueError, match="no live_context policies selected"):
+        replay.run(home, policies=[], out=tmp_path / "report.json")
+
+
+def test_an_undefined_policy_name_is_a_clean_cli_refusal(
     isolated_runtime: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     home = _home(isolated_runtime)
@@ -696,6 +704,21 @@ async def test_labels_score_the_funnel_and_each_policy(
     assert comparison["context_recall"]["mean_diff"] == 0.0
 
 
+def test_trace_files_walk_nested_eval_directories(tmp_path: Path) -> None:
+    """A trace root may hold one directory per policy condition, each with files."""
+    from slife.lab.trace import trace_files
+
+    root = tmp_path / "eval-trace"
+    first = root / "1-message_granularity" / "jack.jsonl"
+    second = root / "2-message_granularity_tiny" / "jill.jsonl"
+    first.parent.mkdir(parents=True)
+    second.parent.mkdir(parents=True)
+    first.write_text("{}\n", encoding="utf-8")
+    second.write_text("{}\n", encoding="utf-8")
+
+    assert trace_files(root) == [first, second]
+
+
 @pytest.mark.asyncio
 async def test_a_labels_file_and_csv_exports_are_validated_and_written(
     isolated_runtime: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -753,6 +776,12 @@ async def test_a_labels_file_and_csv_exports_are_validated_and_written(
     outcome_lines = outcomes.read_text(encoding="utf-8").splitlines()
     assert len(outcome_lines) == 3
     assert outcome_lines[0].startswith("policy,ceiling,event_index,event_id")
+    written = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    assert written["report_path"] == str(tmp_path / "report.json")
+    assert written["exports"] == {
+        "csv": str(csv_out),
+        "outcomes": str(outcomes),
+    }
 
     bad = tmp_path / "bad-labels.jsonl"
     bad.write_text('{"event": "x", "relevant": []}\n', encoding="utf-8")
@@ -797,11 +826,13 @@ async def test_the_report_records_provenance_intervals_and_comparisons(
         seed=5,
         resamples=50,
     )
-    assert report["version"] == 2
+    assert report["version"] == 3
     provenance = report["provenance"]
     assert provenance["slife_version"]
     assert provenance["trace_version"] == 2
-    assert provenance["policies"]["message_granularity"]["kind"] == "message_granularity"
+    assert (
+        provenance["policies"]["message_granularity"]["kind"] == "message_granularity"
+    )
     assert provenance["policies"]["message_granularity"]["settings"]["ceiling"] == 0.8
     assert (
         provenance["surfaces"]["messages.live_context"]["surface_settings"][

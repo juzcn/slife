@@ -3,7 +3,7 @@
 **A library and not a server, because it has nothing of its own.**  It holds no
 credential — the credential is the embeddings *server's*, which is the process
 that reads the endpoint and the key off the config — and no state beyond one
-connection.  What it is is a client, and there are three of them now: the context
+connection.  What it is is a client, and there are three of them: the context
 plugin for the runs' vectors, the toolhub for the catalogue's, and the cabinet
 for its documents.  Three copies of "ask the far side, check the shape of the
 answer" is how they would come to disagree about what an embedding is, so it is
@@ -34,9 +34,9 @@ from slife.libs.store.index import Embedder
 logger = logging.getLogger(__name__)
 
 #: The embeddings server's key in the config's `servers:` table, read off the row
-#: `PLUGINS` files it under.  It is the only key any client needs to know, and it
-#: used to be a literal here: `servers:` keys are the launcher's, the plugins' and
-#: now the registry's, and a client that spells one is a fourth place for it.
+#: `PLUGINS` files it under.  It is the only key any client needs to know: the
+#: `servers:` keys are the launcher's, the plugins' and the registry's, and a
+#: client that spells one is a fourth place for it.
 EMBEDDINGS_KEY = plugin("embeddings").key
 
 
@@ -239,7 +239,7 @@ class RemoteEmbedder:
         this call as `ConnectionClosedError`, and `_call` reopens the
         connection and asks again.  Embedding is idempotent, which is what
         makes the repeat safe; a second failure is a server that is really
-        gone and reaches the caller as before.
+        gone and reaches the caller.
         """
         payload = await self._call("embed", {"texts": texts})
         vectors = payload.get("vectors")
@@ -318,7 +318,7 @@ class EmbedderConnection:
 
     The same arrangement the agent server makes with a model backend and for the
     same reason: a handshake per call is a handshake per call.  It is a class
-    rather than a function because three plugins now want it and none may open a
+    rather than a function because three plugins want it and none may open a
     connection before there is a loop to open one on — so what is handed round is
     this object, and whoever asks first pays.
 

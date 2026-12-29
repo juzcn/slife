@@ -58,7 +58,7 @@ class FakeRequester:
 async def test_the_probe_sends_one_task_and_returns_the_terminal_text(
     monkeypatch,
 ) -> None:
-    """**A task, not a turn.**  The request is what a peer sends, and the
+    """**A task, not a run.**  The request is what a peer sends, and the
     answer is the artifact the responder publishes before its terminal status —
     the two progress frames around it are the responder's business."""
     FakeRequester.replies = [

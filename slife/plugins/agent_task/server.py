@@ -94,7 +94,6 @@ system refuses.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import asynccontextmanager
@@ -149,6 +148,7 @@ from slife.libs.agent.watch import encode as encode_watch
 from slife.libs.agent.watchhub import Tap, WatchHub
 from slife.libs.harness.approvals import request_approval
 from slife.libs.harness.handover import DeliveryFailed, hand_over, to_subagent
+from slife.libs.harness.markers import wrap
 from slife.libs.host.config import (
     AGENT_TASK_SERVER_NAME,
     Config,
@@ -527,7 +527,7 @@ def marker(task: AgentTask, *, status: str = "") -> str:
     field beside it.
     """
     payload = task.report(status=status)
-    return f"{MARKER_PREFIX}{json.dumps(payload, ensure_ascii=False)}]"
+    return wrap(MARKER_PREFIX, payload)
 
 
 def closed_reason(task: AgentTask, outcome: str) -> str:
@@ -684,9 +684,7 @@ def build_server(
             meta_properties=META_PROPERTIES_ORG if org else META_PROPERTIES,
         )
 
-    def live_tools(
-        task: AgentTask, run: TaskRun, tools: list[Tool]
-    ) -> dict[str, Tool]:
+    def live_tools(task: AgentTask, run: TaskRun, tools: list[Tool]) -> dict[str, Tool]:
         """The live-conversation tools as this run's, paired with the hub's
         declarations.
 
@@ -968,7 +966,9 @@ def build_server(
         # `subagent.j2` for a subagent's task) and uses the common `user.j2`
         # message; the task's description is the run's input.  An empty system
         # prompt produces no message, exactly as for an ordinary conversation.
-        head = opening_messages(task.agent, task.subagent, current, spec, kind="agent_task")
+        head = opening_messages(
+            task.agent, task.subagent, current, spec, kind="agent_task"
+        )
 
         # **A clone, not a share.**  `restore` reads the conversation's
         # live-context list once; the task's own `_context_select` decides on
@@ -1392,8 +1392,8 @@ def build_server(
         finally:
             # Closed *and* forgotten, which is what the runtime's close does as
             # well: this hook is not the process's lifetime over the in-memory
-            # transport, so a client left in place is one the next session is
-            # handed already shut — every task of it failing at its first hop.
+            # transport, so a client left in place is one the next connection
+            # is handed already shut — every task of it failing at its first hop.
             await runtime.close()
             # `tasks` is deliberately **not** cleared here, for the reason the
             # agent server gives about its loop registry: it is state the

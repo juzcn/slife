@@ -54,8 +54,8 @@ pytestmark = pytest.mark.unit
 
 def test_describe_is_the_trace_spelling() -> None:
     """**One sentence for one conversation**, in a log trace and in a message
-    subject.  The two were copies, and a change to either could name one
-    conversation two ways."""
+    subject.  They must be one expression: a copy could name one conversation
+    two ways."""
     from slife.helpers import logcontext
 
     for conversation in (("jack", ""), ("jack", "echo")):
@@ -498,14 +498,13 @@ async def test_a_result_with_no_structured_content_is_read_from_its_text() -> No
     """**`result.data` is the structured half, and only ever that.**
 
     `fastmcp.client` fills `CallToolResult.data` from `structured_content`
-    alone, so the text fallback that looked for a `str` *there* could never fire
-    — a result carrying no structured content arrives with `data` `None` and the
-    JSON in a text block.  That is exactly the case the fallback names (an older
-    build of one of our own servers, whose tools sent their dict as text), and
-    the claim was false in it: the answer was readable all along and every
-    caller was told the far end was a build it could not read.  Measured over a
-    real server rather than a hand-built namespace, because the whole finding is
-    about what the SDK does and does not put in `data`.
+    alone, so a text fallback that looks for a `str` *there* never fires — a
+    result carrying no structured content arrives with `data` `None` and the JSON
+    in a text block.  That is exactly the case the fallback names (an older build
+    of one of our own servers, whose tools sent their dict as text), so the
+    answer must be read from text rather than reported as an unreadable build.
+    Measured over a real server rather than a hand-built namespace, because the
+    whole finding is about what the SDK does and does not put in `data`.
     """
 
     server: FastMCP = FastMCP("slife-text-only")
@@ -647,10 +646,10 @@ async def test_a_port_that_could_not_be_probed_is_not_reported_as_closed(
 ) -> None:
     """**A probe that could not be made is not a port that is closed.**
 
-    The gate read `tcp_listening`'s `False` as "nothing is listening", but a
-    name that would not resolve produced `None`, so the message stated as fact
-    what the check had not found.  The third answer is named instead
-    (`SDD Appendix C).
+    `tcp_listening` answers `None` for a name that would not resolve, and the
+    gate must not read that as "nothing is listening" / `False`: the message
+    must name the third answer rather than stating as fact what the check had
+    not found (`SDD Appendix C`).
     """
     monkeypatch.setattr(protocol_module, "tcp_listening", lambda *a, **k: None)
     with pytest.raises(ConnectionError, match="cannot tell whether"):
@@ -781,7 +780,7 @@ async def test_the_home_does_not_leak_out_of_a_call_that_raised(
     """A home that outlived its call would be one the next caller inherited.
 
     Which is not a tidiness: this process answers every home in turn, so a
-    home left set by a call that failed is the next turn's file written into
+    home left set by a call that failed is the next run's file written into
     somebody else's directory.
     """
     mine = tmp_path / "mine"
@@ -917,11 +916,11 @@ def test_a_second_process_leaves_the_running_servers_record_alone() -> None:
     indistinguishable from a launched one — which is the point, and it is why
     `python -m slife.plugins.agent.server --port 24000` beside a running stack is
     a thing people do.  That process cannot bind, so it exits; what it must not
-    do on the way through is take the *running* server's record with it.  It
-    did: the record is keyed by the URL alone, so the newcomer's write replaced
-    the live one's, and its `finally` deleted that URL's record — and `slife
-    down` then reported "no record; not started by slife" and left the daemon
-    running.
+    do on the way through is take the *running* server's record with it.  The
+    record is keyed by the URL alone, so without the live-owner check the
+    newcomer's write would replace the live one's, and its `finally` would delete
+    that URL's record — and `slife down` would report "no record; not started by
+    slife" and leave the daemon running.
     """
     live = ServerRecord.now(
         name="slife-agent", url=URL, pid=os.getpid(), config="", version=""
@@ -1075,13 +1074,14 @@ async def _over_http(server: FastMCP) -> AsyncGenerator[str]:
 async def test_a_request_body_an_attachment_needs_reaches_the_tool(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """**The 4 MiB refusal happened before the tool**, which is why the live
-    conversation showed only "Server returned an error response".
+    """**A body over the SDK's default 4 MiB must reach the tool.**
 
-    A body the attachment cap allows — one image is 20 MB before base64 — must
-    reach the tool.  `serve` installs `_OwnedSessionManager` for every server
-    this system starts; this is the same replacement applied to a test server,
-    and the body used is over the SDK's old default.
+    A smaller limit refuses the request before the tool and leaves the live
+    conversation showing only "Server returned an error response".  A body the
+    attachment cap allows — one image is 20 MB before base64 — must reach the
+    tool.  `serve` installs `_OwnedSessionManager` for every server this system
+    starts; this is the same replacement applied to a test server, and the body
+    used is over the SDK's default.
     """
     from fastmcp.server import http as http_module
 
@@ -1129,9 +1129,9 @@ def test_a_cancelled_asgi_stream_is_not_logged_as_a_crash() -> None:
     A stream held open by design (`attach`, `watch`) has no completion to wait
     for, so uvicorn ends it by cancelling the task at the graceful limit and
     then logs `Exception in ASGI application` with the `CancelledError` as if
-    the app had crashed.  Every `slife down` ended with that traceback.  The
-    filter drops exactly that record — a real exception keeps its traceback,
-    and so does a cancellation uvicorn did not write.
+    the app had crashed.  Without the filter every `slife down` ends with that
+    traceback.  The filter drops exactly that record — a real exception keeps
+    its traceback, and so does a cancellation uvicorn did not write.
     """
     filter_ = protocol_module.ASGICancellationFilter()
 
@@ -1168,10 +1168,10 @@ def test_the_root_handler_carries_the_shutdown_filter() -> None:
 def test_the_record_claim_is_one_locked_step() -> None:
     """The check and the write are serialized by `record_lock`.
 
-    Two instances starting together both read "no owner" and both wrote; the
-    loser then deleted the record it had overwritten.  The lock is the separate
-    one (`record_lock`), because the launcher holds `start_lock` while it waits
-    for this process to become ready.
+    Without the lock two instances starting together would both read "no owner"
+    and both write; the loser would then delete the record it had overwritten.
+    The lock is the separate one (`record_lock`), because the launcher holds
+    `start_lock` while it waits for this process to become ready.
     """
     import threading
 
@@ -1222,8 +1222,8 @@ def test_the_path_override_reaches_both_the_record_and_the_bind() -> None:
     """**`serve` reads `args.path` directly, and binds it.**
 
     The record is the address a launcher probes, so a path the parser read and
-    `serve` ignored would announce one URL and serve another.  `serve` used to
-    bind `server.path` while recording the override.
+    `serve` ignored would announce one URL and serve another.  Binding
+    `server.path` while recording the override would do exactly that.
     """
     seen: dict[str, Any] = {}
 
@@ -1277,9 +1277,7 @@ def test_a_hand_started_server_refuses_a_host_beyond_loopback(
     config — and before the start-up line, which must not say "serving" about
     a server that refused to start.
     """
-    monkeypatch.setattr(
-        protocol_module, "find_config_path", lambda: Path("slife.yaml")
-    )
+    monkeypatch.setattr(protocol_module, "find_config_path", lambda: Path("slife.yaml"))
     monkeypatch.setattr(protocol_module, "load", default_config)
     # The subject is the refusal, not the logging setup — and installing a
     # logging configuration over the test process is what `_root_handler`
@@ -1355,24 +1353,18 @@ def test_no_server_starts_itself() -> None:
 
     A plugin's `main` is eleven lines — parse the flags, set up logging, find the
     config, load it, resolve the address, say what is being served, run it — and
-    they were written out once per server until the sharing was complete.  They
-    had been written out twice more than anybody noticed: `agent` and
-    `llm/embeddings_server` each carried their own copy while sixteen others
-    called the shared function, so the count of *implementations* was three and
-    the count of *shapes* was one, held together by nothing.
+    every server shares this function rather than carrying its own copy.
 
-    What this refuses is the next copy.  The three names below are the ones a
+    What this refuses is a copy.  The three names below are the ones a
     hand-rolled `main` needs, so a plugin module that reaches for one **by its
-    own name** is a server that has started spelling the eleven lines out
-    again.  Scanning imports would not do: the copy that existed imported
-    exactly these and the test that would have caught it did not.
+    own name** is a server spelling the eleven lines out again.  Scanning imports
+    would not do: a hand-rolled main imports exactly these.
 
     **A method that happens to share the name is not this call.**  The file
     tunnel runs a second uvicorn listener, and `uvicorn.Server.serve` is a
     method on that object rather than the scaffold's `serve` — so an attribute
-    call is read as the copy only when its receiver is the protocol module
-    (bare calls, the shape the two hand-rolled servers had, are always the
-    copy).
+    call is read as a copy only when its receiver is the protocol module (bare
+    calls are always the copy).
 
     **The one exemption is `protocol.py` itself**, which is where the single
     implementation lives — and the three model backends, which go through

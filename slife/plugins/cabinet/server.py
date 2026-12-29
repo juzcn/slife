@@ -566,9 +566,9 @@ async def _save_entry(
     relative = target.relative_to(opened.root).as_posix()
     aborted = threading.Event()
     try:
-        # The write is inside the `try` because `unique_path` has
-        # already created the destination: a copy that fails leaves an
-        # empty file where a failed copy used to leave nothing at all.
+        # The write is inside the `try` because `unique_path` has already
+        # created the destination: a copy that fails must leave nothing behind,
+        # not an empty file.
         if from_url:
             assert data is not None
             await off_loop(
@@ -606,10 +606,10 @@ async def _save_entry(
         # they are what has to be taken back; a row without its file, or
         # a file the cabinet has forgotten, are both worse than a refusal.
         # **Cancellation is one of the endings**, and it is `BaseException`:
-        # a call cancelled while the copy was in flight used to keep the
-        # empty file `unique_path` had claimed, which no listing showed and
-        # no remove could reach.  The flag lets a worker still holding the
-        # file finish the take-back when this attempt cannot (`_write_with_abort`);
+        # otherwise a call cancelled while the copy was in flight would keep the
+        # empty file `unique_path` had claimed, which no listing shows and no
+        # remove can reach.  The flag lets a worker still holding the file
+        # finish the take-back when this attempt cannot (`_write_with_abort`);
         # the unlink here is synchronous because a cancelled task may not get
         # another run at the loop.  A row that did commit — the cancellation
         # landed as the write returned — still needs its file, so a file the
@@ -1805,9 +1805,9 @@ def build_server(
                 raise ToolError(f"the image could not be written: {exc}") from exc
             finally:
                 # **Every ending removes the temp name**, and cancellation is
-                # one of them: the `except OSError` above used to be the only
-                # cleanup, so a cancelled call left a `.part` file nothing
-                # could reach.  After a successful replace this is a no-op.
+                # one of them: without this cleanup a cancelled call would
+                # leave a `.part` file nothing could reach.  After a successful
+                # replace this is a no-op.
                 temporary.unlink(missing_ok=True)
         try:
             row = await opened.write(
@@ -1941,8 +1941,8 @@ def build_server(
             browse).
         """
         opened = await cabinet(ctx)
-        keywords = keywords or ()
-        sentences = sentences or ()
+        keywords = list(keywords or [])
+        sentences = list(sentences or [])
         # A browse and a keywords-only search on a cabinet with no vector index
         # never ask the meaning leg, so the embedder is resolved only when that
         # leg exists and the call is not a browse (the catalogue's rule).
@@ -2031,10 +2031,10 @@ def _line_start(offset: int, total: int, *, hint: str = "") -> int:
     the tail of something it has never read does not know how long it is.
 
     **`hint` is where a caller's other address is named.**  A one-line dump has
-    one line address and many matches, so `offset=2` is a refusal that used to
-    say only what the line axis holds; the caller that wanted the second match
-    needed to be told the axis that has it (`char` for a grep, the char mode for
-    a read).  The sentence is the caller's because only it knows the name.
+    one line address and many matches, so `offset=2` is a refusal naming what
+    the line axis holds; the caller that wanted the second match must be told
+    the axis that has it (`char` for a grep, the char mode for a read).  The
+    sentence is the caller's because only it knows the name.
     """
     start = offset if offset > 0 else total + offset + 1
     if start < 1 or start > total:
@@ -2239,13 +2239,13 @@ def _grep_hits(
     not a whole text: both readers feed lines as they are read from the file.
 
     **A folded index is not an original one.**  `ß` casefolds to `ss`, and `İ`
-    to `i` plus a combining dot, so the folded line can be longer than the line
-    — and the old `min(found, len(line))` clamp only kept the answer inside the
-    line while pointing at the wrong character.  The caller passes that offset
-    back to `dump_read`/`file_read mode="char"`, so the match started late (or
-    early), and the reader the address exists for read the wrong text.  Each
-    folded character therefore remembers the original character it came from:
-    one pass per line, and the address is the line's own offset.
+    to `i` plus a combining dot, so the folded line can be longer than the line:
+    an offset taken from it points inside the line's characters but at the wrong
+    character.  The caller passes that offset back to
+    `dump_read`/`file_read mode="char"`, so the reader the address exists for
+    would read the wrong text.  Each folded character therefore remembers the
+    original character it came from: one pass per line, and the address is the
+    line's own offset.
     """
     for number, offset, line in lines:
         if number < start:
@@ -2767,10 +2767,10 @@ def _hits(found: dict[str, Any], *, limit: int) -> dict[str, Any]:
     calling a browse a miss.
 
     **A search answer that cannot be read is not a search that found nothing.**
-    An answer with no `results` list used to render as the same "nothing
-    matched" a real miss produces, which is a verdict a model acts on rather
-    than a failure it retries (SDD Appendix C, "a failure is not a verdict");
-    only a *readable* empty list may say the search found nothing, and anything
+    An answer with no `results` list must not render as the same "nothing
+    matched" a real miss produces: that is a verdict a model acts on rather
+    than a failure it retries (SDD Appendix C, "a failure is not a verdict").
+    Only a *readable* empty list may say the search found nothing, and anything
     else fails the call.  The raise is this plugin's to make — the store's shape
     is the thing that is wrong — and the far end reads it as a failed call
     rather than as a confident negative.

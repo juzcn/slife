@@ -103,7 +103,10 @@ def test_a_context_file_loads_its_surfaces_and_defaults(tmp_path: Path) -> None:
     assert loaded.tool_result_policy().name == "head"
     assert loaded.tool_result_policy().kind == "keep_head_dump"
     assert loaded.tool_result_policy().settings.bytes == 4096
-    assert loaded.messages_names() == ("message_granularity", "message_granularity_tight")
+    assert loaded.messages_names() == (
+        "message_granularity",
+        "message_granularity_tight",
+    )
     base = loaded.messages_named("message_granularity")
     tight = loaded.messages_named("message_granularity_tight")
     assert base.kind == "message_granularity" and tight.kind == "message_granularity"
@@ -167,7 +170,9 @@ def test_an_unknown_message_policy_is_refused_naming_the_defined_ones(
     tmp_path: Path,
 ) -> None:
     loaded = load_context_config(_write(tmp_path, VALID))
-    with pytest.raises(ContextConfigError, match="'nope'.*defined: message_granularity"):
+    with pytest.raises(
+        ContextConfigError, match="'nope'.*defined: message_granularity"
+    ):
         loaded.messages_named("nope")
 
 
@@ -261,7 +266,7 @@ def test_the_load_policy_defaults_to_the_required_names(tmp_path: Path) -> None:
     `tool_schema.tool_load.autoload` names the tools that start in the model's
     list, and a plugin's tools are not there by default.  What must be there is
     the set the system works by; a config that leaves one out is refused here
-    rather than at the first turn whose harness pair names a tool the request
+    rather than at the first run whose harness pair names a tool the request
     does not declare.
     """
     loaded = load_context_config(_write(tmp_path, MINIMAL))
@@ -369,7 +374,8 @@ def test_load_resolves_the_selected_message_policy(tmp_path: Path) -> None:
     _write(
         home,
         VALID.replace(
-            "    policy: message_granularity\n", "    policy: message_granularity_tight\n"
+            "    policy: message_granularity\n",
+            "    policy: message_granularity_tight\n",
         ),
     )
     config = load(home / "slife.yaml")
@@ -388,7 +394,9 @@ def test_an_undefined_selection_is_refused_at_load(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
     (home / "slife.yaml").write_text(A_HOME_CONFIG, encoding="utf-8")
-    _write(home, VALID.replace("    policy: message_granularity\n", "    policy: nope\n"))
+    _write(
+        home, VALID.replace("    policy: message_granularity\n", "    policy: nope\n")
+    )
     with pytest.raises(ConfigError, match="'nope'.*defined: message_granularity"):
         load(home / "slife.yaml")
 

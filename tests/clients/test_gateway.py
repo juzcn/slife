@@ -249,10 +249,10 @@ async def test_a_failure_is_reported_until_the_new_listing_is_recorded() -> None
 
     A source that is answering again has not stopped failing until its new rows
     are recorded — and the handover is where they are, with a refusal still
-    possible.  Clearing the error when the answer arrived left a window where a
-    report said "connecting" and nothing else, which is the moment somebody is
-    reading it.  Only a recorded listing makes the old failure stop being the
-    last thing this source said.
+    possible.  Clearing the error when the answer arrives would leave a window
+    where a report says "connecting" and nothing else, which is the moment
+    somebody is reading it.  Only a recorded listing makes the previous failure
+    stop being the last thing this source said.
     """
     started = asyncio.Event()
     finish = asyncio.Event()
@@ -363,13 +363,13 @@ async def test_a_changed_tool_list_is_read_again() -> None:
 async def test_a_listing_that_has_aged_is_read_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """What replaced the notification, now that it cannot be relied on.
+    """The clock-based re-read, because change notifications cannot be relied on.
 
-    2026-07-28 moved change notifications onto a `subscriptions/listen` stream
-    the *client* has to open, and this build's client cannot open one — so an
-    answer that stopped being true has to be re-read on a clock instead.  The
-    bound is set to zero here, which is the one thing a test can do and a session
-    cannot: make the very next ask already overdue.
+    Change notifications ride a `subscriptions/listen` stream the *client* has to
+    open, and this build's client cannot open one — so an answer that has stopped
+    being true is re-read on a clock instead.  The
+    bound is set to zero here, which is the one thing a test can do and a live
+    conversation cannot: make the very next ask already overdue.
 
     What it must not cost is the *tool*: the aged listing stays usable while it is
     being replaced, so a source never blinks out of the model's list because its
@@ -395,7 +395,7 @@ async def test_a_listing_that_has_aged_is_read_again(
 async def test_a_listing_that_is_fresh_is_not_read_again() -> None:
     """And it is the age that decides, not the ask.
 
-    Every iteration of every turn asks for the tool list, so re-reading per ask would
+    Every iteration of every run asks for the tool list, so re-reading per ask would
     put one `tools/list` per source inside each of them for an answer that did
     not change — which is the cost the bound exists to refuse.
     """
@@ -859,11 +859,10 @@ async def test_a_timeout_is_neither_rebuilt_nor_retried() -> None:
     be running it, and calling again is a second `file_save`, a second video
     render, a second message sent.
 
-    **The sentence is no longer this module's to write**, and that is the change
-    the assertion records: there is no clock here any more (`slife.clients.gateway`'s
-    docstring argues why), so a timeout that arrives at this layer is the far
-    end's own — the caller's `_timeout` is what produces the "did not answer
-    within" sentence, at the layer that owns it.
+    **The sentence is not this module's to write**: there is no clock here
+    (`slife.clients.gateway`'s docstring argues why), so a timeout that arrives
+    at this layer is the far end's own — the caller's `_timeout` is what produces
+    the "did not answer within" sentence, at the layer that owns it.
     """
     make, made = clients(times_out=True)
     link = connection(client_factory=make)
@@ -1072,18 +1071,18 @@ def test_the_gateway_holds_no_catalogue_and_no_database() -> None:
 
 
 def test_the_gateway_names_no_time_value_that_does_not_exist() -> None:
-    """The docstring told a reader to look up a symbol defined nowhere.
+    """The docstring must not send a reader after a symbol defined nowhere.
 
     A name in prose is read as a thing to go and find, so `LIST_SETTLE_SECONDS`
-    — which the prose claimed `list_tools` waited on — sent the reader on an
-    errand and hid what actually bounds the wait (the asker's brief patience for
-    the attempts it started, `_T.timeouts.ready.list_settle`).  The registry is
-    the one seat for a time value; a name that lives only in a sentence is a
+    — which the prose claimed `list_tools` waited on — would send the reader on
+    an errand and hide what actually bounds the wait (the asker's brief patience
+    for the attempts it started, `_T.timeouts.ready.list_settle`).  The registry
+    is the one seat for a time value; a name that lives only in a sentence is a
     second seat for a number nobody can find.
 
     **The text is the thing under test here**, which is the one place in this
     file where that is true: a symbol named in a *sentence* has no namespace to
-    be read off, and the errand the reader was sent on is the whole failure.  A
+    be read off, and the errand it sends the reader on is the whole failure.  A
     module-level constant would be caught by importing it.
     """
 
@@ -1093,23 +1092,23 @@ def test_the_gateway_names_no_time_value_that_does_not_exist() -> None:
 
 
 def test_the_connect_budget_is_not_a_deadline_on_a_call(monkeypatch) -> None:
-    """**A connect budget is not a client's patience**, and it was read as one.
+    """**A connect budget is not a client's patience.**
 
     `Client(timeout=…)` is not this module's to set: FastMCP turns it into the
     session's read timeout, which the SDK applies as a **total deadline on every
     request made over that connection** — so pinning it to the 60 s connect
-    budget capped every call to somebody else's server at a minute, whatever the
-    caller had asked for.  A twenty-minute render called with the model's
-    `_timeout: 600` died at 60 s as an ordinary-looking `ok=False`, with the tool
-    still running at the far end, and the module's own prose ("no clock lives
-    here") was what it contradicted.
+    budget would cap every call to somebody else's server at a minute, whatever
+    the caller had asked for.  A twenty-minute render called with the model's
+    `_timeout: 600` would die at 60 s as an ordinary-looking `ok=False`, with
+    the tool still running at the far end, contradicting the module's own prose
+    ("no clock lives here").
 
     Asserted at construction, where the two bounds are decided: the handshake
     keeps `init_timeout` from the registry, and the session is handed no
-    `read_timeout_seconds` — the field FastMCP derives from `timeout=`.  The
-    first form of this test shrank `connect_tools` and then connected, so the
-    handshake read the same shrunken value; under `-n auto` a loaded machine
-    could expire the connect before the call ever ran.
+    `read_timeout_seconds` — the field FastMCP derives from `timeout=`.
+    Asserting the construction directly (rather than shrinking `connect_tools`
+    and connecting, where the handshake reads the same shrunken value) keeps a
+    loaded machine from expiring the connect before the call runs.
     """
     monkeypatch.setattr(_T.timeouts.ready, "connect_tools", 0.2)
 
@@ -1127,13 +1126,13 @@ def test_the_client_speaks_the_handshake_era() -> None:
     on an older SDK drops the request silently — it logs a pydantic validation
     warning and never answers — so the fallback cannot fire and the connect
     expires at `connect_tools`, reported as `Failed to initialize server
-    session`.  That is what took every stdio `mcp:` entry down (2026-10-21)
-    while the two HTTP entries, which answer the probe with a 400, connected.
+    session`; every stdio `mcp:` entry would be taken down that way while the
+    two HTTP entries, which answer the probe with a 400, connect.
 
     Asserted on the client's own mode rather than by connecting: a test server
-    here is a FastMCP 4.1 one and answers both eras, so it cannot reproduce the
-    old peer's silence.  What can be asserted is the decision this module makes
-    before any transport starts: this hop never probes.
+    here is a FastMCP 4.1 one and answers both eras, so it cannot reproduce a
+    silent peer.  What can be asserted is the decision this module makes before
+    any transport starts: this hop never probes.
     """
     client = gateway.make_client(server(), lambda _message: None)
     assert client.mode == "legacy"

@@ -93,11 +93,10 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
 #: Where this worker's ports come from.  **A band per xdist worker, because the
 #: obvious allocator is racy.**  Binding port 0, reading the number and closing
 #: it hands back a port that belongs to nobody until somebody binds it, so two
-#: workers drawing at the same moment can be given the same one — measured on
-#: this machine at about one run in fifty with three workers.  The daemon that
-#: loses the race cannot bind, and everything that depends on it is then
+#: workers drawing at the same moment can be given the same one.  The daemon
+#: that loses the race cannot bind, and everything that depends on it is then
 #: reported "not attempted: … did not come up", which names neither a port nor a
-#: collision.  Bands cannot overlap, so the race is gone rather than unlikely.
+#: collision.  Bands cannot overlap, so workers cannot collide.
 _PORT_BASE = 20_000
 _BAND_PORTS = 250
 
@@ -160,9 +159,9 @@ def _config_text(
     servers = "\n".join(f"  {name}: {{port: {port}}}" for name, port in ports.items())
     # **The names the system works by are read from their one spelling** —
     # the base `REQUIRED_AUTOLOAD` plus the selected policy's own tools.  A
-    # copy here is a copy that falls behind (it did when `_context_compact`
-    # arrived), and the e2e lane is outside the fast run that would have said
-    # so — its first sign is every scenario failing to load this file.
+    # copy here is a copy that falls behind, and the e2e lane is outside the
+    # fast run that would have said so — its first sign is every scenario
+    # failing to load this file.
     required = "\n".join(
         f"          - {name}" for name in required_autoload(MESSAGE_GRANULARITY)
     )
@@ -311,15 +310,13 @@ async def stack(
         monkeypatch.setenv(MACHINE_ENV_VAR, str(tmp_path / "machine.yaml"))
         _seed_wechat_login(tmp_path, ilink.base_url)
         # **Derived from `LOCAL_SERVERS`, not written out.**  A hand-kept list is
-        # a list that goes stale, and this one had: `subagent` was missing, so it
-        # started on the built-in default port instead of a picked one — and
-        # since these tests run concurrently, every worker's stack raced for that
-        # one address.  The first to bind it won; the others found it answering,
-        # called it "running (external)", and their teardown asserted on a server
-        # they had never started.  The lane was red on every run and the
-        # assertion below said nothing about ports.  Every plugin this config
-        # names now gets a port nobody else is on, which is what `_config_text`'s
-        # own comment promises.
+        # a list that goes stale: a plugin missing from it starts on the built-in
+        # default port instead of a picked one, and since these tests run
+        # concurrently, every worker's stack races for that one address.  The
+        # first to bind it wins; the others find it answering, call it "running
+        # (external)", and their teardown asserts on a server they never started.
+        # Every plugin this config names gets a port nobody else is on, which is
+        # what `_config_text`'s own comment promises.
         ports = _free_ports((*LOCAL_SERVERS, "openai-completions"))
         home_text, machine_text, context_text = _config_text(
             provider.base_url, ports, broker.port
@@ -365,16 +362,14 @@ async def stack(
                 # `ensure_all`'s reason — "nothing here runs until the first
                 # `next`, so a caller that drops the iterator has started
                 # nothing at all" — and dropping it stops nothing at all
-                # either: this fixture leaked eighteen daemons on every run
-                # while both tests went on passing, and the only trace was
-                # eighteen python processes per run holding ports whose data
-                # directory pytest had already deleted.  The assertion is the
-                # half that makes the next leak a failure instead of a mess.
+                # either: the daemons stay alive holding ports whose data
+                # directory pytest has already deleted.  The assertion makes a
+                # leak a failure instead of a mess.
                 stopped = list(launcher.stop(config))
                 # **A server that was never started is not a leak.**  When
                 # `ensure_all` raises part-way — a start wave's own bug, a
                 # loaded runner — every spec it had not reached answers
-                # NOT_RUNNING, and asserting STOPPED there replaced the real
+                # NOT_RUNNING, and asserting STOPPED there would replace the real
                 # error in CI's summary with an assertion about servers nothing
                 # had tried to start.  What this assertion is for is a process
                 # left alive, and NOT_RUNNING is the absence of one.

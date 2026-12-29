@@ -227,12 +227,12 @@ class AgentLoop:
         self._tools = tools
         #: Where the tool list comes from, asked again before every model call.
         #:
-        #: Once per run is the arrangement this replaced, and the difference
-        #: shows up in a run that takes several iterations: a tool a server
-        #: grew, or a server that finished starting, is in the *next* call's
-        #: list rather than the next run's.  The loop still does not know what a
-        #: tool server is — this is a coroutine that returns a registry, and it
-        #: is the server that hands one over.
+        #: Asked per call rather than once per run, and the difference shows
+        #: up in a run that takes several iterations: a tool a server grew, or
+        #: a server that finished starting, is in the *next* call's list rather
+        #: than the next run's.  The loop still does not know what a tool server
+        #: is — this is a coroutine that returns a registry, and it is the
+        #: server that hands one over.
         self._refresh = refresh
         #: How the harness is asked to confirm one call, or None when nobody can
         #: be.  **The loop does not know whether anyone is watching** (the module
@@ -289,7 +289,7 @@ class AgentLoop:
         #: conversation's run runs on — the server does, and it injects the
         #: part into the last user message and answers the note the tool result
         #: keeps.  None leaves the content-block description in the result text
-        #: alone, which is the old behaviour.
+        #: alone, which is the plain result path.
         self._media = media
         #: How the list the model is sent is projected from the list the
         #: conversation holds, or None for the two being one list.  **Handed in
@@ -366,10 +366,10 @@ class AgentLoop:
         """Whether this run's tool list carries *name*.
 
         The harness asks before auto-invoking a tool whose body it would
-        otherwise write a pair for: a hub from a build that predates the tool
+        otherwise write a pair for: a hub whose build does not carry the tool
         does not advertise it, and the run runs on what it has rather than
-        writing an error pair at every boundary.  In a current build the name is
-        in `REQUIRED_AUTOLOAD`, so this answers True.
+        writing an error pair at every boundary.  Where the name is in
+        `REQUIRED_AUTOLOAD`, this answers True.
         """
         return self._tools.spec_of(name) is not None
 
@@ -467,9 +467,7 @@ class AgentLoop:
                     )
                 )
                 if wanted.attach:
-                    messages.append(
-                        Message(role="user", content=list(wanted.attach))
-                    )
+                    messages.append(Message(role="user", content=list(wanted.attach)))
                 pair_mids = (
                     self._mid(messages, len(messages) - 2),
                     self._mid(messages, len(messages) - 1),
@@ -597,10 +595,11 @@ class AgentLoop:
                 self.result = final
                 # **The bar's context figure, once per model call.**  It is the
                 # last call's own size, and a run that takes several calls grows
-                # with each; waiting for `RunFinished` held the previous run's
-                # number for the whole run.  Emitted after the answer is in the
-                # list, so a cancellation in this await cannot lose the answer
-                # the call produced (the batch path below has its own guard).
+                # with each; without this report the bar would hold the previous
+                # run's number for the whole run.  Emitted after the answer is
+                # in the list, so a cancellation in this await cannot lose the
+                # answer the call produced (the batch path below has its own
+                # guard).
                 await emit(observer, UsageReported(last_usage=result.usage))
                 await emit(
                     observer,
@@ -750,10 +749,11 @@ class AgentLoop:
             messages.append(answer)
             messages.extend(answers)
             # **The commit follows the pair, and the whole batch is the pair.**
-            # Marking delivered inside the per-call loop was before the appends:
-            # a later call's `_fit` raising lost every answer in the batch while
-            # the person's message stayed marked delivered, so its caller was
-            # answered as folded with words the conversation never received.
+            # Marking delivered inside the per-call loop would be before the
+            # appends: a later call's `_fit` raising would lose every answer in
+            # the batch while the person's message stayed marked delivered, so
+            # its caller would be answered as folded with words the conversation
+            # never received.
             if took_any and folded_commit is not None:
                 folded_commit(injected() if injected is not None else 0)
             # After the batch is in the conversation, as the auto path's event
@@ -828,7 +828,7 @@ class AgentLoop:
         if is_harness(call.name):
             # **The harness's tools take none of the meta-parameters.**  They
             # are the machinery's calls, and backgrounding or gating one is not
-            # a model's decision to make.  The schema no longer offers them
+            # a model's decision to make.  The schema does not offer them
             # (`tools.advertised`); this is the same rule for a model that wrote
             # them anyway — and it is what keeps a `_check_new_input` from
             # running in the background, where its take could be credited to
@@ -890,9 +890,8 @@ class AgentLoop:
             ),
         )
         # Timed here because this is the only place that knows when the call ran:
-        # the event carried a duration from the beginning — short key, codec, two
-        # tests — and the producer filled it with a zero, so the transcript could
-        # not have shown one whatever it did with it.
+        # the event reports the measured duration, and a placeholder would leave
+        # the transcript unable to show a real one whatever it did with it.
         started = time.monotonic()
         if meta.background:
             answer = await self._background(dispatch, bound)
@@ -981,8 +980,7 @@ class AgentLoop:
         will read back later.  The other is a **background** call's hand-back
         (`_background`), which is the same result arriving by a different road:
         it becomes a message in a later run rather than a tool message in this
-        one, and it used to skip this iteration entirely for exactly that
-        reason.
+        one, and so takes this same fit.
         """
         if self._compress is None:
             return text
@@ -1026,15 +1024,15 @@ class AgentLoop:
         **The window reaches this road too.**  A background call's result arrives
         as a *message* — a run of its own, several runs later — which is the
         one road a tool result takes that the iteration loop's fit does not
-        cover, so
-        the whole output used to enter the conversation and its run log and be
-        carried by every later request: one call's answer was bounded or
-        unbounded depending only on whether the background delivery landed.
-        The fit here is the same `_fit`, over the same result, so what enters the
-        conversation is bounded the same way — and it is applied to the *body*
-        only, at the far end (`slife.libs.harness.async_tasks.hand_back`), because
-        the marker and the sentence that name the call this answers are not
-        something a window may take away.
+        cover, so without this the whole output would enter the conversation and
+        its run log and be carried by every later request: one call's answer
+        would be bounded or unbounded depending only on whether the background
+        delivery landed.  The fit here is the same `_fit`, over the same result,
+        so what enters the conversation is bounded the same way — and it is
+        applied to the *body* only, at the far end
+        (`slife.libs.harness.async_tasks.hand_back`), because the marker and the
+        sentence that name the call this answers are not something a window may
+        take away.
         """
 
         async def fit(body: str) -> str:
@@ -1078,10 +1076,10 @@ class AgentLoop:
         nothing.  That is also why the timeout is caught here rather than left to
         `slife.libs.harness.async_tasks._runner`: what escapes a task is rendered as
         `Error: {type}: {exc}`, and a bare `TimeoutError` carries no message — so
-        the conversation used to read `Error: TimeoutError: ` where the
-        foreground path says which tool broke which bound.  **The same sentence,
-        from the same builder** (`timed_out`), because a bound that fired is one
-        fact and it must not read two ways.
+        without this the conversation would read `Error: TimeoutError: ` where
+        the foreground path says which tool broke which bound.  **The same
+        sentence, from the same builder** (`timed_out`), because a bound that
+        fired is one fact and it must not read two ways.
         """
         if bound is None:
             return await self._result(dispatch)
@@ -1094,21 +1092,18 @@ class AgentLoop:
     async def _result(self, dispatch: ToolCall) -> tuple[str, bool]:
         """One call's answer, as its text *and* whether it worked.
 
-        **The pair travels now, and the old argument for dropping it is the one
-        SDD Appendix C forbids.**  `_ok` used to be thrown away on the grounds
-        that it was not lost — a failure is text by the time it reaches here
-        (`ToolRegistry.execute` renders one) so the `Error` the string starts
-        with was said to *be* the fact, and `slife.libs.harness.async_tasks` read the prefix.
-        A fact spelled as a prefix is a fact nothing guarantees: an answer that
+        **The pair travels, and a fact spelled as a prefix is a fact nothing
+        guarantees.**  `_ok` cannot be read off the text: a failure is text by
+        the time it reaches here (`ToolRegistry.execute` renders one), so the
+        `Error` the string starts with would have to *be* the fact, and
+        `slife.libs.harness.async_tasks` read the prefix.  An answer that
         legitimately begins "Error" reads as a failure, and a tool that failed
         without that prefix (the registry's `ok=False` path has more than one
         spelling) reads as a success.  `execute` already answers the pair.
         """
         return await self._tools.execute(dispatch)
 
-    async def _drain(
-        self, chunks: AsyncIterator[Chunk], observer: RunObserver
-    ) -> None:
+    async def _drain(self, chunks: AsyncIterator[Chunk], observer: RunObserver) -> None:
         """Forward a stream's chunks to the observer, closing it either way.
 
         The `finally` matters on cancellation: an abandoned async generator

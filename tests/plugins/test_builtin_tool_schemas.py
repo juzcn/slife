@@ -106,7 +106,7 @@ def _flat(text: str) -> str:
 async def test_every_model_tool_is_described_and_bounded() -> None:
     """Descriptions and parameter descriptions exist, and prompt text is bounded."""
     tools = await _builtin_tools()
-    assert len(tools) == 129, f"expected the 129 built-in model tools, got {len(tools)}"
+    assert len(tools) == 130, f"expected the 130 built-in model tools, got {len(tools)}"
 
     total = 0
     for name, tool in tools.items():

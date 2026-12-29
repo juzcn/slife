@@ -202,9 +202,9 @@ async def test_a_response_typed_frame_on_the_request_path_fails_the_round(
     """**A `task_response` cannot start a round, and must not pretend to finish one.**
 
     `Responder._on_send_message` answers a response-typed frame before a record
-    or a round exists, so this path is closed there.  The old guard answered an
-    empty `completed` if a caller ever reached it — a terminal for a task nobody
-    answered.  The round fails instead.
+    or a round exists, so this path is closed there.  Answering an empty
+    `completed` if a caller ever reached it would be a terminal for a task
+    nobody answered; the round fails instead.
     """
     request = SimpleNamespace(
         task_id="task-response-on-the-request-topic",
@@ -482,12 +482,12 @@ async def test_a_stray_task_response_does_not_publish_a_terminal_for_a_working_t
     """**A response-typed frame is not the task's answer**, and it must not end
     the task either.
 
-    The responder acknowledged one empty as `completed` whatever the id's own
-    state was.  For an id it was still working on, that `completed` went back to
-    the sender — and a requester that took it settles its send and forgets every
-    routing entry for the task, so the real artifact, when it came, had nowhere
-    to go.  A known id is answered with its own state now; only an id this
-    process never held gets the empty acknowledgment.
+    The responder must not acknowledge one empty as `completed` whatever the
+    id's own state is.  For an id it is still working on, that `completed` goes
+    back to the sender — and a requester that took it settles its send and
+    forgets every routing entry for the task, so the real artifact, when it
+    came, would have nowhere to go.  A known id is answered with its own state;
+    only an id this process never held gets the empty acknowledgment.
     """
     task_id = _new_task()
     await mesh._responder.dispatch(client, _message(_send(task_id, "m1", "do it")))
@@ -592,10 +592,11 @@ async def test_a_retry_after_an_evicted_record_owns_the_new_round(
 
     The store prunes past its cap, so a live round can lose its record; a retry
     of the same task id then builds a fresh one and cancels the old round.  The
-    old round's cancellation used to read "the task with this id" — the *new*
-    record — mark it `cancelled` and publish that terminal, after which the new
-    round finished into a state that was already terminal and dropped its
-    answer.  Identity is what makes the ending the old round's own.
+    old round's cancellation must address that round by identity, not by "the
+    task with this id" — the *new* record — which would mark it `cancelled` and
+    publish that terminal, after which the new round finished into a state that
+    was already terminal and dropped its answer.  Identity is what makes the
+    ending the old round's own.
     """
     task_id = _new_task()
     handed: list[tuple[str, str, str, str]] = []
@@ -837,7 +838,7 @@ async def test_cancel_of_a_working_task_publishes_one_canceled(
     round still being the registered one — so `_on_cancel` must not remove the
     entry before it cancels.  It did, and the guard read the peer's own
     withdrawal as machinery's ending: the work was never told to stop, and the
-    maker's `subagent_remove` then found a turn that outlived every request to
+    maker's `subagent_remove` then found a run that outlived every request to
     end it.
     """
     task_id = _new_task()

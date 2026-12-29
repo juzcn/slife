@@ -1,15 +1,15 @@
 """What the TUI puts on the wire.
 
 `MCPAgentClient` is the one client with nothing else watching it — every TUI
-test injects a stand-in — and that blind spot has now cost two parameters:
-`--model` reached the window title and nothing else, and an image was read,
-turned into a `data:` URL, handed to this class, and dropped.  Both were
-invisible from either end, because the client honoured its own signature and the
-server honoured its own schema.
+test injects a stand-in — and a blind spot like that lets two parameters slip:
+`--model` reaches the window title and nothing else, and an image is read,
+turned into a `data:` URL, handed to this class, and dropped.  Both would be
+invisible from either end, because the client honours its own signature and the
+server honours its own schema.
 
 So this is a test of the *payload*: which tool is called, which keys go out, and
 what is in them.  The transport underneath is stubbed, because the wire is not
-the part that was wrong.
+the part that can be wrong.
 """
 
 from __future__ import annotations
@@ -21,10 +21,10 @@ from typing import Any
 import pytest
 from fastmcp.exceptions import ToolError
 
+from slife.libs.agent.watch import Closed, RunStarted, Snapshot, TaskBrief
+from slife.libs.agent.watch import encode as encode_watch
 from slife.libs.plugin import protocol as protocol_module
 from slife.libs.plugin.vocabulary import ANSWER_SIGN, ATTACH, Handover, encode
-from slife.libs.agent.watch import Closed, Snapshot, TaskBrief, RunStarted
-from slife.libs.agent.watch import encode as encode_watch
 from slife.tui.client import (
     MCPAgentClient,
     MCPAgentTaskClient,
@@ -109,10 +109,10 @@ class FakeTransport:
 def install(monkeypatch, transport: FakeTransport | FakeWindowTransport) -> None:
     """Point the client at a stubbed transport instead of a URL.
 
-    Patched in `slife.libs.plugin.protocol` rather than here: the client no longer builds
-    its own `Client` — `open_server` does, for every plugin in this system —
-    so that module is where the construction happens and therefore where a test
-    has to stand in for it.  The name is `Peer` because that is what
+    Patched in `slife.libs.plugin.protocol` rather than here: the client does
+    not build its own `Client` — `open_server` does, for every plugin in this
+    system — so that module is where the construction happens and therefore where
+    a test has to stand in for it.  The name is `Peer` because that is what
     `open_server` builds: a `Client` that says which home each call is for.
     """
     monkeypatch.setattr(protocol_module, "Peer", lambda *a, **k: transport)
@@ -128,8 +128,8 @@ async def test_a_turn_names_the_client_it_speaks_for(monkeypatch) -> None:
 
     There is no second call to make first: the server starts a conversation
     under a key it has not seen, so naming the key is the whole of addressing
-    one.  That is what removed the handle — and with it the "your conversation
-    is gone" path every caller used to need.
+    one.  That is what makes a handle unnecessary — and with it the "your
+    conversation is gone" path callers would otherwise need.
     """
     transport = FakeTransport()
     install(monkeypatch, transport)
@@ -138,7 +138,9 @@ async def test_a_turn_names_the_client_it_speaks_for(monkeypatch) -> None:
     )
 
     await client.connect()
-    await client.run_message("hi", lambda event: None, images=["data:image/png;base64,AA"])
+    await client.run_message(
+        "hi", lambda event: None, images=["data:image/png;base64,AA"]
+    )
 
     (arguments,) = sent(transport, "send_message")
     assert arguments == {
@@ -148,8 +150,8 @@ async def test_a_turn_names_the_client_it_speaks_for(monkeypatch) -> None:
         "channel": "tui",
         "model": "deepseek/deepseek-flash",
         "images": ["data:image/png;base64,AA"],
-        # And that this caller can be asked a question mid-turn: a window with a
-        # person at it draws the `_approve` prompt and answers it, so its turns
+        # And that this caller can be asked a question mid-run: a window with a
+        # person at it draws the `_approve` prompt and answers it, so its runs
         # wait for a person rather than running unasked (`slife.tui.app`,
         # SDD §7.7).
         "watched": True,
@@ -161,11 +163,11 @@ async def test_a_turn_names_the_client_it_speaks_for(monkeypatch) -> None:
 async def test_a_headless_window_declares_its_turns_unwatched(monkeypatch) -> None:
     """**Nobody at a headless window can answer a prompt.**
 
-    `watched` is "this caller can be asked a question mid-turn and will answer
+    `watched` is "this caller can be asked a question mid-run and will answer
     it": a terminal presses `y`, a `--headless` window draws nothing and reads
-    no key.  It declares False, so its turns follow §7.7's no-person rule —
+    no key.  It declares False, so its runs follow §7.7's no-person rule —
     `_approve` runs unasked (or is refused on an unattended org post) and a
-    blocking surface is refused at once — the same as a subagent's turn.
+    blocking surface is refused at once — the same as a subagent's run.
     """
     transport = FakeTransport()
     install(monkeypatch, transport)
@@ -199,11 +201,11 @@ async def test_a_payload_says_nothing_it_does_not_have_to(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_a_turn_streams_with_no_deadline(monkeypatch) -> None:
-    """A turn's events arrive as progress, and its length is its own business.
+    """A run's events arrive as progress, and its length is its own business.
 
     Passing a handler is what makes the SDK attach a progress token; without
     one the server's `report_progress` is a silent no-op and the window shows
-    nothing until the answer lands.  And the call has no clock, because a turn
+    nothing until the answer lands.  And the call has no clock, because a run
     lasts as long as the model takes — not as long as a management ask is
     allowed to (`_stream_call`).
     """
@@ -239,7 +241,7 @@ async def test_a_subagent_name_is_carried_as_part_of_the_id(monkeypatch) -> None
 
 @pytest.mark.asyncio
 async def test_switching_names_the_model_and_adopts_it(monkeypatch) -> None:
-    """The tool the model calls, and the reference every later turn carries.
+    """The tool the model calls, and the reference every later run carries.
 
     **Adopting it is what makes a switch outlive the conversation it was made
     in.**  The model goes out with every message and the server reads it when a
@@ -262,14 +264,14 @@ async def test_switching_names_the_model_and_adopts_it(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_a_refused_switch_is_not_adopted(monkeypatch) -> None:
-    """**The absence of a failure is the adoption**, where a prefix used to be.
+    """**The absence of a failure is the adoption**, not a text prefix.
 
     `model_switch` refuses by raising (`ToolError`), which `_call_tool`
     re-raises untouched because the server answered and the connection is fine.
-    So the reference is carried when the call returns at all — reading it off a
-    `[refused]` prefix in the text is what this replaced — and carrying it
-    anyway on a refusal would pin the *next* conversation to a model this client
-    has just been told does not exist.
+    So the reference is carried when the call returns at all — not read off a
+    `[refused]` prefix in the text — and carrying it anyway on a refusal would
+    pin the *next* conversation to a model this client has just been told does
+    not exist.
     """
     transport = FakeTransport()
     install(monkeypatch, transport)
@@ -347,11 +349,11 @@ async def test_a_failed_turn_keeps_the_connection(monkeypatch) -> None:
 async def test_an_answer_without_text_is_refused_rather_than_drawn_empty(
     monkeypatch,
 ) -> None:
-    """A turn whose answer is not `text` is a failure, not a finished one.
+    """A run whose answer is not `text` is a failure, not a finished one.
 
     `send_message`'s answer is a contract — the window draws `text` as the
     answer — and a payload without it was read as `""`: a question with no answer
-    and no error, which the window presents as a completed turn (SDD
+    and no error, which the window presents as a completed run (SDD
     SDD Appendix C: a value that cannot be read is not a value that is absent).  The
     shape fails loudly, quoting what did come back, and the connection stays
     because the server answered.
@@ -380,9 +382,9 @@ async def test_an_answer_without_a_bool_injected_is_refused(monkeypatch) -> None
     """**The flag is part of the reply contract.**
 
     The agent server's one reply literal always writes `injected`; a missing or
-    non-bool flag is an answer this build cannot read.  The old default read it
-    as False, which draws a folded reply as its own turn — the opposite of what
-    the flag exists to say.
+    non-bool flag is an answer this build cannot read.  Defaulting it to False
+    would draw a folded reply as its own run — the opposite of what the flag
+    exists to say.
     """
     transport = FakeTransport()
     install(monkeypatch, transport)
@@ -404,14 +406,16 @@ async def test_an_answer_without_a_bool_injected_is_refused(monkeypatch) -> None
 
 
 @pytest.mark.asyncio
-async def test_a_transcript_without_messages_is_not_an_empty_history(monkeypatch) -> None:
+async def test_a_transcript_without_messages_is_not_an_empty_history(
+    monkeypatch,
+) -> None:
     """A blank history and a conversation that never ran are different answers.
 
     A name with no history is answered with a real, empty `messages`; a reply
-    whose `messages` cannot be read is damage, and reading it as `[]` left the
-    window blank with `_restore` marked done for the rest of the session.  It
-    raises instead, so the retry path runs (SDD Appendix C: a failure is not a
-    verdict).
+    whose `messages` cannot be read is damage, and reading it as `[]` would
+    leave the window blank with `_restore` marked done for the rest of the
+    conversation.  It raises instead, so the retry path runs (SDD Appendix C: a
+    failure is not a verdict).
     """
     transport = FakeTransport()
     install(monkeypatch, transport)
@@ -546,9 +550,9 @@ async def test_an_unreadable_switch_answer_is_not_a_successful_switch(
 async def test_an_unreadable_approval_answer_is_not_a_taken_answer(monkeypatch) -> None:
     """The empty sentence is a real answer, so an unreadable shape is refused.
 
-    `""` means a waiting turn took the answer — a race, not an error.  A
+    `""` means a waiting run took the answer — a race, not an error.  A
     payload without a readable `text` read as that empty would present a
-    different build's answer as "the turn moved on", and a non-dict raised
+    different build's answer as "the run moved on", and a non-dict raised
     `AttributeError` on the way there, reported as a delivery failure.  Both
     refuse instead, quoting the payload, and the connection stays: the server
     answered, and it is the answer this build cannot read (SDD Appendix C,
@@ -578,7 +582,7 @@ async def test_an_unreadable_approval_answer_is_not_a_taken_answer(monkeypatch) 
 
 @pytest.mark.asyncio
 async def test_the_approval_answer_keeps_the_servers_sentence(monkeypatch) -> None:
-    """Both outcomes are the server's own: the empty when a turn took it, the
+    """Both outcomes are the server's own: the empty when a run took it, the
     sentence when nothing was waiting — read verbatim, not coerced."""
     transport = FakeTransport()
     install(monkeypatch, transport)
@@ -613,13 +617,13 @@ async def test_a_management_call_drops_the_link_only_when_the_transport_does(
 ) -> None:
     """One statement of the rule `model_switch`, `transcript` and `answer_approval` share.
 
-    All three are ordinary asks of our own daemon, and each used to spell the
-    same `try`/`except` out for itself — three copies of one rule, each a place
-    the next caller could get it subtly wrong.  So the rule is pinned through one
-    of them (`_call`): a `ToolError` is the server *answering* and the link
-    stays; anything else is the transport itself, and dropping the client is what
-    lets the app's lazy retry reconnect instead of believing it is connected to a
-    server nothing is talking to.
+    All three are ordinary asks of our own daemon, and spelling the same
+    `try`/`except` out for each would make three copies of one rule, each a
+    place the next caller could get it subtly wrong.  So the rule is pinned
+    through one of them (`_call`): a `ToolError` is the server *answering* and
+    the link stays; anything else is the transport itself, and dropping the
+    client is what lets the app's lazy retry reconnect instead of believing it is
+    connected to a server nothing is talking to.
     """
     transport = FakeTransport()
     install(monkeypatch, transport)
@@ -655,7 +659,7 @@ async def test_a_streaming_call_drops_the_link_only_when_the_transport_does(
     server refusing *on a live connection* — reconnecting would only repeat the
     refusal — while anything else means the stream's own transport is gone.
     Pinned through the agent's watch, which is the shape every streaming caller
-    now shares (`_stream_call` → `_call`).
+    shares (`_stream_call` → `_call`).
     """
     transport = FakeTransport()
     install(monkeypatch, transport)
@@ -683,7 +687,7 @@ async def test_a_streaming_call_drops_the_link_only_when_the_transport_does(
 
 @pytest.mark.asyncio
 async def test_a_server_that_is_not_ours_is_refused(monkeypatch) -> None:
-    """The URL may point at some other MCP server, and saying so beats a turn
+    """The URL may point at some other MCP server, and saying so beats a run
     that fails later with a message about an unknown tool.
 
     This transport reports no name, so the check falls back to the tool list —
@@ -882,8 +886,8 @@ class FakeWindowTransport:
 async def test_attaching_names_the_agent_and_asks_for_the_stream(monkeypatch) -> None:
     """Three things go out, and each is load-bearing.
 
-    The **agent**, because that is what picks the session — the address is one
-    for every window now.  The **progress handler**, because the plugin's push is
+    The **agent**, because that is what picks the conversation — the address is one
+    for every window.  The **progress handler**, because the plugin's push is
     a silent no-op without one: a window that omitted it would be handed nothing
     while every `submit` still succeeded.  And **no timeout**, because the call
     lasts as long as the window does, so the default would detach a terminal that
@@ -1074,8 +1078,8 @@ async def test_a_signature_answer_keeps_its_sentence(monkeypatch) -> None:
 async def test_a_dead_answer_connection_is_dropped(monkeypatch) -> None:
     """The transport rule the other calls keep: a failed link is not reused.
 
-    Without it every later signature in the session failed the same way, and
-    the peer's `sign` call waited out its deadline each time.
+    Without it every later signature on that connection would fail the same way, and
+    the peer's `sign` call would wait out its deadline each time.
     """
     install(monkeypatch, FakeAnswerTransport(error=ConnectionError("dropped")))
     client = MCPWindowClient("http://test/mcp", agent="jack")

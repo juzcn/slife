@@ -32,6 +32,7 @@ from slife.libs.host.paths import (
     known_homes,
     local_path,
     machine_config_path,
+    message_dbs,
     register_home,
     replace_file,
     runtime_dir,
@@ -39,7 +40,6 @@ from slife.libs.host.paths import (
     skills_dir,
     subagent_file,
     subagent_path,
-    message_dbs,
 )
 
 pytestmark = pytest.mark.unit
@@ -120,10 +120,10 @@ def test_a_marker_that_cannot_be_read_is_not_a_missing_marker(
 ) -> None:
     """**A path that cannot be read is not a path that is not a checkout.**
 
-    The reader swallowed every `OSError` into "not a checkout", so a
-    `pyproject.toml` that was there but unreadable — permissions, a racing
-    delete — read as absent and sent the whole data directory to `~/.slife`
-    with nothing said.  Only "no such file" now answers `None`.
+    The reader must not swallow every `OSError` into "not a checkout": a
+    `pyproject.toml` that is there but unreadable — permissions, a racing
+    delete — would read as absent and send the whole data directory to
+    `~/.slife` with nothing said.  Only "no such file" answers `None`.
     """
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nname = "slife"\n', encoding="utf-8"
@@ -259,10 +259,10 @@ def test_the_runtime_is_the_machines_and_not_the_homes(
 
     The daemons are one set per machine, so the record naming a pid, the lock two
     launchers race on and the claim on an agent name are facts about the machine.
-    Under the data directory they were facts about *a directory* — so a second
-    `--data-dir` reported a running stack it could not see, two launchers could
-    cold-start one port, and a claim was lost to whoever looked in the other
-    folder.
+    Keeping them under the data directory would make them facts about *a
+    directory*: a second `--data-dir` would report a running stack it could not
+    see, two launchers could cold-start one port, and a claim would be lost to
+    whoever looked in the other folder.
     """
     monkeypatch.setenv(DATA_ENV_VAR, str(tmp_path))
     monkeypatch.delenv(RUNTIME_ENV_VAR, raising=False)
@@ -478,15 +478,13 @@ def test_a_home_is_registered_without_ever_truncating_the_record(
 ) -> None:
     """**A client writes this file on every start, and daemons read it while up.**
 
-    `register_home` rewrote the record in place — `write_text` empties the file
-    first and the JSON arrives afterwards — and `known_homes` lets a `ValueError`
-    out by design, because a record it cannot read is a file to look at and not a
-    home that is not there.  So a daemon walking the registry in that window —
-    the context store's lifespan pass, the scheduler's poll, the mesh's announce
-    — read an empty file and failed its own *start-up* pass: the launcher
-    reported that server FAILED and `slife` exited 2, on a first start, over a
-    file that was never damaged, only in flight.  Every other bookkeeping file
-    here is written beside-and-renamed for exactly this reason
+    Rewriting the record in place — `write_text` empties the file first and the
+    JSON arrives afterwards — would let a daemon walking the registry in that
+    window (the context store's lifespan pass, the scheduler's poll, the mesh's
+    announce) read an empty file and fail its own *start-up* pass: the launcher
+    would report that server FAILED and `slife` would exit 2, on a first start,
+    over a file that was never damaged, only in flight.  Every other bookkeeping
+    file here is written beside-and-renamed for exactly this reason
     (`slife.libs.host.runtime._write_json_atomic`).
 
     What is asserted is the window itself, from the only two sides a reader can
@@ -544,7 +542,10 @@ def test_the_walks_span_every_home(tmp_path, monkeypatch: pytest.MonkeyPatch) ->
         (jack / "schedule.db").write_bytes(b"")
     register_home(other)
 
-    assert [path.parent.parent.parent.name for path in message_dbs()] == ["mine", "other"]
+    assert [path.parent.parent.parent.name for path in message_dbs()] == [
+        "mine",
+        "other",
+    ]
     # A ledger comes with the home it is in, because the walker is the only
     # thing that knows it: the file name is the same in every home, and a
     # scheduler that has to fire one must do it *in* that home.
@@ -558,12 +559,12 @@ def test_message_dbs_finds_the_conversations_and_not_the_ledgers(
 ) -> None:
     """**A suffix is not a description**, and that is the whole of the test.
 
-    `slife-context`'s startup pass used to enumerate `agents/*/*.db` and hand
-    every hit to `MessageStore`, which writes the turn schema into whatever it
-    opens.  `schedule.db` sits in the same directory and matches that pattern, so
-    the scheduler's ledger was being opened as a conversation store — two plugins
-    on one SQLite file, against the one-writer rule the layout exists to keep.
-    What is wanted is "a conversation", and only the middle of the name says so.
+    The lookup must find a conversation by the middle of its name, not by
+    enumerating `agents/*/*.db`: `schedule.db` sits in the same directory and
+    matches that glob, so the scheduler's ledger would be opened as a
+    conversation store — two plugins on one SQLite file, against the one-writer
+    rule the layout exists to keep.  What is wanted is "a conversation", and only
+    the middle of the name says so.
 
     **The two places the layout has, and no further.**  A subagent's
     conversation is inside the container (`agents/jack/subagents/researcher/`)

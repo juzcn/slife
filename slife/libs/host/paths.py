@@ -75,7 +75,7 @@ directories you can open; every other working directory is production and keeps
 its home at `~/.slife`, per-user and independent of wherever it was started
 from.  See `data_dir`.  The machine config follows the home too
 (`machine_config_path`): a home that is a checkout reads the checkout's own
-`machine.yaml`, so a checkout never loads an older installation's copy.  The
+`machine.yaml`, so a checkout never loads a copy seeded by another installation.  The
 machine's runtime is `~/.slife/runtime` either way, and a checkout and an
 installation on one machine share one set of daemons.
 
@@ -247,9 +247,9 @@ def _made(path: Path, what: str, variable: str, *, flag: str = "") -> Path:
     """*path* as a directory, or the one-line configuration refusal.
 
     **A path that exists and is not a directory is a configuration mistake, not
-    a crash.**  `mkdir` answers it with a bare `FileExistsError`, which reached
-    the CLI before any `ConfigError` handler and printed a traceback — for the
-    one mistake whose fix ("point it at a directory") is already known here.
+    a crash.**  `mkdir` answers it with a bare `FileExistsError`, which would
+    reach the CLI ahead of any `ConfigError` handler and print a traceback — for
+    the one mistake whose fix ("point it at a directory") is already known here.
     The import is at the call because `config.py` imports this module at load;
     by the time a directory is resolved, the config module is complete.
     """
@@ -279,10 +279,10 @@ def runtime_dir() -> Path:
     others.
 
     `~/.slife/runtime` rather than a per-OS state directory, because
-    `~/.slife` is already this project's home-directory root (`data_dir`) — and
-    for an installation the two coincide, so nothing moves.  A checkout moves it
-    out of the working tree, which is the correction: a daemon's bookkeeping is
-    not a checkout's file to commit, delete, or carry to another machine.
+    `~/.slife` is already this project's home-directory root (`data_dir`) — the
+    two coincide for an installation, and a checkout keeps it out of the working
+    tree: a daemon's bookkeeping is not a checkout's file to commit, delete, or
+    carry to another machine.
     """
     override = os.environ.get(RUNTIME_ENV_VAR)
     path = Path(override) if override else Path.home() / ".slife" / "runtime"
@@ -314,7 +314,7 @@ def machine_config_path() -> Path:
     runtime directory, and its home reaches it as `--data-dir`.  The file
     checked in beside `slife.yaml` moves with the code that reads it; read from
     `~/.slife` instead, a checkout that renamed or dropped a machine key would
-    load the copy an older installation had seeded and be refused at startup.
+    load a copy seeded by another installation and be refused at startup.
 
     `SLIFE_MACHINE_CONFIG` overrides both.  A missing file is the built-in
     defaults; this never creates it.
@@ -638,12 +638,11 @@ def stage(path: Path, text: str, *, newline: str | None = None) -> Path:
 
     **One mechanical half for the durable writes.**  The home registry, a
     server record, a client record, a state file and a cabinet mirror all
-    publish by "write beside the target, rename onto it", and each had spelled
-    the temp, the flush and the fsync for itself — one of them
-    (`runtime._write_json_atomic`) without the fsync, and with a fixed `.tmp`
-    name two writers could share.  What differs between the callers is the
-    *policy* of a failed write — raise, or warn and answer `False` — and that
-    stays with them; this is only the mechanism.
+    publish by "write beside the target, rename onto it"; spelling the temp, the
+    flush and the fsync in each place would let them diverge — a missing fsync,
+    or a fixed `.tmp` name two writers could share.  What differs between the
+    callers is the *policy* of a failed write — raise, or warn and answer
+    `False` — and that stays with them; this is only the mechanism.
 
     `newline` is the open mode's own: a caller whose bytes are addressed (a
     cabinet mirror's line and character offsets are the output's own) passes
@@ -724,11 +723,11 @@ def known_homes() -> list[Path]:
     for entry in sorted(homes_dir().glob("*.json")):
         raw = json.loads(entry.read_text(encoding="utf-8"))
         # **A record that parses but is not this record is the same damage.**
-        # `json.loads(...)["home"]` answered a `{}` with `KeyError` and a `null`
-        # with `TypeError` — neither in the `OSError, ValueError` contract every
-        # caller guards, and both out of a daemon's start-up pass.  A string
-        # `"home"` is refused too: `Path(str(...))` of a number is a path nobody
-        # wrote.
+        # Reading `["home"]` from a `{}` raises `KeyError` and from a `null`
+        # raises `TypeError` — neither in the `OSError, ValueError` contract
+        # every caller guards, and both would escape a daemon's start-up pass.
+        # A string check is required too: `Path(str(...))` of a number is a path
+        # nobody wrote.
         if not isinstance(raw, dict) or not isinstance(raw.get("home"), str):
             raise ValueError(
                 f"{entry}: not a home record — expected a mapping with a string `home`"
@@ -805,7 +804,7 @@ class Ledger(NamedTuple):
     (`schedule_dbs`), and everything it does with one — dispatching the run,
     handing the trigger to a window — has to be done **in that ledger's home**,
     because a home is a property of the request in front of a shared process
-    (`in_home`) rather than of the process.  Dropping it here is what let a task
+    (`in_home`) rather than of the process.  Dropping it here would let a task
     written in one home be fired at another home's conversation — the failure
     this type exists to make unspellable.
     """
@@ -868,7 +867,7 @@ def a2a_inbox_dbs() -> list[Ledger]:
 
     The same road as `schedule_dbs`: a shared process finds the members it
     serves by walking every known home.  Both layouts are walked even though
-    the remote network is the only writer today — a file a future build puts
+    the remote network is the only writer — a file a future build puts
     under a subagent is found rather than silently ignored.
     """
     found: list[Ledger] = []
@@ -882,8 +881,9 @@ def a2a_inbox_dbs() -> list[Ledger]:
 
 
 #: The directory an agent's subagents live in, under the agent's own — spelt once
-#: because two functions lay paths down with it (`agent_dir`, `message_dbs`) and one
-#: walks them (`subagent_dirs`).  **The name is the relationship and the reason
+#: because `subagent_path` lays paths down with it (`agent_dir` goes through it)
+#: and the walks (`message_dbs`, `a2a_inbox_dbs`, `subagent_dirs`) find them by
+#: it.  **The name is the relationship and the reason
 #: the layout is safe**: everything else under `agents/<agent>/` is a fixed name
 #: this build writes (`cabinet/`, `media/`, `messages.db`), so a subagent called
 #: `cabinet` would be *that* directory — and one segment makes that
@@ -953,8 +953,7 @@ def subagent_file(agent: str, subagent: str) -> Path:
     **And the container is what the blast radius rests on.**  A directory without
     this file is not a subagent's, which is what keeps `subagent_remove` away
     from the agent's *own* directories — and those live one level up, beside
-    nothing a subagent could be named, now that a subagent's name is a name
-    inside `subagents/` (`agent_dir`).
+    nothing a subagent can be named (`agent_dir`).
 
     What it holds is the whole of what the subagent *is* — the model it runs on,
     the role it was made for, and when it was made — because that is the part of
@@ -967,9 +966,9 @@ def subagent_file(agent: str, subagent: str) -> Path:
     # **A read must not make the directory it is reading.**  `agent_dir` mkdirs,
     # and this path is asked for by `read_subagent` and by `conversation` for
     # names that may be typos or stale: a `send_message(subagent="reserch")`
-    # created `subagents/reserch/`, after which `subagent_create` refused the name
-    # for ever as a "half-removed" directory and `subagent_remove` would not
-    # delete it.  The writer's `statefile.write` makes its own parents.
+    # would create `subagents/reserch/`, after which `subagent_create` would
+    # refuse the name as a "half-removed" directory and `subagent_remove` would
+    # not delete it.  The writer's `statefile.write` makes its own parents.
     return subagent_path(agent, subagent) / _SUBAGENT_YAML
 
 

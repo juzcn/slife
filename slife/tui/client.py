@@ -78,9 +78,8 @@ def _unreadable(
 class RunReply:
     """What one submission was answered with, and by whose run.
 
-    `text` is the authoritative answer, as it always was.  `injected` is the
-    half the window could not previously see: **whether this submission ran a
-    run of its own or was folded into one that was already running.**  A folded
+    `text` is the authoritative answer.  `injected` is **whether this submission
+    ran a run of its own or was folded into one that was already running.**  A folded
     submission produces no events — the absorbing run's stream carries them —
     so a window that waited for events to open a block would show a person's
     message with no answer, and one that always opened a block would draw the
@@ -133,8 +132,7 @@ class AgentClient(Protocol):
         `previous`, and how many conversations moved.  What the *window* draws
         with them is the window's (`slife.libs.harness.i18n`), like every other line it
         shows.  A refusal arrives as a `ToolError` — the server answered, the
-        connection is fine, and its sentence is written for a person to read —
-        which is what this used to infer from a `[refused]` prefix in the text.
+        connection is fine, and its sentence is written for a person to read.
 
         **It needs the agent server and not the model**, which is the whole
         reason the key exists: switching away from a model that is down is the
@@ -411,11 +409,11 @@ class _MCPClient:
     (see `run`).
 
     **The rule lives here, once, because the callers that need it differ only
-    in their arguments.**  It used to be copied into every streaming call and
-    into the task list — six copies of one `try`/`except`, exactly the shape
-    the next caller copies wrongly.  `_call` owns the rule now and `_stream_call`
-    states what is a stream's alone; `close`, which every client spelled
-    identically too, is the other half of the connection.
+    in their arguments.**  Copying it into every streaming call and into the
+    task list would make six copies of one `try`/`except`, exactly the shape the
+    next caller copies wrongly.  `_call` owns the rule and `_stream_call` states
+    what is a stream's alone; `close`, which every client shares, is the other
+    half of the connection.
     """
 
     #: None means not connected.  `connect` sets it; `close` clears it before
@@ -495,12 +493,12 @@ class MCPAgentClient(_MCPClient):
     this client already knows: who it is (`agent`) and which of that agent's
     conversations it is (`subagent`).
 
-    So there is nothing here to lose.  The id this class used to be handed was a
+    So there is nothing here to lose.  An id handed to this class would be a
     thing that could go stale — a daemon restart, an idle window — and every
-    caller then had to carry a path for "your conversation is gone".  A name
-    cannot go stale: the server starts the conversation when a message arrives
-    under a key it has not seen, so "the first message of a new session" and
-    "the first message after a restart" are the same code path and the same
+    caller would then have to carry a path for "your conversation is gone".  A
+    name cannot go stale: the server starts the conversation when a message
+    arrives under a key it has not seen, so "the first message of a new session"
+    and "the first message after a restart" are the same code path and the same
     non-event.
     """
 

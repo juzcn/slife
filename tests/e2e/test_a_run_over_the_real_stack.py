@@ -384,8 +384,8 @@ async def test_a_dump_is_read_back_over_the_real_stack_within_its_window(stack) 
     assert isinstance(found["matches"][0]["char"], int)
     # **The path where a window is easiest to lose**: an argument that is not a
     # pattern at all is answered with rather than echoed.  Nothing the caller
-    # wrote is quoted back any more, so a 100,000-character pattern is simply a
-    # pattern this output does not contain.
+    # wrote is quoted back, so a 100,000-character pattern is simply a pattern
+    # this output does not contain.
     assert huge["matched"] == 0
 
     # And the whole of it is a file, which is what the marker will promise.

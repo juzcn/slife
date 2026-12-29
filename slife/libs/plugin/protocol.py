@@ -14,7 +14,7 @@ puts on top of it.
 Every one of our servers is an MCP server — the agent loop, the hub, every
 family and capability process beside them, and one process per wire protocol —
 and they agree about more than they disagree about.  What they agree on lives
-here rather than in whichever server was written first: how a server is
+here rather than in any one server's module: how a server is
 started, how it records that it is here, and the two options that are pinned
 because flipping either is *silent*.
 
@@ -149,9 +149,9 @@ logger = logging.getLogger(__name__)
 #:
 #: **A source is a name, and everything about it that is not its rows**: which
 #: category it is, whether the operator switched it off, whether it is answering
-#: now, what it is for, and how it is reached.  Those are the facts the hub used
-#: to read off a connection of its own, and they are what `servers()` reports —
-#: so the plugin that holds the connection is the one that has to say them.
+#: now, what it is for, and how it is reached.  Those are the facts `servers()`
+#: reports, and the plugin that holds the connection is the one that has to say
+#: them.
 #:
 #: **It is not a tool for the model**, and the hub enforces what follows from
 #: that rather than trusting it: only a plugin slife starts may declare, and the
@@ -189,9 +189,9 @@ def describe(conversation: ConversationId) -> str:
 
     **The trace's spelling, not a second one.**  `slife.helpers.logcontext.describe`
     writes the prefix every log record inside a run carries; message subjects
-    and the a2a lines go through this function, and the two used to be copies —
-    a change to how a conversation is named for logs could move one surface and
-    not the other.
+    and the a2a lines go through this function, where two copies would let a
+    change to how a conversation is named for logs move one surface and not the
+    other.
 
     `jack` rather than `jack/` for an agent's own conversation, because that is
     what a person calls it — and the worker form keeps the slash, so the two are
@@ -262,8 +262,8 @@ def conversation_reader(
     so the two shapes differ by what they return and nothing else.
 
     **A factory rather than a function**, for the reason `agent_reader` states:
-    every caller already had a one-argument `conversation_of(ctx)` it called
-    from a dozen tool bodies, and the words are the only part that varies.
+    every caller wants a one-argument `conversation_of(ctx)` called from a
+    dozen tool bodies, and the words are the only part that varies.
 
     **The condition is `None` *or* an empty agent**, and both halves matter: a
     call with no `_meta` at all and a call whose `_meta` names nobody are the
@@ -315,7 +315,7 @@ def agent_or_blank(ctx: Any) -> str:
     """The agent a call is for, or `""` when the call did not say.
 
     **The second of the two idioms, and each has one caller.**  Every
-    model-facing tool *raises* now — a refusal is a `ToolError`, so that the
+    model-facing tool *raises* — a refusal is a `ToolError`, so that the
     call's status and its text agree (`SDD` §7.6) — which is what
     `agent_reader` and `conversation_reader` build and what the mesh, the context
     store, the task server, the schedule, the cabinet and media use.  This is
@@ -740,7 +740,7 @@ def plugin_transport(url: str) -> StreamableHttpTransport:
 
     `None` rather than a large number, because a number is the same wall further
     away and there is no size at which one of our own conversations is too big.
-    What is given up is the *reporting*: an overrun is now the machine's memory
+    What is given up is the *reporting*: an overrun is the machine's memory
     instead of a named `SSEError`.  That is the trade, and it is only acceptable
     because the peer is a process this system started.
     """
@@ -804,9 +804,9 @@ class Peer(Client):
     on every line it writes, so one run's hops share a value a reader can grep;
     a call made outside any run carries none and changes nothing.
 
-    A subclass rather than a wrapper, so that the call sites that hold one of
-    these are unchanged and still typed as a `Client`: what changed is what a
-    call says, not what a client is.
+    A subclass rather than a wrapper, so that call sites that hold one of these
+    keep their `Client` type: what `Peer` changes is what a call says, not what
+    a client is.
     """
 
     async def call_tool(  # type: ignore[override]
@@ -881,11 +881,9 @@ async def open_server(
     later is the same situation arriving late, and it takes the same answer:
     fail where it is used, rather than run on quietly with a piece gone.
 
-    That convention lives here, in one function, because it had four
-    implementations and one of them was its own opposite.  The LLM backend and
-    the TUI each connected and probed and raised; the agent server's run-store
-    client swallowed the failure and latched itself off, so that the same
-    situation was fatal at startup and silent at runtime.
+    That convention lives here, in one function, because four separate
+    implementations could disagree — one of them its own opposite, the same
+    missing peer fatal at startup in one and silent at runtime in another.
 
     `name` is the MCP name the server should be advertising.  Empty skips the
     check, which is what a caller that does not know it wants — a test, or a URL
@@ -995,7 +993,7 @@ def tool_payload(result: Any) -> dict[str, Any]:
 
     Here rather than in a caller, because it is about reading a *tool result*
     and this is the module that owns what being one of our servers means.  Two
-    plugins hop to a peer now — the toolhub and the context plugin — and a second
+    plugins hop to a peer — the toolhub and the context plugin — and a second
     copy of this is how the two would come to disagree about the shape of an answer.
     """
     data = getattr(result, "data", None)
@@ -1135,8 +1133,8 @@ class ServeTheCallersHome(Middleware):
         # with a drive letter or a leading slash, and `in_home` would hand it to
         # every `agent_dir` as a relative path — writing the caller's work into
         # a directory called `D:\...` under this daemon's working directory.
-        # That is how a Windows instance reusing a WSL server's ports ended up
-        # with its catalogue under `runtime/D:\Dev\Workspace\slife`.
+        # That is how a Windows instance reusing a WSL server's ports would end
+        # up with its catalogue under `runtime/D:\Dev\Workspace\slife`.
         if foreign := foreign_home(named):
             # A caller-supplied `_meta` value this machine cannot resolve is a
             # bad parameter (JSON-RPC -32602), not an internal failure: an
@@ -1250,12 +1248,13 @@ def serve(
 
     **The record is claimed under a lock, and a live owner is left alone.**  The
     write is before the bind — it has to be, because `mcp.run` binds and then
-    never returns until the server stops — so two instances starting together
-    used to both read "no owner", both write, and the loser delete what it took
-    for its own record: a live daemon with no record `down` could see.  The
-    check and the write are one `record_lock` step now, and a process that finds
-    a live owner does not bind at all; it leaves that record and exits.  The
-    record this process wrote is the only one its `finally` clears.
+    never returns until the server stops — so without the lock two instances
+    starting together would both read "no owner", both write, and the loser
+    delete what it took for its own record: a live daemon with no record `down`
+    could see.  The check and the write are one `record_lock` step, and a
+    process that finds a live owner does not bind at all; it leaves that record
+    and exits.  The record this process wrote is the only one its `finally`
+    clears.
 
     Two options are pinned explicitly even where they match the default, because
     flipping either is *silent* and a future refactor could do it without
@@ -1292,11 +1291,11 @@ def serve(
         version=__version__,
     )
     # **The check and the write are one cross-process step.**  Two instances
-    # starting together both read "no owner" and both wrote; the loser then
-    # failed to bind and its `finally` deleted the winner's record — a live
-    # daemon no `down` could see.  The lock is `record_lock`, not `start_lock`:
-    # the launcher holds that one while it waits for this very process to become
-    # ready.
+    # starting together would both read "no owner" and both write; the loser
+    # would then fail to bind and its `finally` would delete the winner's
+    # record — a live daemon no `down` could see.  The lock is `record_lock`,
+    # not `start_lock`: the launcher holds that one while it waits for this
+    # very process to become ready.
     with record_lock(url):
         owner = _live_owner(url)
         if owner is None:
@@ -1327,7 +1326,7 @@ def serve(
             port=port,
             # **The override, not the file's.**  `--path` is what the launcher
             # probes, and the record above is written with it; binding
-            # `server.path` announced one URL and served another.
+            # `server.path` would announce one URL and serve another.
             path=path,
             # **No banner, for two reasons.**  It is ~20 lines of ASCII art at
             # every server start, in a file whose first useful line is ours; and

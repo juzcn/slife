@@ -1,9 +1,8 @@
 """The window as an inbox: somebody handing it a message to run.
 
-It is *two* tools where it used to be one, and that is the whole of what changed:
-a window **attaches** and is pushed to, a channel **submits**.  The point of the
-split is that the address is now shared — one plugin, a session per agent — so a
-call can say which window it means, where the address alone could not.
+It is *two* tools: a window **attaches** and is pushed to, a channel **submits**.
+The address is shared — one plugin, a session per agent — so a call can say
+which window it means, where the address alone could not.
 
 So these are small tests of a small contract, plus the ones that need a socket: a
 surface nobody can dial is not a surface, and a session nobody can end is not a
@@ -26,12 +25,12 @@ from fakes import FakeAgentClient
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
+from slife.libs.agent.events import RunFinished, TextDelta
+from slife.libs.agent.messages import Usage
 from slife.libs.harness.signature import SignatureRequest
 from slife.libs.host.config import TUI_SERVER_NAME
 from slife.libs.plugin.audience import for_the_model
 from slife.libs.plugin.vocabulary import Handover, decode, encode
-from slife.libs.agent.events import TextDelta, RunFinished
-from slife.libs.agent.messages import Usage
 from slife.plugins.tui import server as control
 from slife.tui.app import SlifeApp
 from slife.tui.widgets import ChatView
@@ -42,7 +41,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
 
 def answering(text: str):
-    """A scripted client whose one turn says *text*, one character at a time."""
+    """A scripted client whose one run says *text*, one character at a time."""
 
     def respond(prompt, on_event):
         for char in text:
@@ -287,8 +286,8 @@ async def test_two_agents_are_two_windows() -> None:
     """One plugin, one session per agent — the reason the address may be shared.
 
     Two windows attach, and a message addressed to one of them is handed to that
-    one.  This is the property the old shape could not have at all: the address
-    was one per machine, so the second window could not be reached.
+    one.  With one address per machine the second window could not be reached;
+    a shared address with a session per agent makes it reachable.
     """
     server = control.build_server()
 
@@ -313,7 +312,7 @@ async def test_a_hand_over_is_either_written_or_withdrawn_and_never_both() -> No
     session = control.WindowSession("jack")
 
     # The caller gives up first: the push wakes to nothing and writes nothing,
-    # so a retry is a retry and not a second turn.
+    # so a retry is a retry and not a second run.
     handover, _ = session.post("hi", "wechat")
     assert session.abandon(handover.ticket) is True
     assert session.claim(handover.ticket) is None
@@ -445,7 +444,7 @@ async def test_a_note_reaches_the_window_as_a_note_and_is_acknowledged() -> None
     """The `note` tool, down the same held call a `submit` uses.
 
     Same ticket, same acknowledgement, same refusal — one road with two kinds on
-    it, which is what keeps a note in arrival order with the turns it landed
+    it, which is what keeps a note in arrival order with the runs it landed
     between.  What it does *not* carry is a channel: a note is the harness
     talking, and there is no channel for that.
     """
@@ -467,10 +466,10 @@ async def test_a_refusal_is_not_written_to_the_server_log_as_an_error(
     """Waiting for a window is a state, not a fault in the plugin.
 
     FastMCP logs every `ToolError` at its own level before answering, and the
-    default is ERROR — so the readiness probe (a `note` until one is accepted)
-    wrote `Error calling tool 'note'` every two seconds of every cold start.
-    The caller is still refused in exactly the words it matches on; only the
-    server's own copy of the same fact is demoted.
+    default is ERROR — so a readiness probe (a `note` until one is accepted)
+    would write `Error calling tool 'note'` every two seconds of every cold
+    start.  The caller is still refused in exactly the words it matches on; only
+    the server's own copy of the same fact is demoted.
     """
     server = control.build_server()
     with caplog.at_level(logging.ERROR):
@@ -579,10 +578,10 @@ async def test_the_session_ends_when_the_window_stops_holding_it() -> None:
 async def served(mcp: Any) -> AsyncGenerator[str]:
     """Serve a built server on a real port, and yield its URL.
 
-    The tests own this rather than the plugin, because serving is no longer
-    something the window does: `slife.libs.plugin.protocol.serve` is how a plugin is
-    served in production, and a unit test binding a socket would be exercising
-    that rather than the window.
+    The tests own this rather than the plugin, because serving is not something
+    the window does: `slife.libs.plugin.protocol.serve` is how a plugin is served
+    in production, and a unit test binding a socket would be exercising that
+    rather than the window.
     """
     app = mcp.http_app(path="/mcp", json_response=False, stateless_http=True)
 
@@ -611,11 +610,11 @@ async def test_a_hand_over_with_an_unreadable_ticket_is_dropped_not_raised() -> 
     """**The reader for the stream the window holds open.**
 
     `decode` answers `None` for a message it cannot read rather than raising, and
-    the ticket was the one field it *cast* instead: `int("x")` and `int([1])`
-    raise, and a raise inside the window's progress callback ends the delivery of
-    every hand-over for that attachment — one malformed push from a peer on
-    another build and the path is gone for the session.  `True` also read as
-    ticket 1, which is a ticket somebody else's hand-over may hold.
+    the ticket must not be the one field it *casts* instead: `int("x")` and
+    `int([1])` raise, and a raise inside the window's progress callback ends the
+    delivery of every hand-over for that attachment — one malformed push from a
+    peer on another build and the path is gone for the session.  `True` would
+    also read as ticket 1, which is a ticket somebody else's hand-over may hold.
     """
     for payload in (
         '{"t":"handover","id":"x","d":"hi","c":"wechat","k":"note"}',

@@ -50,7 +50,7 @@ MAX_LOAD_NAMES = 50
 #: * `_check_new_input` and `_check_new_answer` are written into conversations
 #:   as tool pairs — a request that omitted them is a 400 the model could not
 #:   have avoided.
-#: * `skill_use` reads the playbooks every session is meant to reach for.
+#: * `skill_use` reads the playbooks every run is meant to reach for.
 #: * `check_async` and `cancel_async` are the only tools that can use the task id
 #:   an `_async` call returns.
 #: * `context_usage` is the only read of how full the run's view is.

@@ -1,9 +1,9 @@
 """The fixed strip a blocking surface waits in.
 
 A surface is a question, so it waits where the window's other questions wait:
-between the transcript and the plan strip, above the prompt.  It used to be a
-modal over the whole window, which hid the conversation the question is about
-and the prompt it will continue from; the strip keeps both in view.
+between the transcript and the plan strip, above the prompt.  A modal over the
+whole window would hide the conversation the question is about and the prompt
+it will continue from; the strip keeps both in view.
 
 The panel is the scroller, like `QuestionStrip`: a form taller than the cap
 scrolls inside it rather than pushing the transcript off the screen.  Its border

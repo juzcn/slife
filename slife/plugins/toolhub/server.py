@@ -20,12 +20,12 @@ server, to a REST API, to a program that wants an API key in its environment.
 exist, what the model is holding, what a name resolves to, what the budget takes
 back, and who may call what — every one of those is a question about the *whole*
 list, so it is answered in one place or it is answered twice and differently.
-What it does **not** own any more is a connection to anybody but our own plugins:
+What it does **not** own is a connection to anybody but our own plugins:
 the servers under `mcp:` and `rest-api:` are held by `slife-mcp-tools` and
 `slife-restapi-tools`, which say what they hold and run a call back when this
-process asks.  The credential story is unchanged — a tool server's key lives in
-the process that reaches it, and the agent loop never sees one — but the process
-that holds it is the plugin that owns the config section, not this one.
+process asks.  The credential story: a tool server's key lives in the process
+that reaches it, and the agent loop never sees one — and the process that holds
+it is the plugin that owns the config section, not this one.
 `slife.clients.gateway` is the link itself; `slife.libs.plugin.family` is the half that the two
 "hold somebody else's servers" plugins share.
 
@@ -48,24 +48,23 @@ conversation, and those are exactly the tools a model would reach for if it
 could read their descriptions.  **What a plugin holds** arrives by declaration
 instead — one tool, `list_sources`, answering with a source's whole list — and is
 not gated, because it is the operator's configuration: a `mcp:` entry, a
-playbook, a command.  The entry is the opt-in; there was never a mark to forget.
+playbook, a command.  The entry is the opt-in; no mark is needed or forgotten.
 
 Which makes a source something a plugin owns rather than something the hub
 holds.  A source — `arxiv`, `skills`, `cli` — is a name, a category, its rows,
 and two facts about it: whether the operator switched it off and whether it is
 answering.  The hub merges the rows, gates them by category, counts them and
-routes by them, exactly as it did when it held the connection itself; what
-changed is that it asks who holds one rather than being the one who does.  **The
-price is freshness**, and it is the price of anything over a wire: an answer is
-as old as the last declaration, which is why declarations are refreshed wherever
-liveness is read, and why a plugin that holds sources and cannot answer for them
-fails the list rather than quietly contributing none.
+routes by them, asking who holds a connection rather than holding it itself.
+**The price is freshness**, and it is the price of anything over a wire: an
+answer is as old as the last declaration, which is why declarations are
+refreshed wherever liveness is read, and why a plugin that holds sources and
+cannot answer for them fails the list rather than quietly contributing none.
 
 Which source a tool came from is not what decides who may call it — which
 *caller* it is for does, and that is said on the tool itself (`slife.libs.plugin.audience`)
 rather than in its name, in this file, or in the config.  **A plugin's tools
 belong to that plugin's own code until one of them says otherwise**, so
-`remember` stays where it was and `now` carries the mark, while a declared row
+`remember` carries no mark and `now` carries one, while a declared row
 needs no mark at all: declaring is the opt-in.  The list of plugins is not
 written down here either — it is `Config.plugins()`, which is what the launcher
 starts, so the hub cannot drift from the set of processes that exist.
@@ -110,10 +109,10 @@ avoid, and the first thing to drift: it would not be in `servers()`, it would no
 have a connection to fail, and it would not be a row in the catalogue the model's
 search reads.
 
-`skill_use` used to be the exception, and it is one no longer: a skill is a
-document and `slife-skills` serves it (`slife.plugins.skills.server`), because a family
-that owns a config section *and* its own tool is a family whose next change has
-somewhere to land.  So the hub's own tools are exactly the set-level four —
+A skill is a document and `slife-skills` serves it (`slife.plugins.skills.server`),
+because a family that owns a config section *and* its own tool is a family whose
+next change has somewhere to land.  So the hub's own tools are exactly the
+set-level four —
 `tool_search`, `tool_list`, `func_tool_load`, `func_tool_unload` — and they
 are named as themselves rather than `{server}__{tool}`, because there is no
 server to name.
@@ -282,7 +281,7 @@ CONFIG_KEY = "toolhub"
 #: (`slife.libs.store.catalogue.PLUGIN`), and the two categories nothing is connected to
 #: (`slife.libs.store.catalogue.SKILL`, `slife.libs.store.catalogue.CLI`).  Spelled in two modules
 #: rather than imported for the reason the config gives: the hub must not import
-#: a server, and the db was one.  They are facts about the *system* — a plugin is
+#: a server.  They are facts about the *system* — a plugin is
 #: a server slife starts, a skill is a document, a command is a program already
 #: installed — and `model_name` reads the first to decide whether a name carries
 #: its server or is the whole of what the model says.
@@ -301,7 +300,7 @@ JOB = "job"
 #: a plugin can reach the model from being confused with each other: its own
 #: tools arrive by `tools/list` and have to declare themselves the model's, while
 #: what it *holds* is the operator's configuration, where the entry is the
-#: opt-in and there was never a mark to forget.
+#: opt-in and no mark is needed or forgotten.
 #:
 #: So a declaration cannot mint a `plugin` source, and a declared source's name
 #: may not collide with an upstream's either — which `refresh_declared` checks
@@ -314,9 +313,9 @@ DECLARABLE_CATEGORIES = frozenset({SKILL, CLI, MCP, REST, JOB})
 #:
 #: **`tool_list` is the browse, and `tool_search` is the other half.**  One
 #: ranks what matches a question; the other pages what exists, in an order the
-#: caller can resume.  They were one tool until the search's empty input quietly
-#: meant "the whole catalogue", which is a different question with a different
-#: answer shape (SDD §7.5).
+#: caller can resume.  They are two tools because a search's empty input would
+#: otherwise quietly mean "the whole catalogue", which is a different question
+#: with a different answer shape (SDD §7.5).
 TOOL_SEARCH = "tool_search"
 TOOL_LIST = "tool_list"
 FUNC_TOOL_LOAD = _FUNC_TOOL_LOAD
@@ -334,7 +333,7 @@ FUNC_TOOL_LOAD = _FUNC_TOOL_LOAD
 #: what a row is filed under, and a *category* is what it is — and for `cli:`
 #: entries the operator's section happens to be called the same thing twice.
 #: Re-exported rather than defined here: a plugin reaching into this one for a
-#: string is how `slife-mcp-tools` came to import the whole hub.
+#: string would import the whole hub.
 #: See `slife.libs.plugin.protocol.SKILLS_SOURCE`.
 SKILLS_SOURCE = _SKILLS_SOURCE
 CLI_SOURCE = _CLI_SOURCE
@@ -349,18 +348,17 @@ FUNC_TOOL_UNLOAD = _FUNC_TOOL_UNLOAD
 def _refused(exc: BaseException) -> bool:
     """Whether a catalogue call was a *refusal* rather than a fault.
 
-    The line the hub has always drawn, and the only thing that changed when the
-    catalogue stopped being a plugin is how it is spelled.  A `ValueError` is the
-    record saying no to *this* data — two sources claiming one name, a category
-    that does not exist — and that is the calling source's own problem to report,
-    because it is the thing that offered the name.  Everything else is the
-    catalogue failing to work at all, which is this system come apart: it fails
-    the tool list rather than quietly shortening it.
+    The line the hub draws: a `ValueError` is the record saying no to *this*
+    data — two sources claiming one name, a category that does not exist — and
+    that is the calling source's own problem to report, because it is the thing
+    that offered the name.  Everything else is the catalogue failing to work at
+    all, which is this system come apart: it fails the tool list rather than
+    quietly shortening it.
 
     A predicate over the exception rather than a class of our own, because the
-    store is in this process now: there is no hop to fail, so there is nothing
-    for a `CatalogueUnavailable` to describe that a traceback from `ToolStore`
-    does not describe better.
+    store is in this process: there is no hop to fail, so a traceback from
+    `ToolStore` describes the failure better than a `CatalogueUnavailable`
+    could.
     """
     return isinstance(exc, ValueError)
 
@@ -405,16 +403,13 @@ class Catalogue:
 
     **Every database operation the hub makes goes through here.**  Which tools
     exist is this process's decision; what is known about them is the record.
-    What changed is that the record is no longer a plugin: the store is
-    `slife.libs.store.catalogue.ToolStore`, opened on first use, and every call below is a method
-    on it rather than a tool call to somebody else.
+    The record is `slife.libs.store.catalogue.ToolStore`, opened on first use,
+    and every call below is a method on it.
 
-    That it was ever a hop is worth stating, because the reason it stopped being
-    one is the reason the `db` plugin stopped existing.  A store needs a process
-    when something *else* has to reach it, and the two things that used to were
-    the runs and this catalogue — one writer each, and one writer is a property
-    of a SQLite file rather than of a server.  The catalogue therefore lives in
-    the hub that serves it rather than in a plugin of its own: `ToolStore` is a
+    A store needs a process when something *else* has to reach it; this
+    catalogue has one writer — the hub — and one writer is a property of a
+    SQLite file rather than of a server.  The catalogue therefore lives in the
+    hub that serves it rather than in a plugin of its own: `ToolStore` is a
     library, imported where a hop buys nothing, and the hub is its one writer.
 
     **Opened on first use, and once.**  Everything holding a `Catalogue` is built
@@ -595,10 +590,9 @@ class Catalogue:
 
         **Nothing about the operator's list travels with a merge.**  Which tools
         start loaded is `tool_schema.tool_load.autoload`, read where the catalogue is opened
-        (`ToolStore.autoload`), and a merge only seeds a *new* row from it.  The
-        old `autoload` a plugin declared here was a fact about a section; the
-        list is about the model's tool names, and those are the hub's own
-        namespace.
+        (`ToolStore.autoload`), and a merge only seeds a *new* row from it.  A
+        section's `autoload` would be a fact about the section; the list is
+        about the model's tool names, and those are the hub's own namespace.
         """
         store = await self.store()
         return await self._write(home_key(), store, source, category, tools)
@@ -680,10 +674,11 @@ class Catalogue:
                         # **One home's file is not another home's plugin.**
                         # `_write` has recorded the fault against this key, and
                         # `seed` swallows the same one for the same reason.  The
-                        # raise used to travel through `_listed`, which treats it
-                        # as "the plugin is not answering" and disconnected the
-                        # shared link — a healthy source reported dead in every
-                        # home, and homes after this one never seeded.
+                        # raise must not travel through `_listed`, which treats
+                        # it as "the plugin is not answering" and would
+                        # disconnect the shared link — a healthy source reported
+                        # dead in every home, and homes after this one never
+                        # seeded.
                         if not _refused(exc):
                             continue  # `_write` kept it; this home is unhealthy
                         logger.warning(
@@ -832,9 +827,9 @@ class Catalogue:
         **`disabled` is the exception, and `fan_out=False` is how a caller says
         it.**  "A server is down" is a fact about the machine; "this entry is
         switched off" is a fact about one home's `slife.yaml` — and since the
-        store refuses to overwrite `disabled`, a fan-out made it permanent in
-        homes whose config says the source is on.  The declaring home writes its
-        own verdict; every other home keeps its own.
+        store refuses to overwrite `disabled`, a fan-out would make it permanent
+        in homes whose config says the source is on.  The declaring home writes
+        its own verdict; every other home keeps its own.
 
         **A machine verdict also waits for the homes that have not opened yet**:
         an `error` on a held source is kept with the rows and `seed` applies it
@@ -1156,8 +1151,8 @@ def _server_row(
     counted = counts or {}
     # **A ready source with no count row answered with zero tools.**  The
     # catalogue has a row only for a source with tools, so an empty list and a
-    # source that never answered both produced `NOT_COUNTED`; the state word is
-    # the fact that tells them apart.  An unreachable source keeps the silence
+    # source that never answered would both produce `NOT_COUNTED`; the state word
+    # is the fact that tells them apart.  An unreachable source keeps the silence
     # this row's docstring is about.
     empty = 0 if state == "ready" else NOT_COUNTED
     return {
@@ -1208,11 +1203,11 @@ class Declarations:
 class DeclaredSource:
     """One source a plugin holds, as the plugin itself describes it.
 
-    The facts the hub used to read off a connection of its own — whether it is
-    switched off, whether it is answering, what it is for, how it is reached —
-    which is why a plugin that holds the connection is the one that has to say
-    them.  Nothing here is a tool: the rows are in the catalogue, and this is
-    what `servers()` reports beside them.
+    The facts about a source's link — whether it is switched off, whether it is
+    answering, what it is for, how it is reached — which is why a plugin that
+    holds the connection is the one that has to say them.  Nothing here is a
+    tool: the rows are in the catalogue, and this is what `servers()` reports
+    beside them.
     """
 
     name: str
@@ -1230,11 +1225,11 @@ class DeclaredSource:
         **`off` is the fourth word, and the one that keeps a switched-off source
         reportable.**  Without it the other three all lie about it: nothing was
         asked to connect, so `connecting` is a wait nobody is making and
-        `failed` is an error nobody hit — which is what the report used to say by
-        leaving the source out, and the reason it was out.  But "why is my tool
-        missing" is the question `servers()` answers, and `enabled: false` is the
-        commonest reason a *configured* server's tools are not there, so the word
-        had to be added rather than the row dropped.
+        `failed` is an error nobody hit — and leaving the source out of the
+        report would hide it.  But "why is my tool missing" is the question
+        `servers()` answers, and `enabled: false` is the commonest reason a
+        *configured* server's tools are not there, so the word says so rather
+        than the row being dropped.
         """
         if not self.enabled:
             return "off"
@@ -1273,9 +1268,8 @@ class Upstream:
 
     **Recorded, not kept.**  An upstream holds a connection and a verdict and no
     tool table: what it last listed is a fact about the catalogue, and a second
-    copy here would be a second thing to keep in step — which is what replaced
-    the snapshot this class used to keep.  A listing now reaches *every* home's
-    catalogue rather than the one in front of this process
+    copy here would be a second thing to keep in step.  A listing reaches
+    *every* home's catalogue rather than the one in front of this process
     (`Catalogue.remember`), and what waits for a home that has not asked yet is
     the catalogue's own record of it, beside the writes it is the source of
     rather than in the layer that holds connections.
@@ -1319,8 +1313,8 @@ class Upstream:
         #: in its catalogue for the life of the process, and `tool_search` keeps
         #: offering tools the row's own text says go the next time the plugin
         #: that held them answers.  `Declarations.held`/`holders` are per home
-        #: for the same fact seen from the other side, and this is the field that
-        #: was left behind.
+        #: for the same fact seen from the other side, and this field has to be
+        #: too.
         self._declared: dict[str, set[str]] = {}
         #: Verdicts written without waiting for them.  Held because a task nothing
         #: references can be collected before it runs, and its failure would
@@ -1424,8 +1418,8 @@ class Upstream:
 
         Both failures here end the same way for this source and differently for
         the system.  A *catalogue* that did not work is a broken system too, and
-        it is neither filed against this source nor raised: `Catalogue.merge` has
-        recorded it, the next `list_tools` fails the whole list with the real
+        it is neither filed against this source nor raised: `Catalogue.remember`
+        has recorded it, the next `list_tools` fails the whole list with the real
         reason, and `servers` reports it — see the `except` below for why raising
         here would be the same as saying nothing.  A db that answered and
         *refused* — a name another source owns, say — is this source's list that
@@ -1466,7 +1460,7 @@ class Upstream:
                 # child), so an exception raised here is retrieved by nobody and
                 # arrives later as asyncio's "Task exception was never
                 # retrieved" — naming no server and no reason.  The reason is the
-                # one thing worth keeping, and `Catalogue.merge` has kept it.
+                # one thing worth keeping, and `Catalogue.remember` has kept it.
                 return
             self._connection.fail(exc)
             return
@@ -1486,12 +1480,11 @@ class Upstream:
         The verdict is recorded on the rows rather than only held here, which is
         the whole reason the column exists: a server that is down keeps its tool
         rows, so `tool_search` can still say the tool exists and the thing that
-        owns it is not answering — where before, a failed server's list was
-        simply gone and nothing could say what it used to offer.
+        owns it is not answering.
 
-        **This is the event's only WARNING**, now that `Connection.fail` defers
-        to its callback: the source name and its target are what a reader acts
-        on, and the cause chain stays one level down.  The verdict below is
+        **This is the event's only WARNING**: `Connection.fail` defers to its
+        callback, so the source name and its target are what a reader acts on,
+        and the cause chain stays one level down.  The verdict below is
         bookkeeping on top of the report, not a substitute for it.
 
         Best-effort, and deliberately: a catalogue that cannot take the verdict
@@ -1554,7 +1547,7 @@ class Upstream:
         """
         # **There is no other case.**  A source the operator configured is not an
         # upstream of this process — a plugin holds it and declares it, and what
-        # it declares was never gated, because the entry in the config is the
+        # it declares is not gated, because the entry in the config is the
         # opt-in.  So every tool that arrives here by `tools/list` belongs to a
         # plugin's own code, and every one of them has to ask.
         return [
@@ -1594,9 +1587,9 @@ class Upstream:
         merge one answer at a time.**  Each ask is a round trip and they run
         together; each merge writes the catalogue and stays sequential, in
         plugin order, because that order is what settles two plugins claiming
-        one source.  Asking in sequence was the whole cost of a build: with
-        enough plugins slow to answer, the sum outlived the launcher's
-        catalogue budget and took the stack down with it.
+        one source.  Asking in sequence would make the sum the cost of a build:
+        with enough plugins slow to answer, it can outlive the launcher's
+        catalogue budget and take the stack down with it.
 
         **The one call in this process that no caller bounds.**  Every other
         `call` here runs inside a run, where the loop holds the model's own
@@ -1605,7 +1598,7 @@ class Upstream:
         `gateway.make_client` deliberately sets no client-wide deadline, so
         without this a plugin that accepted the connection and then never
         answered would hold the hub's first listing open for good.  The bound is
-        the connect budget, which is what this await has always effectively had.
+        the connect budget.
 
         Returns:
             The raw `sources` list, or None when there is nothing to ask.
@@ -1632,9 +1625,9 @@ class Upstream:
                 f"{self.settings.name} answered with something that is not JSON"
             ) from exc
         if not isinstance(answer, dict):
-            # **A list is not an answer either.**  `.get` on it raised
+            # **A list is not an answer either.**  `.get` on it would raise
             # `AttributeError` out of `fetched`, which catches `ConnectionError`
-            # only — so one stale plugin answering `[]` failed the whole
+            # only — so one stale plugin answering `[]` would fail the whole
             # catalogue listing instead of being carried as one source's
             # failure.
             raise ConnectionError(
@@ -1661,9 +1654,9 @@ class Upstream:
         holds.**  The refresh filters a colliding source out before this call, and
         the difference matters: a filtered source is not a source the plugin
         stopped holding, so it must not be forgotten.  Comparing the previous
-        answer against only the merged rows made the loser's refresh delete the
-        winner's rows on the first recovery — the mutual purge the filter exists
-        to prevent, reintroduced through the bookkeeping.
+        answer against only the merged rows would make the loser's refresh
+        delete the winner's rows on the first recovery — the mutual purge the
+        filter exists to prevent, reintroduced through the bookkeeping.
         """
         merged = held if allowed is None else allowed
         declared = [
@@ -1788,13 +1781,14 @@ class Upstream:
 class LocalTool:
     """A tool the hub serves itself, because there is nothing else that could.
 
-    The four that find, list, load and trim tools are the case, and they are the
-    whole of it: each is a question about the *whole* catalogue, so the process
-    that owns the set answers it and no plugin can.  None of them has a process
-    to start, a credential to hold or an address to configure: what an
-    `Upstream` exists for — a connection — has nothing to describe.  What is
-    left is a name, the schema the model reads, and the body that answers a
-    call.
+    The tools that find, list, load and unload tools are the case: each is a
+    question about the *whole* catalogue, so the process that owns the set
+    answers it and no plugin can.  The discovery pair is fixed here, and the
+    selected `tool_schema.tool_load` policy supplies its own descriptors.  None
+    of them has a process to start, a credential to hold or an address to
+    configure: what an `Upstream` exists for — a connection — has nothing to
+    describe.  What is left is a name, the schema the model reads, and the body
+    that answers a call.
 
     **A local tool's name is its own**, `tool_search`, the way every tool of ours
     is (`model_name`) — and it is routed *before* the catalogue is asked, which
@@ -1819,17 +1813,17 @@ class LocalTool:
 
 
 #: How many rows one search answers with.  The harness's number, not the
-#: model's: `limit` was a parameter until a model asked for the catalogue a page
-#: at a time.  A search finds *a* tool; enumerating the catalogue is
-#: `tool_list`'s question, and that one takes a `limit`.
+#: model's: `limit` is not a parameter here — a search finds *a* tool;
+#: enumerating the catalogue is `tool_list`'s question, and that one takes a
+#: `limit`.
 SEARCH_LIMIT = 10
 
 #: **Two inputs, because the two legs want different things.**  Filters and a
-#: single `query` were removed: five filters are five ways to ask a question that
-#: is not "find me the tool that does this" (narrowing to one server or to the
-#: switched-off rows is *reading* the catalogue, a list with no ranking — that is
-#: `tool_list`, SDD §7.5), and one string went to both legs, one of which cannot
-#: read a sentence.
+#: single `query` are not inputs: five filters would be five ways to ask a
+#: question that is not "find me the tool that does this" (narrowing to one
+#: server or to the switched-off rows is *reading* the catalogue, a list with no
+#: ranking — that is `tool_list`, SDD §7.5), and one string would go to both
+#: legs, one of which cannot read a sentence.
 #:
 #: The inputs are one call apart, not one being the other's poor relation: a
 #: compact word list embeds as well as the sentence taken from it (36 of 36 on
@@ -1879,11 +1873,11 @@ TOOL_SEARCH_PARAMETERS: dict[str, Any] = {
     "required": ["keywords", "sentences"],
 }
 
-#: No sentence here names another tool.  The one that did — "Load what you need
-#: with func_tool_load" — was a reference this text cannot keep true: what a
-#: model's list holds is decided elsewhere, so the wording was a promise about
-#: somebody else's state made by a description that cannot see it.  What a model
-#: needs from here is what this search is and what its two inputs mean.
+#: No sentence here names another tool: such a reference is a promise this text
+#: cannot keep true — what a model's list holds is decided elsewhere, so the
+#: wording would be a promise about somebody else's state made by a description
+#: that cannot see it.  What a model needs from here is what this search is and
+#: what its two inputs mean.
 TOOL_SEARCH_DESCRIPTION = (
     "Find a tool by what it does, across the whole catalogue — including MCP, "
     "REST API, CLI and SKILL tools. By default it includes tools already in "
@@ -1976,9 +1970,9 @@ def local_tools(
     descriptors (`policy_tools`), served here by role like every policy's
     tools.  Everything else a model can
     *call* is served by a plugin: bare-named when it is that plugin's own tool
-    (`message_read`), `{server}__{tool}` when it is an entry under `mcp:`.  What the hub
-    kept when `skill_use` moved out to `slife-skills` is exactly this remainder,
-    and the remainder is the reason `LocalTool` still exists at all.
+    (`message_read`), `{server}__{tool}` when it is an entry under `mcp:`.  What
+    the hub serves itself is exactly this remainder, and the remainder is the
+    reason `LocalTool` exists at all.
 
     **Find a tool** — `tool_search`, the hybrid search over the catalogue.  What
     it *does* is the store's: the two legs, the fusion and the filters all happen
@@ -2017,16 +2011,15 @@ def local_tools(
         keywords = [word for word in _listed(arguments.get("keywords")) if terms(word)]
         sentences = _listed(arguments.get("sentences"))
         if not keywords and not sentences:
-            # Refused rather than answered with everything: an empty query was a
-            # *browse*, and a browse is a list.  A list has no ranking, is as long
-            # as the catalogue, and makes a model read all of it to find one tool;
-            # the tool that finds by meaning declines to be the tool that
+            # Refused rather than answered with everything: an empty query would
+            # be a *browse*, and a browse is a list.  A list has no ranking, is as
+            # long as the catalogue, and makes a model read all of it to find one
+            # tool; the tool that finds by meaning declines to be the tool that
             # enumerates.
             #
-            # **And it names the tool that enumerates**, which it could not do
-            # before there was one: `tool_list` exists for exactly this caller —
-            # one with no words to search by — and a refusal owes the caller the
-            # step that does what it asked.
+            # **And it names the tool that enumerates**: `tool_list` exists for
+            # exactly this caller — one with no words to search by — and a
+            # refusal owes the caller the step that does what it asked.
             raise ToolError(
                 "tool_search needs something to look for: `sentences` is what you "
                 "want to do ('take a screenshot of a page') and `keywords` are "
@@ -2055,11 +2048,10 @@ def local_tools(
     async def page(arguments: dict[str, Any]) -> dict[str, Any]:
         category = storable(str(arguments.get("category") or "")).strip()
         if category and category not in CATEGORIES:
-            # **Refused, unlike a search's filters**, and before any work: a
-            # search with a typo in a filter is a page a model reads and
-            # corrects, while a listing with one is `total: 0` — a confident
-            # "nothing is installed" about a category that does not exist.  The
-            # known words are in the refusal because they are the correction.
+            # **Refused, and before any work**: a listing with a typo in
+            # `category` would be `total: 0` — a confident "nothing is
+            # installed" about a category that does not exist.  The known words
+            # are in the refusal because they are the correction.
             raise ToolError(
                 unknown_category(category)
                 + " — leave `category` empty to list all of them"
@@ -2277,8 +2269,7 @@ async def unload_tools(
             unknown.append(name)
         elif outcome == "no_load_state":
             # The two document families, which are findable and not callable:
-            # they were never in the list, so nothing was taken out of it.  The
-            # sibling `_load_as_text` splits this outcome out for the same reason.
+            # they were never in the list, so nothing was taken out of it.
             no_load_state.append(name)
         elif outcome == "already":
             not_loaded.append(name)
@@ -2303,9 +2294,9 @@ def _unload_names(found: Mapping[str, Any], key: str) -> list[str]:
 
     **A trim whose answer cannot be read is not a trim that took nothing out of
     the list.**  The five lists are the whole of the answer, and `unloaded` is
-    the one a caller acts on: an unreadable `found` used to be rendered as the
-    same "nothing to unload" a real no-op produces, which is a verdict rather
-    than a failure (SDD Appendix C, "a failure is not a verdict").  Raising is what the
+    the one a caller acts on: an unreadable `found` would otherwise be rendered
+    as the same "nothing to unload" a real no-op produces, which is a verdict
+    rather than a failure (SDD Appendix C, "a failure is not a verdict").  Raising is what the
     two callers already handle — `call_tool`'s local branch answers `ok` false,
     and the harness's trim leaves the list alone and logs why.
     """
@@ -2320,12 +2311,10 @@ def _unload_names(found: Mapping[str, Any], key: str) -> list[str]:
 def _unload_answer(found: Mapping[str, Any]) -> dict[str, Any]:
     """What a trim did, as the object both of its readers read.
 
-    **Five lists, one word each, and every name in exactly one of them.**  The
-    sentence this replaced said the same thing in prose — "3 tool(s) unloaded: a,
-    b, c; refused (the system needs them): tool_search" — and a sentence is what
-    the *model* then had to take apart to find out which of its tools it still
-    had.  The names are the whole point of the answer (`unload_tools`), and the
-    list a name is in is the verdict about it.
+    **Five lists, one word each, and every name in exactly one of them.**  A
+    prose sentence would make the *model* take it apart to find out which of
+    its tools it still had.  The names are the whole point of the answer
+    (`unload_tools`), and the list a name is in is the verdict about it.
 
     Every list is read through `_unload_names`, so an answer this process cannot
     read fails rather than reading as "nothing to unload" — a model that lost
@@ -2364,10 +2353,10 @@ def _listed(given: Any) -> list[str]:
         return []
     # **Dedupe on the string this returns, not on the raw element.**  A local
     # tool's schema is shown to a model and not enforced for it, so an element
-    # can be a nested array — unhashable, and `dict.fromkeys` used to raise
-    # `TypeError: unhashable type: 'list'` out of a tool whose answer then read
-    # as an internal error.  `str` is what the old comprehension returned
-    # anyway; taking it before the hash is the same list without the crash.
+    # can be a nested array — unhashable, and `dict.fromkeys` on the raw element
+    # would raise `TypeError: unhashable type: 'list'` out of a tool whose answer
+    # then reads as an internal error.  Taking `str` before the hash keeps the
+    # same list without the crash.
     #
     # **And every element goes through `storable`**: a provider's JSON can hand
     # a lone surrogate in a tool argument, and an unrepaired one raises
@@ -2442,12 +2431,11 @@ def _record(
     cannot be compared is a list it has to guess at, and the one job this answer
     has is letting it choose between tools.  `meaning` is how close the row is by
     meaning — the same measurement for every row, including the ones the words
-    found and the meaning leg never returned, which used to carry no number at all
-    (`ToolStore.search` fills it in) — and it is what orders the page: words
-    first, then meaning, each descending.  So the number a reader sees is the
-    number that ordered what it sees, which is the one property this answer has to
-    keep — a number that does not order the page is a number a model will sort by
-    and be wrong about.
+    found and the meaning leg never returned (`ToolStore.search` fills it in) —
+    and it is what orders the page: words first, then meaning, each descending.
+    So the number a reader sees is the number that ordered what it sees, which
+    is the one property this answer has to keep — a number that does not order
+    the page is a number a model will sort by and be wrong about.
 
     `matched` is which leg found it, and it is the half of the answer that is
     certain rather than graded: `words` is the caller's own words **in this
@@ -2528,7 +2516,7 @@ def _results(
     (`slife.libs.store.answer`).  `results` is in the order they are meant to be
     read, the caller's own words first and then by meaning; `best` and
     `confidence` are the verdict about the page as a whole.  No pointer at
-    `func_tool_load` follows them any more: it is in every model's list from the
+    `func_tool_load` follows them: it is in every model's list from the
     first run, its own description says what it does, and a tool's answer that
     instructs a model about another tool is the cross-reference this surface is
     trying not to carry.
@@ -2647,10 +2635,9 @@ def _load_refusal(
     """Why one load did not end up in the model's list, or `""` when it did.
 
     **One sentence per outcome, and the outcome is a fact the catalogue gave us** —
-    `ok` used to be the second half of this function's answer, which is what made
-    a name that was *already* loaded a success and a name that could not be loaded
-    a failure.  Here the two are the same kind of thing: a name that landed says
-    nothing, and a name that did not says why.
+    a name that landed says nothing, and a name that did not says why; a name
+    that was *already* loaded and a name that could not be loaded are the same
+    kind of thing here.
 
     The three refusals that are not a fault say so, because the model acts on
     them differently: a switched-off entry is the operator's decision, a server
@@ -2711,8 +2698,8 @@ def _advertise(settings: ToolServerSettings, tool: Any) -> UpstreamTool:
     **The name is the whole of what this decides**; the description is kept
     exactly as the server wrote it.  What the model reads is assembled on the
     way out of the catalogue (`_from_row`), which is the one place that knows
-    the row is ours to label — and the one place it can be done once, which is
-    the bug this pairing had while both ends did it.
+    the row is ours to label — and the one place it can be done once rather than
+    at both ends.
     """
     server = settings.name
     return UpstreamTool(
@@ -2748,15 +2735,15 @@ def _from_row(row: Mapping[str, Any]) -> UpstreamTool:
 
     The inverse of `_row_of`, and **the one place the `[server]` label is put
     on** — the name is whatever the row says (so a row written by another hub,
-    or by a build from last week, reads as it always read), and the description
+    or by a different build, reads as it was written), and the description
     is the server's own with the server in front of it.  A model choosing
     between four tools called `search` cannot do it from the name alone, and the
     name is not allowed to carry a sentence; where a name *can* carry it — ours,
     which have no server in front of them — the label keeps saying where it came
     from anyway, because a label costs nothing and nothing else would.
 
-    Doing it here rather than in `_advertise` is what makes it happen once: the
-    two ends both doing it is how the model came to read the same label twice.
+    Doing it here rather than in `_advertise` is what makes it happen once: both
+    ends doing it would make the model read the same label twice.
     """
     server = str(row.get("source_id") or "")
     description = str(row.get("description") or "")
@@ -2786,7 +2773,7 @@ def _parameters(schema: str) -> dict[str, Any]:
     one that parses to something other than an object, is damage — it fails the
     whole list rather than being served as a tool with no arguments, which
     would send the model to the tool's own error several frames from the cause
-    (SDD §7.2).  There is nothing to tell apart before the parse: absence was
+    (SDD §7.2).  There is nothing to tell apart before the parse: absence is
     settled by the empty string.
     """
     if not schema:
@@ -2833,16 +2820,15 @@ def configured_sources(config: Config) -> frozenset[str]:
     is a guess, and the guess is visible while it stands.
 
     **And it is more than the plugins.**  A plugin is the only source name this
-    process *connects* under, which is what the set used to be — but the
-    entries under `mcp:` and `rest-api:` are named in the config too, and so
-    are the two document sources, and none of them has answered yet at the
-    moment `reset` runs.  Handed the plugins alone, the boot pass read every one
-    of them as a source that has gone: a restart marked every external tool
-    `error`, and the declaring plugin wrote them all back — a window in which a
-    search called those tools unusable and `func_tool_load` refused them, and a
-    rewrite of every row to end it.  Measured on the real catalogue, that is 239
-    rows rewritten per restart, logged as "239 changed" about a config nobody
-    edited.
+    process *connects* under, but the entries under `mcp:` and `rest-api:` are
+    named in the config too, and so are the two document sources, and none of
+    them has answered yet at the moment `reset` runs.  Handed the plugins alone,
+    the boot pass would read every one of them as a source that has gone: a
+    restart would mark every external tool `error`, and the declaring plugin
+    would write them all back — a window in which a search calls those tools
+    unusable and `func_tool_load` refuses them, and a rewrite of every row to
+    end it (239 rows on the real catalogue, logged as "239 changed" about a
+    config nobody edited).
 
     The two document sources are here as constants rather than read off their
     servers, because a name crossing a process boundary is spelled on both sides
@@ -2909,8 +2895,8 @@ def build_server(
     `catalogue` and `mcp`, and what that would buy is moving the same prose and
     the same closures one indent to the left, at the price of a name that has to
     be threaded through every one of them.  The nesting here is the *state*, not
-    an accident; the model-facing prose it used to mix in lives at module level
-    already (`_results_as_text`, `_load_as_text`, `_unload_as_text`).
+    an accident; the model-facing answer builders live at module level already
+    (`_results`, `_page_answer`, `_unload_answer`).
     """
 
     def current() -> Config:
@@ -2937,9 +2923,9 @@ def build_server(
     async def open_catalogue() -> ToolStore:
         """The tool catalogue's own file, with both its indexes current.
 
-        **Opened here rather than reached over a wire**, which is the whole of
-        what happened to the `db` plugin: the catalogue has one writer — this
-        process — and "one writer" is what a SQLite file already guarantees.
+        **Opened here rather than reached over a wire**: the catalogue has one
+        writer — this process — and "one writer" is what a SQLite file already
+        guarantees.
         Opening it can fail (a file this build cannot read, a directory that does
         not exist), and that still fails the tool list rather than shortening it,
         for the reason `list_tools` gives: a hub that cannot say what the model
@@ -2962,11 +2948,11 @@ def build_server(
         The boot pass on the same store applies the list to rows that already
         exist, which is what makes an edited list take effect at the next start.
 
-        `transports` is still the seam at the level below — every *upstream* is
-        built from a wired entry in a test — and the catalogue is deliberately
-        no longer one of them: a file is not a plugin, and a test that wants it
-        elsewhere sets the data directory, which is what `conftest.py` does for
-        every test in this suite.
+        `transports` is the seam at the level below — every *upstream* is built
+        from a wired entry in a test — while the catalogue is not one: a file is
+        not a plugin, and a test that wants it elsewhere sets the data
+        directory, which is what `conftest.py` does for every test in this
+        suite.
         """
         theirs = current()
         settings = theirs.tool_load_policy.settings
@@ -3098,10 +3084,10 @@ def build_server(
         the catalogue so that a server which is down contributes nothing without
         the catalogue having to know anything about connections.
 
-        A *declared* source is live when the plugin that holds it says it is up,
-        which is the one part of this that now arrives over a wire rather than
-        from a connection of our own — see `refresh_declared`, which is why the
-        answer is as fresh as the last refresh and no fresher.
+        A *declared* source is live when the plugin that holds it says it is up
+        — a fact that arrives over a wire rather than from a connection of our
+        own — see `refresh_declared`, which is why the answer is as fresh as the
+        last refresh and no fresher.
 
         The hub's own name is in the list because its tools have no connection
         that could be down: they are functions in this process, so its source is
@@ -3138,8 +3124,8 @@ def build_server(
         up does not answer within it — a real state in a cold container, where
         `mcp-tools` is still installing the external servers it holds.  The
         raise is caught per upstream below: the source keeps its last rows, the
-        warning names it, and the refresh goes on.  Letting it escape was how a
-        slow external source failed the whole catalogue and, through
+        warning names it, and the refresh goes on.  Letting it escape would let
+        a slow external source fail the whole catalogue and, through
         `_open_catalogue`, the launcher itself.
 
         **The two names that cannot be declared are checked here**, and only here
@@ -3204,7 +3190,7 @@ def build_server(
             # **Every ask at once, every merge in run.**  A round trip is what a
             # build waits for, and an ask does not touch the catalogue, so asking
             # together costs the slowest plugin instead of their sum — the sum
-            # once outlived the launcher's catalogue budget and took the stack
+            # can outlive the launcher's catalogue budget and take the stack
             # down.  The merges below do write rows and stay sequential in plugin
             # order, which settles two plugins claiming one source.
             answers = await asyncio.gather(*(fetched(one) for one in asked))
@@ -3266,8 +3252,8 @@ def build_server(
                 except Exception as exc:  # noqa: BLE001 — one source, one state
                     # **The catalogue's health is a state, not a raise.**  A
                     # non-refusal is already kept in `catalogue.failure` by
-                    # `_write`; letting it escape made `servers()` raise the
-                    # raw sqlite/embedding error and kept `list_tools` from
+                    # `_write`; letting it escape would make `servers()` raise
+                    # the raw sqlite/embedding error and keep `list_tools` from
                     # reaching its own "the catalogue is not working" branch.
                     logger.warning(
                         "%s: its declarations could not be recorded: %s",
@@ -3319,8 +3305,8 @@ def build_server(
         naming rule, and no second list to disagree with the first.
 
         **An answer with no tool list is a failure, not an empty list.**  A
-        catalogue whose shape this process does not know used to be served as no
-        tools at all, which is the one answer the model cannot tell from a hub
+        catalogue whose shape this process does not know must not be served as
+        no tools at all, which is the one answer the model cannot tell from a hub
         that has nothing — and SDD §7.3's rule is the opposite in as many
         words: a hub that cannot read a plugin's tool list refuses to list
         anything.  The same rule reaches a shape change here (SDD Appendix C, "a value
@@ -3346,7 +3332,7 @@ def build_server(
         the plugins, where the family's is the entries of one config section.
 
         Measured against the real `arxiv` endpoint, the first connect takes
-        longer than this window: the first call now answers `connecting` and
+        longer than this window: the first call answers `connecting` and
         leaves the attempt alone, and the second finds it ready.
         """
         await settle_attempts(upstream.attempt for upstream in upstreams)
@@ -3509,7 +3495,7 @@ def build_server(
         #
         # The declarations are refreshed here as well as before a search, and it
         # is not symmetry: `live_sources` is what this answer gates on, and it
-        # now comes from what a plugin last said rather than from a connection
+        # comes from what a plugin last said rather than from a connection
         # this process holds.  Without this, a source that had just gone down
         # would keep its tools in the model's list for one more call.
         #
@@ -3617,8 +3603,9 @@ def build_server(
         keeps no table of its own — a second index built from the same rows is a
         second index to get wrong.
 
-        A tool the hub serves itself — `tool_search`, `func_tool_load`,
-        `func_tool_unload` — is answered here without leaving the process.  A
+        A tool the hub serves itself — `tool_search`, `tool_list`,
+        `func_tool_load`, `func_tool_unload` — is answered here without leaving
+        the process.  A
         plugin's tool reaches it over the connection this process keeps, and one
         a plugin *declares* is routed through the plugin that holds it
         (`call_source`); either way a call is gated on there being something
@@ -3689,9 +3676,9 @@ def build_server(
             # The declarations are refreshed here for the same reason and one
             # more: `by_source` can only answer for a source a plugin has *told*
             # us about, so a row written by a plugin that has not been asked
-            # since would otherwise fall through to "not a server this hub is
-            # configured with any more" — a false statement about a tool the
-            # operator wrote down.
+            # since would otherwise fall through to "no plugin is declaring it
+            # right now" — a false statement about a tool the operator wrote
+            # down.
             await refresh()
             row = await catalogue.route(name)
         if row is None:
@@ -3819,10 +3806,10 @@ def build_server(
         **A row is written by a merge, and a merge takes time.**  The hub's
         start-up pass connects every source and writes each one's tools in run,
         so a session's first run can ask for a tool whose server has already
-        answered and whose row has not been written yet.  `tool_exists` answered
-        `exists: false` there, and the registry turned that into "no such tool" —
-        true about the file, false about the machine, and the reason a model went
-        searching for a tool it was about to have.
+        answered and whose row has not been written yet.  `tool_exists` would
+        answer `exists: false` there, and the registry would turn that into "no
+        such tool" — true about the file, false about the machine, and the reason
+        a model goes searching for a tool it is about to have.
 
         Three states are that window, and each is a fact this process already
         holds: a refresh is running (the declaration lock, or the background

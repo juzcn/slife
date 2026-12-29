@@ -156,10 +156,10 @@ async def test_the_signature_connect_is_bounded_like_the_other_handovers(
 ) -> None:
     """**A listener that accepts and never answers must not wedge the session.**
 
-    `sign_at_window` passed `timeout=None` to its connect, so the handshake had
-    no deadline at all while every other hand-over bounded it.  The a2a writer
-    awaits this call inside its one drain loop, so an unresponsive window froze
-    that session's peer traffic indefinitely — the approval wait bounds only the
+    `sign_at_window` must bound its connect like every other hand-over: with
+    `timeout=None` the handshake has no deadline at all.  The a2a writer awaits
+    this call inside its one drain loop, so an unresponsive window freezes that
+    session's peer traffic indefinitely — the approval wait bounds only the
     `sign` call itself.
     """
     import contextlib

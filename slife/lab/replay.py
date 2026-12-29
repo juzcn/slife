@@ -42,12 +42,15 @@ those decisions and the re-gated recall funnel leave.
   and rate, estimated-token distribution, runs included, recall candidates
   added and left over budget, headroom-gone count, how often the replay
   reproduced the recorded pre-screen selection, bootstrap intervals, and — when
-  a labels file names the relevant runs — context recall, precision and hit
+  a labels file names the relevant messages — context recall, precision and hit
   rate.  Paired comparisons across the policy matrix carry a bootstrap interval
-  and a permutation or McNemar p-value over the same events.
+  and a permutation or McNemar p-value over the same events, including message
+  count, utilization and over-budget count beside tokens and overflow.
 
 Run it as `python -m slife.lab.replay --home <checkout> [options]`; a JSON
 report is written (`eval.out` in `context.yaml`, or `runtime/eval-report.json`).
+A trace argument naming a directory reads every `*.jsonl` beneath it,
+including the nested per-policy directories the eval lane writes.
 `--labels` adds the relevance-labeled recall figures, `--csv` and `--outcomes`
 export the policy table and per-event outcomes as CSV for figures and further
 statistics.
@@ -88,7 +91,7 @@ from . import analysis
 from .labels import LabelError, labels_by_event, load_labels
 from .trace import TRACE_VERSION, event_key, read_events, trace_files
 
-REPORT_VERSION = 2
+REPORT_VERSION = 3
 
 
 def _percentile(values: Sequence[int | float], fraction: float) -> int:
@@ -296,9 +299,24 @@ def aggregate(
     )
     if utilization_ci is not None:
         intervals["utilization_mean"] = utilization_ci
+    for key, values in (
+        ("messages_mean", [float(len(item.target)) for item in replayed]),
+        ("recalled_mean", [float(len(item.kept)) for item in replayed]),
+        (
+            "matches_recorded_rate",
+            [1.0 if item.matches_recorded else 0.0 for item in replayed],
+        ),
+    ):
+        interval = analysis.bootstrap_interval(
+            values, confidence=confidence, resamples=resamples, seed=seed
+        )
+        if interval is not None:
+            intervals[key] = interval
     row["intervals"] = intervals
     if labeled:
         recalls = [item.context_recall or 0.0 for item in labeled]
+        precisions = [item.context_precision or 0.0 for item in labeled]
+        hit_flags = [1.0 if value > 0 else 0.0 for value in recalls]
         hits = sum(len(set(item.relevant) & set(item.target)) for item in labeled)
         relevant_total = sum(len(set(item.relevant)) for item in labeled)
         selected_total = sum(len(item.target) for item in labeled)
@@ -311,16 +329,19 @@ def aggregate(
                 "context_precision": round(hits / selected_total, 4)
                 if selected_total
                 else 0.0,
-                "hit_rate": round(
-                    sum(1 for value in recalls if value > 0) / len(labeled), 4
-                ),
+                "hit_rate": round(analysis.mean(hit_flags), 4),
             }
         )
-        recall_ci = analysis.bootstrap_interval(
-            recalls, confidence=confidence, resamples=resamples, seed=seed
-        )
-        if recall_ci is not None:
-            intervals["context_recall"] = recall_ci
+        for key, values in (
+            ("context_recall", recalls),
+            ("context_precision", precisions),
+            ("hit_rate", hit_flags),
+        ):
+            interval = analysis.bootstrap_interval(
+                values, confidence=confidence, resamples=resamples, seed=seed
+            )
+            if interval is not None:
+                intervals[key] = interval
     return row
 
 
@@ -633,6 +654,20 @@ def comparisons(
                     seed=seed,
                 ),
             }
+            entry["messages"] = analysis.paired_continuous(
+                [float(len(first.target)) for first, _ in paired],
+                [float(len(second.target)) for _, second in paired],
+                confidence=confidence,
+                resamples=resamples,
+                seed=seed,
+            )
+            entry["over_budget_messages"] = analysis.paired_continuous(
+                [float(len(first.over_budget)) for first, _ in paired],
+                [float(len(second.over_budget)) for _, second in paired],
+                confidence=confidence,
+                resamples=resamples,
+                seed=seed,
+            )
             windowed = [
                 (first, second)
                 for first, second in paired
@@ -642,6 +677,13 @@ def comparisons(
                 entry["overflow"] = analysis.paired_binary(
                     [not first.fits_window for first, _ in windowed],
                     [not second.fits_window for _, second in windowed],
+                )
+                entry["utilization"] = analysis.paired_continuous(
+                    [first.utilization for first, _ in windowed],
+                    [second.utilization for _, second in windowed],
+                    confidence=confidence,
+                    resamples=resamples,
+                    seed=seed,
                 )
             labeled = [
                 (first, second)
@@ -718,12 +760,22 @@ def _write_summary_csv(rows: Sequence[Mapping[str, Any]], path: Path) -> None:
         "headroom_none",
         "matches_recorded",
         "matches_recorded_rate",
+        "matches_recorded_rate_ci_low",
+        "matches_recorded_rate_ci_high",
+        "messages_mean_ci_low",
+        "messages_mean_ci_high",
+        "recalled_mean_ci_low",
+        "recalled_mean_ci_high",
         "labeled_events",
         "context_recall",
         "context_precision",
         "hit_rate",
         "context_recall_ci_low",
         "context_recall_ci_high",
+        "context_precision_ci_low",
+        "context_precision_ci_high",
+        "hit_rate_ci_low",
+        "hit_rate_ci_high",
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as handle:
@@ -755,6 +807,28 @@ def _write_summary_csv(rows: Sequence[Mapping[str, Any]], path: Path) -> None:
                     0
                 ],
                 "context_recall_ci_high": intervals.get("context_recall", [None, None])[
+                    1
+                ],
+                "context_precision_ci_low": intervals.get(
+                    "context_precision", [None, None]
+                )[0],
+                "context_precision_ci_high": intervals.get(
+                    "context_precision", [None, None]
+                )[1],
+                "hit_rate_ci_low": intervals.get("hit_rate", [None, None])[0],
+                "hit_rate_ci_high": intervals.get("hit_rate", [None, None])[1],
+                "matches_recorded_rate_ci_low": intervals.get(
+                    "matches_recorded_rate", [None, None]
+                )[0],
+                "matches_recorded_rate_ci_high": intervals.get(
+                    "matches_recorded_rate", [None, None]
+                )[1],
+                "messages_mean_ci_low": intervals.get("messages_mean", [None, None])[0],
+                "messages_mean_ci_high": intervals.get("messages_mean", [None, None])[
+                    1
+                ],
+                "recalled_mean_ci_low": intervals.get("recalled_mean", [None, None])[0],
+                "recalled_mean_ci_high": intervals.get("recalled_mean", [None, None])[
                     1
                 ],
             }
@@ -869,7 +943,11 @@ def run(
         trace_path = loaded.trace_root(home_dir)
     files = trace_files(trace_path)
     events = read_events(trace_path) if files else []
-    names = list(policies) if policies else list(loaded.eval.policies)
+    names = list(loaded.eval.policies) if policies is None else list(policies)
+    if not names:
+        raise ValueError(
+            "no live_context policies selected: name one with --policy or eval.policies"
+        )
     ceilings_list = (
         list(ceilings) if ceilings is not None else list(loaded.eval.ceiling_sweep)
     )
@@ -945,8 +1023,14 @@ def run(
                 }
                 for path, surface in sorted(loaded.surfaces.items())
             },
+            "context_config_digest": (
+                _digest(Path(loaded.path))
+                if loaded.path is not None and Path(loaded.path).is_file()
+                else ""
+            ),
             "trace_digests": {str(file): _digest(file) for file in files},
             "labels": str(labels) if labels is not None else "",
+            "labels_digest": _digest(labels) if labels is not None else "",
         },
         "statistics": {
             "confidence": confidence,
@@ -975,10 +1059,6 @@ def run(
         }
         report["recall"] = recall_summary(events, label_map)
     report_path = Path(out) if out is not None else loaded.eval_out(home_dir)
-    report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text(
-        json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
     report["report_path"] = str(report_path)
     exports: dict[str, str] = {}
     if csv_out is not None:
@@ -989,6 +1069,10 @@ def run(
         exports["outcomes"] = str(outcomes)
     if exports:
         report["exports"] = exports
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     return report
 
 

@@ -12,19 +12,17 @@ from __future__ import annotations
 
 import pytest
 
-from slife.libs.model.base import Chunk, ToolCallDelta
-from slife.libs.model.wire import decode_chunk, encode_chunk
 from slife.libs.agent.events import (
     NULL_OBSERVER,
     PREVIEW_CHARS,
     MessageCutIn,
+    RunFinished,
     SurfaceRequested,
     TextDelta,
     ToolApprovalRequested,
     ToolCallFinished,
     ToolCallStarted,
     ToolsCounted,
-    RunFinished,
     UsageReported,
     decode,
     encode,
@@ -38,13 +36,15 @@ from slife.libs.agent.messages import (
     UnreadableMessage,
     Usage,
 )
+from slife.libs.model.base import Chunk, ToolCallDelta
+from slife.libs.model.wire import decode_chunk, encode_chunk
 
 pytestmark = pytest.mark.unit
 
 EVENTS = [
     # The model's list against the catalogue: both halves on one ask.
     ToolsCounted(loaded=24, total=253),
-    # One model call's own usage, the figure the bar follows during a turn.
+    # One model call's own usage, the figure the bar follows during a run.
     UsageReported(last_usage=Usage(7, 3, cache_read=2, cache_creation=1)),
     TextDelta(text="hello"),
     TextDelta(text="你好 — éè"),
@@ -58,7 +58,7 @@ EVENTS = [
         iteration=2,
     ),
     ToolCallStarted(call_id="c2", name="now"),
-    # A message that arrived mid-turn, with the receipt the window matches back
+    # A message that arrived mid-run, with the receipt the window matches back
     # to the submission it answered, and one from another caller without one:
     # both shapes travel, and the absent receipt is the empty string rather
     # than a guessed id.
@@ -97,7 +97,7 @@ EVENTS = [
         result_chars=4,
         elapsed_ms=0,
     ),
-    # A turn's bill and the size it left the conversation at are different
+    # A run's bill and the size it left the conversation at are different
     # numbers, so the fixture makes them different and the round trip has to
     # keep them apart.
     RunFinished(
@@ -121,7 +121,7 @@ def test_event_encoding_is_pure_ascii(event) -> None:
 
     The payload crosses a UTF-8 JSON-RPC boundary either way, but the same
     string also reaches a server log on a Windows console whose codepage may not
-    be UTF-8, and `UnicodeEncodeError` mid-turn is a much worse failure than an
+    be UTF-8, and `UnicodeEncodeError` mid-run is a much worse failure than an
     escaped log line.
     """
     assert encode(event).isascii()
@@ -227,7 +227,7 @@ def test_unparseable_tool_arguments_are_kept_and_marked() -> None:
     """The call is answered with an error, and the tool is never run.
 
     An empty argument dict would dispatch the tool on defaults the model never
-    chose; raising would end the turn over one call.  So the call keeps what
+    chose; raising would end the run over one call.  So the call keeps what
     arrived — its id, its name and the text — and carries the sentence the
     registry reports in place of a result.
     """
@@ -273,7 +273,7 @@ def test_usage_keeps_the_cache_breakdown_out_of_the_total() -> None:
     Every provider counts a cached prefix inside its own prompt count, so a
     `total_tokens` that added the breakdown would bill the prompt twice — and
     the loop accumulates these with `+`, which makes the double count add up
-    across a turn's calls.
+    across a run's calls.
     """
     usage = Usage(prompt_tokens=10, completion_tokens=2, cache_read=7, cache_creation=3)
     assert usage.total_tokens == 12
@@ -284,7 +284,7 @@ def test_reasoning_rides_our_wire_and_comes_back() -> None:
     """`thinking` is not an OpenAI field, and it travels with the message anyway.
 
     This shape is what *we* pass a conversation around in — the hop to an LLM
-    server, and the turn log — and each provider adapter builds its own request
+    server, and the message log — and each provider adapter builds its own request
     from it, so a key no provider has a name for can ride here and be renamed or
     dropped at the edge.  It has to ride: the log stores messages, and a
     conversation read back with the reasoning stripped has a hole exactly where
@@ -302,7 +302,7 @@ def test_reasoning_rides_our_wire_and_comes_back() -> None:
 
 
 def test_a_message_without_reasoning_has_no_thinking_key() -> None:
-    """Absent, not empty — which is what a turn stored before the field existed
+    """Absent, not empty — which is what a message stored before the field existed
     has, so the two are the same bytes and neither adapter sees a stray key."""
     wire = Message(role="assistant", content="hello").to_wire()
     assert "thinking" not in wire
@@ -314,7 +314,7 @@ def test_the_opaque_reasoning_payload_round_trips() -> None:
 
     They are not display and not a provider field: each adapter replays its own
     blocks and ignores the others, so the envelope has to survive the hop and
-    the turn log byte for byte.
+    the message log byte for byte.
     """
     payload = {
         "model": "m",
@@ -366,7 +366,7 @@ def test_a_message_without_a_readable_role_is_refused(raw: dict) -> None:
     "user" puts words in the person's mouth; "assistant" makes the model the
     author of something it did not say.  The shape can suggest an arm, but a
     suggestion is not the sender's fact — the payload is refused with the
-    message, and the turn fails (`UnreadableMessage`).
+    message, and the run fails (`UnreadableMessage`).
     """
     with pytest.raises(UnreadableMessage, match="no readable role"):
         Message.from_wire(raw)
@@ -395,7 +395,7 @@ def test_a_stream_chat_result_with_a_null_field_is_refused(key: str) -> None:
     A server from another build can send `tool_calls: null`, `thinking: null`
     or `usage: null`; read as no calls, no reasoning and zero tokens it turns
     an unreadable answer into a confident empty one — the model's real reply
-    discarded and the turn reported as a success.
+    discarded and the run reported as a success.
     """
     wire = StreamChatResult(text="answer").to_wire()
     wire[key] = None
@@ -415,7 +415,7 @@ def test_a_tool_call_whose_function_is_not_an_object_is_refused() -> None:
     """**The nesting is checked, so damage is a `KeyError` and not an
     `AttributeError`.**  The model client turns `KeyError` into its named
     "a model server from another build" refusal; `AttributeError` escaped the
-    turn as a Python traceback instead, on the hop that exists for exactly
+    run as a Python traceback instead, on the hop that exists for exactly
     this case.
     """
     for function in ("calc", 5, ["calc"]):
@@ -450,7 +450,7 @@ def test_preview_truncates_and_marks_it() -> None:
 
 @pytest.mark.asyncio
 async def test_null_observer_accepts_every_event() -> None:
-    """The observer for a turn nobody is watching, and the whole of its contract.
+    """The observer for a run nobody is watching, and the whole of its contract.
 
     **Not "it returns `None`"**, which is what this asserted: a method with no
     return statement answers `None` whatever it is handed, so that line passed

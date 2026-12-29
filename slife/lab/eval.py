@@ -19,19 +19,20 @@ embeddings server exactly as a live run does.
 
 * *success* — the case's `expect` check over the final answer; a run that
   raised is an error row and counts as not successful, with its error named;
-* *context recall* — the fraction of the case's `relevant` runs that are in
-  the context the last run ended on (absent when a case declares no relevant
-  runs);
+* *context recall* — the fraction of the case's `relevant` history messages in
+  the context the last run ended on, with context precision and a hit flag
+  beside it (absent when a case declares no relevant messages);
 * *cost* — the run loop's measured token usage, model iterations, measured
-  context size, rebuild count and wall time.
+  context size, rebuild count and wall time.  Each row also keeps every task
+  message's answer in `answers`; the final answer stays in `answer`.
 
 **Recording is part of the run.**  Every agent model call goes through
 `RecordingBackend`, which writes one JSONL record per call (request messages,
 tool names, the reply's text, tool calls, usage and elapsed time) under the
 run directory.  Each policy condition's rebuild trace is enabled under its own
 directory (`runtime/eval-trace/<tag>/<n>-<policy>/`), so the events replay
-with the policy's own kind; for single-run cases with `relevant` runs, a
-labels file is written for that policy's replay.  Cases may declare `tags`;
+with the policy's own kind; any case with `relevant` history messages writes a
+labels file for that policy's replay.  Cases may declare `tags`;
 `--tag` keeps the cases carrying at least one of the named tags, and every
 row records its case's tags.
 
@@ -90,7 +91,7 @@ from . import analysis
 from .cases import Case, CaseError, evaluate_expectation, load_cases
 from .trace import event_key, read_events, rendered_tokens, trace_file
 
-REPORT_VERSION = 2
+REPORT_VERSION = 3
 
 _USAGE_KEYS = ("prompt_tokens", "completion_tokens", "cache_read", "cache_creation")
 
@@ -99,6 +100,22 @@ _PAIRED_METRICS: tuple[tuple[str, Callable[[Mapping[str, Any]], float]], ...] = 
     (
         "total_tokens",
         lambda row: float((row.get("usage") or {}).get("total_tokens") or 0),
+    ),
+    (
+        "prompt_tokens",
+        lambda row: float((row.get("usage") or {}).get("prompt_tokens") or 0),
+    ),
+    (
+        "completion_tokens",
+        lambda row: float((row.get("usage") or {}).get("completion_tokens") or 0),
+    ),
+    (
+        "cache_read",
+        lambda row: float((row.get("usage") or {}).get("cache_read") or 0),
+    ),
+    (
+        "cache_creation",
+        lambda row: float((row.get("usage") or {}).get("cache_creation") or 0),
     ),
     (
         "estimated_context_tokens",
@@ -277,22 +294,28 @@ async def _run_case(
         final_context = runtime.state_messages(runtime.decode_state(stored_context))
     records = _read_messages(store)
     history_set = {message_id for group in history_ids for message_id in group}
-    task_records = [record for record in records if record.message_id not in history_set]
+    task_records = [
+        record for record in records if record.message_id not in history_set
+    ]
     max_context = max(
         (int(record.context_tokens) for record in task_records), default=0
     )
     events = read_events(trace_file(trace_dir, agent))
     estimated = max((rendered_tokens(event) for event in events), default=0)
     relevant_ids = [
-        message_id
-        for index in case.relevant
-        for message_id in history_ids[index - 1]
+        message_id for index in case.relevant for message_id in history_ids[index - 1]
     ]
-    context_recall = (
-        len(set(relevant_ids) & set(final_context)) / len(relevant_ids)
-        if relevant_ids
-        else None
+    final_set = set(final_context)
+    wanted = set(relevant_ids)
+    hits = len(wanted & final_set)
+    context_recall = hits / len(wanted) if wanted else None
+    held_history = final_set & history_set
+    context_precision = (
+        hits / len(held_history)
+        if wanted and held_history
+        else (0.0 if wanted else None)
     )
+    context_hit = bool(hits) if wanted else None
     row = {
         "case": case.id,
         "tags": list(case.tags),
@@ -303,6 +326,7 @@ async def _run_case(
         "success": success,
         "failed_checks": failed,
         "answer": answer,
+        "answers": answers,
         "messages": len(case.messages),
         "iterations": iterations,
         "model": model,
@@ -311,12 +335,17 @@ async def _run_case(
         "context_recall": (
             round(context_recall, 4) if context_recall is not None else None
         ),
+        "context_precision": (
+            round(context_precision, 4) if context_precision is not None else None
+        ),
+        "context_hit": context_hit,
         "relevant": relevant_ids,
         "final_context": final_context,
         "rebuilds": len(events),
         "estimated_context_tokens": estimated,
         "max_context_tokens": max_context,
         "wall_seconds": round(time.monotonic() - started, 3),
+        "error": "",
     }
     return row, events
 
@@ -338,6 +367,16 @@ def _aggregate(
         for row in completed
         if row.get("context_recall") is not None
     ]
+    precisions = [
+        float(row["context_precision"])
+        for row in completed
+        if row.get("context_precision") is not None
+    ]
+    hits = [
+        1.0 if row.get("context_hit") else 0.0
+        for row in completed
+        if row.get("context_hit") is not None
+    ]
     totals = [
         float((row.get("usage") or {}).get("total_tokens") or 0) for row in completed
     ]
@@ -354,31 +393,31 @@ def _aggregate(
     cache_creation = [
         float((row.get("usage") or {}).get("cache_creation") or 0) for row in completed
     ]
+    iterations = [float(row.get("iterations") or 0) for row in completed]
+    rebuilds = [float(row.get("rebuilds") or 0) for row in completed]
+    estimated = [float(row.get("estimated_context_tokens") or 0) for row in completed]
     walls = [float(row.get("wall_seconds") or 0.0) for row in completed]
     intervals: dict[str, list[float]] = {}
-    success_ci = analysis.bootstrap_interval(
-        [1.0 if row.get("success") else 0.0 for row in rows],
-        confidence=confidence,
-        resamples=resamples,
-        seed=seed,
-    )
-    if success_ci is not None:
-        intervals["success_rate"] = success_ci
-    recall_ci = analysis.bootstrap_interval(
-        recalls, confidence=confidence, resamples=resamples, seed=seed
-    )
-    if recall_ci is not None:
-        intervals["context_recall"] = recall_ci
-    tokens_ci = analysis.bootstrap_interval(
-        totals, confidence=confidence, resamples=resamples, seed=seed
-    )
-    if tokens_ci is not None:
-        intervals["total_tokens_mean"] = tokens_ci
-    wall_ci = analysis.bootstrap_interval(
-        walls, confidence=confidence, resamples=resamples, seed=seed
-    )
-    if wall_ci is not None:
-        intervals["wall_seconds_mean"] = wall_ci
+    for key, values in (
+        ("success_rate", [1.0 if row.get("success") else 0.0 for row in rows]),
+        ("context_recall", recalls),
+        ("context_precision", precisions),
+        ("hit_rate", hits),
+        ("total_tokens_mean", totals),
+        ("prompt_tokens_mean", prompt),
+        ("completion_tokens_mean", completion),
+        ("cache_read_mean", cache_read),
+        ("cache_creation_mean", cache_creation),
+        ("iterations_mean", iterations),
+        ("rebuilds_mean", rebuilds),
+        ("estimated_context_tokens_mean", estimated),
+        ("wall_seconds_mean", walls),
+    ):
+        interval = analysis.bootstrap_interval(
+            values, confidence=confidence, resamples=resamples, seed=seed
+        )
+        if interval is not None:
+            intervals[key] = interval
     return {
         "policy": policy["name"],
         "kind": policy["kind"],
@@ -388,6 +427,12 @@ def _aggregate(
         "success_rate": round(successes / runs, 4) if runs else 0.0,
         "recall_runs": len(recalls),
         "context_recall": round(analysis.mean(recalls), 4) if recalls else None,
+        "precision_runs": len(precisions),
+        "context_precision": (
+            round(analysis.mean(precisions), 4) if precisions else None
+        ),
+        "hit_runs": len(hits),
+        "hit_rate": round(analysis.mean(hits), 4) if hits else None,
         "tokens_total": {
             "prompt_tokens": int(sum(prompt)),
             "completion_tokens": int(sum(completion)),
@@ -406,37 +451,14 @@ def _aggregate(
             ),
             "total_tokens": round(analysis.mean(totals), 1) if totals else 0.0,
         },
-        "iterations_mean": (
-            round(
-                analysis.mean([float(row.get("iterations") or 0) for row in completed]),
-                2,
-            )
-            if completed
-            else 0.0
-        ),
-        "rebuilds_mean": (
-            round(
-                analysis.mean([float(row.get("rebuilds") or 0) for row in completed]), 2
-            )
-            if completed
-            else 0.0
-        ),
+        "iterations_mean": round(analysis.mean(iterations), 2) if completed else 0.0,
+        "rebuilds_mean": round(analysis.mean(rebuilds), 2) if completed else 0.0,
         "max_context_tokens": max(
             (int(row.get("max_context_tokens") or 0) for row in completed),
             default=0,
         ),
         "estimated_context_tokens_mean": (
-            round(
-                analysis.mean(
-                    [
-                        float(row.get("estimated_context_tokens") or 0)
-                        for row in completed
-                    ]
-                ),
-                1,
-            )
-            if completed
-            else 0.0
+            round(analysis.mean(estimated), 1) if completed else 0.0
         ),
         "wall_seconds_mean": (round(analysis.mean(walls), 3) if walls else 0.0),
         "intervals": intervals,
@@ -502,6 +524,31 @@ def _pair(
                     resamples=resamples,
                     seed=seed,
                 )
+            precise = [
+                (first, second)
+                for first, second in both_ok
+                if first.get("context_precision") is not None
+                and second.get("context_precision") is not None
+            ]
+            if precise:
+                entry["context_precision"] = analysis.paired_continuous(
+                    [float(first["context_precision"]) for first, _ in precise],
+                    [float(second["context_precision"]) for _, second in precise],
+                    confidence=confidence,
+                    resamples=resamples,
+                    seed=seed,
+                )
+            hit = [
+                (first, second)
+                for first, second in both_ok
+                if first.get("context_hit") is not None
+                and second.get("context_hit") is not None
+            ]
+            if hit:
+                entry["context_hit"] = analysis.paired_binary(
+                    [bool(first["context_hit"]) for first, _ in hit],
+                    [bool(second["context_hit"]) for _, second in hit],
+                )
             found.append(entry)
     return found
 
@@ -532,6 +579,14 @@ def _write_summary_csv(aggregates: Sequence[Mapping[str, Any]], path: Path) -> N
         "context_recall",
         "context_recall_ci_low",
         "context_recall_ci_high",
+        "precision_runs",
+        "context_precision",
+        "context_precision_ci_low",
+        "context_precision_ci_high",
+        "hit_runs",
+        "hit_rate",
+        "hit_rate_ci_low",
+        "hit_rate_ci_high",
         "tokens_total_prompt",
         "tokens_total_completion",
         "tokens_total_cache_read",
@@ -544,10 +599,24 @@ def _write_summary_csv(aggregates: Sequence[Mapping[str, Any]], path: Path) -> N
         "tokens_mean_total",
         "total_tokens_mean_ci_low",
         "total_tokens_mean_ci_high",
+        "prompt_tokens_mean_ci_low",
+        "prompt_tokens_mean_ci_high",
+        "completion_tokens_mean_ci_low",
+        "completion_tokens_mean_ci_high",
+        "cache_read_mean_ci_low",
+        "cache_read_mean_ci_high",
+        "cache_creation_mean_ci_low",
+        "cache_creation_mean_ci_high",
         "iterations_mean",
+        "iterations_mean_ci_low",
+        "iterations_mean_ci_high",
         "rebuilds_mean",
+        "rebuilds_mean_ci_low",
+        "rebuilds_mean_ci_high",
         "max_context_tokens",
         "estimated_context_tokens_mean",
+        "estimated_context_tokens_mean_ci_low",
+        "estimated_context_tokens_mean_ci_high",
         "wall_seconds_mean",
         "wall_seconds_mean_ci_low",
         "wall_seconds_mean_ci_high",
@@ -570,6 +639,14 @@ def _write_summary_csv(aggregates: Sequence[Mapping[str, Any]], path: Path) -> N
                 "context_recall_ci_high": intervals.get("context_recall", [None, None])[
                     1
                 ],
+                "context_precision_ci_low": intervals.get(
+                    "context_precision", [None, None]
+                )[0],
+                "context_precision_ci_high": intervals.get(
+                    "context_precision", [None, None]
+                )[1],
+                "hit_rate_ci_low": intervals.get("hit_rate", [None, None])[0],
+                "hit_rate_ci_high": intervals.get("hit_rate", [None, None])[1],
                 "tokens_total_prompt": total.get("prompt_tokens"),
                 "tokens_total_completion": total.get("completion_tokens"),
                 "tokens_total_cache_read": total.get("cache_read"),
@@ -585,6 +662,46 @@ def _write_summary_csv(aggregates: Sequence[Mapping[str, Any]], path: Path) -> N
                 )[0],
                 "total_tokens_mean_ci_high": intervals.get(
                     "total_tokens_mean", [None, None]
+                )[1],
+                "prompt_tokens_mean_ci_low": intervals.get(
+                    "prompt_tokens_mean", [None, None]
+                )[0],
+                "prompt_tokens_mean_ci_high": intervals.get(
+                    "prompt_tokens_mean", [None, None]
+                )[1],
+                "completion_tokens_mean_ci_low": intervals.get(
+                    "completion_tokens_mean", [None, None]
+                )[0],
+                "completion_tokens_mean_ci_high": intervals.get(
+                    "completion_tokens_mean", [None, None]
+                )[1],
+                "cache_read_mean_ci_low": intervals.get(
+                    "cache_read_mean", [None, None]
+                )[0],
+                "cache_read_mean_ci_high": intervals.get(
+                    "cache_read_mean", [None, None]
+                )[1],
+                "cache_creation_mean_ci_low": intervals.get(
+                    "cache_creation_mean", [None, None]
+                )[0],
+                "cache_creation_mean_ci_high": intervals.get(
+                    "cache_creation_mean", [None, None]
+                )[1],
+                "iterations_mean_ci_low": intervals.get(
+                    "iterations_mean", [None, None]
+                )[0],
+                "iterations_mean_ci_high": intervals.get(
+                    "iterations_mean", [None, None]
+                )[1],
+                "rebuilds_mean_ci_low": intervals.get("rebuilds_mean", [None, None])[0],
+                "rebuilds_mean_ci_high": intervals.get("rebuilds_mean", [None, None])[
+                    1
+                ],
+                "estimated_context_tokens_mean_ci_low": intervals.get(
+                    "estimated_context_tokens_mean", [None, None]
+                )[0],
+                "estimated_context_tokens_mean_ci_high": intervals.get(
+                    "estimated_context_tokens_mean", [None, None]
                 )[1],
                 "wall_seconds_mean_ci_low": intervals.get(
                     "wall_seconds_mean", [None, None]
@@ -607,6 +724,7 @@ def _write_rows_csv(rows: Sequence[Mapping[str, Any]], path: Path) -> None:
         "success",
         "failed_checks",
         "answer",
+        "answers",
         "runs",
         "iterations",
         "model",
@@ -617,6 +735,8 @@ def _write_rows_csv(rows: Sequence[Mapping[str, Any]], path: Path) -> None:
         "cache_creation",
         "total_tokens",
         "context_recall",
+        "context_precision",
+        "context_hit",
         "relevant",
         "final_context",
         "rebuilds",
@@ -754,12 +874,15 @@ async def _run_condition(
                                 "success": False,
                                 "failed_checks": [],
                                 "answer": "",
+                                "answers": [],
                                 "messages": len(case.messages),
                                 "iterations": 0,
                                 "model": "",
                                 "stop_reason": "",
                                 "usage": _zero_usage(),
                                 "context_recall": None,
+                                "context_precision": None,
+                                "context_hit": None,
                                 "relevant": [],
                                 "final_context": [],
                                 "rebuilds": 0,
@@ -772,12 +895,7 @@ async def _run_condition(
                         row["policy"] = policy_name
                         row["repeat"] = repeat_index
                         rows.append(row)
-                        if (
-                            events
-                            and case.relevant
-                            and len(case.messages) == 1
-                            and row.get("status") == "ok"
-                        ):
+                        if events and case.relevant and row.get("status") == "ok":
                             relevant = list(row.get("relevant") or [])
                             for event in events:
                                 labels.append(
@@ -966,9 +1084,15 @@ async def run(
             "slife_version": __version__,
             "report_version": REPORT_VERSION,
             "context_config": str(loaded.path) if loaded.path is not None else "",
+            "context_config_digest": (
+                _digest(Path(loaded.path))
+                if loaded.path is not None and Path(loaded.path).is_file()
+                else ""
+            ),
             "cases_file": str(source) if source is not None else "",
             "cases_digest": _digest(source) if source is not None else "",
             "tags": sorted(set(tags)) if tags else [],
+            "cases": [case.id for case in suite],
             "model": {
                 "provider": provider_name,
                 "model": model_settings.model,
@@ -1020,10 +1144,6 @@ async def run(
     report_path = (
         Path(out) if out is not None else home_dir / "runtime" / "eval-matrix.json"
     )
-    report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text(
-        json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
     report["report_path"] = str(report_path)
     exports: dict[str, str] = {}
     if csv_out is not None:
@@ -1034,6 +1154,10 @@ async def run(
         exports["rows"] = str(rows_out)
     if exports:
         report["exports"] = exports
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     return report
 
 

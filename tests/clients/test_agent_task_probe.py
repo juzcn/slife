@@ -1,4 +1,4 @@
-"""The agent-task probe: a task's delivered answer, not a turn's assistant text.
+"""The agent-task probe: a task's delivered answer, not a run's assistant text.
 
 The agent-task server and the agent server are faked here; what is pinned is
 the probe's contract with them — start a uniquely named task as the target
@@ -122,8 +122,9 @@ async def test_a_marker_that_will_not_parse_is_not_reported_as_undelivered(
 ) -> None:
     """**A result that cannot be read is not a result that never arrived.**
 
-    The probe used to skip a malformed marker and then blame the window.  The
-    marker is a delivery; what failed is reading it, and the error says so.
+    The probe treats a malformed marker as a delivery it could not read rather
+    than skipping it and blaming the window; what failed is reading, and the
+    error says so.
     """
     task = FakeTask()
     install(monkeypatch, task, malformed=True)

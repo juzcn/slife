@@ -11,9 +11,8 @@ in each tool that might.
 
 **The removal claim is one invariant, taken here and refused by the table.**
 `Conversations.removal` marks the name synchronously, before the first await;
-`AgentCore.conversation` asks the same table.  Every race the old spelling had
-to remember — a message arriving during the network notification — is one check
-in one place (`Conversations`).
+`AgentCore.conversation` asks the same table.  Every race — a message arriving
+during the network notification — is one check in one place (`Conversations`).
 """
 
 from __future__ import annotations
@@ -409,12 +408,11 @@ def register_tools(
             return {"name": directory.name, "removed": False}
         # **The network is told first, and that is what interrupts a run.**  A
         # member's run runs in the subagent-network process (a subagent has no
-        # window), and giving up its place drops the session, which interrupts
-        # that run at the caller — the same caller-abandoned ending a window's
-        # Escape gives its own run.  Waiting for the lock without that was the
-        # old order, and a mid-run removal could only refuse: nothing else in
-        # this process can interrupt a run, so the maker had no lever at all
-        # (SDD §4.5.4 says this is a forced cleanup, idle or mid-run).
+        # window), and giving up its place interrupts that run at the caller —
+        # the same caller-abandoned ending a window's Escape gives its own run.
+        # Nothing else in this process can interrupt a run, so the maker has no
+        # other lever (SDD §4.5.4 says this is a forced cleanup, idle or
+        # mid-run).
         #
         # **No store call before the delete.**  The live-context list is a table
         # in `messages.db` — the file this is about to delete.  Asking the store to

@@ -82,7 +82,7 @@ logger = logging.getLogger(__name__)
 #: reaches it — hiding rows with nothing saying they were hidden is the one
 #: thing a browse must not do.
 #:
-#: A *source's* tools are not listed here any more: they are catalogue rows, and
+#: A *source's* tools are not listed here: they are catalogue rows, and
 #: the hub answers them for every source at once (`tool_list`, and
 #: `slife.libs.store.catalogue.ToolStore.page`).
 LIST_PAGE = 50
@@ -386,10 +386,10 @@ class Held:
     name when it opens that home's catalogue — a declaration carries what the
     *server* offers, and the load list is about the model's list.
 
-    **A switched-off entry has no link.**  That is what `enabled: false` has always
-    meant — the operator's promise that a *call* is not a thing that starts it —
-    and it is also what keeps one home's switch from holding up a server that
-    another home is running.
+    **A switched-off entry has no link.**  That is what `enabled: false` means —
+    the operator's promise that a *call* is not a thing that starts it — and it
+    is also what keeps one home's switch from holding up a server that another
+    home is running.
     """
 
     def __init__(
@@ -835,8 +835,7 @@ class Family:
 
         **At startup, and not at the first ask.**  The asks that follow have a
         bounded wait in them, so a server that started with this process has had
-        its whole start-up to answer by the time anybody asks — which is the head
-        start it had when the hub held the link itself.
+        its whole start-up to answer by the time anybody asks.
         """
         self.connecting()
 
@@ -900,12 +899,13 @@ def entry_report(one: Held, name: str, *, words: FamilyWords) -> dict[str, Any]:
     re-reads every declaration before each search.
 
     **The state is the one word `state_word` answers with**, and not a word of
-    this family's own.  `connected` and `serving` were two vocabularies for one
+    this family's own.  A second vocabulary — `connected`, `serving` — for one
     question the hub already answers the same way (`ready`, `connecting`,
-    `failed`, `idle`, `off`), so a listing and a `set` could describe one link
-    differently and a model held two things to learn for one fact.  `Held.state`
-    is that word and reads the switch first, which is why a switched-off entry
-    says `off` rather than the `idle` of a connection nobody started.
+    `failed`, `idle`, `off`) would let a listing and a `set` describe one link
+    differently and leave a model holding two things to learn for one fact.
+    `Held.state` is that word and reads the switch first, which is why a
+    switched-off entry says `off` rather than the `idle` of a connection nobody
+    started.
 
     **The count is the one number the tool can give before the work is paid
     for.**  Nothing here writes the catalogue: the hub merges this source's whole
@@ -1291,7 +1291,7 @@ class Documents:
     `skills:` and `cli:` are the two (SDD §7.1 is the argument for giving
     them servers at all).  What they share is not a *mechanism* — one writes
     files into a folder and the other validates a command line against `PATH` —
-    but a shape, and the shape was written out twice:
+    but a shape, written once here:
 
     * **one source declared to the hub from a mirror of the section**, held here
       so that a tool's edit is visible to the next declaration without a restart;
@@ -1303,14 +1303,14 @@ class Documents:
     hub — `up`, `transport`, `category` — and a second copy of the envelope is a
     second place one of them can come out wrong.
 
-    **`live` is what keeps the mirror from freezing at the first ask.**  The
+    **`reload` is what keeps the mirror from freezing at the first ask.**  The
     entries are copied when the home is first served, and the config file is
     the only description of what exists (SDD Invariant 9): a `cli_set` from
     another process, or a hand edit, lands on the file while this one runs.
     `cli_list` and `cli_get` read the file directly, so a mirror that never
-    re-read it reported the edit by one half of the family and not the other.
-    `reload` runs on every `list_sources` — the declaration a search is built
-    from — and on the document families' own list tool, so the two answers
+    re-read it would report the edit by one half of the family and not the
+    other.  `reload` runs on every `list_sources` — the declaration a search is
+    built from — and on the document families' own list tool, so the two answers
     cannot disagree.  **A server built with a config handed in passes no
     reader**: there is no live file for it, and the tools' own writes update
     this mirror rather than the injected object — a refresh there would undo

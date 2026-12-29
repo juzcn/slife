@@ -155,7 +155,7 @@ async def test_a_wechat_message_becomes_a_run_and_the_reply_goes_back(stack) -> 
     finally:
         await client.close()
     rows = conversation.messages
-    assert len(rows) == 6, rows
+    assert len(rows) == 8, rows
     input_row = next(row for row in rows if row["kind"] == "user")
     assert input_row["channel"] == "wechat", input_row
     assert "what is the number?" in json.dumps(rows)
@@ -270,7 +270,7 @@ async def test_a_peer_task_runs_a_run_and_the_answer_returns_over_the_mesh(
     finally:
         await client.close()
     rows = conversation.messages
-    assert len(rows) == 6, rows
+    assert len(rows) == 8, rows
     input_row = next(row for row in rows if row["kind"] == "user")
     assert input_row["channel"] == f"peer_agent:{REMOTE_PEER}", input_row
     assert answer in json.dumps(rows)
@@ -472,6 +472,4 @@ async def test_a_watched_subagent_runs_unattended_and_the_watch_sees_it(
 
     assert provider.chats == 3, [len(call) for call in provider.calls]
     assert "subagent_send_message" in provider.tool_names[1], provider.tool_names[1]
-    assert not window.replies, (
-        "a subagent's message is not a run in the maker's window"
-    )
+    assert not window.replies, "a subagent's message is not a run in the maker's window"

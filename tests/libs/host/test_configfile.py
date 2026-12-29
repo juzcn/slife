@@ -338,14 +338,13 @@ def test_removing_the_last_entry_empties_the_section_and_keeps_its_explanation(
 ) -> None:
     """**The section is a place, and emptying it does not move it.**
 
-    Found by a removal that failed every time the section had a comment inside
-    it: ruamel renders a block mapping that has become empty with a comment still
-    hanging off it as the key, that comment, then `{}` at column zero — which is
-    not YAML, so the write was refused and rolled back.  And the obvious fix —
-    drop the section — is the wrong one here, because `slife.yaml` explains each
-    section in a comment block *above* its key: a `mcp:` that disappeared would
-    take the paragraph with it, and come back at the bottom of the file the next
-    time an entry was added.
+    A block mapping that has become empty with a comment still hanging off it
+    would render as the key, that comment, then `{}` at column zero — which is
+    not YAML, so the write would be refused and rolled back.  And the obvious
+    fix — drop the section — is the wrong one here, because `slife.yaml` explains
+    each section in a comment block *above* its key: an `mcp:` that disappeared
+    would take the paragraph with it, and come back at the bottom of the file the
+    next time an entry was added.
 
     So three things are asserted, and the third is the one that is easy to get
     wrong: the section stays where it was, the comment that explains the
@@ -506,17 +505,16 @@ def test_the_shipped_config_puts_each_sections_explanation_above_its_key() -> No
 
 
 def test_an_entry_that_ends_on_a_sequence_keeps_the_next_comment(tmp_path) -> None:
-    """**The shape every entry in `slife.yaml` actually has, and the walk that
-    stopped one node too early.**
+    """**The shape every entry in `slife.yaml` actually has, and the walk it
+    requires.**
 
-    `_tail_of` used to descend only while a value was a mapping, and the
+    `_tail_of` must descend into a block sequence as well as a mapping: the
     trailing block is not stored on the key when that key holds a *block
-    sequence*: the parser keeps "the comment above the next entry" on the last
+    sequence* — the parser keeps "the comment above the next entry" on the last
     *item* of the sequence (`ca.items[i][0]`, which is not the slot a mapping
-    uses either).  So `slow-one`'s `args:` made the walk stop at `args`,
-    `ca.items["args"]` was empty, nothing was taken — and the block went out with
-    the sequence when the entry was replaced or deleted, in a write that
-    reported success.
+    uses either).  Stopping the walk at `args` would leave `ca.items["args"]`
+    empty and take nothing, so the block would go out with the sequence when the
+    entry is replaced or deleted, in a write that reports success.
 
     This is not a corner: `args:` ends every `mcp:` entry in the file this
     module edits, `models:` ends every `providers:` one, and `model_add` writes
@@ -813,7 +811,7 @@ def test_an_update_of_something_that_is_not_there_says_so(tmp_path) -> None:
 # --- a value that cannot be read is not a value that is absent ----------------
 #
 # SDD Appendix C's first deformation, at the one place in this module where it
-# is data loss rather than a wrong answer: every path below used to answer
+# is data loss rather than a wrong answer: every path below must not answer
 # "there is nothing here" about a value it could not read, and then — on the
 # write paths — replace it with the empty one it had just invented.
 #
@@ -859,7 +857,7 @@ def test_a_section_that_is_not_a_mapping_is_refused_not_answered_empty(tmp_path)
     """`mcp: "oops"` is a mistake, and a listing that answers `{}` buries it.
 
     `slife.libs.host.config._mapping` refuses the same shape at load, so answering empty
-    here was this reader disagreeing with the one that decides whether the
+    here would be this reader disagreeing with the one that decides whether the
     system starts — and disagreeing quietly, until the next start.
     """
     path = write(tmp_path, BROKEN_SECTION)
@@ -873,9 +871,9 @@ def test_a_section_that_is_not_a_mapping_is_refused_not_answered_empty(tmp_path)
 
 @pytest.mark.parametrize("text", ["[]\n", '""\n', "false\n", "0\n"])
 def test_a_falsy_file_that_is_not_a_mapping_is_refused(tmp_path, text: str):
-    """The `or {}` that made an empty file convenient also made a top level of
-    `[]`, `""`, `false` or `0` answer `{}` — so a listing said a file has no
-    sections instead of refusing the file."""
+    """The `or {}` that makes an empty file convenient would also make a top
+    level of `[]`, `""`, `false` or `0` answer `{}` — so a listing would say a
+    file has no sections instead of refusing the file."""
     with pytest.raises(ConfigError, match="expected a mapping at the top level"):
         read_section("mcp", path=write(tmp_path, text))
 
@@ -952,10 +950,11 @@ def test_an_update_will_not_replace_an_entry_it_cannot_read(tmp_path):
 def test_a_mode_that_could_not_be_kept_is_said_rather_than_swallowed(
     tmp_path, monkeypatch, caplog
 ) -> None:
-    """**SDD §11.8 states the swap as preserving the file's mode**, and the failure
-    was `except OSError: pass`: the config came back at `mkstemp`'s `0600`,
-    which tightens a file somebody had made group-readable — another user of
-    the machine loses the config and nothing says why.
+    """**SDD §11.8 states the swap as preserving the file's mode.**
+
+    Swallowing the failure (`except OSError: pass`) would leave the config at
+    `mkstemp`'s `0600`, which tightens a file somebody made group-readable —
+    another user of the machine loses the config and nothing says why.
     """
     path = write(tmp_path)
 
@@ -975,8 +974,8 @@ def test_a_removal_keeps_the_survivors_inline_comment(tmp_path) -> None:
 
     ruamel merges that comment and the block introducing the *next* entry into
     one trailing token (`command: a  # keep me` then the next entry's intro), so
-    a removal that overwrote the slot wholesale deleted the survivor's inline
-    comment along with the doomed entry's introduction — even when there was no
+    overwriting the slot wholesale on removal would delete the survivor's inline
+    comment along with the doomed entry's introduction — even when there is no
     introduction to move at all.  The head stays; only the block remainder is
     replaced.
     """
@@ -1004,8 +1003,8 @@ def test_a_removal_keeps_the_survivors_inline_comment(tmp_path) -> None:
 
     # The last entry goes: there is no block to move, and the entry before it
     # still keeps its inline comment (nothing to clear but the doomed intro).
-    # **Its own inline comment goes with it** — it used to be re-hung on the
-    # predecessor, describing a value it was never written about.
+    # **Its own inline comment goes with it** — re-hanging it on the
+    # predecessor would describe a value it was never written about.
     assert remove("mcp", "third", path=path) is True
     after = path.read_text(encoding="utf-8")
     assert "# cee" not in after, "the last entry's own inline was re-hung"

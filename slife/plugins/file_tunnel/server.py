@@ -372,7 +372,7 @@ def _header_safe(filename: str) -> str:
     a POSIX name may legally contain them (`"a\\nb.png"`); h11 rejects the value
     while uvicorn writes it and the share fails instead of serving.  The quote
     and backslash are escaped by this header's own syntax, so they are folded
-    to `_` as before.
+    to `_` too.
     """
     folded = "".join(
         "_" if ord(char) < 32 or ord(char) == 127 else char for char in filename
@@ -406,10 +406,10 @@ async def serve_exposed(exposure: Exposure) -> Response:
 
     **The file is opened before it is judged, and the response streams that
     handle.**  A `stat` followed by a lazy `open` is two observations of a path
-    a writer can change in between: a file replaced under the link was then
-    served despite its pin, and one appended to made `Content-Length` disagree
-    with the bytes that followed.  `fstat` on the open handle is the same file
-    the body comes from, so the pin, the length and the bytes are one
+    a writer can change in between: a file replaced under the link would then be
+    served despite its pin, and one appended to would make `Content-Length`
+    disagree with the bytes that follow.  `fstat` on the open handle is the same
+    file the body comes from, so the pin, the length and the bytes are one
     observation.
     """
     path = Path(exposure.path)
@@ -637,10 +637,11 @@ def build_server(config: Config, *, provider: TunnelProvider | None = None) -> F
         """
         port = await share.start()
         # **An inherited tunnel is left alone.**  `SLIFE_FILE_TUNNEL_URL` is
-        # another process's published tunnel; starting one here minted a second
-        # tunnel and overwrote the variable the parent passed down, so every
-        # link handed out afterwards belonged to a hostname the parent did not
-        # know — and `inherited` stopped refusing exposures it exists to refuse.
+        # another process's published tunnel; starting one here would mint a
+        # second tunnel and overwrite the variable the parent passed down, so
+        # every link handed out afterwards would belong to a hostname the parent
+        # does not know — and `inherited` would stop refusing exposures it
+        # exists to refuse.
         eager = (
             None
             if tunnel.inherited
@@ -720,7 +721,7 @@ def build_server(config: Config, *, provider: TunnelProvider | None = None) -> F
             # process's `Exposed` map is the private registry that listener
             # knows nothing about — a token minted here is a link the far end
             # answers 403 for.  Refusing is the honest answer; registering one
-            # only moved the failure to whoever fetched it.
+            # would only move the failure to whoever fetched it.
             raise ToolError(
                 "the public URL this process reports is another process's "
                 "tunnel (`SLIFE_FILE_TUNNEL_URL`), and that process's share "
@@ -836,7 +837,7 @@ def build_server(config: Config, *, provider: TunnelProvider | None = None) -> F
                 "url": state.get("url", ""),
                 "reason": state.get("reason", ""),
                 # True, false, or **null when the probe could not answer**.
-                # The old `true` was a failure read as a success.
+                # Reporting `true` there would be a failure read as a success.
                 "reachable": reachability,
                 "probe": "failed" if reachability is None else "ok",
                 "inherited": bool(tunnel.inherited),

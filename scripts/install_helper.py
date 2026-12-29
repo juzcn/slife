@@ -229,10 +229,8 @@ def seed_trees(source: Path, home: Path, dry_run: bool) -> int:
 
     **Overwrite is the whole update story.**  A reinstall replaces a bundled
     file with the one it ships; a skill or job the user added under a name of
-    its own is not in the source and stays.  The v1 installer preserved a
-    changed bundled file under a versioned name instead; this is deliberately
-    simpler — the bundle is the authority, and editing a seeded file is editing
-    a copy.
+    its own is not in the source and stays.  The bundle is the authority, and
+    editing a seeded file is editing a copy.
 
     **A copy that fails is a warning, not a fatal install.**  The configuration
     is in place and the install continues; a file held open by an editor or
@@ -468,10 +466,11 @@ def require(source: Path, home: Path) -> int:
     `machine.yaml` in *source* — the same files `seed` places.  The home's file
     belongs to the server: before
     `seed` runs it may still be the last release's, and the operator may have
-    edited it.  Reading it here made an upgrade depend on the home's file being
-    current — and, when the new build refused an old key, stopped installing
-    anything at all.  The home is still where `skills/` comes from: the bundled
-    ones are seeded there, and a person's own skill is installed with them.
+    edited it.  Reading it here would make an upgrade depend on the home's file
+    being current — and would stop installing anything at all when this build
+    refuses a key that file still names.  The home is still where `skills/`
+    comes from: the bundled ones are seeded there, and a person's own skill is
+    installed with them.
 
     **The third column is the `cli:` entry's `install:` line**, and only when
     every origin naming the program is a `cli:` entry.  Those entries are the

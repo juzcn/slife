@@ -25,7 +25,7 @@ never waited for here.  The tap is appended before the watchers are served.
 **The key is the server's.**  The agent server uses the conversation's
 `(home, agent, subagent)` triple and the agent-task server its own triple; the
 table does not know what a conversation is.  `Watcher` is `eq=False` because it
-is a session rather than a value: two readers are two watchers however alike
+is a live reader rather than a value: two readers are two watchers however alike
 their queues look, and the generated equality would make the second one replace
 the first in the set a removal then takes the wrong one out of.
 """

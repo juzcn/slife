@@ -226,9 +226,9 @@ async def _ask_material(
 
     **Thinking follows `messages.live_context.decision_thinking`.**  The
     decision call is one-shot and returns only structured data, so thinking is
-    neither read nor replayed; the setting chooses explicit off (`disabled`,
-    the shipped default), the model's own default (`omit`), or configured
-    thinking (`enabled`).  The temperature is zero: a decision is a selection,
+    neither read nor replayed; the setting chooses explicit off (`disabled`),
+    the model's own default (`omit`), or configured thinking (`enabled`, the
+    shipped default).  The temperature is zero: a decision is a selection,
     not prose, so sampling can only add variance to the same answer.
 
     The transport's rules — the kept client, the silence, the absence of a
@@ -629,8 +629,8 @@ def build_server(
             # for a call, and one connection per model server it was asked to
             # decide with.  Cleared as well as closed, because this hook is not
             # the process's lifetime over the in-memory transport — a client left
-            # in place is one the next session is handed already shut, and every
-            # `rebuild` of it would fail at its first ask.
+            # in place is one the next connection is handed already shut, and
+            # every `rebuild` of it would fail at its first ask.
             for connection in embeddings.values():
                 await connection.close()
             for client in list(model_clients.values()):
@@ -832,7 +832,9 @@ def build_server(
         policy = current().messages_policy
         runtime = kind_runtime(policy)
 
-        def extend(payload: Any, message_ids: list[int], saved: list[dict[str, Any]]) -> Any:
+        def extend(
+            payload: Any, message_ids: list[int], saved: list[dict[str, Any]]
+        ) -> Any:
             try:
                 state = runtime.decode_state(payload)
             except ValueError as exc:
@@ -950,7 +952,9 @@ def build_server(
         _checked_window(since, until)
         # The applied numbers are the answer's, so a caller pages by the size
         # this call actually used (`page_window`'s convention).
-        size, start = page_window(limit, offset, unset=DEFAULT_MESSAGE_PAGE, cap=MAX_PAGE)
+        size, start = page_window(
+            limit, offset, unset=DEFAULT_MESSAGE_PAGE, cap=MAX_PAGE
+        )
         store = await off_loop(read_store_for, agent, subagent)
         if store is None:
             return {"entries": [], "total": 0, "limit": size, "offset": start}
