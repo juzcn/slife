@@ -2023,7 +2023,9 @@ are damage the context refuses.** The store reports both (`fetch_messages`): a
 restore or rebuild hard-fails, naming the ids and the repair, while the window's
 transcript reader draws the damaged row as an error and counts only what it
 drew. A damaged body is **not an empty message**, and a missing id is **not a
-shorter context**. `message_read` refuses the damaged row by name.
+shorter context**. `message_read` refuses the damaged row by name, while
+`message_list` and `message_search` report it in place (`unreadable: true`,
+empty preview) and answer the rest of the page.
 
 **A read does not create the file.** A conversation that has never run and a
 removed subagent's stale name are the same absent store, and a read answers its

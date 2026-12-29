@@ -94,8 +94,6 @@ from slife.libs.store.answer import search_answer
 from slife.libs.store.db import (
     LiveAppend,
     MessageStore,
-    MissingMessages,
-    UnreadableMessages,
     read_store_for,
     store_for,
 )
@@ -768,13 +766,6 @@ def build_server(
             logger=logger,
         )
 
-    def _strict_records(store: Any, message_ids: list[int]) -> list[Any]:
-        """Those rows, with a missing or damaged one as the tool's error."""
-        try:
-            return store.messages_by_ids(message_ids)
-        except (MissingMessages, UnreadableMessages) as exc:
-            raise ToolError(str(exc)) from None
-
     @mcp.tool
     async def remember(
         agent: str,
@@ -912,11 +903,12 @@ def build_server(
         limit: int = DEFAULT_MESSAGE_PAGE,
         offset: int = 0,
     ) -> dict[str, Any]:
-        """Browse the conversation's messages before now, newest first, one line each.
+        """Browse the conversation's saved messages, newest first, one line per message.
 
-        Each line carries `message_id`, when the message was written, its `role`
-        and `kind`, and a short `preview`; a damaged row says `unreadable: true`
-        with an empty preview. Read one whole with `message_read`. Your own
+        Each line carries `message_id`, when the message was written, its `role`,
+        `kind` and `channel`, and a short `preview`; a damaged row says
+        `unreadable: true` with an empty preview. Read one whole with
+        `message_read`. A run's messages are saved when the run ends. Your own
         history: no argument names whose memory to read.
 
         Args:
@@ -930,11 +922,13 @@ def build_server(
                 A date means the whole day. Omit for no upper bound.
             limit: How many messages this page may hold. Omit for the default
                 page; zero or less means the same.
-            offset: How many messages to skip — that is how you page back.
+            offset: How many messages to skip — that is how you page back; more
+                remain while `offset + len(entries) < total`.
 
         Returns:
             `entries` (`message_id`, `created_at`, `role`, `kind`, `channel`,
-            `preview`, `unreadable` per message), `total`, `limit` and `offset`.
+            `preview`, `unreadable` per message), `total` (messages in the
+            window), `limit` and `offset`.
         """
         # `read_store_for` and not `store_of`: reading history needs the run
         # table and nothing else, so it must not need an embedding model.  A
@@ -973,11 +967,16 @@ def build_server(
         """One message in full, by the id `message_list` gave you.
 
         The stored message — role, content, tool calls, tool call id — with its
-        `kind`, `summary`, `tags`, `created_at` and `channel`. Your own history,
-        like `message_list` — an id resolves inside it and nowhere else.
+        `kind`, `summary`, `tags`, `created_at`, `channel` and `what_model`. Your
+        own history, like `message_list` — an id resolves inside it and nowhere
+        else.
 
         Args:
             message_id: The message to read, as `message_list` reported it.
+
+        Returns:
+            `message_id`, `message` (the stored wire message), `kind`, `summary`,
+            `tags`, `created_at`, `channel` and `what_model`.
         """
         agent, subagent = _caller(ctx)
         store = await off_loop(read_store_for, agent, subagent)
@@ -995,11 +994,14 @@ def build_server(
         wire = record.to_wire()
         # **The bill fields answer the operator's question, not this reader's.**
         # A reader of this message acts on its content, and the result is
-        # bounded before it enters the conversation.
+        # bounded before it enters the conversation.  `unreadable` is a
+        # listing's flag — a damaged body is refused above, so in a read it
+        # could only ever be false.
         wire.pop("token_count", None)
         wire.pop("context_tokens", None)
         wire.pop("who_helped", None)
         wire.pop("usage", None)
+        wire.pop("unreadable", None)
         return wire
 
     @mcp.tool(meta=FOR_THE_MODEL)
@@ -1012,7 +1014,7 @@ def build_server(
         limit: int = 10,
         exclude_context: bool = False,
     ) -> dict[str, Any]:
-        """Search the conversation's messages by what one was about, or by what it did.
+        """Search the conversation's saved messages by what one was about, or by what it did.
 
         `keywords` are words and exact strings from a message's content, tool
         calls and results; `sentences` are what it was about. Words and meaning
@@ -1085,14 +1087,16 @@ def build_server(
         # rebuild's recall treats "in hand" as "not missing" (`_recall_into`).
         live: list[int] = []
         if exclude_context:
-            policy_now = current().messages_policy
-            stored = await off_loop(store.context)
-            if stored is not None:
-                runtime = kind_runtime(policy_now)
-                try:
-                    live = runtime.state_messages(runtime.decode_state(stored))
-                except ValueError as exc:
-                    raise ToolError(str(exc)) from None
+            runtime = kind_runtime(current().messages_policy)
+            try:
+                stored = await off_loop(store.context)
+                live = (
+                    runtime.state_messages(runtime.decode_state(stored))
+                    if stored is not None
+                    else []
+                )
+            except ValueError as exc:
+                raise ToolError(str(exc)) from None
         ranked = (
             await store.recall(
                 query=query,
@@ -1105,12 +1109,16 @@ def build_server(
                 keyword_weight=current().messages_policy.settings.keyword_weight,
             )
         )[: page_limit(limit)]
-        records = {
-            record.message_id: record
-            for record in await off_loop(
-                _strict_records, store, [message_id for message_id, _ in ranked]
-            )
-        }
+        # **A damaged hit is flagged, not fatal.**  A search page is a read like
+        # the browse, not a conversation to rebuild: one row whose body cannot
+        # be read travels as its listing line (`unreadable: true`, empty
+        # preview) and the rest of the page still answers.  `messages_by_ids`
+        # is the context's strict reader; an id no row has (a stale index
+        # entry) is skipped.
+        found, _ = await off_loop(
+            store.fetch_messages, [message_id for message_id, _ in ranked]
+        )
+        records = {record.message_id: record for record in found}
         entries: list[dict[str, Any]] = []
         for message_id, similarity in ranked:
             record = records.get(message_id)

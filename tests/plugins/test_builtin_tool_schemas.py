@@ -128,6 +128,7 @@ async def test_representative_returns_blocks_are_visible_to_the_model() -> None:
 
     for name, fields in {
         "message_search": ("`results`", "`confidence`"),
+        "message_read": ("`message_id`", "`what_model`"),
         "cabinet_search": ("`matched_in`", "`similarity`"),
         "note_list": ("`entries`",),
         "file_read": ("`text`", "`next`"),

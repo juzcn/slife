@@ -347,6 +347,7 @@ async def test_a_message_goes_in_and_comes_back() -> None:
     assert "context_tokens" not in record
     assert "who_helped" not in record
     assert "usage" not in record, "a bill is the operator's, not the model's"
+    assert "unreadable" not in record, "a damaged body is refused, not flagged"
     assert record["created_at"]
     # The bill's split is still the stored row's, for the status bar — the
     # model's read is the message itself, not what it cost.
@@ -1005,6 +1006,37 @@ async def test_search_finds_the_topic_a_person_names_in_chinese() -> None:
         )
 
     assert found.data["results"][0]["preview"] == "昨天讨论的首经贸发展问题"
+
+
+@pytest.mark.asyncio
+async def test_a_damaged_hit_is_flagged_and_the_page_still_answers() -> None:
+    """A search page is a read, not a conversation: one damaged hit is reported.
+
+    `message_search` fetched its hits through the context's strict reader, so a
+    single row whose body would not parse failed the whole page while
+    `message_list` showed that row as `unreadable: true`.  The hit travels as
+    its listing line — empty preview and the flag — and the rest of the page
+    still answers.
+    """
+
+    async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
+        ids = await _seed(client, "jack", ("trump question", "trump answer"))
+        path = agent_dir("jack") / "messages.db"
+        with sqlite3.connect(path) as connection:
+            connection.execute(
+                "UPDATE message SET message = ? WHERE rowid = ?",
+                ('"not messages"', ids[0]),
+            )
+        found = await client.call_tool(
+            "message_search", {"keywords": ["trump"]}, meta=conversation_meta("jack")
+        )
+
+    entries = {entry["message_id"]: entry for entry in found.data["results"]}
+    assert set(entries) == set(ids)
+    assert entries[ids[0]]["unreadable"] is True
+    assert entries[ids[0]]["preview"] == ""
+    assert entries[ids[1]]["unreadable"] is False
+    assert entries[ids[1]]["preview"] == "trump answer"
 
 
 # --- message_summarize ---------------------------------------------------------
