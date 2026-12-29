@@ -1277,9 +1277,7 @@ def test_a_hand_started_server_refuses_a_host_beyond_loopback(
     config — and before the start-up line, which must not say "serving" about
     a server that refused to start.
     """
-    monkeypatch.setattr(
-        protocol_module, "find_config_path", lambda: Path("slife.yaml")
-    )
+    monkeypatch.setattr(protocol_module, "find_config_path", lambda: Path("slife.yaml"))
     monkeypatch.setattr(protocol_module, "load", default_config)
     # The subject is the refusal, not the logging setup — and installing a
     # logging configuration over the test process is what `_root_handler`

@@ -46,9 +46,7 @@ class CaseError(ValueError):
     """A case file is missing, unreadable, or says something refused."""
 
 
-def _harness_pair(
-    name: str, result: str, call_id: str
-) -> list[dict[str, Any]]:
+def _harness_pair(name: str, result: str, call_id: str) -> list[dict[str, Any]]:
     """One harness pair as wire messages: an assistant call and its tool result."""
     return [
         {
@@ -229,10 +227,10 @@ def _one_case(raw: Any, where: str) -> Case:
     if context_raw is None:
         context = None
     else:
-        context = _message_ids(context_raw, f"{where}.context", history_size=history_size)
-    messages = _string_list(
-        raw.get("messages"), f"{where}.messages", allow_empty=False
-    )
+        context = _message_ids(
+            context_raw, f"{where}.context", history_size=history_size
+        )
+    messages = _string_list(raw.get("messages"), f"{where}.messages", allow_empty=False)
     for message in messages:
         if not message.strip():
             raise CaseError(f"{where}.messages: a task message is empty")

@@ -76,7 +76,10 @@ async def test_restore_dispatches_to_the_selected_kind_and_reads_its_answer() ->
         }
     )
     runtime = wired(store)
-    head = [Message(role="system", content="sys"), Message(role="user", content="protocol")]
+    head = [
+        Message(role="system", content="sys"),
+        Message(role="user", content="protocol"),
+    ]
 
     restored = await runtime.restore(IDENTITY, head)
 
@@ -96,9 +99,7 @@ async def test_restore_dispatches_to_the_selected_kind_and_reads_its_answer() ->
 async def test_restore_refuses_an_answer_it_cannot_read() -> None:
     store = Store(restore={"messages": "not a list", "state": {"kept": []}})
     with pytest.raises(UnreadableAnswer):
-        await wired(store).restore(
-            IDENTITY, [Message(role="system", content="sys")]
-        )
+        await wired(store).restore(IDENTITY, [Message(role="system", content="sys")])
 
 
 async def test_the_context_figure_falls_back_to_the_saved_measurement() -> None:

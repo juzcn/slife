@@ -549,9 +549,7 @@ def attach_media(
         chosen.append((item, part))
     if not chosen:
         return "\n".join(notes)
-    if not inject_parts(
-        messages, [part for _item, part in chosen], opening=opening
-    ):
+    if not inject_parts(messages, [part for _item, part in chosen], opening=opening):
         notes.extend(
             f"[{item.get('kind')} not attached: there is no user message to "
             "attach it to]"

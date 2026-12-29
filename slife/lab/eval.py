@@ -277,16 +277,16 @@ async def _run_case(
         final_context = runtime.state_messages(runtime.decode_state(stored_context))
     records = _read_messages(store)
     history_set = {message_id for group in history_ids for message_id in group}
-    task_records = [record for record in records if record.message_id not in history_set]
+    task_records = [
+        record for record in records if record.message_id not in history_set
+    ]
     max_context = max(
         (int(record.context_tokens) for record in task_records), default=0
     )
     events = read_events(trace_file(trace_dir, agent))
     estimated = max((rendered_tokens(event) for event in events), default=0)
     relevant_ids = [
-        message_id
-        for index in case.relevant
-        for message_id in history_ids[index - 1]
+        message_id for index in case.relevant for message_id in history_ids[index - 1]
     ]
     context_recall = (
         len(set(relevant_ids) & set(final_context)) / len(relevant_ids)

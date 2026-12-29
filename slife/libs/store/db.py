@@ -937,7 +937,9 @@ class MessageStore:
             )
         # **Awaited on the loop**: the embedding is a model call, not a disk
         # write, and must not block every other call this server answers.
-        documents = [(index, row.embed) for index, row in enumerate(rows) if row.embed.strip()]
+        documents = [
+            (index, row.embed) for index, row in enumerate(rows) if row.embed.strip()
+        ]
         vectors = (
             await embed_rows(documents, embedder, noun="message") if documents else {}
         )
@@ -1105,7 +1107,9 @@ class MessageStore:
         returned, not dropped; `messages_by_ids` is the strict form.
         """
         wanted = normalise_ids(message_ids)
-        bindable = [message_id for message_id in wanted if _row_id(message_id) is not None]
+        bindable = [
+            message_id for message_id in wanted if _row_id(message_id) is not None
+        ]
         found: dict[int, MessageRecord] = {}
         with self._connect() as connection:
             for chunk in chunks(bindable):
@@ -1620,9 +1624,7 @@ class MessageStore:
         """
         conditions = list(clauses)
         if excluded:
-            conditions.append(
-                "c2.message_id NOT IN (SELECT id FROM excluded_message)"
-            )
+            conditions.append("c2.message_id NOT IN (SELECT id FROM excluded_message)")
         window = (
             " AND v.rowid IN ("
             "SELECT c2.id FROM message_chunk c2"

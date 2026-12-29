@@ -460,8 +460,10 @@ async def test_the_cabinet_is_closed_and_forgotten_with_the_session(
     assert len(cabinets) == 2, "a session was handed a cabinet that was closed"
     assert all(one in closed for one in cabinets), "the cabinet was never closed"
     results = [
-        message for message in stored_messages()
-        if message.get("role") == "tool" and isinstance(message.get("content"), str)
+        message
+        for message in stored_messages()
+        if message.get("role") == "tool"
+        and isinstance(message.get("content"), str)
         and message["content"].startswith("[DUMP:")
     ]
     assert results and results[-1]["content"].startswith("[DUMP:"), (

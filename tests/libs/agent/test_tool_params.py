@@ -224,14 +224,14 @@ async def test_a_tool_with_its_own_timeout_is_never_wrapped() -> None:
     tool = a_tool("native", native, timeout={"type": "integer"})
 
     messages: list[Message] = []
-    await one(
-        ToolCall(id="1", name="native", arguments={"_timeout": 7}), [tool]
-    ).run(messages)
+    await one(ToolCall(id="1", name="native", arguments={"_timeout": 7}), [tool]).run(
+        messages
+    )
     assert seen[-1] == {"timeout": 7}
 
-    await one(
-        ToolCall(id="2", name="native", arguments={"_timeout": 0.4}), [tool]
-    ).run(messages)
+    await one(ToolCall(id="2", name="native", arguments={"_timeout": 0.4}), [tool]).run(
+        messages
+    )
     # Truncated to 0 → removed, so the tool's own default governs.
     assert seen[-1] == {}
 

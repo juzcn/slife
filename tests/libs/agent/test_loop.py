@@ -283,9 +283,9 @@ async def test_a_harness_tool_is_called_through_the_registry() -> None:
 
     observer = ListObserver()
     messages: list[Message] = []
-    result = await AgentLoop(
-        backend, ToolRegistry(harness_tools), live_id=live_id
-    ).run(messages, observer, auto=auto)
+    result = await AgentLoop(backend, ToolRegistry(harness_tools), live_id=live_id).run(
+        messages, observer, auto=auto
+    )
 
     assert result.text == "It is 4."
     # Called once, with no arguments: there is nothing for the harness to choose.
@@ -443,9 +443,7 @@ async def test_a_message_the_model_takes_early_is_the_same_cut_in() -> None:
     observer = ListObserver()
     messages: list[Message] = []
 
-    result = await AgentLoop(
-        backend, ToolRegistry(harness_tools), live_id=live_id
-    ).run(
+    result = await AgentLoop(backend, ToolRegistry(harness_tools), live_id=live_id).run(
         messages,
         observer,
         folded=lambda: ("wechat", "submission-9"),
@@ -640,9 +638,7 @@ async def test_a_broken_observer_cannot_end_a_run() -> None:
     backend = FakeBackend(text_turn("hello"))
     messages: list[Message] = []
 
-    result = await AgentLoop(backend, registry()).run(
-        messages, RaisingObserver()
-    )
+    result = await AgentLoop(backend, registry()).run(messages, RaisingObserver())
 
     assert result.text == "hello"
     assert messages[-1].content == "hello"

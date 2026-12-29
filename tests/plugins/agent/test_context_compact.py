@@ -119,9 +119,7 @@ def keep_without(messages: list[dict[str, Any]], drop: list[str]) -> str:
     """A keep-list naming every row shown except *drop*."""
     gone = set(drop)
     ids = [
-        str(row["id"])
-        for row in document_rows(messages)
-        if str(row["id"]) not in gone
+        str(row["id"]) for row in document_rows(messages) if str(row["id"]) not in gone
     ]
     return json.dumps({"keep": ids})
 
@@ -165,7 +163,9 @@ def cabinet_stub() -> FastMCP:
     return server
 
 
-def calling(name: str, arguments: dict, call_id: str, *, delay: float = 0.0) -> ScriptedTurn:
+def calling(
+    name: str, arguments: dict, call_id: str, *, delay: float = 0.0
+) -> ScriptedTurn:
     return ScriptedTurn(
         result=StreamChatResult(
             text="",
@@ -263,7 +263,9 @@ def trimming_reports(rows: list[dict[str, Any]]) -> list[str]:
         str(message.get("content"))
         for message in rows
         if message.get("role") == "tool"
-        and str(message.get("content") or "").startswith(("Dropped", "Nothing dropped", "No trim"))
+        and str(message.get("content") or "").startswith(
+            ("Dropped", "Nothing dropped", "No trim")
+        )
     ]
 
 
@@ -417,9 +419,7 @@ async def test_a_selector_that_keeps_everything_drops_nothing(
     assert answer.data["text"] == "done"
     assert [event for event in events if isinstance(event, ViewCompacted)] == []
     final = backend.calls[-1][0]
-    assert any(
-        message.role == "tool" and message.content == OLD for message in final
-    )
+    assert any(message.role == "tool" and message.content == OLD for message in final)
     reports = trimming_reports(stored_messages())
     assert reports and reports[0].startswith("Nothing dropped: the run keeps all")
 
@@ -576,9 +576,9 @@ async def test_every_input_delivery_asks_the_policy(tmp_path, monkeypatch) -> No
     assert two.data["text"] == one.data["text"]
     assert two.data["injected"] is True
     assert len(documents) == 2, "one selection per delivered message"
-    assert any(
-        str(row.get("text") or "") == "two" for row in documents[1]
-    ), "the folded message is in the selection's document"
+    assert any(str(row.get("text") or "") == "two" for row in documents[1]), (
+        "the folded message is in the selection's document"
+    )
     saved = stored_messages()
     selects = [
         call

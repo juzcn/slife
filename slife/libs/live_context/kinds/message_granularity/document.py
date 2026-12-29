@@ -183,13 +183,9 @@ def _live_rows(
             mid = current_address(index - opening)
         rows.append(row_of(mid, message.to_record()))
     if with_fixed and rows:
-        first = next(
-            (row.id for row in rows if row.id.startswith(CURRENT_PREFIX)), ""
-        )
+        first = next((row.id for row in rows if row.id.startswith(CURRENT_PREFIX)), "")
         mark = {first, rows[-1].id} if first else {rows[-1].id}
-        rows = [
-            replace(row, fixed=True) if row.id in mark else row for row in rows
-        ]
+        rows = [replace(row, fixed=True) if row.id in mark else row for row in rows]
     return rows
 
 
@@ -241,13 +237,9 @@ def rows_from_wire(
             mid = current_address(index - at)
         rows.append(row_of(str(mid), message))
     if rows:
-        first = next(
-            (row.id for row in rows if row.id.startswith(CURRENT_PREFIX)), ""
-        )
+        first = next((row.id for row in rows if row.id.startswith(CURRENT_PREFIX)), "")
         mark = {first, rows[-1].id} if first else {rows[-1].id}
-        rows = [
-            replace(row, fixed=True) if row.id in mark else row for row in rows
-        ]
+        rows = [replace(row, fixed=True) if row.id in mark else row for row in rows]
     return rows
 
 
@@ -321,7 +313,9 @@ def header_text(
 ) -> str:
     """The per-page header: the fixed head, budget/usage, and in-hand counts."""
     lines: list[str] = []
-    lines.append("FIXED HEAD (the conversation's system prompt and opening user message):")
+    lines.append(
+        "FIXED HEAD (the conversation's system prompt and opening user message):"
+    )
     for entry in head:
         text = message_text(entry)
         role = str(entry.get("role") or "")

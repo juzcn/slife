@@ -487,7 +487,9 @@ async def test_a_recall_with_a_large_keep_list_stays_under_the_knn_ceiling(
 
 
 @pytest.mark.asyncio
-async def test_a_period_recall_leaves_out_the_messages_already_in_hand(tmp_path) -> None:
+async def test_a_period_recall_leaves_out_the_messages_already_in_hand(
+    tmp_path,
+) -> None:
     """The time-ranked branch has no similarity, so it filters the same way."""
     store = MessageStore(tmp_path / "jack.messages.db")
     embedder = StubEmbedder()

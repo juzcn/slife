@@ -278,7 +278,9 @@ def log_run(
         return
     result = outcome.result
     if failure is not None:
-        ending = "cancelled" if isinstance(failure, asyncio.CancelledError) else "failed"
+        ending = (
+            "cancelled" if isinstance(failure, asyncio.CancelledError) else "failed"
+        )
     elif result is not None:
         ending = result.stop_reason or "stop"
     else:
@@ -1017,7 +1019,8 @@ class AgentCore:
         loop.removed = True
         self.conversations.pop(key)
         self._refuse_inbox(
-            loop, f"{describe((agent, subagent))} was reset; this message was not delivered."
+            loop,
+            f"{describe((agent, subagent))} was reset; this message was not delivered.",
         )
         resident = loop.resident
         if resident is not None and not resident.done():
@@ -1349,9 +1352,7 @@ class AgentCore:
                     try:
                         if not await emit(
                             observer,
-                            SurfaceRequested(
-                                call.id, call.name, surface, request_id
-                            ),
+                            SurfaceRequested(call.id, call.name, surface, request_id),
                         ):
                             return (
                                 "Error: the surface could not be shown; no window "
@@ -1535,9 +1536,7 @@ class AgentCore:
             if failure is None and not item.delivered:
                 # The run never wrote the `_check_new_input` pair: its input
                 # was not delivered, so it cannot answer for this submission.
-                failure = RuntimeError(
-                    "the run ended before its input was delivered"
-                )
+                failure = RuntimeError("the run ended before its input was delivered")
             if failure is not None:
                 if len(loop.messages) <= opening:
                     _append_input_pair(loop.messages, item)
@@ -1548,9 +1547,7 @@ class AgentCore:
                 )
                 _append_answer_pair(loop.messages, note)
             repaired = (
-                self.repaired_error(loop, failure)
-                if failure is not None
-                else failure
+                self.repaired_error(loop, failure) if failure is not None else failure
             )
             if repaired is not failure:
                 failure = repaired
@@ -1576,6 +1573,7 @@ class AgentCore:
                     folded.result = answered
                     folded.model = outcome.model
             loop.injected.clear()
+
             async def write_record() -> list[int]:
                 ids = await self.recorder.record(loop, item, outcome)
                 self.recorder.address_run(loop, outcome, ids)
@@ -1589,14 +1587,14 @@ class AgentCore:
             # `Tap.writing` is the task it waits for, and it carries the id
             # assignment so that the task being done means the tap agrees with
             # the store.
-            write_task = asyncio.create_task(write_record()) if tap is not None else None
+            write_task = (
+                asyncio.create_task(write_record()) if tap is not None else None
+            )
             if tap is not None:
                 tap.writing = write_task
             try:
                 message_ids = (
-                    await write_task
-                    if write_task is not None
-                    else await write_record()
+                    await write_task if write_task is not None else await write_record()
                 )
             except Exception as refusal:  # noqa: BLE001 — a refused write is a hard failure
                 failure = refusal
@@ -1957,7 +1955,10 @@ class AgentCore:
                 # write has not answered has no id, and the read above cannot
                 # have included it either, so replaying it is the missing half
                 # rather than a duplicate.
-                if replay.recorded_message is None or replay.recorded_message not in known:
+                if (
+                    replay.recorded_message is None
+                    or replay.recorded_message not in known
+                ):
                     await send(replay.started)
                     for event in replay.events:
                         await send(event)

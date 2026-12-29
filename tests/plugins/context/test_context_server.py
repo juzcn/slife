@@ -198,9 +198,7 @@ def _policy_settings(config, **changes):
 def _rows_of(document: str) -> list[dict[str, Any]]:
     """The JSON row lines a decision document carries."""
     return [
-        json.loads(line)
-        for line in document.splitlines()
-        if line.startswith('{"id"')
+        json.loads(line) for line in document.splitlines() if line.startswith('{"id"')
     ]
 
 
@@ -418,9 +416,7 @@ async def test_a_run_is_stored_one_row_per_message() -> None:
     # The input row carries the run's start time and where it came from.
     assert by_id[2].channel == "tui"
     assert by_id[2].created_at == "2026-01-01T00:00:00"
-    assert all(
-        by_id[mid].channel == "" for mid in (1, 3, 4, 5, 6)
-    )
+    assert all(by_id[mid].channel == "" for mid in (1, 3, 4, 5, 6))
     assert by_id[3].created_at == "2026-01-01T00:01:00"
     # The annotation lands on the answer row and nowhere else.
     assert (by_id[6].summary, by_id[6].tags) == ("the weather run", "weather")
@@ -551,8 +547,12 @@ async def test_a_model_reads_the_history_it_is_calling_from() -> None:
             },
         )
 
-        jack = await client.call_tool("message_list", {}, meta=conversation_meta("jack"))
-        jill = await client.call_tool("message_list", {}, meta=conversation_meta("jill"))
+        jack = await client.call_tool(
+            "message_list", {}, meta=conversation_meta("jack")
+        )
+        jill = await client.call_tool(
+            "message_list", {}, meta=conversation_meta("jill")
+        )
         # Message 1 exists in all three files, and is a different message in each.
         read = await client.call_tool(
             "message_read", {"message_id": 1}, meta=conversation_meta("jack")
@@ -885,7 +885,9 @@ async def test_a_search_with_nothing_to_look_for_points_at_the_browse(
     async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
         with pytest.raises(ToolError, match="message_list"):
             await client.call_tool(
-                "message_search", {"keywords": [keyword]}, meta=conversation_meta("jack")
+                "message_search",
+                {"keywords": [keyword]},
+                meta=conversation_meta("jack"),
             )
 
 
@@ -928,9 +930,9 @@ async def test_a_search_can_leave_the_context_out() -> None:
 
     assert {entry["message_id"] for entry in whole.data["results"]} == set(ids)
     assert {entry["message_id"] for entry in outside.data["results"]} == set(ids[1:])
-    assert ids[0] not in [
-        entry["message_id"] for entry in outside.data["results"]
-    ], "the kept message is left out"
+    assert ids[0] not in [entry["message_id"] for entry in outside.data["results"]], (
+        "the kept message is left out"
+    )
 
 
 @pytest.mark.asyncio
@@ -1023,7 +1025,9 @@ async def test_a_summary_makes_an_old_message_findable_by_its_words() -> None:
             "message_read", {"message_id": 1}, meta=conversation_meta("jack")
         )
         found = await client.call_tool(
-            "message_search", {"keywords": ["quarterly"]}, meta=conversation_meta("jack")
+            "message_search",
+            {"keywords": ["quarterly"]},
+            meta=conversation_meta("jack"),
         )
 
     assert wrote.data == {"status": "updated", "message_id": 1}
@@ -1056,7 +1060,9 @@ async def test_an_annotation_keeps_the_half_it_did_not_name() -> None:
         )
         tags_only = await client.call_tool("message_read", {"message_id": 1}, meta=meta)
         await client.call_tool(
-            "message_summarize", {"message_id": 1, "summary": "the annual plan"}, meta=meta
+            "message_summarize",
+            {"message_id": 1, "summary": "the annual plan"},
+            meta=meta,
         )
         summary_only = await client.call_tool(
             "message_read", {"message_id": 1}, meta=meta
@@ -1123,7 +1129,10 @@ async def test_a_captured_annotation_lands_on_the_runs_answer_row() -> None:
         ]
 
     assert [row["kind"] for row in rows] == ["tool_call", "user", "tool_call", "answer"]
-    assert (rows[-1]["summary"], rows[-1]["tags"]) == ("the weather answer", "weather,sun")
+    assert (rows[-1]["summary"], rows[-1]["tags"]) == (
+        "the weather answer",
+        "weather,sun",
+    )
     assert all(row["summary"] == "" and row["tags"] == "" for row in rows[:-1])
 
 
@@ -1201,7 +1210,9 @@ async def test_a_read_of_a_conversation_that_was_never_written_creates_nothing()
         )
         with pytest.raises(ToolError, match="no message 1"):
             await client.call_tool(
-                "message_read", {"message_id": 1}, meta=conversation_meta("jack", "ghost")
+                "message_read",
+                {"message_id": 1},
+                meta=conversation_meta("jack", "ghost"),
             )
 
     assert restored.data == {
@@ -1308,9 +1319,7 @@ async def test_a_restore_keeps_the_lists_order_and_not_the_rowids() -> None:
 
     messages = answer.data["messages"]
     assert answer.data["state"] == {"kept": list(reversed(ids))}
-    assert [m.get("_mid") for m in messages[1:]] == [
-        str(mid) for mid in reversed(ids)
-    ]
+    assert [m.get("_mid") for m in messages[1:]] == [str(mid) for mid in reversed(ids)]
     assert [m["content"] for m in messages[1:]] == ["2", "second", "1", "first"]
 
 
@@ -1715,7 +1724,8 @@ async def test_a_recall_does_not_bring_back_a_message_already_kept() -> None:
             client,
             state={"kept": [ids[0], ids[1]]},
             messages=_hold(
-                _saved(ids[0], "user", "trump 工具"), _saved(ids[1], "assistant", "计算")
+                _saved(ids[0], "user", "trump 工具"),
+                _saved(ids[1], "assistant", "计算"),
             ),
         )
 
@@ -1751,7 +1761,8 @@ async def test_a_recall_does_not_bring_back_a_message_the_decision_dropped() -> 
             client,
             state={"kept": [ids[0], ids[1]]},
             messages=_hold(
-                _saved(ids[0], "user", "trump 工具"), _saved(ids[1], "assistant", "计算")
+                _saved(ids[0], "user", "trump 工具"),
+                _saved(ids[1], "assistant", "计算"),
             ),
         )
 
@@ -1891,7 +1902,9 @@ async def test_a_recall_runs_on_a_sentence_when_the_query_has_no_term() -> None:
             screen=Screen(),
         )
     ) as client:
-        ids = await _seed(client, "jack", ("trump first", "计算"), ("工具 second", "测试"))
+        ids = await _seed(
+            client, "jack", ("trump first", "计算"), ("工具 second", "测试")
+        )
         answer = await _rebuild(
             client,
             state={"kept": [ids[2], ids[3]]},
@@ -1959,7 +1972,9 @@ async def test_a_recall_bound_the_grammar_does_not_know_keeps_the_context_and_na
         build_server(
             default_config(),
             embedder=EMBEDDER,
-            ask=Replies('{"keep": [], "recall": {"query": "one", "since": "whenever"}}'),
+            ask=Replies(
+                '{"keep": [], "recall": {"query": "one", "since": "whenever"}}'
+            ),
         )
     ) as client:
         await _seed(client, "jack", ("one", "1"))
@@ -2350,13 +2365,15 @@ async def test_the_second_keep_sees_the_complete_context_kept_then_recalled(
         "the first-keep rows lead, then the recalled ones in hit-rank order"
     )
     assert "trump one" in document
-    assert _LONG_ANSWER in document, "a recalled message travels whole, not as a preview"
+    assert _LONG_ANSWER in document, (
+        "a recalled message travels whole, not as a preview"
+    )
     assert "the current question" in document, "the running row is carried with them"
     assert [m.get("_mid") for m in data["messages"]] == [None, "1", None]
     said = [record.getMessage() for record in caplog.records]
     assert any(
         line.startswith("message_screen_decided")
-        and "offered=3 dropped=2 kept=[\"1\"] status=ok" in line
+        and 'offered=3 dropped=2 kept=["1"] status=ok' in line
         for line in said
     ), said
 
@@ -3020,10 +3037,9 @@ async def test_a_failed_decision_is_logged_with_its_reason(
         await _seed(client, "jack", ("one", "1"))
         answer = await _rebuild(client, state={"kept": [1, 2]})
 
-    assert (
-        "message_select_failed reason=RuntimeError: the model server is down"
-        in [record.getMessage() for record in caplog.records]
-    )
+    assert "message_select_failed reason=RuntimeError: the model server is down" in [
+        record.getMessage() for record in caplog.records
+    ]
     assert "RuntimeError: the model server is down" in answer.data["decision"]
     assert answer.data["state"] == {"kept": [1, 2]}
 
@@ -3077,9 +3093,7 @@ async def test_the_decisions_fields_are_logged(caplog) -> None:
         answer = await _rebuild(client, state={"kept": [1, 2]})
 
     said = [record.getMessage() for record in caplog.records]
-    decided = next(
-        line for line in said if line.startswith("message_select_decided ")
-    )
+    decided = next(line for line in said if line.startswith("message_select_decided "))
     assert "pages=1 in_hand=3 kept=1 " in decided, decided
     assert 'keep=["cur.0"] recall={"query": null, ' in decided, decided
     recall = json.loads(decided.partition("recall=")[2])
@@ -3087,5 +3101,3 @@ async def test_the_decisions_fields_are_logged(caplog) -> None:
     assert any(line.startswith("message_recall_funnel ") for line in said)
     assert any(line.startswith("message_screen_decided ") for line in said)
     assert answer.data["state"] == {"kept": []}
-
-

@@ -472,6 +472,4 @@ async def test_a_watched_subagent_runs_unattended_and_the_watch_sees_it(
 
     assert provider.chats == 3, [len(call) for call in provider.calls]
     assert "subagent_send_message" in provider.tool_names[1], provider.tool_names[1]
-    assert not window.replies, (
-        "a subagent's message is not a run in the maker's window"
-    )
+    assert not window.replies, "a subagent's message is not a run in the maker's window"

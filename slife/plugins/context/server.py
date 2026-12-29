@@ -832,7 +832,9 @@ def build_server(
         policy = current().messages_policy
         runtime = kind_runtime(policy)
 
-        def extend(payload: Any, message_ids: list[int], saved: list[dict[str, Any]]) -> Any:
+        def extend(
+            payload: Any, message_ids: list[int], saved: list[dict[str, Any]]
+        ) -> Any:
             try:
                 state = runtime.decode_state(payload)
             except ValueError as exc:
@@ -950,7 +952,9 @@ def build_server(
         _checked_window(since, until)
         # The applied numbers are the answer's, so a caller pages by the size
         # this call actually used (`page_window`'s convention).
-        size, start = page_window(limit, offset, unset=DEFAULT_MESSAGE_PAGE, cap=MAX_PAGE)
+        size, start = page_window(
+            limit, offset, unset=DEFAULT_MESSAGE_PAGE, cap=MAX_PAGE
+        )
         store = await off_loop(read_store_for, agent, subagent)
         if store is None:
             return {"entries": [], "total": 0, "limit": size, "offset": start}

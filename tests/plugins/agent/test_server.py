@@ -2333,11 +2333,7 @@ async def test_an_interrupted_run_keeps_the_tool_batch_it_finished(
 
     await send(server, "continue")
 
-    sent = [
-        m
-        for m in backend.calls[2][0]
-        if m.role != "system" and not is_opening(m)
-    ]
+    sent = [m for m in backend.calls[2][0] if m.role != "system" and not is_opening(m)]
     called = next(
         m
         for m in sent
@@ -2467,7 +2463,9 @@ async def test_a_cancelled_run_records_the_calls_that_completed(
         # The row and the line are written by the cancelled run's ending;
         # wait for the line rather than racing it with a fixed sleep.
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + 15.0  # timeouts: a test's patience for the written ending
+        deadline = (
+            loop.time() + 15.0
+        )  # timeouts: a test's patience for the written ending
         while loop.time() < deadline:
             if any(
                 record_.getMessage().startswith("run_done ")
@@ -3282,9 +3280,9 @@ async def test_images_are_refused_by_a_model_that_cannot_read_them(
     asked = without_prompt(harness_results(messages, CHECK_NEW_INPUT)[0])
     assert asked == "look"
     assert "data:image" not in asked
-    assert not any(
-        m.role == "user" and not is_opening(m) for m in messages
-    ), "no media message was written for a refused image"
+    assert not any(m.role == "user" and not is_opening(m) for m in messages), (
+        "no media message was written for a refused image"
+    )
 
 
 def carries_an_image(messages) -> bool:
@@ -3361,9 +3359,7 @@ async def test_a_refused_image_does_not_end_the_conversation(context, hub) -> No
     assert answer.data["text"] == "the answer after"
     assert "user:what is this?" in prompts_seen(backend, 1)
     sent = next(
-        m
-        for m in backend.calls[1][0]
-        if m.role == "user" and not is_opening(m)
+        m for m in backend.calls[1][0] if m.role == "user" and not is_opening(m)
     )
     assert sent.content[0]["type"] == "text"
     assert "image not stored" in sent.content[0]["text"]
@@ -3418,9 +3414,7 @@ async def test_a_transient_failure_keeps_the_picture_for_the_retry(
 
     assert answer.data["text"] == "the retry worked"
     retried = next(
-        m
-        for m in backend.calls[-1][0]
-        if m.role == "user" and not is_opening(m)
+        m for m in backend.calls[-1][0] if m.role == "user" and not is_opening(m)
     )
     texts = [
         str(part.get("text") or "")
@@ -3560,9 +3554,7 @@ async def test_a_kept_image_is_a_cabinet_reference_in_the_row(
     await send(server, "and now?")
 
     live = next(
-        m
-        for m in backend.calls[1][0]
-        if m.role == "user" and not is_opening(m)
+        m for m in backend.calls[1][0] if m.role == "user" and not is_opening(m)
     )
     assert isinstance(live.content, list)
     marker = marker_of(live.content)
@@ -4278,9 +4270,7 @@ async def test_a_burst_of_text_deltas_arrives_coalesced(context, hub) -> None:
     assert "".join(event.text for event in deltas) == text
     assert len(deltas) < len(text), "the burst did not coalesce"
     last_text = max(i for i, event in enumerate(seen) if isinstance(event, TextDelta))
-    finished = next(
-        i for i, event in enumerate(seen) if isinstance(event, RunFinished)
-    )
+    finished = next(i for i, event in enumerate(seen) if isinstance(event, RunFinished))
     assert last_text < finished, "a delta leaked past the run's end"
 
 
@@ -5715,9 +5705,7 @@ async def test_a_subagents_prompt_is_its_own_and_says_what_it_is(context, hub) -
 
     named = backend.calls[0][0][0].content
     assert named.startswith("You are researcher, a terminal agent. Be concise.")
-    assert (
-        f"one of {DEFAULT_AGENT}'s subagents — your role is code reviewer." in named
-    )
+    assert f"one of {DEFAULT_AGENT}'s subagents — your role is code reviewer." in named
     assert f"from {DEFAULT_AGENT} or another subagent" in named
     assert backend.calls[1][0][0].content.startswith(f"You are {DEFAULT_AGENT},")
     record = YAML(typ="safe").load(
@@ -6284,9 +6272,7 @@ async def test_a_tools_image_result_reaches_the_model_as_an_attachment(
 
     cfg = with_tool_load(default_config(), "shot")
     holder: dict[str, Any] = {}
-    transports = plugin_transports(
-        cfg, {"cli-server": lambda _settings: media_server}
-    )
+    transports = plugin_transports(cfg, {"cli-server": lambda _settings: media_server})
     transports["agent"] = lambda _settings: holder["agent"]
     hub_server = build_hub(cfg, transports=transports, embedder=StubEmbedder())
     backend = FakeBackend(

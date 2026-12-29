@@ -2100,9 +2100,7 @@ async def test_a_task_compacts_itself_at_the_threshold(
     high = Usage(prompt_tokens=500, completion_tokens=100)
     async with hub:
         built = build(
-            tool_turn(
-                ToolCall(id="c1", name=CHECK_NEW_INPUT, arguments={}), usage=low
-            ),
+            tool_turn(ToolCall(id="c1", name=CHECK_NEW_INPUT, arguments={}), usage=low),
             tool_turn(
                 ToolCall(id="c2", name=CHECK_NEW_INPUT, arguments={}), usage=high
             ),

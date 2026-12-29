@@ -684,9 +684,7 @@ def build_server(
             meta_properties=META_PROPERTIES_ORG if org else META_PROPERTIES,
         )
 
-    def live_tools(
-        task: AgentTask, run: TaskRun, tools: list[Tool]
-    ) -> dict[str, Tool]:
+    def live_tools(task: AgentTask, run: TaskRun, tools: list[Tool]) -> dict[str, Tool]:
         """The live-conversation tools as this run's, paired with the hub's
         declarations.
 
@@ -968,7 +966,9 @@ def build_server(
         # `subagent.j2` for a subagent's task) and uses the common `user.j2`
         # message; the task's description is the run's input.  An empty system
         # prompt produces no message, exactly as for an ordinary conversation.
-        head = opening_messages(task.agent, task.subagent, current, spec, kind="agent_task")
+        head = opening_messages(
+            task.agent, task.subagent, current, spec, kind="agent_task"
+        )
 
         # **A clone, not a share.**  `restore` reads the conversation's
         # live-context list once; the task's own `_context_select` decides on

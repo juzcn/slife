@@ -138,7 +138,9 @@ async def test_a_turn_names_the_client_it_speaks_for(monkeypatch) -> None:
     )
 
     await client.connect()
-    await client.run_message("hi", lambda event: None, images=["data:image/png;base64,AA"])
+    await client.run_message(
+        "hi", lambda event: None, images=["data:image/png;base64,AA"]
+    )
 
     (arguments,) = sent(transport, "send_message")
     assert arguments == {
@@ -404,7 +406,9 @@ async def test_an_answer_without_a_bool_injected_is_refused(monkeypatch) -> None
 
 
 @pytest.mark.asyncio
-async def test_a_transcript_without_messages_is_not_an_empty_history(monkeypatch) -> None:
+async def test_a_transcript_without_messages_is_not_an_empty_history(
+    monkeypatch,
+) -> None:
     """A blank history and a conversation that never ran are different answers.
 
     A name with no history is answered with a real, empty `messages`; a reply

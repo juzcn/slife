@@ -29,9 +29,7 @@ def test_the_payload_is_the_kept_message_ids() -> None:
     state = runtime.fresh_state()
     runtime.on_run_saved(state, [4, 5, 6])
     assert runtime.encode_state(state) == {"kept": [4, 5, 6]}
-    assert runtime.decode_state(runtime.encode_state(state)) == MGState(
-        kept=[4, 5, 6]
-    )
+    assert runtime.decode_state(runtime.encode_state(state)) == MGState(kept=[4, 5, 6])
     assert runtime.decode_state({"kept": [4, 6]}) == MGState(kept=[4, 6])
     assert runtime.decode_state(None) == MGState()
     # Duplicates collapse to their first position.

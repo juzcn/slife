@@ -477,14 +477,14 @@ async def test_a_harness_call_that_never_ran_states_the_unchanged_state() -> Non
 
 
 @pytest.mark.asyncio
-async def test_a_check_new_answer_call_that_never_ran_states_the_unchanged_state() -> None:
+async def test_a_check_new_answer_call_that_never_ran_states_the_unchanged_state() -> (
+    None
+):
     text, ok = await harness_registry().execute(
         ToolCall(id="c1", name=CHECK_NEW_ANSWER, arguments={}, error="bad arguments")
     )
     assert ok is False
-    assert text == (
-        "Error: bad arguments; the run's answer was not recorded"
-    ), text
+    assert text == ("Error: bad arguments; the run's answer was not recorded"), text
 
 
 async def _missing(_name: str) -> CatalogueAnswer:

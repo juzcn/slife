@@ -39,9 +39,7 @@ _trace: contextvars.ContextVar[str] = contextvars.ContextVar(
 
 #: The run a call is serving, as an opaque token.  Empty outside a run: the
 #: same start-up, a poll loop, a call that names no conversation.
-_run: contextvars.ContextVar[str] = contextvars.ContextVar(
-    "slife_log_run", default=""
-)
+_run: contextvars.ContextVar[str] = contextvars.ContextVar("slife_log_run", default="")
 
 
 def describe(agent: str, subagent: str = "") -> str:

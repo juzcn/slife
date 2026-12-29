@@ -1949,9 +1949,7 @@ class SlifeApp(App[None]):
         except Exception as exc:  # noqa: BLE001 - a display read is not fatal
             logger.warning("the live history could not be read: %s", exc)
             return
-        self.post_message(
-            HistorySnapshot(generation, epoch, conversation.messages)
-        )
+        self.post_message(HistorySnapshot(generation, epoch, conversation.messages))
 
     async def on_history_snapshot(self, message: HistorySnapshot) -> None:
         if (

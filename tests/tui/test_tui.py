@@ -1984,9 +1984,7 @@ async def test_a_restored_interrupted_run_reads_as_the_harness_line_not_an_answe
 
     assert "You> one" in text
     assert "run interrupted: cancelled" in text
-    assert "jack> [RUN-INTERRUPTED" not in text, (
-        "the harness's line is not the model's"
-    )
+    assert "jack> [RUN-INTERRUPTED" not in text, "the harness's line is not the model's"
 
 
 async def test_an_unload_note_is_drawn_mid_turn() -> None:
@@ -3786,9 +3784,9 @@ async def test_ctrl_c_does_not_quit_while_a_replys_tail_is_flushed() -> None:
 
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "hi")
-        assert await settled(
-            pilot, lambda: app._run is not None and app._run.done()
-        ), "the reply never came back"
+        assert await settled(pilot, lambda: app._run is not None and app._run.done()), (
+            "the reply never came back"
+        )
         assert app._order, "the entry was finalised before the flush"
 
         await pilot.press("ctrl+c")

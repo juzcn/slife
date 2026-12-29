@@ -119,10 +119,14 @@ def test_the_policy_compacts_with_the_shipped_view_rules() -> None:
         view, {"cur.1"}, ["cur.1", "cur.2"], opening=opening
     ) == (["cur.2"], [])
     shown = MESSAGE_GRANULARITY.compact_view(messages, hidden, opening)
-    assert MESSAGE_GRANULARITY.compact_usage(messages, hidden, 1000, opening) == (
-        context_usage(
-            estimate_messages_tokens([message.to_record() for message in shown]), 1000
-        )[0]
+    assert (
+        MESSAGE_GRANULARITY.compact_usage(messages, hidden, 1000, opening)
+        == (
+            context_usage(
+                estimate_messages_tokens([message.to_record() for message in shown]),
+                1000,
+            )[0]
+        )
     )
 
 

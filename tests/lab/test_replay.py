@@ -801,7 +801,9 @@ async def test_the_report_records_provenance_intervals_and_comparisons(
     provenance = report["provenance"]
     assert provenance["slife_version"]
     assert provenance["trace_version"] == 2
-    assert provenance["policies"]["message_granularity"]["kind"] == "message_granularity"
+    assert (
+        provenance["policies"]["message_granularity"]["kind"] == "message_granularity"
+    )
     assert provenance["policies"]["message_granularity"]["settings"]["ceiling"] == 0.8
     assert (
         provenance["surfaces"]["messages.live_context"]["surface_settings"][

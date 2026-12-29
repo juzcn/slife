@@ -467,9 +467,7 @@ class AgentLoop:
                     )
                 )
                 if wanted.attach:
-                    messages.append(
-                        Message(role="user", content=list(wanted.attach))
-                    )
+                    messages.append(Message(role="user", content=list(wanted.attach)))
                 pair_mids = (
                     self._mid(messages, len(messages) - 2),
                     self._mid(messages, len(messages) - 1),
@@ -1105,9 +1103,7 @@ class AgentLoop:
         """
         return await self._tools.execute(dispatch)
 
-    async def _drain(
-        self, chunks: AsyncIterator[Chunk], observer: RunObserver
-    ) -> None:
+    async def _drain(self, chunks: AsyncIterator[Chunk], observer: RunObserver) -> None:
         """Forward a stream's chunks to the observer, closing it either way.
 
         The `finally` matters on cancellation: an abandoned async generator

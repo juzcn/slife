@@ -542,7 +542,10 @@ def test_the_walks_span_every_home(tmp_path, monkeypatch: pytest.MonkeyPatch) ->
         (jack / "schedule.db").write_bytes(b"")
     register_home(other)
 
-    assert [path.parent.parent.parent.name for path in message_dbs()] == ["mine", "other"]
+    assert [path.parent.parent.parent.name for path in message_dbs()] == [
+        "mine",
+        "other",
+    ]
     # A ledger comes with the home it is in, because the walker is the only
     # thing that knows it: the file name is the same in every home, and a
     # scheduler that has to fire one must do it *in* that home.

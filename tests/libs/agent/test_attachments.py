@@ -238,10 +238,7 @@ def test_the_images_go_on_a_user_message_from_the_run() -> None:
     ]
 
     assert (
-        attachments.inject(
-            messages, ["data:image/png;base64,AAAA"], opening=1
-        )
-        is True
+        attachments.inject(messages, ["data:image/png;base64,AAAA"], opening=1) is True
     )
 
     assert messages[2].content == [
@@ -259,10 +256,7 @@ def test_an_attachment_never_targets_the_fixed_head_message() -> None:
     ]
 
     assert (
-        attachments.inject(
-            messages, ["data:image/png;base64,AAAA"], opening=1
-        )
-        is True
+        attachments.inject(messages, ["data:image/png;base64,AAAA"], opening=1) is True
     )
 
     assert messages[0].content == "the fixed opening message"

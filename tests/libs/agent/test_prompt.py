@@ -312,9 +312,9 @@ def test_a_headless_agents_task_keeps_the_agents_prompt_and_appends_the_task(
     )
 
     assert "Nobody is watching this conversation" in system
-    assert system.rindex("Answer with the tool that reaches whoever asked") < system.rindex(
-        "▸ Agent task"
-    )
+    assert system.rindex(
+        "Answer with the tool that reaches whoever asked"
+    ) < system.rindex("▸ Agent task")
 
 
 def test_the_task_part_is_an_identity_section_not_the_task_input() -> None:

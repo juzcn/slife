@@ -203,9 +203,7 @@ def _draw_assistant(
         if answer_text:
             chat.append_text(answer_text)
         if chat._streaming is not None:
-            chat._tag(
-                chat._streaming, answer_mids if answer_text else (mid,)
-            )
+            chat._tag(chat._streaming, answer_mids if answer_text else (mid,))
     for call in calls:
         result = results.get(call.id)
         if result is not None:
@@ -236,9 +234,7 @@ def _draw_assistant(
             _draw_tool(chat, call, text, mids)
 
 
-def _draw_answer_result(
-    chat: ChatView, text: str, mids: Sequence[str] = ()
-) -> None:
+def _draw_answer_result(chat: ChatView, text: str, mids: Sequence[str] = ()) -> None:
     failed = run_failed_error(text)
     if failed is not None:
         chat.add_note(notes.run_failed(failed), ends_run=True, mids=mids)
@@ -260,9 +256,7 @@ def _draw_orphan(chat: ChatView, result: tuple[str, str, str, int]) -> None:
             return
         interrupted = run_interrupted_reason(text)
         if interrupted is not None:
-            chat.add_note(
-                notes.run_interrupted(interrupted), ends_run=True, mids=mids
-            )
+            chat.add_note(notes.run_interrupted(interrupted), ends_run=True, mids=mids)
             return
     chat.add_note(text, channel=channel, mids=mids)
 

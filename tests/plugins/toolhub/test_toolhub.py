@@ -507,7 +507,14 @@ async def test_a_plugins_tools_arrive_through_a_connection_like_anything_else() 
     the hop leaked into what the model reads.
     """
     async with Client(
-        hub_for(autoload=("message_list", "message_search", "message_summarize", "message_read"))
+        hub_for(
+            autoload=(
+                "message_list",
+                "message_search",
+                "message_summarize",
+                "message_read",
+            )
+        )
     ) as hub:
         listed = await hub.call_tool("list_tools", {})
         reported = await hub.call_tool("servers", {})
@@ -519,7 +526,12 @@ async def test_a_plugins_tools_arrive_through_a_connection_like_anything_else() 
     ours = {
         tool["name"] for tool in listed.data["tools"] if tool["server"] == "context"
     }
-    assert ours == {"message_list", "message_search", "message_summarize", "message_read"}
+    assert ours == {
+        "message_list",
+        "message_search",
+        "message_summarize",
+        "message_read",
+    }
     # Which sources are in the *loaded* list is the operator's list:
     # `context` (this test puts its four on it), `skills-server` (`skill_use` is
     # required) and the hub's own three.  The other plugins are connected and
@@ -1266,7 +1278,12 @@ async def test_a_plugins_tool_is_named_as_itself() -> None:
     async with Client(
         hub_for(
             connected={"fake": lambda settings: upstream_server()},
-            autoload=("message_list", "message_search", "message_summarize", "message_read"),
+            autoload=(
+                "message_list",
+                "message_search",
+                "message_summarize",
+                "message_read",
+            ),
         )
     ) as hub:
         listed = await hub.call_tool("list_tools", {})
