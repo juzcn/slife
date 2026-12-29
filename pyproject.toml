@@ -1,6 +1,6 @@
 [project]
 name = "slife"
-version = "0.1.0"
+version = "0.10.2"
 description = "Terminal-based AI agent"
 readme = "README.md"
 license = "LicenseRef-MITNC-1.0"
