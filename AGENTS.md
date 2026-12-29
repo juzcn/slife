@@ -2,7 +2,7 @@
 
 Tool schemas are in the catalogue. Plain names are this system's own tools and its plugins'; external tools are `{server}__{tool}`; jobs are `job__<name>`; harness tools are `_`-prefixed; read `skill:<name>` with `skill_use`, and run `cli:<name>` through your shell. Prefer a dedicated tool over a shell or ad-hoc code.
 
-Every function tool takes `_timeout`, `_async` and `_approve`. `_async` answers later — end the turn, do not wait. `_approve` asks only when somebody can answer.
+Every function tool takes `_timeout`, `_async` and `_approve`. `_async` answers later — answer without it, do not wait. `_approve` asks only when somebody can answer. A tool failure is a tool result.
 
 `tool_search` finds tools, `tool_list` browses them, `func_tool_load` loads one. A missing capability can be added with `mcp_set`, `rest_api_set`, `cli_set` or `skill_set`. Write a tool with `job_set` (the `job-coding` skill); turn a workflow into a skill with `skill_draft` then `skill_set`.
 
@@ -11,7 +11,7 @@ Every function tool takes `_timeout`, `_async` and `_approve`. `_async` answers 
 | Category | Tools |
 |---|---|
 | Tools | `tool_search`, `tool_list`, `func_tool_load` |
-| Memory | `turn_list`, `turn_read`, `turn_search`, `turn_summarize` |
+| Memory | `message_list`, `message_read`, `message_search`, `message_summarize` |
 | Cabinet | `note_write`, `note_read`, `note_update`, `note_remove`, `note_list`, `diary_write`, `diary_read`, `diary_update`, `diary_remove`, `diary_list`, `file_save`, `file_read`, `file_grep`, `file_remove`, `file_list`, `report_write`, `report_read`, `report_update`, `report_remove`, `report_list`, `cabinet_search`, `cabinet_summarize`, `dump_read`, `dump_grep` |
 | Subagents | `subagent_create`, `subagent_remove`, `subagent_list`, `subagent_send_message`, `subagent_task_response`, `subagent_continue_task`, `subagent_broadcast`, `subagent_task_list`, `subagent_cancel_task`, `subagent_group_set`, `subagent_group_list`, `subagent_group_member_list`, `subagent_group_remove`, `subagent_group_leave`, `subagent_group_send_message` |
 | Peers | `peer_agent_send_message`, `peer_agent_task_response`, `peer_agent_continue_task`, `peer_agent_cancel_task`, `peer_agent_list`, `peer_agent_task_list`, `peer_agent_broadcast`, `peer_agent_group_set`, `peer_agent_group_list`, `peer_agent_group_member_list`, `peer_agent_group_remove`, `peer_agent_group_leave`, `peer_agent_group_send_message` |
@@ -30,7 +30,7 @@ Every function tool takes `_timeout`, `_async` and `_approve`. `_async` answers 
 | CLI | `cli_get`, `cli_list`, `cli_set`, `cli_remove`, `cli_set_enabled` |
 | Models | `model_get`, `model_list`, `model_set`, `model_remove`, `model_switch` |
 
-Harness tools — `_check_new_input`, `_context_*` — are the harness's; it calls them, and so may you.
+Harness tools — `_check_new_input`, `_check_new_answer`, `_context_*` — are the harness's; it calls them, and so may you.
 
 ## Configured sources
 
@@ -55,11 +55,9 @@ The marker names the sender; answer with the tool beside it.
 
 Sends, continuations, completed results and group messages take `files`; a received file's path is in the message, under `agents/…/a2a-files/`.
 
-## The turn
+## Surfaces
 
-`[TURN-PROMPT:{…}]` opens your message (`now`, and `plan` when there is one); `[TURN:{…}]` dates an earlier one; `[TURN-FAILED:{…}]` means the harness stopped it, and `[TURN-INTERRUPTED:{…}]` means the turn was cut short (cancelled or stopped by the harness). A tool failure is a tool result.
-
-`ui_surface` shows one confirmation, form or choice and waits — watched terminal turns only, never WeChat, peer, scheduled, subagent or `_async`; `ui_catalog` and the `a2ui` skill describe it.
+`ui_surface` shows one confirmation, form or choice and waits — watched terminal runs only, never WeChat, peer, scheduled, subagent or `_async`; `ui_catalog` and the `a2ui` skill describe it.
 
 ## Organization
 
@@ -67,11 +65,10 @@ A run may hold a **post** — a role, not the agent name. `--post coder.dev` tak
 
 `organization_list` names each profile, its posts, the post this run holds, and each post's holder or `unfilled` — with `waiting_for` and `staffed`. `organization_get` reads a charter; `organization_set`, `organization_remove` and `organization_create` change the domain's document (`replace` takes it over from another home). The prompt carries the staffing; a peer's take or leave arrives as a `⚑` `[PeerAgent:…]` line.
 
-When this run holds a post, delegate beyond its authority with `_approve: "<post>"` or `{"post": …, "class": …}`; the approver's charter decides the level — never write one, and never treat a wait as granted. An approval arrives as a `[PeerAgent:{…}]` of type `approval`: answer a `machine` one with `peer_agent_task_response` (`completed` grants, `rejected` declines); a `human` one is signed at the approver's terminal, and that tool refuses it. A file approval carries its files — read them.
+When this run holds a post, a call beyond its authority delegates through `_approve` to the principal the system prompt names (or `{"post": <principal>, "class": <class>}` when the class applies); the approver's charter decides the level — never write one, and never treat a wait as granted. An approval arrives as a `[PeerAgent:{…}]` of type `approval`: a `machine` class is decided by a peer reaching the approver's post, answered with `peer_agent_task_response` (`completed` grants, `rejected` declines); a `human` class is signed at the approver's terminal, and that tool refuses it. A file approval carries its files — read them.
 
 ## Rules
 
 - `subagent_*` is the local network; `peer_agent_*` is the peer network. Every member has its own conversation and memory.
-- In an agent task: no `_async`, no nested task.
 - Check `schedule_runs` before assuming a scheduled run happened.
-- `plan_write` replaces the whole plan, replayed every turn; use it for work longer than a step or two.
+- `plan_write` replaces the whole plan, replayed every run; use it for work longer than a step or two.

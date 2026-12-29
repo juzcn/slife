@@ -2,7 +2,7 @@
 
 **This is `slife-tui`'s `submit` with the policy around it, and the policy is
 the whole of the module.**  SDD §5.4 makes `submit` this system's one path for
-"something outside the conversation became a turn in it" — a WeChat message, an
+"something outside the conversation became a run in it" — a WeChat message, an
 agent task's answer, a scheduled run coming due — and the design of that path is
 one sentence: **the window, and only the window.**
 
@@ -10,7 +10,7 @@ one sentence: **the window, and only the window.**
 is served by a window — a terminal or `--headless`, and both attach — so a
 conversation with no window is not a conversation with fewer readers; it is one
 nobody is running.  There used to be a second road for that case (the agent server
-ran the turn anyway, and a window that opened later restored it), and it was
+ran the run anyway, and a window that opened later restored it), and it was
 wrong in the way every fallback is: it made "the window is gone" a *state to
 carry on in*, so work nobody could see went ahead anyway — spending the model,
 advancing a conversation no one was reading, and answering a peer that believed
@@ -19,11 +19,11 @@ it had been heard.  A delivery that cannot be made is now a **hard failure**
 trying to hand over.  None of them carries on as though it had landed.
 
 **A subagent is the one destination that is not a window.**  It is defined as
-never having one (SDD §4.5), so its messages become turns the only way they
+never having one (SDD §4.5), so its messages become runs the only way they
 can: `to_subagent` calls the agent server's `send_message` on the subagent's own
 conversation — the same road the local network takes for every message to a
 member.  That is a second destination by design, not a fallback from the window
-road: the window road runs nothing without a window, and a subagent's turn is
+road: the window road runs nothing without a window, and a subagent's run is
 run by the agent server with `watched=false` because there is nobody to ask.
 
 **Retrying is for the gap, and the gap is seconds.**  An agent's window attaches
@@ -42,14 +42,14 @@ refusal is the one failure that proves nothing was written, because the terminal
 looks its session up before it posts anything; everything else means the words
 may already be down the stream.  That distinction decides *what a retry is worth*
 — a refusal may be tried again, and a call that did not come back may not, since
-repeating it is how one message becomes two turns — and it is spent here rather
+repeating it is how one message becomes two runs — and it is spent here rather
 than passed on: what the callers get is one failure, whose reason is in it.
 
 **One question here is not a hand-over at all.**  `window_attached` asks whether
 a window is showing a conversation, for a caller that must decide *before*
 starting work — a scheduled run whose answer would have nowhere to go.  It takes
 the same road and the same patience for a starting window; what it does not take
-is a message, because a question about a socket should not cost a turn.
+is a message, because a question about a socket should not cost a run.
 
 **And one thing this module hands over is not a message at all.**  A *note*
 (`note_to_window`) is a line the harness has to say and nobody has to answer, so
@@ -193,7 +193,7 @@ async def to_window(
 
     Opened per call and closed after it, the way `slife-wechat` hands one over:
     a hand-over happens once per answer or once per fire rather than once per
-    turn, and a long-lived connection to a plugin that may restart is a
+    run, and a long-lived connection to a plugin that may restart is a
     connection to re-establish.  An injected client is used as it is and left
     open — it belongs to whoever handed it in.
 
@@ -227,7 +227,7 @@ async def note_to_window(
     takes it.**  A message that reached no conversation is a hard failure
     (`hand_over`), because a message *is* work for the conversation; a note is a
     line about the moment it describes (`⚡ jill online`), it is addressed to
-    nobody, and running a turn for one would spend a model call on a fact nobody
+    nobody, and running a run for one would spend a model call on a fact nobody
     has to act on.  So a note no window took is simply dropped, and the caller is
     told `False` rather than sent looking for a second place to put it.
 
@@ -307,7 +307,7 @@ async def window_attached(
                     value = tool_payload(answer).get("attached")
                 except UnreadableAnswer as exc:
                     # A shape this build cannot read is not an answer; saying
-                    # "no window" would turn a broken peer into a missed run.
+                    # "no window" would run a broken peer into a missed run.
                     logger.warning(
                         "the window for %s answered an unreadable shape: %s",
                         agent,
@@ -452,7 +452,7 @@ async def hand_over(
     would be a caller writing this function again.
 
     `images` are `data:` URLs the channel received with the message; they ride
-    the same `submit` and become image parts on the turn they start.
+    the same `submit` and become image parts on the run they start.
 
     **The retry below is for the window's own gap**: an agent's window attaches a
     moment after its stack comes up, and one that lost its attach takes it again
@@ -507,11 +507,11 @@ async def to_subagent(
     refuses.  A subagent is defined as not having a window and never getting
     one, so there is nothing to find; and its answer does not go to a person at
     all.  It goes to its maker, which is a model, and what the maker is handed is
-    a message in *its own* conversation — the member's turn is in the member's
+    a message in *its own* conversation — the member's run is in the member's
     store, where its maker can read it.  SDD §4.5 states that cost and accepts
     it.
 
-    **The turn is run by the agent server, so it is an ordinary turn**: the same
+    **The run is run by the agent server, so it is an ordinary run**: the same
     loop, the same tools, the same store, addressed by the conversation id the
     message named — `send_message(agent=<maker>, subagent=<receiver>)`, which is
     the shape an agent task already has.  `watched` is left False for the reason
@@ -520,24 +520,24 @@ async def to_subagent(
 
     **No progress stream and no deadline.**  A caller with no handler gets none —
     `report_progress` is a silent no-op without a progress token — and this is a
-    caller with nothing to draw.  `timeout=None` on the call because the turn's
+    caller with nothing to draw.  `timeout=None` on the call because the run's
     length is the answer's own business, and `timeout=None` on the *connection*
     because a deadline there is one on every request that crosses it, which for
-    this client is the whole turn (the turn runtime's own `hub()` says the same
+    this client is the whole run (the run runtime's own `hub()` says the same
     thing about the same trap).
 
-    **What comes back is the turn's final text, and it is not a reply.**  A
+    **What comes back is the run's final text, and it is not a reply.**  A
     subagent answers with a tool call of its own — a `task_response`, or a
     `subagent_send_message` — and that call is what reaches the peer; this
-    value is the log line and a test's evidence.  A turn that ends in prose
+    value is the log line and a test's evidence.  A run that ends in prose
     has said nothing to anybody: the harness injects the message it received
-    and does not speak for the member, which is what keeps a turn free to stay
+    and does not speak for the member, which is what keeps a run free to stay
     silent.
 
     **An answer this build cannot read is a hard failure.**  The peer is checked
     when the client is opened, so a same-build server's answer carries `text`;
     anything else is damage or a server this build did not open, and it is
-    raised rather than read as an empty turn.
+    raised rather than read as an empty run.
 
     Raises:
         DeliveryFailed: The agent server could not be reached, so the message did
@@ -579,7 +579,7 @@ async def to_subagent(
             # close is awaiting would pass straight through it and leave the
             # connection open — `CancelledError` is not an `Exception` — and
             # the cancellation still propagates once the close has finished,
-            # so the caller's turn is cancelled as it expected.
+            # so the caller's run is cancelled as it expected.
             await asyncio.shield(close_server(peer))
     # **A shape this build cannot read is a hard failure.**  The client this
     # call uses was checked when it was opened (`open_server` compares the

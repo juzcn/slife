@@ -1,8 +1,8 @@
-"""The TUI probe: a message typed into the window, and the next turn it ends.
+"""The TUI probe: a message typed into the window, and the next answer row.
 
 The TUI server and the agent server are faked here; what is pinned is the
-probe's contract with them — submit on the window's own channel, take the mark
-before it, and answer with the first turn that ends after it.
+probe's contract with them — submit on the window's own channel, take the last
+message id before it, and answer with the first `answer` row stored after it.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ class FakeWindow:
 
 
 class FakeAgent:
-    """The agent server: the turns before the submit, and after it."""
+    """The agent server: the message rows before the submit, and after it."""
 
     def __init__(self, window: FakeWindow, before, after) -> None:
         self.window = window
@@ -49,7 +49,7 @@ class FakeAgent:
     async def call_tool(self, name, arguments, **kwargs):
         assert name == tui.TRANSCRIPT
         # The pre-submit reads are the ones before a submit was accepted.
-        return {"turns": self.after if self.window.succeeded else self.before}
+        return {"messages": self.after if self.window.succeeded else self.before}
 
 
 def install(
@@ -88,22 +88,20 @@ def install(
     return window
 
 
-def a_turn(turn_id: int, answer: str) -> dict:
+def an_answer(message_id: int, answer: str) -> dict:
     return {
-        "turn_id": turn_id,
+        "message_id": message_id,
         "channel": WINDOW_CHANNEL,
-        "messages": [
-            {"role": "user", "content": "do it"},
-            {"role": "assistant", "content": answer},
-        ],
+        "kind": "answer",
+        "message": {"role": "assistant", "content": answer},
     }
 
 
 @pytest.mark.asyncio
-async def test_the_probe_submits_as_the_person_and_returns_the_next_turn(
+async def test_the_probe_submits_as_the_person_and_returns_the_next_answer(
     monkeypatch,
 ) -> None:
-    window = install(monkeypatch, [], [a_turn(1, "the answer")])
+    window = install(monkeypatch, [], [an_answer(1, "the answer")])
 
     result = await tui.probe_tui(default_config(), "tb-1", "do it", timeout=5)
 
@@ -119,14 +117,14 @@ async def test_the_probe_submits_as_the_person_and_returns_the_next_turn(
 
 
 @pytest.mark.asyncio
-async def test_a_turn_that_ended_before_the_submit_is_not_the_answer(
+async def test_an_answer_stored_before_the_submit_is_not_the_reply(
     monkeypatch,
 ) -> None:
-    """The mark is read before the submit; an earlier turn is not the reply."""
+    """The mark is read before the submit; an earlier answer is not the reply."""
     install(
         monkeypatch,
-        [a_turn(7, "the old answer")],
-        [a_turn(7, "the old answer"), a_turn(8, "the new answer")],
+        [an_answer(7, "the old answer")],
+        [an_answer(7, "the old answer"), an_answer(8, "the new answer")],
     )
 
     result = await tui.probe_tui(default_config(), "tb-1", "do it", timeout=5)
@@ -138,7 +136,7 @@ async def test_a_turn_that_ended_before_the_submit_is_not_the_answer(
 @pytest.mark.asyncio
 async def test_a_window_that_attaches_a_moment_late_is_retried(monkeypatch) -> None:
     """A refusal proves nothing was written, so the submit is repeated."""
-    window = install(monkeypatch, [], [a_turn(1, "the answer")], refusals=1)
+    window = install(monkeypatch, [], [an_answer(1, "the answer")], refusals=1)
 
     result = await tui.probe_tui(default_config(), "tb-1", "do it", timeout=10)
 
@@ -158,7 +156,7 @@ async def test_a_window_that_cannot_take_the_message_is_a_probe_failure(
 
 
 @pytest.mark.asyncio
-async def test_no_new_turn_is_a_timeout(monkeypatch) -> None:
+async def test_no_new_answer_is_a_timeout(monkeypatch) -> None:
     install(monkeypatch, [], [])
 
     with pytest.raises(ProbeError, match="no answer"):

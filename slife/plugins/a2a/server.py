@@ -18,7 +18,7 @@ in the code can tell them apart.
 the conversation id is an identity on the **local** network and only there, which is the
 whole of the difference between the two instances of this module.  Everything the
 local one adds is the part a peer without a process needs: a place held for it by
-somebody else (:data:`MEMBER`), a road that is not a window (`run_turn`), and a
+somebody else (:data:`MEMBER`), a road that is not a window (`message_subagent`), and a
 send path that gives the receiver its place before it publishes (`send_message`).
 `SDD` §3.2 and SDD §4.5 are where those are argued.
 
@@ -27,13 +27,13 @@ stands in its place is two roads out of one queue: an inbound message for an
 *agent* is handed to the terminal showing that conversation —
 `slife.libs.harness.handover`, the same queue the person's own typing goes
 into — and one for a subagent, which has no window and never will, is run as a
-turn in its own conversation (`run_turn`).  So there is **one ordering queue
+run in its own conversation (`message_subagent`).  So there is **one ordering queue
 per session** with one writer behind it: it keeps arrival order, and it keeps a
 mesh callback from blocking the MQTT reader loop.
 
 **It carries a second kind of thing, which is not a message at all.**  A
 presence transition — a peer arriving, a peer going — is a *note*: the window
-draws it and nothing else happens, no turn is run and the conversation never
+draws it and nothing else happens, no run is run and the conversation never
 learns of it.  Presence stays out of the inbox for that reason: the roster a
 model can ask for is `peer_agent_list`, and a peer that wants to be answered
 sends a task.
@@ -254,15 +254,15 @@ MAX_QUEUED = 500
 #: that asks the same question in a loop; the agent server asks one at a time.
 MAX_APPROVALS = 16
 
-#: How many subagent turns may be in flight at once.  **The member road submits
-#: a turn instead of awaiting it**, so the next message is in the conversation's
-#: inbox while the current turn runs — which is what `_check_new_input` folds in
+#: How many subagent runs may be in flight at once.  **The member road submits
+#: a run instead of awaiting it**, so the next message is in the conversation's
+#: inbox while the current run runs — which is what `_check_new_input` folds in
 #: at its next iteration, exactly as a window's hand-over does.  This bound keeps
 #: a burst from overrunning the agent server's own inbox (32) and keeps the
 #: shutdown set small; the rest wait in `Session.queue`, which is the arrival
 #: order.  It is not the agent server's constant because a plugin does not import
 #: another plugin's internals: 8 is the smaller number on purpose.
-MAX_MEMBER_TURNS = 8
+MAX_MEMBER_RUNS = 8
 
 
 def marker(
@@ -280,7 +280,7 @@ def marker(
     "type": …}] ``, ``[Agent:{…}] `` or ``[Subagent:{…}] ``; ``from`` names the
     *sending* peer (never the receiver).  ``type`` tells what it is:
     ``task_request`` (an inbound task to answer with the task-response tool —
-    it may take many turns), ``task_input`` (the peer continued an interrupted
+    it may take many runs), ``task_input`` (the peer continued an interrupted
     task; answer the same task id again), ``task_response`` (an auto-delivered
     task result), ``cancel_task`` (the peer withdrew that task — its completion
     bridge died with it, so a response for it is refused: answer with a plain
@@ -311,7 +311,7 @@ def sender_net(session: Session, source: str) -> Net:
     has to be able to tell which one it is reading.**  Its conversation is
     entered by its maker and by a sibling; `[Agent:…]` and `Agent(name)> ` say
     the first, `[Subagent:…]` and `Subagent(name)> ` the second, and the word
-    is stored in the turn's row along with the message, so a rebuilt transcript
+    is stored in the run's row along with the message, so a rebuilt transcript
     gives the same answer.
 
     The agent is the mesh's maker, and `Session.agent` is the maker's name for
@@ -363,14 +363,14 @@ class Session:
 
     **`agent` is the maker and `subagent` the member, which is the conversation id
     every server in this system addresses by** — and which of them a delivery runs a
-    turn for is decided by the second: an agent's conversation is run by its
+    run for is decided by the second: an agent's conversation is run by its
     window, a subagent's by this plugin, because a subagent has none.
     """
 
     agent: str
     #: Which network this member is on.  On the Session rather than passed to
     #: every function, because everything a member says or is told is in *its*
-    #: network's vocabulary — the four tool names, the channel a turn arrived
+    #: network's vocabulary — the four tool names, the channel a run arrived
     #: on, the envelope a message opens with (`Net`).
     net: Net
     mesh: A2AMesh
@@ -381,7 +381,7 @@ class Session:
     #: The other half of this session's conversation id, and empty for an agent's own.
     #: **It is what the member answers as** (`mesh.agent_name` is `subagent or
     #: agent`), so it is also what a delivery that is not the window's has to
-    #: address its turn with (`run_turn`).
+    #: address its run with (`message_subagent`).
     subagent: str = ""
     #: The groups this member knows on this network, loaded from the member's
     #: own groups file — `groups.yaml` for the peer network and
@@ -465,7 +465,7 @@ class Session:
             return
         # The baseline is taken here, under the caller's lock, and not when the
         # task first runs: a call that takes the mesh between the two is an
-        # arrival during the wait, and a baseline read a loop turn later would
+        # arrival during the wait, and a baseline read a loop run later would
         # count it as one that was already there.
         self.departure = asyncio.create_task(self._depart(self.holds))
 
@@ -553,11 +553,11 @@ class Session:
 
         `note` says this line is the harness's rather than anybody's: the writer
         draws it in the window that is showing this agent and goes no further
-        (`slife.libs.harness.handover.note_to_window`), so it is never a turn and never
+        (`slife.libs.harness.handover.note_to_window`), so it is never a run and never
         stored.
 
         `group` says the line arrived in a named group, and is what the writer
-        turns into the group's channel; empty is every other kind of delivery.
+        runs into the group's channel; empty is every other kind of delivery.
         It is part of the queue tuple beside `peer` because the two are what
         the channel is made from and nothing else in the pipeline can recover
         the group from the text (the marker is stripped for display).
@@ -598,7 +598,7 @@ async def _hold_open(ctx: Context) -> None:
     it raises, and `join`'s `finally` takes the agent off the mesh.
 
     **A caller that sent no progress token gets no keepalive**, because
-    `report_progress` is then a silent no-op (`slife.libs.turn.events`): such a window is
+    `report_progress` is then a silent no-op (`slife.libs.agent.events`): such a window is
     still held and still leaves when its stream is cancelled, but nothing here
     can hasten the noticing, and that is a fact about the caller rather than
     something to paper over.
@@ -614,7 +614,7 @@ async def _hold_open(ctx: Context) -> None:
         await ctx.report_progress(tick, None, None)
 
 
-async def run_turn(
+async def message_subagent(
     config: Config,
     agent: str,
     subagent: str,
@@ -623,7 +623,7 @@ async def run_turn(
     *,
     client: Client | None = None,
 ) -> str:
-    """Run one turn in a subagent's conversation, and answer with what it said.
+    """Run one run in a subagent's conversation, and answer with what it said.
 
     The road and its policy are `slife.libs.harness.handover.to_subagent`'s —
     the agent server's `send_message` on the member's own conversation, with
@@ -652,14 +652,14 @@ def _wire(session: Session) -> None:
         # Only TASK_REQUEST messages are tasks (task_id present); a MESSAGE
         # conversation arrives task-less with kind="message" — no completion.
         # The marker's `from` names the sending peer — never the receiver — and
-        # its task id, so the model can attribute the turn and reference the
+        # its task id, so the model can attribute the run and reference the
         # task it is responding to instead of making one up.
         #
         # **Scrubbed first, and the channel is the reason.**  `source` comes off
         # the MQTT wire with nothing having validated it, and it becomes not only
         # the marker's `from` but the *channel* the message is handed over on
         # (`channel_for`), which the window draws verbatim as the bubble prefix
-        # (`slife.tui.widgets.channel_prefix`), which is stored in the turn row
+        # (`slife.tui.widgets.channel_prefix`), which is stored in the run row
         # and which the log lines below name.  A peer calling itself `jill` plus a
         # newline and `✗ offline`, or carrying an ESC, forges lines in every
         # window showing this agent's conversation — the shape `safe_name` exists
@@ -830,7 +830,7 @@ def _wire(session: Session) -> None:
         # every other callback here.  A peer coming online asks the model for
         # nothing: the peer that wants to talk sends a task, and the roster is
         # `peer_agent_list`' answer.  Handing a transition to the conversation
-        # instead spends a whole turn and a context on a fact nobody has to act
+        # instead spends a whole run and a context on a fact nobody has to act
         # on, so presence stays out of the inbox.
         #
         # **And on the local network nothing is drawn at all.**  The cards here
@@ -844,10 +844,10 @@ def _wire(session: Session) -> None:
         # would otherwise hand to a window it does not have.
         if session.net is LOCAL:
             return
-        # **A role change is the organization's news, and it is a turn.**
+        # **A role change is the organization's news, and it is a run.**
         # A classic run has no posts and no delegated `_approve`, so it is not
         # told; a member is, because the prompt's staffing sentence only
-        # re-renders at a turn boundary — a note would leave the leader reading
+        # re-renders at a run boundary — a note would leave the leader reading
         # yesterday's roster until somebody happened to speak to it.
         if event == "post":
             # **The claim is the session home's file**, and this callback runs
@@ -899,16 +899,16 @@ def _wire(session: Session) -> None:
         terminal by the time this runs (`Responder._on_cancel`), so a later
         `task_response` for the id is refused; what the model gets instead is
         this message, and it owes no answer.  The line reaches the conversation
-        the same way every other inbound line does — at the running turn's next
-        boundary, or as a turn of its own.
+        the same way every other inbound line does — at the running run's next
+        boundary, or as a run of its own.
 
-        **Nothing cancels a turn, on either network.**  A peer's turn is in
-        another process and cannot be reached.  A member's turn runs in this one
-        (`run_turn`), which makes an interrupt look possible, but a turn is not
-        a task: one turn can fold in several tasks' messages, a task can outlive
-        the turn that started it, and only the model knows which of them it is
+        **Nothing cancels a run, on either network.**  A peer's run is in
+        another process and cannot be reached.  A member's run runs in this one
+        (`message_subagent`), which makes an interrupt look possible, but a run is not
+        a task: one run can fold in several tasks' messages, a task can outlive
+        the run that started it, and only the model knows which of them it is
         working on.  An interrupt would either miss the work (the task was
-        folded into another turn) or reach work nobody withdrew (another task
+        folded into another run) or reach work nobody withdrew (another task
         folded into this one).  Both networks say the same thing, in the same
         envelope.
 
@@ -929,7 +929,7 @@ def _wire(session: Session) -> None:
     def on_broadcast_event(sender: str, text: str) -> None:
         # **And the third one.**  A broadcast carries the same untrusted sender
         # as everything else on this wire, and it takes the same road into a
-        # channel, a stored turn and a log line.
+        # channel, a stored run and a log line.
         sender = safe_name(sender)
         session.post(
             f"{marker(sender_net(session, sender), sender, type='broadcast')}{text}",
@@ -956,7 +956,7 @@ def _wire(session: Session) -> None:
             )
 
     async def on_group_message(data: dict[str, Any]) -> None:
-        """A group message: learn the roster, then hand the words to the turn.
+        """A group message: learn the roster, then hand the words to the run.
 
         The store is updated before delivery, so a member that missed the
         invitation has the group's name in `group_list` when it answers.  The
@@ -1062,7 +1062,7 @@ def _delivery_failed(
     task is terminal.  A bare message has no later answer of its own, so only a
     task round can wait.
 
-    The two writers — the member's own turn and the window's — had a copy each,
+    The two writers — the member's own run and the window's — had a copy each,
     and they had already drifted in what they logged around the decision.
     """
     logger.error(
@@ -1102,7 +1102,7 @@ async def _approval(
 
     **The approver's charter decides, not the requester.**  No charter cannot
     judge; a `human` class needs an attended post and a person's signature; a
-    `machine` class falls through to the ordinary turn, where the model decides.
+    `machine` class falls through to the ordinary run, where the model decides.
     A signature the window could not take leaves the task pending and parks its
     round, so the next join re-offers it.
     """
@@ -1123,7 +1123,7 @@ async def _approval(
     level = post.level(info.action_class)
     session.mesh.set_approval_level(task_id, level)
     if level != APPROVAL_HUMAN:
-        # A machine class: the ordinary member turn, and the model's answer.
+        # A machine class: the ordinary member run, and the model's answer.
         return False
     if staffing_of(session.agent) != STAFFING_ATTENDED:
         session.settle(
@@ -1187,7 +1187,7 @@ async def _reoffer(
     level = post.level(info.action_class)
     if level != APPROVAL_HUMAN:
         # A restored machine class has no live round to answer it and no model
-        # turn without a window; its requester's `task_list` names it unknown.
+        # run without a window; its requester's `task_list` names it unknown.
         return False
     if staffing_of(session.agent) != STAFFING_ATTENDED:
         return False
@@ -1224,26 +1224,26 @@ async def _drain(
     """Hand over what the mesh delivers, one message at a time, in order.
 
     **Two kinds of thing take this one queue, and that is the point of it.**  A
-    message is a turn somewhere — in the conversation the window is running
+    message is a run somewhere — in the conversation the window is running
     (`slife.libs.harness.handover.hand_over`: the window, and nothing else) or, when it is
-    addressed to a subagent, in *that* conversation, run here (`run_turn`) — and
+    addressed to a subagent, in *that* conversation, run here (`message_subagent`) — and
     a note is drawn in a window and nowhere else.  Sharing the queue is what
     keeps them in arrival order with each other — a peer's arrival line lands
-    between the two turns it happened between — and one writer is what keeps a
+    between the two runs it happened between — and one writer is what keeps a
     mesh callback off the MQTT reader's stack.
 
-    **A member's turn is submitted, not awaited.**  The writer starts the turn
+    **A member's run is submitted, not awaited.**  The writer starts the run
     as a task and reads the next arrival, so the next `send_message` is in the
-    conversation's inbox while the current turn runs — which is exactly what
+    conversation's inbox while the current run runs — which is exactly what
     `_check_new_input` folds in at its next iteration, the same way a window's
-    hand-over does.  `MAX_MEMBER_TURNS` bounds what is in flight; the rest wait
+    hand-over does.  `MAX_MEMBER_RUNS` bounds what is in flight; the rest wait
     here, which is the arrival order.
 
-    **The client is shared by those turns**, when the build did not inject one,
+    **The client is shared by those runs**, when the build did not inject one,
     for the same reason the window's client is: one connection is what keeps the
     queue's order at the agent server, and one connection is what the cut-in
     needs.  It is opened lazily and dropped after a failed call, so the next
-    turn reconnects rather than reusing a dead one.
+    run reconnects rather than reusing a dead one.
 
     **A delivery that fails is an error, and the message is not carried on
     anywhere.**  There is no second road for it (`slife.libs.harness.handover`), so a peer's
@@ -1263,10 +1263,10 @@ async def _drain(
     no later answer of its own, so it is still settled: the peer's only choice
     is whether to re-send it.
 
-    **A member's turn is delivered to its conversation, and the harness does
-    not speak for the member.**  The inbound message becomes a turn there
-    (`run_turn`); a reply is the member's own `subagent_send_message` or
-    `task_response` call, and a turn that ends in prose ends there.  The
+    **A member's run is delivered to its conversation, and the harness does
+    not speak for the member.**  The inbound message becomes a run there
+    (`message_subagent`); a reply is the member's own `subagent_send_message` or
+    `task_response` call, and a run that ends in prose ends there.  The
     harness injects what arrived; it does not answer for the member.
 
     **A message that cannot be delivered must not take the writer with it.**
@@ -1276,15 +1276,15 @@ async def _drain(
     writer that no longer exists.  So each message is guarded on its own and a
     failure is logged and dropped, and the loop goes on to the next.
     """
-    #: The one agent-server connection this writer's member turns share, when
+    #: The one agent-server connection this writer's member runs share, when
     #: the build did not inject one.  Lazily opened, and replaced after a
     #: failed call rather than reused.
     member_client: Client | None = agent_client
     member_client_ours = False
     member_client_lock = asyncio.Lock()
-    #: The member turns currently running.  Each removes itself in its own
+    #: The member runs currently running.  Each removes itself in its own
     #: `finally`; the writer caps the set and cancels it on teardown.
-    member_turns: set[asyncio.Task] = set()
+    member_runs: set[asyncio.Task] = set()
 
     async def ensure_member_client() -> Client:
         """The shared agent-server connection, opened once and on demand."""
@@ -1319,14 +1319,14 @@ async def _drain(
             with contextlib.suppress(Exception):
                 await close_server(client)
 
-    async def member_turn(
+    async def member_run(
         text: str, peer: str, channel: str, task_id: str, kind: str
     ) -> None:
-        """One member's turn, submitted without holding the writer."""
+        """One member's run, submitted without holding the writer."""
         try:
             try:
                 client = await ensure_member_client()
-                said = await run_turn(
+                said = await message_subagent(
                     config,
                     session.agent,
                     session.subagent,
@@ -1336,16 +1336,16 @@ async def _drain(
                 )
                 if kind == "message":
                     # A bare message owes its sender no answer, so its round
-                    # ends once the turn was taken — **after** `run_turn`, so a
+                    # ends once the run was taken — **after** `message_subagent`, so a
                     # `DeliveryFailed` below can still settle it REJECTED.  Settled
                     # first, the refusal came back "already resolved" and the
                     # peer was acknowledged for a message no conversation took.
                     session.settle(task_id, mesh.COMPLETED)
                 # The length and not the words: the member's answer is its
                 # own, and what it says to its maker is the reply it sends
-                # (`run_turn`).  This line is the evidence that the turn ran.
+                # (`message_subagent`).  This line is the evidence that the run ran.
                 logger.info(
-                    "a2a_turn_answered agent=%s peer=%s chars=%d",
+                    "a2a_run_answered agent=%s peer=%s chars=%d",
                     describe((session.agent, session.subagent)),
                     peer,
                     len(said),
@@ -1354,16 +1354,16 @@ async def _drain(
                 _delivery_failed(session, task_id, kind, exc, peer=peer, text=text)
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # noqa: BLE001 - one bad turn must not end the writer
+            except Exception as exc:  # noqa: BLE001 - one bad run must not end the writer
                 # **Not fatal, and the difference is this agent's whole mesh.**
-                # A turn that failed is one message dropped, and the round is
+                # A run that failed is one message dropped, and the round is
                 # settled so the peer learns it — the acknowledgment stopped
                 # its ladder, so nothing else would tell it.  A *transport*
-                # failure replaces the connection too, because the next turn is
+                # failure replaces the connection too, because the next run is
                 # what finds out whether it healed.  A `ToolError` is the agent
-                # server answering — the turn ran and failed — and the link is
+                # server answering — the run ran and failed — and the link is
                 # fine: dropping it here closes the connection every other
-                # in-flight member turn on this session is still using.
+                # in-flight member run on this session is still using.
                 logger.exception(
                     "a2a_delivery_failed agent=%s peer=%s — that message dropped",
                     describe((session.agent, session.subagent)),
@@ -1371,7 +1371,7 @@ async def _drain(
                 )
                 if not isinstance(exc, ToolError) and kind != "message":
                     # **A call that did not come back may have landed.**  A
-                    # `ToolError` is the server's own answer — the turn ran and
+                    # `ToolError` is the server's own answer — the run ran and
                     # failed — while every other exception is a broken link
                     # whose write may already be down the stream.  Only the
                     # first may be settled as a rejection; the second leaves
@@ -1387,12 +1387,12 @@ async def _drain(
                     session.settle(
                         task_id,
                         mesh.REJECTED,
-                        "the agent's harness failed before the turn could run",
+                        "the agent's harness failed before the run could run",
                     )
                 if not isinstance(exc, ToolError):
                     await drop_member_client()
         finally:
-            member_turns.discard(asyncio.current_task())
+            member_runs.discard(asyncio.current_task())
 
     #: One held delivery, retried ahead of the queue.  A window that is away is
     #: not a reason to settle the peer's task; the writer waits for it, and the
@@ -1410,7 +1410,7 @@ async def _drain(
                         # window.**  Presence is what these lines are — a peer
                         # arriving, a peer going — and the roster a subagent can
                         # ask for is `subagent_list`, so drawing one for it would
-                        # be a turn spent on a fact nobody here has to act on;
+                        # be a run spent on a fact nobody here has to act on;
                         # and it cannot be drawn in its maker's window either,
                         # which is where it would read as the harness telling
                         # somebody their own subagent is online.  Dropped, and
@@ -1422,7 +1422,7 @@ async def _drain(
                         )
                         continue
                     # A harness line for whoever is looking, and that is the
-                    # whole of where it goes: a note is not a turn anybody runs,
+                    # whole of where it goes: a note is not a run anybody runs,
                     # and it is not retried (a `✗ offline` that arrives after
                     # the window has moved on is worth less than silence).
                     if (
@@ -1435,7 +1435,7 @@ async def _drain(
                             "a2a_note_no_window agent=%s line=%s", session.agent, what
                         )
                     continue
-                # **An approval is resolved before it becomes a turn.**  The
+                # **An approval is resolved before it becomes a run.**  The
                 # approver's charter decides: no charter or a `human` class is
                 # settled here (a person signs, or the request is refused); a
                 # `machine` class falls through to the ordinary delivery, where
@@ -1454,21 +1454,21 @@ async def _drain(
                     else channel_for(sender_net(session, peer), peer)
                 )
                 if session.subagent:
-                    # **Wait for a slot, not for the turn.**  The queue holds
-                    # the rest; this is the only backpressure.  Each turn is
+                    # **Wait for a slot, not for the run.**  The queue holds
+                    # the rest; this is the only backpressure.  Each run is
                     # submitted while the ones before it may still be running,
                     # so the agent server's `_check_new_input` finds the next
                     # message waiting at its next iteration.
-                    while len(member_turns) >= MAX_MEMBER_TURNS:
+                    while len(member_runs) >= MAX_MEMBER_RUNS:
                         await asyncio.wait(
-                            set(member_turns),
+                            set(member_runs),
                             return_when=asyncio.FIRST_COMPLETED,
                         )
                     task = asyncio.create_task(
-                        member_turn(text, peer, channel, task_id, kind),
-                        name=f"a2a-turn-{session.subagent}",
+                        member_run(text, peer, channel, task_id, kind),
+                        name=f"a2a-run-{session.subagent}",
                     )
-                    member_turns.add(task)
+                    member_runs.add(task)
                     continue
                 try:
                     await hand_over(
@@ -1530,11 +1530,11 @@ async def _drain(
                 )
     finally:
         # **Cancellation is what a session teardown looks like.**  The writer is
-        # cancelled by `drop_session`/the lifespan; the turns it submitted are
+        # cancelled by `drop_session`/the lifespan; the runs it submitted are
         # its children and must go with it, and the client this writer opened
         # must be closed.  The tasks remove themselves from the set, so the
         # snapshot is what is still running.
-        ending = list(member_turns)
+        ending = list(member_runs)
         for task in ending:
             task.cancel()
         if ending:
@@ -1554,7 +1554,7 @@ def build_server(
 
     **Three seams, and every one is a peer**: the window and the agent server,
     which are the two places a message can be handed to (`slife.libs.harness.handover` for
-    the first, `run_turn` for the second), and the config source.  A test wires
+    the first, `message_subagent` for the second), and the config source.  A test wires
     recorder versions of the peers over the in-memory transport and drives the
     mesh's callbacks directly; there is no seam for the mesh itself, because the
     mesh is the thing under test and a broker is what a test would need to
@@ -2056,8 +2056,8 @@ def build_server(
         would hand another home's message to this one's window, which the tui
         refuses with `a2a_delivery_unreachable` while the peer is told nothing.
         The shape is `slife.plugins.wechat.server.Wechat._spawn_in_home`'s, for the
-        same reason.  It is the same fact for a subagent's turn: `run_turn` opens
-        its own client inside this, so the agent server writes the turn into the
+        same reason.  It is the same fact for a subagent's run: `message_subagent` opens
+        its own client inside this, so the agent server writes the run into the
         store of the home the member is in.
         """
         with in_home(root):
@@ -2197,7 +2197,7 @@ def build_server(
         connections that only mean something together.  The writer goes first,
         because it is what delivers what the mesh hands it — nothing new is taken
         on — and it is cancelled rather than asked to finish, which is what a
-        forced cleanup means for a session that happens to be mid-turn.  Then the
+        forced cleanup means for a session that happens to be mid-run.  Then the
         connections are retired: `disconnect` publishes the offline card, which is
         how a broker stops advertising a name nobody holds.  The entry is dropped
         last, so a caller arriving in between finds something coherent rather than
@@ -2489,7 +2489,7 @@ def build_server(
         **A message that is not a document this build reads is named and
         skipped, and the last good cache stays.**  The subscriber is the only
         party that sees the broker's copy; emptying the cache on damage would
-        turn one bad publish into every home's config refusing to load, and
+        run one bad publish into every home's config refusing to load, and
         serving the damaged bytes would be worse.  A cleared retained message
         (an empty payload) is different: it means the domain has no document,
         so the cache goes and the next read names the topic.
@@ -3037,8 +3037,8 @@ def build_server(
         answers `forgotten: false` rather than refusing anything.
 
         **Nothing is asked of the member and nothing waits for it.**  Whether its
-        conversation is mid-turn or idle, the removal it is part of has already
-        been decided by the agent that owns it: the turn in flight dies with the
+        conversation is mid-run or idle, the removal it is part of has already
+        been decided by the agent that owns it: the run in flight dies with the
         session (`drop_session`), which is what a *forced* cleanup means and why
         this is not a message to the member.
 
@@ -3224,7 +3224,7 @@ def build_server(
         role, and a subagent keeps the classic branch.  The pair is read before
         `speaker` collapses the remote network's caller to its maker, so a
         subagent's call cannot rewrite the maker's claim — its prompt, card and
-        approval rules — from a worker's turn.
+        approval rules — from a worker's run.
         """
         agent, subagent = conversation_of_call(ctx)
         if subagent:
@@ -3369,7 +3369,7 @@ def build_server(
                 with contextlib.suppress(Exception):
                     await session.mesh.cancel_task(target, task_id)
                 raise
-            except Exception as exc:  # noqa: BLE001 - the gate's refusal, not the turn's
+            except Exception as exc:  # noqa: BLE001 - the gate's refusal, not the run's
                 if durable is not None:
                     with contextlib.suppress(Exception):
                         await asyncio.to_thread(
@@ -3706,7 +3706,7 @@ def build_server(
                 "of this run. `post` is `POST.PROFILE` (for example "
                 "`coder.dev`); a bare post uses the home's only profile. The "
                 "prompt, the card, the roster and `_approve` follow the new "
-                "role from the next turn. `peer_agent_leave_post` is how a run "
+                "role from the next run. `peer_agent_leave_post` is how a run "
                 "clocks off."
             ),
             meta=FOR_THE_MODEL,
@@ -3716,7 +3716,7 @@ def build_server(
 
             `post` is `POST.PROFILE` (for example `coder.dev`); a bare post
             uses the home's only profile.  The claim records the role, so the
-            next turn's prompt, card, roster and approval rules follow — the
+            next run's prompt, card, roster and approval rules follow — the
             name, the conversation and its memory do not move.
             `peer_agent_leave_post` is the way back to no post.
 
@@ -3741,7 +3741,7 @@ def build_server(
             description=(
                 "Clock off: leave the post this run holds and return to no "
                 "post. The claim is cleared, the card advertises no role, and "
-                "the next turn's prompt, `_approve` schema and approval rules "
+                "the next run's prompt, `_approve` schema and approval rules "
                 "are the defaults again."
             ),
             meta=FOR_THE_MODEL,
@@ -3975,7 +3975,7 @@ def build_server(
         listed member `offline` only says that nothing is listening for it yet.
 
         **On the local network the roster is the maker's subagents, awake or
-        not**, and that is the difference the vocabulary turns on: a member with
+        not**, and that is the difference the vocabulary runs on: a member with
         no card is not a peer that left, it is one nothing has woken yet, and a
         message to it wakes it (`place_for`) — so it is listed rather than
         waiting for a first send to appear.  The names come from the same look
@@ -4533,7 +4533,7 @@ def build_server(
     ) -> dict[str, Any]:
         """Send a message to every other member of a group you belong to.
 
-        **A reply is this call**: ending a turn sends nothing.  The sender is
+        **A reply is this call**: ending a run sends nothing.  The sender is
         never one of the recipients.  Delivery is fire-and-forget — no task,
         no completion — so a member that is not listening now may miss it; use
         the direct send tool when you need an answer.  A group whose only
@@ -4642,7 +4642,7 @@ def _ensure_windows_selector_loop() -> None:
 #: the holes below are where each of them says which thing it is.
 _TOOL_TEXTS: dict[str, str] = {
     SEND_MESSAGE: (
-        "Send a message to {them}. **A reply is this call**: ending a turn\n"
+        "Send a message to {them}. **A reply is this call**: ending a run\n"
         "sends nothing to the other side.\n"
         "\n"
         "`message_type` selects the kind: 'task_request' (default) asks for work\n"
@@ -4780,7 +4780,7 @@ _TOOL_TEXTS: dict[str, str] = {
     GROUP_SEND_MESSAGE: (
         "Send a message to every other member of a group you belong to.\n"
         "\n"
-        "**A reply is this call**: ending a turn sends nothing. You are never one of\n"
+        "**A reply is this call**: ending a run sends nothing. You are never one of\n"
         "the recipients. A group whose only member is you is empty, and a send\n"
         "there is refused.\n"
         "\n"
@@ -4816,7 +4816,7 @@ _TOOL_TEXTS: dict[str, str] = {
 #: wire that carries them is the operator's fact and the plugin's
 #: (`slife.libs.host.config.REMOTE` argues the line).  `section` is the one
 #: exception and it has to be — it names the key a person writes in
-#: `slife.yaml` to turn the network on.
+#: `slife.yaml` to run the network on.
 _NET_WORDS: dict[str, dict[str, str]] = {
     REMOTE.key: {
         "them": "another peer agent",

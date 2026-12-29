@@ -1,20 +1,20 @@
 """The window, as somewhere another process can put a message.
 
 **Why this exists at all.**  A message that arrives on another channel — WeChat,
-another agent — has to become a turn of this conversation *and* be visible in the
+another agent — has to become a run of this conversation *and* be visible in the
 terminal showing it.  The conversation is reachable from anywhere (`slife.plugins.agent`
-addresses it by name), but the *sight* of it is a client's: a turn's events reach
-the client that asked for that turn, so a message delivered by a plugin runs and
+addresses it by name), but the *sight* of it is a client's: a run's events reach
+the client that asked for that run, so a message delivered by a plugin runs and
 is answered while the window that is watching shows nothing.
 
 **Two things reach a window, and they are two kinds of hand-over.**  The first is
 a *message*: it goes *to the window* and becomes the one thing a window already
 knows how to handle — something the person typed.  It is submitted to the
 conversation the moment the window takes it, exactly as the person's own typing
-is (`slife.tui.app`), and it is drawn either as its own turn or — when it
-arrives while a turn is running — as a line inside that turn.  The second is a
+is (`slife.tui.app`), and it is drawn either as its own run or — when it
+arrives while a run is running — as a line inside that run.  The second is a
 *note*: a line the harness has to say and nobody has to answer — a peer came
-online, a turn was cancelled — so it is drawn where every such line is drawn
+online, a run was cancelled — so it is drawn where every such line is drawn
 (`ChatView.add_note`, `slife.libs.harness.notes`) and the conversation never learns of
 it.  Same stream, same acknowledgement, one branch at the far end.
 
@@ -33,7 +33,7 @@ window calls `attach` when it mounts and holds it for its life; the plugin pushe
 each handed-over message down that call as a progress notification, and the
 window's handler hands it to `deliver` — the same method its own typing goes
 through.  There is deliberately **no inbox to poll**: SDD §9.1 records why that
-seam went, since a message that becomes a turn in the window is worth more than
+seam went, since a message that becomes a run in the window is worth more than
 one that becomes a row somewhere else.  Holding the call open is also what
 makes a session self-cleaning — a window that dies takes its stream with it,
 which cancels the handler behind it, which is the detach.
@@ -60,7 +60,7 @@ withdrawn rather than delivered late.  What is *not* done is a window taking a
 message and then acknowledging it: that variant buys a truer sentence at the
 cost of a new way to run the same words twice, since an acknowledgement that
 lands after a `submit` gave up leaves a message that still runs.  Duplicating a
-turn is the failure the acknowledgement exists to prevent.
+run is the failure the acknowledgement exists to prevent.
 """
 
 from __future__ import annotations
@@ -83,9 +83,9 @@ from slife.libs.plugin.vocabulary import (
     ATTACHED,
     NO_WINDOW,
     NOTE,
+    RUN,
     SIGN,
     SUBMIT,
-    TURN,
     WINDOW_CHANNEL,
     Handover,
     encode,
@@ -143,7 +143,7 @@ class WindowSession:
         self,
         text: str,
         channel: str,
-        kind: str = TURN,
+        kind: str = RUN,
         images: tuple[str, ...] = (),
     ) -> tuple[Handover, asyncio.Future[None]]:
         """Queue a hand-over, and answer with it and the caller that will wait."""
@@ -279,7 +279,7 @@ async def _push(ctx: Context, session: WindowSession) -> None:
     is current *when it is called*, so a context stashed in server state and used
     from `submit`'s task would push into the submitter's own stream.  Reported
     from inside this handler, the token is this call's, which is the same thing
-    `ProgressObserver` does for a turn (`slife.plugins.agent.server`).
+    the agent server's run observer does for a run.
     """
     in_flight: tuple[Handover, asyncio.Future[None]] | None = None
     try:
@@ -336,7 +336,7 @@ def build_server(_config: Config | None = None) -> FastMCP:
         and the part that must not be written twice is the `finally`: a
         cancellation landing between the push answering and this task resuming
         leaves a failure on the future with nobody to read it, and `asyncio`
-        reports that at collection time as a warning about a turn that failed for
+        reports that at collection time as a warning about a run that failed for
         a reason the log line cannot name.
         """
         session = windows.showing(agent)
@@ -361,7 +361,7 @@ def build_server(_config: Config | None = None) -> FastMCP:
         finally:
             # A caller that gave up — a cancelled call, a dropped client — takes
             # its message back out with it, so that a retry is a retry and not a
-            # second turn.  False means the push got there first and the words are
+            # second run.  False means the push got there first and the words are
             # already written.
             if session.abandon(handover.ticket):
                 logger.debug(
@@ -383,7 +383,7 @@ def build_server(_config: Config | None = None) -> FastMCP:
         progress notification on this call, and the caller must have supplied a
         progress handler, since `report_progress` is a silent no-op without one
         and a window that sent none would be handed nothing while every `submit`
-        still succeeded (`slife.libs.turn.events`).
+        still succeeded (`slife.libs.agent.events`).
 
         Ending the call detaches — a window that quits, crashes or is killed takes
         its stream with it, and this server notices by the handler being
@@ -409,7 +409,7 @@ def build_server(_config: Config | None = None) -> FastMCP:
         scheduled run asks it before starting work, because an answer no window
         could receive is work nobody gets: `false` makes the run `missed`
         rather than started.  It is a tool rather than something a caller infers
-        from `submit` because asking by handing over a message would run a turn
+        from `submit` because asking by handing over a message would run a run
         — a model call to answer a question about a socket.
 
         Args:
@@ -427,14 +427,14 @@ def build_server(_config: Config | None = None) -> FastMCP:
         """Hand an agent's window a message to treat as something the person typed.
 
         The window submits it to the conversation immediately — not behind a
-        queue of its own — so a message that arrives while a turn is running is
-        folded into that turn at its next iteration boundary, and its answer
-        appears in the transcript as any other turn's does.
+        queue of its own — so a message that arrives while a run is running is
+        folded into that run at its next iteration boundary, and its answer
+        appears in the transcript as any other run's does.
 
         **Returning is the acknowledgement**, and it is the *write*: when this
         returns, the words are on their way down the stream that window is
         holding, and this server will not hand them to anybody else. What the
-        turn then did with them is in the conversation's record.
+        run then did with them is in the conversation's record.
 
         Args:
             agent: Whose conversation this belongs to — the session the message
@@ -444,30 +444,30 @@ def build_server(_config: Config | None = None) -> FastMCP:
                 that annotates its messages puts its marker in this string, and
                 the window neither reads nor alters it.
             channel: Where they came in from: the caller's own key, which becomes
-                the turn's channel (`slife.plugins.agent`) and the bubble the line wears.
+                the run's channel (`slife.plugins.agent`) and the bubble the line wears.
             images: `data:` URLs of images the channel received with the message;
-                they travel on to the turn's `send_message(images=…)`.
+                they travel on to the run's `send_message(images=…)`.
 
         Raises:
             ToolError: If no window is showing that agent — which is the same
                 thing this system says for any missing peer, arriving here as
                 "nobody is looking at that conversation".
         """
-        await _hand_over(agent.strip(), text, channel, TURN, tuple(images or ()))
+        await _hand_over(agent.strip(), text, channel, RUN, tuple(images or ()))
 
     @mcp.tool(name=NOTE)
     async def note(agent: str, text: str) -> None:
-        """Hand an agent's window a line to draw — no turn, no model, no record.
+        """Hand an agent's window a line to draw — no run, no model, no record.
 
         **A note is the harness talking, not a channel.**  It reaches the window
         as `add_note` does (`slife.libs.harness.notes`), in the same bracket every other
         harness line wears, and the conversation never learns of it: nothing is
         queued, nothing runs, and nothing is stored — so a peer coming online
-        costs no model call and leaves no trace in the turn log, which is exactly
+        costs no model call and leaves no trace in the run log, which is exactly
         what it is worth.
 
         It is acknowledged like a `submit` and refused like one, because it takes
-        the same road: the window's own stream, in arrival order with the turns.
+        the same road: the window's own stream, in arrival order with the runs.
         What is *not* here is the fallback a message has — see
         `slife.libs.harness.handover.note_to_window` — since a line for whoever is looking
         has nowhere else to go.

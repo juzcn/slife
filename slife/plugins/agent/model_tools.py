@@ -1,6 +1,6 @@
 """The `model_*` tools: the model config, edited where it is resolved.
 
-The four model config tools live in the process that turns the provider table
+The four model config tools live in the process that runs the provider table
 and its `default:` into a conversation's model — the edit and the read that
 honours it are one process, so a switch needs no reload protocol between them
 ("哪个 plugin 用，哪个 plugin 管").  The hub reaches them because this server is one of
@@ -192,7 +192,7 @@ def register_tools(mcp: FastMCP, core: AgentCore) -> None:
             raise ToolError(str(exc)) from exc
 
         # **No `limit`/`offset`, and the bound is what decides it.**  Every other
-        # listing here answers a log — turns, runs — which grows for as long as
+        # listing here answers a log — runs, runs — which grows for as long as
         # the system is used, so it pages.  This one answers the config file: a
         # handful of models an operator wrote down, read whole in a fraction of
         # the token budget, where a page would be two arguments the model has to
@@ -457,7 +457,7 @@ def register_tools(mcp: FastMCP, core: AgentCore) -> None:
 
         Writes `providers.default:` in the config file, and moves every
         conversation this server is holding onto it: each keeps its history and
-        runs on the new model from its next turn. That is what makes it the way
+        runs on the new model from its next run. That is what makes it the way
         out of a model that has stopped answering. The model must be one the
         config defines.
 
@@ -466,7 +466,7 @@ def register_tools(mcp: FastMCP, core: AgentCore) -> None:
 
         Returns:
             `default` (the new active ref), `previous`, and `moved` (how many
-            conversations this server moved from their next turn).
+            conversations this server moved from their next run).
         """
         provider, model = _model_ref(ref)
         ref = f"{provider}/{model}"
@@ -516,8 +516,8 @@ def register_tools(mcp: FastMCP, core: AgentCore) -> None:
         # process, which is the argument that puts these four tools on the
         # agent server at all.
         #
-        # From the next turn, never mid-turn.  `loop_for` resolves the backend
-        # once, when a turn starts, so a turn already in flight finishes on the
+        # From the next run, never mid-run.  `loop_for` resolves the backend
+        # once, when a run starts, so a run already in flight finishes on the
         # model it began on — and the record of what answered it was taken at
         # that same boundary (`Outcome.model`).  Everything the conversation
         # reaches its model with moves, images included: `accepts_images` is

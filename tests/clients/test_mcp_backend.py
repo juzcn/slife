@@ -16,9 +16,9 @@ from fastmcp import Client
 
 from slife.clients.model import MCPBackend
 from slife.libs.model.base import Chunk, Finish, Streamer, ToolCallDelta
-from slife.libs.turn.loop import AgentLoop
-from slife.libs.turn.messages import Message, ToolCall, ToolSpec
-from slife.libs.turn.tools import Tool, ToolRegistry
+from slife.libs.agent.loop import AgentLoop
+from slife.libs.agent.messages import Message, ToolCall, ToolSpec
+from slife.libs.agent.tools import Tool, ToolRegistry
 from slife.plugins.llm.server_common import build_llm_server
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
@@ -203,16 +203,23 @@ async def test_the_agent_loop_runs_over_mcp() -> None:
             yield Finish("stop")
 
     server = build_llm_server(name="agent", streamer=two_turn_streamer)
-    messages: list[Message] = []
+    messages: list[Message] = [Message(role="user", content="what is 6*7?")]
 
     async with Client(server) as client:
         loop = AgentLoop(MCPBackend(client, "m"), registry())
-        result = await loop.run_turn(messages, "what is 6*7?")
+        result = await loop.run(messages)
 
     assert result.text == "It is 42."
     assert result.iterations == 2
-    assert [m.role for m in messages] == ["user", "assistant", "tool", "assistant"]
+    assert [m.role for m in messages] == [
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+        "tool",
+    ]
     assert messages[2].content == "42"
+    assert messages[4].content == "It is 42."
     assert calls["n"] == 2
 
 

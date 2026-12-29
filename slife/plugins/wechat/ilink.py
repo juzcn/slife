@@ -3,7 +3,7 @@
 WeChat opens no API to a program.  What exists is a hosted bridge — iLink's
 ClawBot endpoints on `ilinkai.weixin.qq.com` — and this module is the whole of
 what slife knows about it: the headers a request carries, the six endpoints
-behind them, the QR handshake that turns a phone into a token, the long poll
+behind them, the QR handshake that runs a phone into a token, the long poll
 that token buys, and the envelopes that mean something other than what their
 status code says.
 
@@ -561,7 +561,7 @@ class IlinkClient:
     """One bot's session: the token, the cursor, and the calls made over them.
 
     The QR handshake is driven by `slife-wechat` rather than by this class —
-    the login is a *turn*'s worth of waiting and a status a person watches, and
+    the login is a *run*'s worth of waiting and a status a person watches, and
     what belongs here is the four calls it is made of (`fetch_qrcode`,
     `poll_login_status`, `start`, `get_session_dict`).
     """
@@ -806,7 +806,7 @@ class IlinkClient:
         """Drop the credentials, after the far end refused them.
 
         `try_restore_session` adopts a token before anything confirms it, so a
-        token that turns out to be dead has to be *removed* — otherwise
+        token that runs out to be dead has to be *removed* — otherwise
         `is_logged_in` keeps answering yes and every status read is a phantom.
         The session file is not touched: forgetting it is the caller's decision
         and a different one.
@@ -1033,7 +1033,7 @@ class IlinkClient:
         """Show (`status=1`) or hide (`status=2`) the typing indicator.
 
         Answers `None` when no ticket can be had: a typing indicator is a
-        courtesy and a failed one is not a failed turn.  A ticket that *was*
+        courtesy and a failed one is not a failed run.  A ticket that *was*
         had and a call the bridge refused are different things, and the refusal
         is logged so a phone that shows nothing has a line to look for.
         """

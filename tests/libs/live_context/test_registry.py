@@ -13,10 +13,10 @@ from slife.libs.live_context import (
     messages_policy_kinds,
     shipped_messages_policy,
 )
-from slife.libs.live_context.kinds.dual_granularity import (
-    DUAL_GRANULARITY,
-    DualGranularityPolicy,
-    DualGranularitySettings,
+from slife.libs.live_context.kinds.message_granularity import (
+    MESSAGE_GRANULARITY,
+    MessageGranularityPolicy,
+    MessageGranularitySettings,
 )
 
 pytestmark = pytest.mark.unit
@@ -32,12 +32,11 @@ def _fresh_python(code: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_the_kind_package_is_imported_only_when_a_definition_selects_it() -> None:
-    """**A home running one kind never imports another kind's package.**
+    """**Importing `slife.libs.live_context` alone stays free of any `kinds` package.**
 
     The registry names kinds by string and imports the package inside the
-    builder; importing `slife.libs.live_context` alone must stay free of any
-    `kinds` package.  Asserted in a fresh interpreter, because this one has
-    already imported the kind to test it.
+    builder.  Asserted in a fresh interpreter, because this one has already
+    imported the kind to test it.
     """
     result = _fresh_python(
         "import sys, slife.libs.live_context as lc; "
@@ -48,41 +47,40 @@ def test_the_kind_package_is_imported_only_when_a_definition_selects_it() -> Non
 
 
 def test_the_shipped_kind_is_the_one_the_registry_builds() -> None:
-    assert SHIPPED_MESSAGES_KIND == "dual_granularity"
-    assert messages_policy_kinds() == ("dual_granularity", "message_granularity")
-    assert isinstance(shipped_messages_policy(), DualGranularityPolicy)
-    assert shipped_messages_policy().name == DUAL_GRANULARITY.name
+    assert SHIPPED_MESSAGES_KIND == "message_granularity"
+    assert messages_policy_kinds() == ("message_granularity",)
+    assert isinstance(shipped_messages_policy(), MessageGranularityPolicy)
+    assert shipped_messages_policy().name == MESSAGE_GRANULARITY.name == "message_granularity"
 
 
 def test_a_named_definition_keeps_its_name_over_the_kind() -> None:
     policy = build_messages_policy(
-        "dual_granularity_tight",
-        "dual_granularity",
-        DualGranularitySettings(ceiling=0.6),
+        "message_granularity_tight",
+        "message_granularity",
+        MessageGranularitySettings(ceiling=0.6),
     )
-    assert policy.name == "dual_granularity_tight"
-    assert policy.kind == "dual_granularity"
+    assert policy.name == "message_granularity_tight"
+    assert policy.kind == "message_granularity"
     assert policy.settings.ceiling == 0.6
 
 
-def test_the_kind_owns_its_tool_descriptors() -> None:
-    """Names, descriptions, schemas and helpers come from the policy's `tools()`."""
+def test_the_kind_owns_its_parameterless_tool_descriptors() -> None:
+    """Names, descriptions and schemas come from the policy's `tools()`."""
     from slife.libs.live_context.contract import tool_for
+    from slife.libs.live_context.kinds.message_granularity import tools as mg_tools
 
     policy = shipped_messages_policy()
     select = tool_for(policy, "select")
     trim = tool_for(policy, "trim")
-    assert select.name == "_context_rebuild"
-    assert select.helper == "__context_rebuild_helper"
-    assert trim.name == "_context_compact"
-    assert trim.helper == "__context_compact_helper"
-    assert select.schema["required"] == ["keep", "recall"]
+    assert select.name == "_context_select"
+    assert trim.name == "_context_trim"
+    assert not hasattr(select, "helper"), "parameterless: the decision is in the body"
+    assert not hasattr(trim, "helper")
+    assert select.schema == mg_tools.EMPTY_SCHEMA
+    assert trim.schema == mg_tools.EMPTY_SCHEMA
     assert trim.schema == policy.compact_schema()
-    assert policy.required_tools() == (
-        "_context_rebuild",
-        "_context_compact",
-    )
-    assert policy.model_visible_tools() == ("_context_rebuild", "_context_compact")
+    assert policy.required_tools() == ("_context_select", "_context_trim")
+    assert policy.model_visible_tools() == ("_context_select", "_context_trim")
 
 
 def test_the_required_autoload_set_is_the_base_plus_the_policy_tools() -> None:
@@ -93,40 +91,19 @@ def test_the_required_autoload_set_is_the_base_plus_the_policy_tools() -> None:
     assert required == (*REQUIRED_AUTOLOAD, *policy.required_tools())
     assert "skill_use" in REQUIRED_AUTOLOAD
     assert "context_usage" in REQUIRED_AUTOLOAD
-    assert "_context_rebuild" not in REQUIRED_AUTOLOAD
+    assert "_check_new_input" in REQUIRED_AUTOLOAD
+    assert "_check_new_answer" in REQUIRED_AUTOLOAD
+    assert "_context_select" not in REQUIRED_AUTOLOAD
+    assert "_context_trim" not in REQUIRED_AUTOLOAD
 
 
-def test_each_kind_owns_its_settings_class_and_definition_fields() -> None:
+def test_the_kind_owns_its_settings_class_and_definition_fields() -> None:
     """The kind, not the loader, says what its `context.yaml` definition may write."""
-    from slife.libs.live_context.registry import kind_spec
-
-    spec = kind_spec("dual_granularity")
-    settings = spec.settings()
-    assert isinstance(settings, DualGranularitySettings)
-    assert [field.key for field in spec.fields] == [
-        "ceiling",
-        "recall_page_limit",
-        "min_similarity",
-        "keyword_weight",
-        "rerank_min_score",
-    ]
-    assert not hasattr(settings, "compact_at"), "compact_at is the surface's"
-    with pytest.raises(ValueError, match="unknown policy kind 'nope'"):
-        kind_spec("nope")
-
-
-def test_the_message_granularity_kind_owns_its_parameterless_tools_and_fields() -> None:
-    """`message_granularity`: two parameterless trigger tools, the shared usage read."""
-    from slife.libs.live_context.contract import tool_for
-    from slife.libs.live_context.kinds.message_granularity import (
-        MESSAGE_GRANULARITY,
-        MessageGranularityPolicy,
-        MessageGranularitySettings,
-    )
     from slife.libs.live_context.registry import kind_runtime, kind_spec
 
     spec = kind_spec("message_granularity")
-    assert isinstance(spec.settings(), MessageGranularitySettings)
+    settings = spec.settings()
+    assert isinstance(settings, MessageGranularitySettings)
     assert [field.key for field in spec.fields] == [
         "ceiling",
         "recall_page_limit",
@@ -135,36 +112,24 @@ def test_the_message_granularity_kind_owns_its_parameterless_tools_and_fields() 
         "rerank_min_score",
         "decision_output",
     ]
-    assert not hasattr(spec.settings(), "compact_at"), "compact_at is the surface's"
+    assert not hasattr(settings, "compact_at"), "compact_at is the surface's"
     policy = build_messages_policy(
         "mg", "message_granularity", MessageGranularitySettings()
     )
-    assert isinstance(policy, MessageGranularityPolicy)
     runtime = kind_runtime(policy)
     for name in (
         "restore",
+        "input_delivered",
         "boundary_call",
         "trim_call",
         "apply_tool",
         "store_rebuild",
     ):
         assert callable(getattr(runtime, name)), name
-    select, trim = (
-        tool_for(policy, "select"),
-        tool_for(policy, "trim"),
-    )
-    assert (select.name, trim.name) == (
-        "_context_select",
-        "_context_trim",
-    )
-    assert select.helper == "" and trim.helper == ""
-    assert select.schema["properties"] == {} and trim.schema["properties"] == {}
-    assert policy.required_tools() == (
-        "_context_select",
-        "_context_trim",
-    )
-    assert policy.model_visible_tools() == ("_context_select", "_context_trim")
-    assert MESSAGE_GRANULARITY.kind == "message_granularity"
+    with pytest.raises(ValueError, match="unknown policy kind 'nope'"):
+        kind_spec("nope")
+    with pytest.raises(ValueError, match="unknown policy kind 'dual_granularity'"):
+        kind_spec("dual_granularity")
 
 
 def test_no_shared_module_or_kind_imports_another_kind_package() -> None:

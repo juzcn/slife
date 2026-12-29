@@ -6,14 +6,14 @@
   plugin when the home's `context.yaml` says `trace.enabled: true`: the
   decision, the candidate pool with its scores and costs, the budget
   arithmetic, the selection, the rendered estimate, an event id and the
-  embedding/reranker model facts.  Research data, written outside `turns.db`.
+  embedding/reranker model facts.  Research data, written outside `messages.db`.
 * `slife.lab.replay` — offline replay of those events through named policy
   definitions and ceiling settings, with intervals, paired comparisons,
   relevance-labeled recall metrics and CSV exports; `python -m
   slife.lab.replay`.
 * `slife.lab.labels` — the JSONL relevance labels a recall evaluation reads.
 * `slife.lab.cases` and `slife.lab.eval` — the eval lane: a YAML case format
-  and a live matrix that runs cases through the real turn pipeline under each
+  and a live matrix that runs cases through the real run pipeline under each
   named policy, recording model calls and tracking `context.yaml`'s trace,
   with success, context-recall and cost metrics; `python -m slife.lab.eval`.
 * `slife.lab.analysis` — the bootstrap intervals, paired tests and retrieval

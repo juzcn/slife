@@ -2,21 +2,21 @@
 
 **A screen rather than a second transcript in the window**, because the thing
 being watched is somebody else's conversation and the window underneath is still
-*this* one: the main transcript keeps receiving its turn's events while this is
+*this* one: the main transcript keeps receiving its run's events while this is
 up, and closing the screen returns to it with nothing lost.  A view swapped into
-the one transcript would have to stop drawing the window's turn to do that.
+the one transcript would have to stop drawing the window's run to do that.
 
 **The same widgets the window draws with.**  The history goes through
 `slife.tui.restore.restore`, the live events through `slife.tui.draw.draw` — the
-function the window itself calls — so a watched turn and a typed turn cannot
+function the window itself calls — so a watched run and a typed run cannot
 come to look different.  What is missing is the half that is the window's: there
 is no prompt (a subagent has no window, and this is not one) and no status bar
 (the bar describes the window's conversation, not this one).  An approval row
-can appear here, because the *window's* turn can ask while this screen is up:
+can appear here, because the *window's* run can ask while this screen is up:
 the app mounts the question on whichever screen is in front
-(`slife.tui.app._ask_approval`), and a watched turn itself runs unattended and
+(`slife.tui.app._ask_approval`), and a watched run itself runs unattended and
 emits none.  An agent task adds a brief block
-above the turn: its description is the whole of what it was given, and nobody
+above the run: its description is the whole of what it was given, and nobody
 in the conversation said it.
 
 **The watch call is the view.**  It is opened when the screen mounts and
@@ -39,11 +39,11 @@ from textual.message import Message as TextualMessage
 from textual.widgets import Static
 from textual.worker import Worker
 
-from slife.libs.harness.i18n import t
-from slife.libs.turn.events import (
+from slife.libs.agent.events import (
     ApprovalDelegated,
     ContextRebuilt,
     MessageCutIn,
+    RunFinished,
     SurfaceRequested,
     TextDelta,
     ThinkingDelta,
@@ -51,17 +51,17 @@ from slife.libs.turn.events import (
     ToolCallFinished,
     ToolCallStarted,
     ToolsCounted,
-    TurnFinished,
     UsageReported,
     ViewCompacted,
 )
-from slife.libs.turn.watch import (
+from slife.libs.agent.watch import (
     Closed,
+    RunStarted,
     Snapshot,
     TaskBrief,
-    TurnStarted,
     WatchItem,
 )
+from slife.libs.harness.i18n import t
 from slife.tui.client import WatchClient
 from slife.tui.draw import draw
 from slife.tui.restore import restore
@@ -99,7 +99,7 @@ class WatchScreen(SlifeScreen):
     is not the thing it appears to be.
 
     **Two kinds, one screen.**  A subagent's conversation and an agent task's
-    one turn are both watched through the same stream and drawn by the same
+    one run are both watched through the same stream and drawn by the same
     `draw`; `task` changes only the heading, the assistant's signature and the
     brief block a task's stream carries.
     """
@@ -117,7 +117,7 @@ class WatchScreen(SlifeScreen):
     ) -> None:
         super().__init__()
         self._name = name
-        #: Whether this is an agent task's one turn rather than a subagent's
+        #: Whether this is an agent task's one run rather than a subagent's
         #: conversation.  It decides the heading and the signature; the stream
         #: vocabulary is the same (`WatchItem`).  Not `_task`: `Screen` keeps a
         #: `_task` of its own and the screen's own worker is not this flag.
@@ -186,7 +186,7 @@ class WatchScreen(SlifeScreen):
             logger.warning("watching %s failed: %s", self._name, exc)
             self.post_message(WatchFailed(str(exc)))
         finally:
-            # `shield`, for `slife.plugins.a2a.server.run_turn`'s reason: a
+            # `shield`, for `slife.plugins.a2a.server.message_subagent`'s reason: a
             # cancellation arriving while the close is awaiting would pass
             # straight through it and leave the connection open.  The
             # cancellation still propagates once the close has finished.
@@ -216,7 +216,7 @@ class WatchScreen(SlifeScreen):
         """Draw one watch item, in the order the server sent it."""
         chat = self.query_one(ChatView)
         # The plan's live half.  The snapshot below sets the plan the watcher was
-        # not there to see; a `plan_write` in the watched turn reaches the strip
+        # not there to see; a `plan_write` in the watched run reaches the strip
         # through the same rule the window uses (`PlanView.observe`).
         self.query_one(PlanView).observe(item)
         if not self._snapshot_seen:
@@ -228,8 +228,8 @@ class WatchScreen(SlifeScreen):
                 chat.add_error(t("watch_snapshot_missing"))
 
         match item:
-            case Snapshot(turns=turns, plan=items):
-                restore(chat, turns)
+            case Snapshot(messages=messages, plan=items):
+                restore(chat, messages)
                 self.query_one(PlanView).set_plan(items)
             case TaskBrief(name=name, description=description, status=status):
                 # **The description is the task's whole input**, and this is
@@ -238,17 +238,17 @@ class WatchScreen(SlifeScreen):
                 # said it, so signing it with a sender would be a lie about who.
                 self._show_brief(name, description, status)
                 # **A task's start frame is its brief**, where a subagent's is
-                # `TurnStarted`; without this the turn was never opened and every
+                # `RunStarted`; without this the run was never opened and every
                 # live delta was dropped (`append_text` is gated on it).  The
-                # screen showed nothing until `TurnFinished` drew the whole
+                # screen showed nothing until `RunFinished` drew the whole
                 # answer, and a cancelled task showed nothing at all.
                 chat.begin_assistant()
-            case TurnStarted(text=text, channel=channel):
-                # **The message the turn is answering**, which its caller sent
-                # and a watcher never saw.  `add_user` also closes any turn left
-                # open by a previous one that failed without a `TurnFinished`;
+            case RunStarted(text=text, channel=channel):
+                # **The message the run is answering**, which its caller sent
+                # and a watcher never saw.  `add_user` also closes any run left
+                # open by a previous one that failed without a `RunFinished`;
                 # `begin_assistant` opens this one for the deltas below.  Settle
-                # first: a new turn proves the prior one ended, and `add_user`
+                # first: a new run proves the prior one ended, and `add_user`
                 # clears the tool map without closing the panels it held.  The
                 # plan strip's parked writes settle at the same seam.
                 chat.settle_tools()
@@ -256,7 +256,7 @@ class WatchScreen(SlifeScreen):
                 chat.add_user(text, channel=channel)
                 chat.begin_assistant()
             case Closed(reason=reason):
-                # The watched turn is gone (cancelled, failed, link dropped);
+                # The watched run is gone (cancelled, failed, link dropped);
                 # whatever it left running has no ending coming — panels and
                 # parked plan writes alike.
                 chat.settle_tools()
@@ -265,20 +265,20 @@ class WatchScreen(SlifeScreen):
                     t("watch_closed", reason=reason)
                     if reason
                     else t("watch_closed_generic"),
-                    ends_turn=True,
+                    ends_run=True,
                 )
-            case TurnFinished(text=text):
+            case RunFinished(text=text):
                 # The answer is authoritative and replaces what the deltas
                 # built — the reconciliation `finish_assistant` documents.
                 # Every ending settles, as the main window does; on a success
                 # the panels are already complete and this is a no-op.  A
                 # successful plan write was popped by its own finish; what is
-                # left parked is a write this turn never finished.
+                # left parked is a write this run never finished.
                 chat.settle_tools()
                 self.query_one(PlanView).settle()
                 chat.finish_assistant(text)
             case ToolApprovalRequested():
-                # A watched turn runs unattended (`watched=False`), so the loop
+                # A watched run runs unattended (`watched=False`), so the loop
                 # emits none.  Drawing nothing is the right answer for one that
                 # arrived anyway: the person watching cannot answer it.
                 return
@@ -307,7 +307,7 @@ class WatchScreen(SlifeScreen):
                 assert_never(item)
 
     def _show_brief(self, name: str, description: str, status: str) -> None:
-        """Put the task's description above its turn.
+        """Put the task's description above its run.
 
         **Model text, drawn as `Text` rather than markup**, for `PlanView`'s
         reason: a description is whatever the model wrote, and Textual's markup
@@ -331,7 +331,7 @@ class WatchScreen(SlifeScreen):
         priority pass runs app → screen → focused widget, so the key arrives
         here first.  Denying is the smaller answer and the one the row
         advertises (`n/Esc`); closing over a parked question would leave the
-        turn waiting on a row that went away with the screen — the re-home
+        run waiting on a row that went away with the screen — the re-home
         (`slife.tui.app._rehome_approval`) keeps the question, but the key
         meant to answer it, not to move it.
 

@@ -1,8 +1,8 @@
-"""Turning one turn event into one line on a transcript.
+"""Turning one run event into one line on a transcript.
 
-**One vocabulary, two readers.**  The window that *runs* a turn and the screen
+**One vocabulary, two readers.**  The window that *runs* a run and the screen
 that *watches* somebody else's both draw through this function, so a watched
-turn and a turn the person typed cannot come to look different: every widget
+run and a run the person typed cannot come to look different: every widget
 call here is the one the live transcript has always made
 (`slife.tui.restore` is the same argument for the history half).
 
@@ -11,19 +11,19 @@ a watch screen and the classic view ignore them.  Three events are deliberately
 not drawn here, because they are not display in the same sense:
 
 * **`ToolApprovalRequested`** is a question, and the only party who can answer it
-  is the turn's own caller (`Pending.watched`).  The window draws the prompt and
-  answers it; a watcher is never asked, because the turn it is watching runs
-  unattended by design (`slife.plugins.a2a.server.run_turn`).
-* **`TurnFinished`** carries the authoritative answer and the turn's bill.  The
+  is the run's own caller (`Pending.watched`).  The window draws the prompt and
+  answers it; a watcher is never asked, because the run it is watching runs
+  unattended by design (`slife.plugins.a2a.server.message_subagent`).
+* **`RunFinished`** carries the authoritative answer and the run's bill.  The
   window reconciles the first with what it streamed and puts the second in the
-  status bar; a watched screen closes its turn with the same text and has no bar.
+  status bar; a watched screen closes its run with the same text and has no bar.
 * **`ToolsCounted`** is the model's list against the catalogue's size, and
   **`UsageReported`** is how full the context is after one model call.  Both are
   the window's status bar; a watched screen has no bar, and drawing either would
   put a fact about the window's chrome in somebody's transcript.
 
 An event left unmatched is a vocabulary this build was not taught, and
-`assert_never` turns that into a static error at the next variant rather than a
+`assert_never` runs that into a static error at the next variant rather than a
 line nobody draws.
 """
 
@@ -31,11 +31,12 @@ from __future__ import annotations
 
 from typing import assert_never
 
-from slife.libs.harness import notes
-from slife.libs.turn.events import (
+from slife.libs.agent.events import (
     ApprovalDelegated,
     ContextRebuilt,
     MessageCutIn,
+    RunEvent,
+    RunFinished,
     SurfaceRequested,
     TextDelta,
     ThinkingDelta,
@@ -43,23 +44,22 @@ from slife.libs.turn.events import (
     ToolCallFinished,
     ToolCallStarted,
     ToolsCounted,
-    TurnEvent,
-    TurnFinished,
     UsageReported,
     ViewCompacted,
 )
-from slife.libs.turn.tools import (
+from slife.libs.agent.tools import (
     CHECK_NEW_INPUT,
     FUNC_TOOL_UNLOAD,
     is_harness_call,
 )
+from slife.libs.harness import notes
 from slife.tui.widgets import ChatView
 
 
-def draw(chat: ChatView, event: TurnEvent) -> None:
+def draw(chat: ChatView, event: RunEvent) -> None:
     """Draw the display half of *event*; the window's own events draw nothing.
 
-    The three events that belong to the view running the turn are filtered by
+    The three events that belong to the view running the run are filtered by
     the callers that own them — the window handles them before reaching here,
     and the watcher does not ask for them — so an event that arrives anyway is
     a no-op rather than a second answer.
@@ -131,7 +131,7 @@ def draw(chat: ChatView, event: TurnEvent) -> None:
             | UsageReported()
             | ContextRebuilt()
             | ViewCompacted()
-            | TurnFinished()
+            | RunFinished()
         ):
             return
         case _:

@@ -2,16 +2,15 @@
 
 **What this answers.**  A trace event (`slife.lab.trace`) recorded one live
 rebuild: the decision, the candidate pool with its similarity and rerank scores,
-each turn's estimated cost, the budget arithmetic and the selection it produced.
+each run's estimated cost, the budget arithmetic and the selection it produced.
 Replaying that event through a policy — the recorded one, another registered
 policy, or the same policy under a different ceiling — answers a counterfactual
 without calling a model or an embedder: *with the same decision and the same
 candidates, what would this policy have selected, how large would the context
-have been, and would it have fit?*  Each kind's event is replayed by that
-kind's runtime: `dual_granularity` recomputes the turn-level fit and render,
-`message_granularity` re-gates the recorded funnel and recomputes message
-closure, the message budget and the budget trim; an event recorded by another
-kind is unreplayable.
+have been, and would it have fit?*  The event is replayed by its policy
+kind's runtime: `message_granularity` re-gates the recorded funnel and
+recomputes message closure, the message budget and the budget trim; an event
+recorded by another kind is unreplayable.
 
 **What it does not re-decide.**  The decision model's `keep`/`recall` and the
 recall screen's answer are inputs, not recomputed: the replay isolates the
@@ -35,15 +34,15 @@ those decisions and the re-gated recall funnel leave.
 
 * *Decisions* — how the live conversation chose: keep-all, keep-list, clear,
   recall asked, headroom gone, candidates found, screen run and reduced.
-* *Corpus* — every stored turn's estimated size and its composition (user,
+* *Corpus* — every stored run's estimated size and its composition (user,
   assistant text, thinking, tool arguments, tool results), measured from the
-  turn store the event names.  This is where a representation policy's headroom
+  run store the event names.  This is where a representation policy's headroom
   comes from.
 * *Policies* — per policy and ceiling: replayed events, would-overflow count
-  and rate, estimated-token distribution, turns included, recall candidates
+  and rate, estimated-token distribution, runs included, recall candidates
   added and left over budget, headroom-gone count, how often the replay
   reproduced the recorded pre-screen selection, bootstrap intervals, and — when
-  a labels file names the relevant turns — context recall, precision and hit
+  a labels file names the relevant runs — context recall, precision and hit
   rate.  Paired comparisons across the policy matrix carry a bootstrap interval
   and a permutation or McNemar p-value over the same events.
 
@@ -70,6 +69,10 @@ from typing import Any, cast
 
 from slife import __version__
 from slife.helpers.clock import now
+from slife.libs.agent.tokens import (
+    estimate_message_tokens,
+    estimate_text_tokens,
+)
 from slife.libs.host import paths
 from slife.libs.host.context_config import (
     CONTEXT_CONFIG_NAME,
@@ -78,12 +81,8 @@ from slife.libs.host.context_config import (
 )
 from slife.libs.live_context.contract import REPLAYED_SETTINGS, MessagesPolicy
 from slife.libs.live_context.registry import kind_runtime
-from slife.libs.store.db import TurnStore
+from slife.libs.store.db import MessageStore
 from slife.libs.store.index import MAX_PAGE
-from slife.libs.turn.tokens import (
-    estimate_message_tokens,
-    estimate_text_tokens,
-)
 
 from . import analysis
 from .labels import LabelError, labels_by_event, load_labels
@@ -156,7 +155,7 @@ class Replayed:
 
     @property
     def context_recall(self) -> float | None:
-        """Fraction of labeled relevant turns the replayed target holds."""
+        """Fraction of labeled relevant messages the replayed target holds."""
         if not self.relevant:
             return None
         wanted = set(self.relevant)
@@ -192,7 +191,7 @@ class Replayed:
 
 def replay_event(
     event: Mapping[str, Any],
-    store: TurnStore,
+    store: MessageStore,
     policy: MessagesPolicy,
     *,
     ceiling: float | None = None,
@@ -205,10 +204,10 @@ def replay_event(
     budget, score floors, fit, render — is recomputed from the stored rows so a
     policy change is the only difference.  An event another kind recorded is
     refused: the two kinds' decisions and selections name different units
-    (turns vs messages) and one cannot be replayed as the other.
+    (runs vs messages) and one cannot be replayed as the other.
 
     Raises:
-        ValueError: If the event was recorded by another kind, a turn the event
+        ValueError: If the event was recorded by another kind, a run the event
             names is missing from *store*, or the rendered list has an
             unexpected shape.
     """
@@ -249,9 +248,9 @@ def aggregate(
             if windows
             else 0.0
         ),
-        "turns": stats([len(item.target) for item in replayed]),
+        "messages": stats([len(item.target) for item in replayed]),
         "recalled": stats([len(item.kept) for item in replayed]),
-        "over_budget_turns": sum(len(item.over_budget) for item in replayed),
+        "over_budget_messages": sum(len(item.over_budget) for item in replayed),
         "over_budget_events": sum(1 for item in replayed if item.over_budget),
         "headroom_none": sum(1 for item in replayed if item.headroom == "none"),
         "matches_recorded": sum(1 for item in replayed if item.matches_recorded),
@@ -325,67 +324,43 @@ def aggregate(
     return row
 
 
-def _turns_of_message_ids(ids: Sequence[Any]) -> list[int]:
-    """The saved turn ids a list of message addresses names, in order."""
-    turns: list[int] = []
+def _saved_ids(ids: Sequence[Any]) -> list[int]:
+    """The saved message ids a list of trace ids names, in order."""
+    found: list[int] = []
     for raw in ids:
-        turn, dot, index = str(raw).partition(".")
-        if not dot or not turn.isdigit() or not index.isdigit():
+        if isinstance(raw, bool):
             continue
-        turn_id = int(turn)
-        if turn_id not in turns:
-            turns.append(turn_id)
-    return turns
+        if isinstance(raw, int):
+            value = raw
+        elif isinstance(raw, str) and raw.isdigit():
+            value = int(raw)
+        else:
+            continue
+        if value not in found:
+            found.append(value)
+    return found
 
 
 def decision_summary(events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """How the live conversation chose, over every traced rebuild."""
     counts: Counter[str] = Counter()
     for event in events:
-        if event.get("policy_kind") == "message_granularity":
-            keep = event.get("keep") or []
-            counts["keep_listed"] += 1
-            if not keep:
-                counts["cleared"] += 1
-            if event.get("recall") is not None:
-                counts["recall_asked"] += 1
-                status = str(event.get("recall_status") or "")
-                counts[f"recall_status_{status or 'unknown'}"] += 1
-                if event.get("recall_kept"):
-                    counts["recall_found"] += 1
-            if int(event.get("screen_pages") or 0):
-                counts["screen_ran"] += 1
-                offered = set(event.get("screen_offered") or [])
-                chosen = event.get("screen_kept")
-                if isinstance(chosen, list) and set(chosen) != offered:
-                    counts["screen_reduced"] += 1
-            if event.get("changed"):
-                counts["changed"] += 1
-            continue
-        decision = event.get("decision") or {}
-        keep = decision.get("keep")
-        if keep is None:
-            counts["keep_all"] += 1
-        else:
-            counts["keep_listed"] += 1
-            if not keep:
-                counts["cleared"] += 1
-        recall_choice = decision.get("recall")
-        if recall_choice is not None:
+        keep = event.get("keep") or []
+        counts["keep_listed"] += 1
+        if not keep:
+            counts["cleared"] += 1
+        if event.get("recall") is not None:
             counts["recall_asked"] += 1
-        stage = event.get("recall")
-        if stage is not None:
-            status = str(stage.get("status") or "")
+            status = str(event.get("recall_status") or "")
             counts[f"recall_status_{status or 'unknown'}"] += 1
-            if stage.get("kept"):
+            if event.get("recall_kept"):
                 counts["recall_found"] += 1
-            screen = stage.get("screen")
-            if screen:
-                counts["screen_ran"] += 1
-                offered = {int(t) for t in screen.get("offered") or []}
-                chosen = screen.get("kept")
-                if chosen is not None and {int(t) for t in chosen} != offered:
-                    counts["screen_reduced"] += 1
+        if int(event.get("screen_pages") or 0):
+            counts["screen_ran"] += 1
+            offered = set(event.get("screen_offered") or [])
+            chosen = event.get("screen_kept")
+            if isinstance(chosen, list) and set(chosen) != offered:
+                counts["screen_reduced"] += 1
         if event.get("changed"):
             counts["changed"] += 1
     return {"events": len(events), **dict(sorted(counts.items()))}
@@ -397,15 +372,13 @@ def recall_summary(
 ) -> dict[str, Any]:
     """Retrieval and selection quality against relevance labels.
 
-    The funnel's ranked stages are scored against `relevant - base`: the turns
+    The funnel's ranked stages are scored against `relevant - base`: the runs
     the recall had to supply that the decision's keep-list did not already hold.
-    Events where every relevant turn was already kept do not exercise retrieval
+    Events where every relevant run was already kept do not exercise retrieval
     and are left out of the stage means; a stage whose events are zero reports
     `events: 0`.  Selection figures are over every labeled event: `pre_screen`
     is the decision's keep plus the recall's recorded `kept`, `final` is the
-    context after the screen.  Each kind's trace is read as its own shape:
-    turns for `dual_granularity`, message addresses mapped to their turns for
-    `message_granularity`.
+    context after the screen.  The trace's ids are message ids.
     """
     matched, unmatched = labels_by_event(list(events), labels)
     stages: dict[str, list[tuple[Sequence[int], Sequence[int]]]] = {
@@ -422,20 +395,10 @@ def recall_summary(
         relevant = matched.get(index)
         if relevant is None:
             continue
-        if event.get("policy_kind") == "message_granularity":
-            base = set(_turns_of_message_ids(event.get("keep") or []))
-            recall = event.get("recall_funnel")
-            kept = [int(turn_id) for turn_id in event.get("recall_kept") or []]
-            final = set(_turns_of_message_ids(event.get("final") or []))
-        else:
-            base = {int(turn_id) for turn_id in event.get("base") or []}
-            recall = event.get("recall")
-            kept = (
-                [int(turn_id) for turn_id in (recall or {}).get("kept") or []]
-                if recall is not None
-                else []
-            )
-            final = {int(turn_id) for turn_id in event.get("final") or []}
+        base = set(_saved_ids(event.get("keep") or []))
+        recall = event.get("recall_funnel")
+        kept = [int(message_id) for message_id in event.get("recall_kept") or []]
+        final = set(_saved_ids(event.get("final") or []))
         pre = base | set(kept)
         pre_hits += len(set(relevant) & pre)
         final_hits += len(set(relevant) & final)
@@ -446,13 +409,13 @@ def recall_summary(
         status = str(recall.get("status") or "")
         if status in ("no_headroom", "empty_query"):
             continue
-        wanted = [turn_id for turn_id in relevant if turn_id not in base]
+        wanted = [message_id for message_id in relevant if message_id not in base]
         if not wanted:
             continue
         ranked = [int(pair[0]) for pair in recall.get("ranked") or []]
-        gated = [int(turn_id) for turn_id in recall.get("gated") or []]
+        gated = [int(message_id) for message_id in recall.get("gated") or []]
         reranked = [int(pair[0]) for pair in recall.get("reranked") or []]
-        order = [int(turn_id) for turn_id in recall.get("order") or []]
+        order = [int(message_id) for message_id in recall.get("order") or []]
         stages["fused"].append((ranked, wanted))
         stages["gated"].append((gated, wanted))
         if reranked:
@@ -486,7 +449,7 @@ def recall_summary(
 
 
 def _composition(messages: Sequence[Mapping[str, Any]]) -> Counter[str]:
-    """Estimated tokens by part of the turn: what a compact rendering could drop."""
+    """Estimated tokens by part of the run: what a compact rendering could drop."""
     parts: Counter[str] = Counter()
     for message in messages:
         role = str(message.get("role") or "")
@@ -515,22 +478,22 @@ def _composition(messages: Sequence[Mapping[str, Any]]) -> Counter[str]:
 
 
 def corpus_summary(
-    store: TurnStore,
+    store: MessageStore,
     policy: MessagesPolicy,
     *,
     prompt_window: int = 0,
 ) -> dict[str, Any]:
-    """Every stored turn's estimated size and composition.
+    """Every stored run's estimated size and composition.
 
-    The corpus is the turn log itself — the only thing the system has measured
-    about real work — and its largest turns are the ones the deadlock is made
-    of.  `turns_over_window` names the turns whose whole-row estimate exceeds
+    The corpus is the run log itself — the only thing the system has measured
+    about real work — and its largest runs are the ones the deadlock is made
+    of.  `messages_over_window` names the runs whose whole-row estimate exceeds
     the prompt window the trace recorded for this conversation.
     """
     records = []
     offset = 0
     while True:
-        page, total = store.turns(limit=MAX_PAGE, offset=offset)
+        page, total = store.messages(limit=MAX_PAGE, offset=offset)
         records.extend(page)
         offset += len(page)
         if not page or offset >= total:
@@ -544,19 +507,19 @@ def corpus_summary(
         if record.body_unreadable:
             unreadable += 1
             continue
-        cost = policy.turn_cost(record.messages)
+        cost = policy.message_cost(record.message)
         costs.append(cost)
         measured.append(record.context_tokens)
         if prompt_window > 0 and cost > prompt_window:
-            over_window.append(record.turn_id)
-        parts.update(_composition(record.messages))
+            over_window.append(record.message_id)
+        parts.update(_composition([record.message]))
     total = sum(parts.values()) or 1
     return {
-        "turns": len(records),
+        "messages": len(records),
         "unreadable": unreadable,
-        "turn_tokens": stats(costs),
-        "turns_over_window": over_window,
-        "turns_over_window_count": len(over_window),
+        "message_tokens": stats(costs),
+        "messages_over_window": over_window,
+        "messages_over_window_count": len(over_window),
         "measured_context_tokens": stats(measured),
         "composition": {
             key: {"tokens": value, "share": round(value / total, 4)}
@@ -565,20 +528,20 @@ def corpus_summary(
     }
 
 
-def _stores(events: Sequence[Mapping[str, Any]]) -> dict[str, TurnStore | None]:
-    """Open each distinct turn store once; a missing file is `None`."""
-    found: dict[str, TurnStore | None] = {}
+def _stores(events: Sequence[Mapping[str, Any]]) -> dict[str, MessageStore | None]:
+    """Open each distinct run store once; a missing file is `None`."""
+    found: dict[str, MessageStore | None] = {}
     for event in events:
         path = str(event.get("database") or "")
         if path not in found:
             file = Path(path)
-            found[path] = TurnStore(file) if path and file.is_file() else None
+            found[path] = MessageStore(file) if path and file.is_file() else None
     return found
 
 
 def _policy_rows(
     events: Sequence[Mapping[str, Any]],
-    stores: Mapping[str, TurnStore | None],
+    stores: Mapping[str, MessageStore | None],
     policy: MessagesPolicy,
     ceiling: float | None,
     labels: Mapping[int, tuple[int, ...]],
@@ -591,7 +554,7 @@ def _policy_rows(
     for index, event in enumerate(events):
         store = stores.get(str(event.get("database") or ""))
         if store is None:
-            outcomes.append({"index": index, "error": "the turn store is missing"})
+            outcomes.append({"index": index, "error": "the message store is missing"})
             continue
         try:
             outcomes.append(
@@ -699,7 +662,7 @@ def comparisons(
 
 def _corpus(
     events: Sequence[Mapping[str, Any]],
-    stores: Mapping[str, TurnStore | None],
+    stores: Mapping[str, MessageStore | None],
     policy: MessagesPolicy,
 ) -> dict[str, Any]:
     windows: dict[str, int] = {}
@@ -748,9 +711,9 @@ def _write_summary_csv(rows: Sequence[Mapping[str, Any]], path: Path) -> None:
         "utilization_mean",
         "utilization_mean_ci_low",
         "utilization_mean_ci_high",
-        "turns_mean",
+        "messages_mean",
         "recalled_mean",
-        "over_budget_turns",
+        "over_budget_messages",
         "over_budget_events",
         "headroom_none",
         "matches_recorded",
@@ -774,7 +737,7 @@ def _write_summary_csv(rows: Sequence[Mapping[str, Any]], path: Path) -> None:
                 "tokens_p50": (row.get("tokens") or {}).get("p50"),
                 "tokens_p90": (row.get("tokens") or {}).get("p90"),
                 "tokens_max": (row.get("tokens") or {}).get("max"),
-                "turns_mean": (row.get("turns") or {}).get("mean"),
+                "messages_mean": (row.get("messages") or {}).get("mean"),
                 "recalled_mean": (row.get("recalled") or {}).get("mean"),
                 "overflow_rate_ci_low": intervals.get("overflow_rate", [None, None])[0],
                 "overflow_rate_ci_high": intervals.get("overflow_rate", [None, None])[
@@ -1082,12 +1045,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--no-corpus",
         action="store_true",
-        help="skip the turn-store corpus summary",
+        help="skip the run-store corpus summary",
     )
     parser.add_argument(
         "--labels",
         default=None,
-        help="JSONL relevance labels for the recalled turns",
+        help="JSONL relevance labels for the recalled runs",
     )
     parser.add_argument(
         "--csv",

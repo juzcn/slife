@@ -26,7 +26,7 @@ embed of one character, whose length *is* the answer.
 **The input limit is discovered too, and refused when it cannot be.**  The
 width can be *measured*; an input limit cannot be measured without sending the
 oversized input, which is the failure this module's history records — a rejected
-chunk, and an indexer stalled on that turn for ever.  So the limit comes from
+chunk, and an indexer stalled on that run for ever.  So the limit comes from
 the table or the endpoint's listing, and a model whose endpoint reports neither
 is refused rather than handed a default (SDD Appendix C).
 """
@@ -80,8 +80,8 @@ _KNOWN_MODELS: dict[str, tuple[int, int]] = {
 #: Characters per token, for turning that limit into a character budget.  One,
 #: deliberately: an estimate of about four lets a thirty-thousand character line
 #: of escaped JSON ride as a single chunk, and the model rejects it — after which
-#: the indexer stalls on that turn forever.  Overestimating the budget costs a
-#: shorter chunk; underestimating it costs the turn.
+#: the indexer stalls on that run forever.  Overestimating the budget costs a
+#: shorter chunk; underestimating it costs the run.
 _CHARS_PER_TOKEN = 1
 
 
@@ -156,7 +156,7 @@ class EmbeddingClient:
         is the answer — but an input limit cannot be measured without sending
         the oversized input, which is the exact failure this module's history
         records: a chunk past the limit is rejected, and the indexer stalls on
-        that turn for ever.  So the limit is asked for, and a model whose
+        that run for ever.  So the limit is asked for, and a model whose
         endpoint does not report one is refused rather than handed a guess
         (SDD Appendix C).
 
@@ -486,7 +486,7 @@ def _rerank_answer(
 
     **A short answer is not a document that scored nothing.**  The caller maps
     an index back to the candidate it sent, so an index out of range would
-    silently attribute one turn's score to another; a missing `results` would
+    silently attribute one run's score to another; a missing `results` would
     read as "the reranker rejected everything".  Both are protocol failures on
     the far side, and this is the hop that names them.  **So is a short list**:
     the candidates it omits are not scored low, they are unscored, and the
@@ -600,7 +600,7 @@ def build_server(config: Config, *, client: EmbeddingClient | None = None) -> Fa
         instructions=(
             "Embeddings and reranking for the system's indexes. `describe` "
             "reports the width, input limit and rerank model of the configured "
-            "provider; `embed` turns text into vectors; `rerank` scores "
+            "provider; `embed` runs text into vectors; `rerank` scores "
             "candidates against a query when the provider names a rerank model. "
             "None of the three is offered to the model."
         ),

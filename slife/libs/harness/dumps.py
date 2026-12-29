@@ -34,7 +34,7 @@ the latter has no reason to read on, and if it does, the readers are bounded.
 conversation's own tool message holds it and the cabinet's dump is keyed by it.
 Nothing has to be invented or kept in step.
 
-Every turn with a cabinet gets the dump — the agent's own and an agent task's
+Every run with a cabinet gets the dump — the agent's own and an agent task's
 alike, because a task stands in for the conversation that started it and its
 cabinet is that conversation's.
 """
@@ -44,7 +44,7 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable
 
-from slife.libs.turn.messages import ToolCall
+from slife.libs.agent.messages import ToolCall
 
 #: How the harness fits one tool result into a conversation: the call it came
 #: from and the text the tool answered with.  **A callback rather than a
@@ -54,7 +54,7 @@ from slife.libs.turn.messages import ToolCall
 Compress = Callable[[ToolCall, str], Awaitable[str]]
 
 #: The harness's own annotation.  **A name in capitals is the harness's**, by the
-#: convention SDD §5.5 states and `[TURN:{…}]` wears — nothing reads the
+#: convention SDD §5.5 states and `[Image:{…}]` wears — nothing reads the
 #: case, and what the capitals are for is a reader telling an annotation from
 #: something somebody said.  Nothing goes inside the brackets but the payload,
 #: because the payload is the part a model copies out.

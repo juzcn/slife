@@ -4,13 +4,13 @@
 for at the moment it starts.**  The model writes the definition — a name, a
 description, a cron expression and a timezone — and from then on a clock fires
 it, which is a thing no other plugin here does: an agent task is started by a
-turn, a WeChat message arrives from a person, a turn comes from a terminal.  This
+run, a WeChat message arrives from a person, a run comes from a terminal.  This
 is the fourth way a conversation gets something to do, and the only one with no
 person and no model behind it.
 
 **It is a plugin because what it holds is timers** — the sentence `agent-task`
 was justified with, and it means the same thing here.  A timer has a lifetime
-that is not a turn's, and it is wrong anywhere but in a process of its own: in a
+that is not a run's, and it is wrong anywhere but in a process of its own: in a
 library each importer gets a clock, so two windows on one agent fire the same
 task twice and a task one process wrote is invisible to the next; in the agent
 server it would be a loop the conversation owns, which is the arrangement SDD §5.5
@@ -31,7 +31,7 @@ model, and nothing in this file makes a model call: the loop is
 answered with the task id, so a later poll can ask what became of it.  A prompt
 that told a model to start the work *and close the run when the answer comes
 back* would leave the id in a conversation and the run's fate to that model's
-memory — and the answer arrives in a later turn, wearing a marker that says
+memory — and the answer arrives in a later run, wearing a marker that says
 nothing about schedules.  A run that is forgotten there is `pending` forever,
 which is the one state the ledger cannot account for.
 
@@ -216,7 +216,7 @@ class RunLocks:
     """One lock per scheduled task, for the length of this process.
 
     **A ledger is one file per agent, and this one process serves every agent
-    and every home** — so a maker and its subagent, a turn and its own
+    and every home** — so a maker and its subagent, a run and its own
     background task, are all callers of the same run.  Every one of the
     operations that changes a run is a read, a decision and a write with a peer
     call between them (`fire`'s `record → window check → dispatch`,
@@ -392,9 +392,9 @@ async def fire(
 ) -> Run:
     """Start one due task's work, or record why it did not start.
 
-    **A fire is not a turn.**  The work is an ordinary agent task and this
+    **A fire is not a run.**  The work is an ordinary agent task and this
     plugin starts it itself, the same call `schedule_run_now` makes for a model.
-    A trigger turn would spend a model call and a transcript row asking a model
+    A trigger run would spend a model call and a transcript row asking a model
     to press a button the plugin can press, and a model that did not press it
     would leave the run `pending` for ever (SDD §14.2).
 
@@ -471,7 +471,7 @@ async def tasks_server(
     `slife-agent-task` is the plugin that holds loops, and this one hands a run
     to it rather than running anything itself (SDD §9.4).  Opened per call and closed
     after it, the way a hand-over is: a dispatch happens once per run rather than
-    once per turn, and a long-lived connection to a plugin that may restart is a
+    once per run, and a long-lived connection to a plugin that may restart is a
     connection to re-establish.  An injected client is used as it is and left
     open — it belongs to whoever handed it in.
     """
@@ -539,7 +539,7 @@ async def dispatch(
     answer anywhere, and never sees it.
 
     **A dispatch that fails closes the run**, with the peer's own words as the
-    error, and then raises so the turn that asked is told.  The alternative — a
+    error, and then raises so the run that asked is told.  The alternative — a
     `pending` row with no task behind it — is the one state nothing can resolve:
     the poll cannot ask about a task that was never started, and the sweep would
     have to guess.
@@ -573,7 +573,7 @@ async def dispatch(
     # empty `agent_task_id`.  That is the one state nothing can resolve: the poll
     # cannot ask about a task that was never started, and the sweep only runs at
     # startup.  So the open is inside the same guard as the call, and both have
-    # the same ending: the run is `failed`, and the turn that asked is told.
+    # the same ending: the run is `failed`, and the run that asked is told.
     client: Client | None = None
     owned = False
     try:
@@ -605,7 +605,7 @@ async def dispatch(
         # **An answer that cannot be read is a task whose ending cannot be
         # followed**, the same state the missing-id arm below settles.  Letting
         # the raise escape would leave the run `pending` with no way to ask
-        # about it, so it is closed with the reason and the asking turn is told.
+        # about it, so it is closed with the reason and the asking run is told.
         reason = (
             "the agent task was started, but its answer could not be read, so "
             f"its ending cannot be followed ({exc})"
@@ -620,7 +620,7 @@ async def dispatch(
         # The row is `pending` with an empty `agent_task_id`, which is the one
         # state nothing can resolve (the docstring above): `in_flight` skips it
         # and the poll has nothing to ask about.  So it takes the failed
-        # dispatch's ending — the run is closed with the reason, and the turn
+        # dispatch's ending — the run is closed with the reason, and the run
         # that asked is told.  The task itself may still be running; its answer
         # still reaches the conversation through the agent-task plugin.
         reason = (
@@ -1147,7 +1147,7 @@ async def poll_forever(
     **A failing pass is a failing pass, and the clock goes on.**  The guards are
     *inside* the loop, around the sweep and around each ask, because the failure
     that matters is a local one — a stray or truncated ledger, a row with an
-    anchor that will not parse — and a guard outside the loop would turn one bad
+    anchor that will not parse — and a guard outside the loop would run one bad
     row on one agent into every agent's tasks going quiet until the process
     restarted, which is the opposite of what one shared clock is for.  Only a
     cancellation ends the loop.
@@ -1630,7 +1630,7 @@ def build_server(
         assert settled is not None  # the run was read a moment ago
         # `settle` refuses this one — a `skipped` row would claim a run did not
         # happen while a background task went on producing an answer — and the
-        # refusal is turned into words here, the way `schedule_run_now` turns
+        # refusal is turned into words here, the way `schedule_run_now` runs
         # `reopen`'s refusal into words.  The other refusal `settle` makes, on a
         # run that already ended, is answered with the row as it stands: there
         # the model can see for itself what happened, and here it cannot see why

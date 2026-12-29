@@ -8,7 +8,7 @@ the fusion — so a catalogue of its own costs a table and a set of documents
 rather than a second implementation of all six.
 
 **One file for the whole data directory, not one per agent.**  `--agent`
-partitions the turns and nothing else: one hub serves every conversation and
+partitions the runs and nothing else: one hub serves every conversation and
 cannot tell them apart, so which tools are installed — and which of them the
 model has loaded — is a property of the machine.
 
@@ -23,7 +23,7 @@ about them is this file's record.
 logger.**  What is left in common is the record of what the model has *loaded*,
 and that is a column here rather than a fact about a conversation.  A module
 holding both makes every question about one of them a question about a file that
-is mostly about the other — the turns are a history nothing can reconstruct,
+is mostly about the other — the runs are a history nothing can reconstruct,
 and this is a set of rows the servers can be asked again.
 """
 
@@ -89,7 +89,7 @@ logger = logging.getLogger(__name__)
 #: sentence — a plugin *is* an MCP server, so calling ours "MCP servers" would
 #: distinguish them from the twenty under `mcp:` not at all — and the
 #: difference it names is load-bearing: `required` on the hub's connection, a
-#: missing one failing the turn, and tools that start loaded (SDD §7.1).
+#: missing one failing the run, and tools that start loaded (SDD §7.1).
 PLUGIN = "plugin"
 
 #: A **job**: a tool the model wrote for itself, as a Python function in the
@@ -153,10 +153,10 @@ NOT_APPLICABLE = "n/a"
 #: in the model's list *because* their pairs are written into its history.  A
 #: name in this set is injected, callable, and evictable only in the sense that
 #: nothing of ours ever is — see `_injectable_sql` for the argument, and
-#: `slife.plugins.agent.core.CHECK_NEW_INPUT` for the mid-turn delivery.
+#: `slife.plugins.agent.core.CHECK_NEW_INPUT` for the mid-run delivery.
 #:
 #: **This set is the intersection of two different questions**, which is why it
-#: is spelled out rather than derived: `slife.libs.turn.tools` has the vocabulary, and its
+#: is spelled out rather than derived: `slife.libs.agent.tools` has the vocabulary, and its
 #: point is that the `_` mark answers *who calls it* — the model's list and the
 #: unload rule are asked separately.  Here the two answers happen to line up,
 #: because what makes a tool a harness tool is a pair, and a pair has to name a
@@ -169,7 +169,7 @@ NOT_APPLICABLE = "n/a"
 #: `messages.live_context` policy adds its own (`MessagesPolicy.model_visible_tools()`),
 #: passed in by the hub as `visible` — the two harness pairs it writes are
 #: names that policy owns, so a different kind brings different names.
-MODEL_VISIBLE_HARNESS_TOOLS = frozenset({"_check_new_input"})
+MODEL_VISIBLE_HARNESS_TOOLS = frozenset({"_check_new_input", "_check_new_answer"})
 
 #: The columns the code reads or writes on `tool`, checked at open in both
 #: directions: a missing column cannot answer a query, and an unknown one is a
@@ -224,7 +224,7 @@ def _check_values(ddl: str, column: str) -> set[str] | None:
 
 
 #: The version of what a tool row is *found* by and *about* is
-#: `slife.libs.store.textindex.RULES_VERSION` — the same one the turns use, because it is
+#: `slife.libs.store.textindex.RULES_VERSION` — the same one the runs use, because it is
 #: the same `normalize`/`terms` that produce both.  That is the shared contract;
 #: what the catalogue adds to it is `TOOL_FTS_VERSION` below (which fields this
 #: index holds), and the keyword index is stamped with the two together.
@@ -242,7 +242,7 @@ _FTS_FIELDS = ("name", "description", "category", "source_id", "schema")
 #: shared text rules in `slife.libs.store.textindex.RULES_VERSION`.  A change
 #: here — a column added, a weight moved — makes the stored index the wrong
 #: index for its rows, and `_sync_text_index` rebuilds it when the stamp differs.
-#: Separate from `RULES_VERSION` because the turn and cabinet indexes share that
+#: Separate from `RULES_VERSION` because the run and cabinet indexes share that
 #: one, and a catalogue column is not a reason to rebuild either of them.
 TOOL_FTS_VERSION = "3"
 
@@ -318,7 +318,7 @@ CREATE INDEX IF NOT EXISTS idx_tool_load ON tool(load_status);
 
 -- Which tool a vector belongs to.  A row in `tool_vec` is a *chunk*, not a tool
 -- — `vec0` holds one vector per row, and a long schema embedded whole would
--- describe all of it a little and none of it well — so this is what turns a hit
+-- describe all of it a little and none of it well — so this is what runs a hit
 -- back into a name, and what a rebuild deletes by.
 CREATE TABLE IF NOT EXISTS tool_chunk (
     id          INTEGER PRIMARY KEY,
@@ -382,7 +382,7 @@ def _vector_identity(embedder: Embedder) -> str:
     `vector_identity` is the model and the shared text rules; the suffix is the
     catalogue's own document contract, which the other two corpora do not have.
     Keeping it here rather than in `slife.libs.store.index` is what makes a
-    change to `tool_document` rebuild this index and leave the turn and cabinet
+    change to `tool_document` rebuild this index and leave the run and cabinet
     indexes alone.
     """
     return f"{vector_identity(embedder)}|tool-document/{TOOL_DOCUMENT_VERSION}"
@@ -394,7 +394,7 @@ def tool_document(row: Mapping[str, Any]) -> str:
     Name, description and the parameter schema, and nothing else: those are the
     three things a model chooses a tool by, and the rest of the row is
     bookkeeping (`source_id`, `status`) that describes the record rather than the
-    tool.  Through `storable` for the reason the turn's text is: this string goes
+    tool.  Through `storable` for the reason the run's text is: this string goes
     out as JSON on its way to an embedding model, and a lone surrogate cannot be
     encoded.
 
@@ -585,7 +585,7 @@ class ToolStore:
         #: nor the model may take back (`tool_schema.tool_load.autoload`).  **A set of tool
         #: names**, not of sources: the unit of the decision is what the model
         #: calls, and one server may offer ninety tools of which two are wanted
-        #: every turn.  It is the same set `_seed` loads, `evict` protects and
+        #: every run.  It is the same set `_seed` loads, `evict` protects and
         #: the hub refuses to unload, so "starts loaded", "cannot be evicted" and
         #: "cannot be unloaded" have one spelling.  Taking a name off the list
         #: unloads nothing: it only stops that protection.
@@ -649,7 +649,7 @@ class ToolStore:
     @contextlib.contextmanager
     def _connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
         """One connection for this call — `connection_to`'s lifetime, the same
-        rule the turn store and the cabinet keep.
+        rule the run store and the cabinet keep.
 
         **`write=True` queues this process's writers.**  The file has one
         writing *process* by design — the hub — but not one writing *coroutine*:
@@ -745,7 +745,7 @@ class ToolStore:
     def _ensure_schema(self) -> None:
         """Create the tables, on a file that is not this build's.
 
-        **No migration layer, for the reason `db.py` gives for the turns**, and
+        **No migration layer, for the reason `db.py` gives for the runs**, and
         one thing more: the only column here that is not derived from a server
         is `load_status`, so a stale file costs the model its loaded set — one
         `tool_search` and a `func_tool_load` each to get back — where an upgrade
@@ -868,7 +868,7 @@ class ToolStore:
         embedding is a call to a model, so it happens between the two halves —
         planned, embedded, then applied — and a merge that cannot embed stores
         nothing rather than storing rows the semantic leg could never find.  That
-        is the turn store's arrangement, for the turn store's reason.
+        is the run store's arrangement, for the run store's reason.
 
         Returns `{inserted, updated, reconnected, purged, skipped}`.
 
@@ -944,7 +944,7 @@ class ToolStore:
                 name = str(row.get("name") or "")
                 # **Whitespace is no name either.**  Such a row yields no chunk,
                 # and `sync_indexes` selects rows with no chunk row again and
-                # again — one such tool from any source hung every turn of every
+                # again — one such tool from any source hung every run of every
                 # home, on one core, with nothing said.
                 if not name.strip():
                     skipped += 1
@@ -969,7 +969,7 @@ class ToolStore:
                     continue
                 incoming[name] = remote
                 # **The text columns go through `storable`.**  A lone surrogate
-                # in a description is the same answer text the turn store
+                # in a description is the same answer text the run store
                 # normalises, and one of them used to fail the whole insert —
                 # which stores none of the source's tools rather than one bad
                 # one.  The name is left as written: it is the identity the
@@ -1085,7 +1085,7 @@ class ToolStore:
                     # `_plan` read the owners, so the primary key says no.  That
                     # is the same refusal `_plan` raises, not a catalogue that
                     # stopped working — read as the latter, it would fail every
-                    # turn's list and name the wrong culprit while the winner's
+                    # run's list and name the wrong culprit while the winner's
                     # rows sit fine.  The write is a transaction, so raising
                     # here rolls back this merge and leaves the winner whole.
                     owner = connection.execute(
@@ -1562,11 +1562,11 @@ class ToolStore:
         and not yet reached for is not the first thing thrown away.  **The
         obvious rule — order by the load — is the one that gets it wrong**: a
         batch `func_tool_load` restamps everything it brings in, so the tools
-        the model is actually working with, loaded long ago and called all turn,
+        the model is actually working with, loaded long ago and called all run,
         look like the oldest in the list.
 
         **Called by a load when it passes the cap.**  `load_tools` runs it after
-        loading names so the list never grows past the budget between turns; the
+        loading names so the list never grows past the budget between runs; the
         loaded set is rebuilt before every request, so trimming it at the gate
         would take away a tool the model had just loaded and was about to use.
 
@@ -1766,7 +1766,7 @@ class ToolStore:
 
         **The fusion decides the shortlist; the page is ordered by what the caller
         can see.**  Within one question the two legs are fused by rank, for the
-        reason a turn search fuses its own: `bm25` is unbounded and depends on the
+        reason a run search fuses its own: `bm25` is unbounded and depends on the
         corpus, a cosine depends on the model, and a rank is comparable by
         construction — so a row both legs found outranks one only one of them did.
         Across questions there is no such evidence, and the page order is not the
@@ -2008,7 +2008,7 @@ class ToolStore:
             # autocommit statements let a merge between them put a row on the
             # page that `total` did not count (or the reverse), and the page
             # boundary a caller computes from the two repeats or skips a row.
-            # The turn store and the cabinet say the same at their own listing.
+            # The run store and the cabinet say the same at their own listing.
             connection.execute("BEGIN")
             total = int(
                 connection.execute(
@@ -2227,7 +2227,7 @@ class ToolStore:
             # state.**  The identity is written in the same transaction as the
             # table, so the pair disagreeing means the table went outside a
             # rebuild — a failed migration, a hand edit, a file swapped under a
-            # live hub.  Answering keyword-only would turn that damage into
+            # live hub.  Answering keyword-only would run that damage into
             # "nothing matched by meaning", so it raises and `sync`/`index_status`
             # can be asked what happened.
             if vector_table_gone(connection, vec_table="tool_vec", meta_table="meta"):
@@ -2254,7 +2254,7 @@ class ToolStore:
             ).fetchall()
         nearest: dict[str, tuple[int, float]] = {}
         for row in rows:
-            # `as_similarity`, the same conversion the turn store makes, and it
+            # `as_similarity`, the same conversion the run store makes, and it
             # is not cosmetic that both make it: this one's number is printed in
             # a search result a *model* reads, and a model told "similarity 0.30"
             # for the nearest row and 0.70 for a worse one sorts them backwards.
@@ -2302,7 +2302,7 @@ class ToolStore:
         rather than a migration, and it is one mechanism for all of them.
 
         This is also the only thing that embeds a row which lost its vector, for
-        the reason it is the only thing that does so for turns: a merge embeds
+        the reason it is the only thing that does so for runs: a merge embeds
         what it changed and nothing else.
 
         **The first start pays and the rest do not.**  A fresh identity — a new
@@ -2347,7 +2347,7 @@ class ToolStore:
         the vectors** without re-embedding anything, because the caller is a
         reconcile that is embedding the rows it just wrote — putting the rest
         back is `sync_indexes`, and the two are separate for the same reason
-        they are in the turn store.
+        they are in the run store.
 
         The rebuild is `slife.libs.store.index.rebuild_vector_index`'s.  The
         other two callers use its default `index_meta`; this one passes
@@ -2441,7 +2441,7 @@ class ToolStore:
         the hub awaited it.  The filter is in Python for the reason the bound
         is: a `LIMIT` before it would count rows it is about to drop, and a
         batch of empty rows would end the caller's loop with rows still owed
-        behind them (`TurnStore._turns_without_vectors` states the rule).
+        behind them (`MessageStore._messages_without_vectors` states the rule).
 
         `limit` is how many one call may carry, and the caller loops until this
         returns nothing (`sync_indexes`).  Bounded because a first run is every
@@ -2516,7 +2516,7 @@ def _injectable_sql(sources: Sequence[str], visible: Iterable[str] = ()) -> str:
     name and not as a column: what makes a tool the machinery's is that the
     *machinery* calls it, and a fact about who calls a thing belongs on the
     thing, where both sides can read it without a second register to keep in
-    step.  (`slife.libs.turn.tools` is where the word is defined; the mark is
+    step.  (`slife.libs.agent.tools` is where the word is defined; the mark is
     about who calls it, and this filter is a *policy about the list* that mostly
     coincides with it.)
 
@@ -2570,7 +2570,7 @@ def _write_tool_vectors(
 
     `slife.libs.store.index.place_vectors` with this corpus's names on it, and
     `clear_first=True` is the whole of what the catalogue asks for beyond the
-    turn store: a tool's row is *rewritten* when its schema or description
+    run store: a tool's row is *rewritten* when its schema or description
     moves, `tool_chunk.id` is a plain rowid SQLite hands out again, and a new
     chunk written over an old id would write a vector over one `tool_vec` still
     holds.  The delete is what makes re-embedding a row safe.

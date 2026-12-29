@@ -1,7 +1,7 @@
 """The indexes: how a corpus is found again by its words and by its meaning.
 
-Three corpora in this system are searched the same way — a conversation's turns
-(`slife.libs.store.db.TurnStore`), the tool catalogue (`slife.libs.store.catalogue.ToolStore`) and the
+Three corpora in this system are searched the same way — a conversation's runs
+(`slife.libs.store.db.MessageStore`), the tool catalogue (`slife.libs.store.catalogue.ToolStore`) and the
 cabinet (`slife.plugins.cabinet.store.CabinetStore`) — and what makes them searchable is
 the same mechanism in all three: an FTS5 table for the words, a `sqlite-vec`
 table for the vectors, a chunk table that says which row a chunk belongs to, and
@@ -9,8 +9,8 @@ an `index_meta` row that records what the two were built *with*.
 
 **It lives here rather than in whichever store was written first.** It used to
 be `slife.libs.store.db`'s, and the cabinet reached into that module for twenty-two names
-— so the store that owns the turns was also the store that owned the
-machinery, and every change to it was a change to a file about turns. The
+— so the store that owns the runs was also the store that owned the
+machinery, and every change to it was a change to a file about runs. The
 cost of that was not tidiness: a rule stated once is a rule the other copy can
 be missing without anything saying so. `_rowid` below is the case in point — a
 missing rowid is a fault rather than a zero, and the copy that read it as `0`
@@ -37,7 +37,7 @@ inside the writer's transaction rather than after it.
 ## What the parameters are for
 
 The three corpora differ in more than names, and each difference is a parameter
-here rather than a copy: the table names, the key a chunk points at (`turn_id`,
+here rather than a copy: the table names, the key a chunk points at (`message_id`,
 the catalogue's `name`, `doc_id`), the meta table (only the catalogue renamed
 it, to `meta`), and whether a row's vectors are cleared before they are written.
 That last one is not a preference: `tool_chunk.id` and `cabinet_chunk.id` are
@@ -79,8 +79,8 @@ from slife.libs.store import textindex
 
 # --- the page, and how far past it a leg looks --------------------------------
 
-#: Most turns one page may hold.  A cap rather than a preference: `limit` comes
-#: from a model, and a model that asks for ten thousand turns should get a page
+#: Most runs one page may hold.  A cap rather than a preference: `limit` comes
+#: from a model, and a model that asks for ten thousand runs should get a page
 #: and a `total`, not a context window full of history.
 MAX_PAGE = 200
 
@@ -106,8 +106,8 @@ def page_limit(limit: int, cap: int = MAX_PAGE) -> int:
 #: reason: `k` on a vector search counts *chunks*, and several of them can belong
 #: to one row.
 #:
-#: **The turn store's recall asks for `limit`, not a multiple.**  Its union is
-#: returned uncut, and the turns the caller already holds are excluded inside
+#: **The run store's recall asks for `limit`, not a multiple.**  Its union is
+#: returned uncut, and the runs the caller already holds are excluded inside
 #: the KNN itself, so no overfetch repays their places.
 _OVERFETCH = 4
 
@@ -119,7 +119,7 @@ _OVERFETCH = 4
 #: which is the number that has to stay under this.
 #:
 #: **Public, because every store that binds a fused list needs the same number.**
-#: The turn store and the catalogue import it, and the cabinet's search caps the
+#: The run store and the catalogue import it, and the cabinet's search caps the
 #: same list inside `fuse_shortlist`; a second cap of its own would be a second
 #: number to keep under SQLite's, and the failure when one of them is wrong is
 #: an `OperationalError` about too many variables raised by whichever store
@@ -177,7 +177,7 @@ class VectorIndexUnavailable(RuntimeError):
     """The vector extension could not be loaded, so nothing here can work.
 
     Fatal rather than a degraded mode: an index that silently is not there
-    stores turns nothing can find, which is the one failure this plugin must
+    stores runs nothing can find, which is the one failure this plugin must
     not have.  The message names both ways it happens — an interpreter built
     without `enable_load_extension`, and a missing wheel.
     """
@@ -214,7 +214,7 @@ def index_meta(
     """What each index was built with, as recorded in the file itself.
 
     `table` is a parameter because the catalogue has a `meta` table of its own:
-    the two files record different things (a turn's text rules and a tool's) and
+    the two files record different things (a run's text rules and a tool's) and
     the shape of the record is all this helper has ever been.
     """
     return {
@@ -245,7 +245,7 @@ def connect_to(path: Path) -> sqlite3.Connection:
     Write-ahead logging, so a read while a write is in flight sees the last
     committed state instead of waiting for the writer, and a `busy_timeout`, so
     the short load/evict writes back off instead of failing with
-    `SQLITE_BUSY` — which matters more here than for the turns, because two of
+    `SQLITE_BUSY` — which matters more here than for the runs, because two of
     these files are written by different processes.
 
     The vector index arrives as a loadable extension, and an extension is loaded
@@ -271,14 +271,14 @@ def connection_to(path: Path) -> Iterator[sqlite3.Connection]:
     `with sqlite3.connect(...)` is a transaction, not a lifetime: it commits
     and leaves the connection *open*.  On Windows an open handle is a file
     nobody else can delete — `subagent_remove` met exactly that, with a
-    subagent's own `turns.db` undeletable
+    subagent's own `messages.db` undeletable
     (`slife.plugins.agent.membership.subagent_remove`) — and a connection per call
     with none closed is a descriptor leak on every other platform.  The
     caller's `with` gets the commit (`with connection:`); the `finally` is the
     close.
 
     The lifetime is stated once for the three stores that open a connection
-    per call — the turns', the catalogue's and the cabinet's — so "a
+    per call — the runs', the catalogue's and the cabinet's — so "a
     connection per call" means the same thing in all three.
     """
     connection = connect_to(path)
@@ -312,7 +312,7 @@ def begin_rebuild(connection: sqlite3.Connection) -> None:
     comparison and the drop, and the rebuild then erases them while its caller
     believes the index was already current.  `BEGIN IMMEDIATE` makes the
     comparison and the rebuild one serialized write decision (SDD §8.2).  Four
-    rebuilds call it — a turn index, a catalogue, a cabinet and the catalogue's
+    rebuilds call it — a run index, a catalogue, a cabinet and the catalogue's
     stale-file rebuild — and each of them leads with a `DROP`, which is what
     makes one helper worth having rather than a `BEGIN` line at each site.
     """
@@ -356,8 +356,8 @@ def vector_table_gone(
     is nevertheless absent, lost the table outside a rebuild — and answering
     that search keyword-only is a failure read as a verdict (SDD Appendix C).
 
-    The two callers with this shape are the catalogue and the cabinet.  The turn
-    store asks the same question by querying `turn_vec` directly, so a missing
+    The two callers with this shape are the catalogue and the cabinet.  The run
+    store asks the same question by querying `message_vec` directly, so a missing
     table raises there already.
     """
     if table_exists(connection, vec_table):
@@ -381,7 +381,7 @@ def _rowid(cursor: sqlite3.Cursor, *, what: str) -> int:
     **`or 0` is not a default here, it is a wrong fact.**  A rowid is what names
     a row to the keyword index, the vector index and the live-context list, so
     an INSERT that did not happen used to leave several rows agreeing on `0` —
-    a turn nothing could ever find, in an index that counted as complete.
+    a run nothing could ever find, in an index that counted as complete.
     `lastrowid` is `None` only when the statement recorded nothing, which is a
     fault rather than a case to carry on from (SDD Appendix C).
     """
@@ -538,7 +538,7 @@ def rows_in_order(
     `select` is the whole `SELECT … FROM …` head (it is the part that differs),
     `column` the id's name *in SQL* — qualified where the query needs it — and
     `key` the name to read the id out of the row that comes back, which is not
-    always the same: a turn selects `rowid AS turn_id`.
+    always the same: a run selects `rowid AS message_id`.
 
     **The filters are re-applied here**, because a leg may have brought back a
     row the caller excluded — the semantic leg cannot filter at all, a KNN has
@@ -552,7 +552,7 @@ def rows_in_order(
     The truncation that used to answer that — keep the top of the list — was
     worse than it looked: the ranking was already complete, the caller's list is
     already in its final order, and a page that had quietly lost its tail is the
-    one thing a caller cannot tell from a short page.  The turn store binds its
+    one thing a caller cannot tell from a short page.  The run store binds its
     own page in the same chunks for the same reason.
     """
     wanted = list(ordered)
@@ -571,7 +571,7 @@ def rows_in_order(
 # --- what an index was built with, and building it again ----------------------
 
 
-def vector_ddl(dimension: int, table: str = "turn_vec") -> str:
+def vector_ddl(dimension: int, table: str = "message_vec") -> str:
     """The vector index's DDL, for one width.
 
     `distance_metric=cosine` is declared rather than left to the default, and
@@ -584,7 +584,7 @@ def vector_ddl(dimension: int, table: str = "turn_vec") -> str:
     The accepted spelling was checked against the installed extension rather
     than its documentation, which describes itself as a work in progress.
 
-    `table` is a parameter because there are three indexes — a turn's vectors,
+    `table` is a parameter because there are three indexes — a run's vectors,
     the tool catalogue's and the cabinet's — and one spelling of "cosine, this
     width" is all this needs to be.
     """
@@ -599,7 +599,7 @@ def vector_identity(embedder: Embedder) -> str:
 
     The text contract is part of it and not only the model, because a vector is
     a function of the text it was made from: changing what goes into one makes
-    every stored vector the wrong vector for its turn, which is the same failure
+    every stored vector the wrong vector for its run, which is the same failure
     as changing the model and takes the same rebuild.
 
     The catalogue's index asks the same question of the same three things,
@@ -637,7 +637,7 @@ def rebuild_vector_index(
 
     Answers whether it rebuilt.  A store that has something to say about a
     rebuild says it there — the catalogue and the cabinet log a line naming the
-    file and the identity, and the turn store says nothing.
+    file and the identity, and the run store says nothing.
 
     `also_delete` is the cabinet's: its marker table records "this row has been
     tried", and a rowid a `vec0` table has freed is reused, so a document taking
@@ -740,7 +740,7 @@ def place_vectors(
     appended to.**  `tool_chunk.id` is a plain rowid and SQLite hands the same
     one out again once the last row using it is deleted, so new chunks written
     over an old row's ids write vectors over the ones still in `tool_vec` —
-    which `vec0` refuses.  A turn is never rewritten, so it does not pay for a
+    which `vec0` refuses.  A run is never rewritten, so it does not pay for a
     delete it would not need; the cabinet does its own clear (it has a marker to
     take with it) and passes `clear_first=False`.
 
@@ -768,8 +768,8 @@ def place_vectors(
 
 # --- text into chunks into vectors --------------------------------------------
 
-#: How much text one vector covers.  A turn is chunked rather than embedded in
-#: one piece because a vector is an average: a long turn embedded whole
+#: How much text one vector covers.  A run is chunked rather than embedded in
+#: one piece because a vector is an average: a long run embedded whole
 #: describes everything in it a little and nothing in it well.
 EMBED_CHUNK_CHARS = 2000
 
@@ -815,7 +815,7 @@ def embed_chunks(
     **`limit` bounds the *packing*, and is not a cut applied to the end.**  The
     window used to be packed to `chars` and then sliced to `limit`, which is the
     same thing only when the two are equal: every caller passes the embedder's
-    `max_chars` (`TurnStore.save_turn`, the turn sync, the catalogue, the
+    `max_chars` (`MessageStore.save_messages`, the run sync, the catalogue, the
     cabinet), and that is the endpoint's own input limit, so an endpoint with a
     small one packs a window it will not see the end of.  Everything between the
     cut and the window's end then sat in **no chunk at all** — not in the vector
@@ -869,9 +869,9 @@ def _chunk_documents(
 
     Split out so the one request that carries the whole batch can be built
     before anything is sent: an embedding call per row is a round trip per row,
-    and a first run has every tool of every server — or every turn of a log — to
+    and a first run has every tool of every server — or every run of a log — to
     embed.  The key is `Any` because the two callers key their batches
-    differently: a tool by its name, a turn by its rowid.
+    differently: a tool by its name, a run by its rowid.
     """
     chunks: list[str] = []
     spans: list[tuple[Any, int, int]] = []
@@ -929,7 +929,7 @@ async def checked_vectors(
 
     The two halves of the sentence are the caller's, because the sentence names
     which corpus is short (`unit`) and what that costs whoever asked (`so`): a
-    turn store and a tool catalogue lose different things, and the person reading
+    run store and a tool catalogue lose different things, and the person reading
     the traceback is looking at the row that lost its vector.
     """
     vectors = await embedder.embed(list(texts))
@@ -947,12 +947,12 @@ async def embed_rows(
     """One request for every chunk of every row that needs a vector.
 
     The batch is the point: a call per row is a round trip per row, and a first
-    run has every tool of every server — or every turn of a log — to embed.  So
+    run has every tool of every server — or every run of a log — to embed.  So
     `_chunk_documents` cuts them all, one request carries the lot, and the answer
     is dealt back out to the rows it came from.
 
     The count is checked, by `checked_vectors` above and for its reasons.  `noun`
-    is that refusal's word for the row — a tool, a turn — because the two stores
+    is that refusal's word for the row — a tool, a run — because the two stores
     that call this index different corpora and the sentence is read by whoever is
     looking at the one that lost its vector.
     """
@@ -971,7 +971,7 @@ async def embed_rows(
 def as_similarity(distance: float) -> float:
     """A `vec0` distance as the *similarity* everything above this reads.
 
-    **One place, because there are three indexes.**  `turn_vec`, `tool_vec` and
+    **One place, because there are three indexes.**  `message_vec`, `tool_vec` and
     `cabinet_vec` are declared `distance_metric=cosine`, so a distance is `1 -
     cosine` and this is its inverse — and the readers of that fact are far
     apart.  A caller that forgot it would hand a number whose
@@ -1061,7 +1061,7 @@ def fuse_ranked(
     k: int = RRF_K,
     weights: Mapping[str, float] | None = None,
 ) -> list[tuple[int, float]]:
-    """Reciprocal rank fusion of named ranked lists of turn ids.
+    """Reciprocal rank fusion of named ranked lists of run ids.
 
     Rank and not score, because the two legs do not share a scale: `bm25` is
     unbounded and depends on the corpus, and a cosine distance is bounded and
@@ -1074,8 +1074,8 @@ def fuse_ranked(
     Start equal and move one only against a labelled set; an unmeasured weight
     is a belief about a corpus rather than a fact about it.
 
-    Ties fall to the newer turn, which is the order the browse is in — a tie is
-    a real possibility when both legs put the same turns in the same order, and
+    Ties fall to the newer run, which is the order the browse is in — a tie is
+    a real possibility when both legs put the same runs in the same order, and
     an arbitrary but stable answer beats an unstable one.
     """
     scores: dict[int, float] = {}
@@ -1083,8 +1083,8 @@ def fuse_ranked(
         weight = 1.0 if weights is None else weights.get(name, 1.0)
         if weight <= 0:
             continue
-        for rank, turn_id in enumerate(ranked, start=1):
-            scores[turn_id] = scores.get(turn_id, 0.0) + weight / (k + rank)
+        for rank, message_id in enumerate(ranked, start=1):
+            scores[message_id] = scores.get(message_id, 0.0) + weight / (k + rank)
     return sorted(scores.items(), key=lambda pair: (-pair[1], -pair[0]))
 
 

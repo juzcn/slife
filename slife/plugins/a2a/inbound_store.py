@@ -98,7 +98,7 @@ class InboundTask:
 
     approval_level: str = ""
     """The approver's resolved level (``machine`` / ``human``), set by the
-    writer under the approver's home before the task becomes a turn."""
+    writer under the approver's home before the task becomes a run."""
 
     signature_required: bool = False
     """True for a ``human`` class: the model may not settle it; a person signs."""
@@ -149,7 +149,7 @@ class InboundStore:
     def _persist(self, task: InboundTask) -> None:
         """Mirror one approval transition, reporting rather than raising.
 
-        **The initial record is the writer's to fail on** (`MeshResponder._round`
+        **The initial record is the writer's to fail on** (`MeshResponder._run`
         persists before the `submitted` ack).  A later transition that cannot be
         written is logged: the in-memory state is the live answer, and the file
         is the durability mirror — losing a later update is a stale mirror, not
@@ -211,7 +211,7 @@ class InboundStore:
         task.updated = time.monotonic()
         self._persist(task)
 
-    def begin_round(self, task_id: str, message_id: str) -> bool:
+    def begin_run(self, task_id: str, message_id: str) -> bool:
         """Resume an interrupted task on a continuation's new round."""
         task = self._tasks.get(task_id)
         if task is None or task.state != INTERRUPTED:

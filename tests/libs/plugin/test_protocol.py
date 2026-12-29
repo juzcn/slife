@@ -149,7 +149,7 @@ async def test_no_name_falls_back_to_the_tool_list() -> None:
     """A synthesized or absent identity is a real case, so the fallback is
     load-bearing: a client pinned to an exact modern protocol version reports an
     empty name, and a server from another implementation may report none."""
-    present = CountingClient(name=None, tools=("remember", "turn_list"))
+    present = CountingClient(name=None, tools=("remember", "message_list"))
     absent = CountingClient(name=None, tools=("stream_chat",))
 
     assert await identifies(present, "slife-context", fallback_tool="remember")
@@ -715,7 +715,7 @@ async def test_a_cancelled_connect_lets_go_of_the_half_entered_client(
     that closes on the way out.**
 
     `open_server` is awaited inside tasks a person can cancel — Esc, a
-    `asyncio.wait_for`, a turn given up on — and a client that was mid-enter when
+    `asyncio.wait_for`, a run given up on — and a client that was mid-enter when
     the cancel arrived would otherwise be dropped with its HTTP connection (or
     spawned stdio child) still open, for the GC to find.  `slife.clients.gateway`'s
     `Connection` closes on exactly this branch; this is the same one.
@@ -841,43 +841,43 @@ async def test_a_home_spelled_on_another_platform_is_refused(
     assert paths.Path(after.data) == mine, "the refusal is this call's, not a wedge"
 
 
-# --- the turn a call belongs to ----------------------------------------------
+# --- the run a call belongs to -----------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_a_peer_call_carries_the_ambient_turn_and_the_far_side_logs_it() -> None:
-    """**The token is how one turn's lines are joined across processes.**
+async def test_a_peer_call_carries_the_ambient_run_and_the_far_side_logs_it() -> None:
+    """**The token is how one run's lines are joined across processes.**
 
-    The conversation is in the arguments; the turn is not — one process serves
-    every turn of every conversation — so it travels in `_meta`
-    (`slife.libs.plugin.audience.TURN`), and the receiving `TraceMiddleware`
+    The conversation is in the arguments; the run is not — one process serves
+    every run of every conversation — so it travels in `_meta`
+    (`slife.libs.plugin.audience.ROUND`), and the receiving `TraceMiddleware`
     puts it on every line it writes.  Driven through the real `Peer` and the
     real middleware, so the test proves both halves of the hop rather than a
     stub agreeing with this end.
     """
     from slife.helpers import logcontext
-    from slife.libs.plugin.audience import request_meta, turn_of
+    from slife.libs.plugin.audience import request_meta, run_of
     from slife.libs.plugin.protocol import Peer
 
-    server = house_server("slife-turn-test")
+    server = house_server("slife-run-test")
 
     @server.tool
-    async def turn_seen(
+    async def run_seen(
         ctx: Context, agent: str = "", subagent: str = ""
     ) -> dict[str, Any]:
         return {
-            "carried": turn_of(request_meta(ctx)),
-            "logged": logcontext.current_turn(),
+            "carried": run_of(request_meta(ctx)),
+            "logged": logcontext.current_run(),
         }
 
     async with Peer(server) as client:
-        with logcontext.turning("t0k"):
-            during = await client.call_tool("turn_seen", {"agent": "jack"})
-        after = await client.call_tool("turn_seen", {"agent": "jack"})
+        with logcontext.running("t0k"):
+            during = await client.call_tool("run_seen", {"agent": "jack"})
+        after = await client.call_tool("run_seen", {"agent": "jack"})
 
     assert during.data == {"carried": "t0k", "logged": "t0k"}
     assert after.data == {"carried": "", "logged": ""}, (
-        "a call made outside a turn says nothing about one"
+        "a call made outside a run says nothing about one"
     )
 
 
@@ -1008,7 +1008,7 @@ def test_a_request_body_may_carry_an_attachment_the_config_allows(
     """
     from fastmcp.server import http as http_module
 
-    from slife.libs.turn.attachments import MAX_BYTES
+    from slife.libs.agent.attachments import MAX_BYTES
 
     class CapturingMCP:
         def run(self, **options: Any) -> None:

@@ -9,8 +9,8 @@ from typing import Any
 import pytest
 
 from slife.libs.harness.approvals import request_approval
-from slife.libs.turn.messages import ToolCall
-from slife.libs.turn.tools import ApprovalRequest
+from slife.libs.agent.messages import ToolCall
+from slife.libs.agent.tools import ApprovalRequest
 
 pytestmark = pytest.mark.unit
 

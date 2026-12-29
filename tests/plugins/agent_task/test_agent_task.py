@@ -53,6 +53,22 @@ from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
 
 import slife.helpers.timeouts as _T
+from slife.libs.agent.context import RUN_PROMPT_PREFIX
+from slife.libs.agent.events import (
+    MessageCutIn,
+    RunFinished,
+    TextDelta,
+)
+from slife.libs.agent.messages import StreamChatResult, ToolCall, Usage
+from slife.libs.agent.tools import (
+    ATTACH_IMAGE,
+    CHECK_NEW_ANSWER,
+    CHECK_NEW_INPUT,
+    CONTEXT_USAGE,
+    is_harness_call,
+)
+from slife.libs.agent.watch import Closed, Snapshot, TaskBrief
+from slife.libs.agent.watch import decode as decode_watch
 from slife.libs.harness.markers import strip as strip_marker
 from slife.libs.host import statefile
 from slife.libs.host.config import (
@@ -62,9 +78,9 @@ from slife.libs.host.config import (
     default_config,
 )
 from slife.libs.host.paths import home_key, subagent_file
-from slife.libs.live_context.kinds.dual_granularity.tools import (
-    CONTEXT_COMPACT,
-    CONTEXT_REBUILD,
+from slife.libs.live_context.kinds.message_granularity.tools import (
+    CONTEXT_SELECT,
+    CONTEXT_TRIM,
 )
 from slife.libs.model.base import Chunk, Stream
 from slife.libs.plugin.audience import (
@@ -75,16 +91,6 @@ from slife.libs.plugin.audience import (
     request_home,
 )
 from slife.libs.plugin.vocabulary import NOTHING_WAITING
-from slife.libs.turn.context import TURN_PROMPT_PREFIX
-from slife.libs.turn.events import (
-    MessageCutIn,
-    TextDelta,
-    TurnFinished,
-)
-from slife.libs.turn.messages import StreamChatResult, ToolCall, Usage
-from slife.libs.turn.tools import ATTACH_IMAGE, CHECK_NEW_INPUT, CONTEXT_USAGE
-from slife.libs.turn.watch import Closed, Snapshot, TaskBrief
-from slife.libs.turn.watch import decode as decode_watch
 from slife.plugins.agent_task.server import (
     AGENT_TASK_CANCEL,
     AGENT_TASK_LIST,
@@ -144,7 +150,7 @@ class DecisionModel:
         self.calls.append(messages)
         if self.answer:
             return self.answer
-        ids: list[int] = []
+        ids: list[str] = []
         for message in messages:
             content = (
                 message.get("content")
@@ -153,14 +159,12 @@ class DecisionModel:
             )
             if not isinstance(content, str):
                 continue
-            for match in re.finditer(r"\[TURN:(\{[^}]*\})", content):
-                try:
-                    found = int(json.loads(match.group(1))["turn_id"])
-                except (ValueError, KeyError, json.JSONDecodeError):
+            for match in re.finditer(r'"id":\s*"([^"]+)"', content):
+                found = match.group(1)
+                if found.startswith("cur.") or found in ids:
                     continue
-                if found not in ids:
-                    ids.append(found)
-        return json.dumps({"keep": {"turn_ids": ids}, "recall": {}})
+                ids.append(found)
+        return json.dumps({"keep": ids})
 
 
 @dataclass
@@ -187,7 +191,7 @@ class Selector:
         repair: str = "",
     ) -> str:
         self.calls.append(usage)
-        return json.dumps({"compact": selectable})
+        return json.dumps({"keep": []})
 
 
 @dataclass
@@ -407,7 +411,7 @@ async def hub() -> Any:
     **The agent entry declares the live-conversation tools**, as the agent
     server does in production: a task's registry replaces their bodies with its
     own and takes the declarations from the hub, and the automatic
-    `_context_rebuild` asks the registry whether the name is there before it
+    `_context_select` asks the registry whether the name is there before it
     runs.  `hub_declaring_them` is the same arrangement for a test that also
     records the agent server's bodies.
     """
@@ -556,7 +560,7 @@ async def wait_for_rebuild(frames: list[Any], *, timeout: float = 10.0) -> Any:
     deadline = time.monotonic() + timeout  # timeouts: a test's patience
     while time.monotonic() < deadline:
         for item in frames:
-            if isinstance(item, MessageCutIn) and item.text.startswith("keep in hand "):
+            if isinstance(item, MessageCutIn) and item.text.startswith("kept "):
                 return item
         await asyncio.sleep(0.01)
     raise AssertionError(f"the rebuild never finished; frames: {frames}")
@@ -653,15 +657,16 @@ async def test_a_task_needs_a_description_that_stands_alone(
 # ── one task, one turn ───────────────────────────────────────────────────────
 
 
-async def test_the_task_runs_as_the_agent_on_the_rendered_template(
+async def test_the_task_runs_as_the_agent_on_the_description(
     hub: Client, store: Store, window: Window
 ) -> None:
-    """The agent's prompt, the hub's tools, the template as the user message.
+    """The agent's prompt with the task part appended, the description as input.
 
-    Three claims in one turn because they are one fact: a task is the agent
-    working.  The user message is the *rendered* template rather than the
-    description verbatim, which is what tells the loop that nobody is listening
-    and that what it sends when it stops is the whole of what comes back.
+    A task is the agent working on one background run: its system prompt is the
+    agent's (`system.j2` + the agent part + `AGENTS.md`) with `agent_task.j2`
+    appended, its user message is the fixed `user.j2` text every conversation
+    has, and its input — the `_check_new_input` tool result — is the task
+    description itself under the per-run `[RUN-PROMPT:{…}]` lead.
     """
     built = build(text_turn("three tries"), hub=hub, context=store, window=window)
     await start(built)
@@ -669,26 +674,42 @@ async def test_the_task_runs_as_the_agent_on_the_rendered_template(
 
     messages = built.messages()
     assert messages[0].role == "system"
-    assert AGENT in str(messages[0].content)
+    system = str(messages[0].content)
+    assert AGENT in system
+    assert "▸ Agent task" in system
+    assert "do not use `_async`" in system
+    assert "nobody can answer a question" in system
+    assert "The task description is your input" in system
+    assert "Answer with the result itself" in system
+    assert "▸ Subagent" not in system
     users = [message for message in messages if message.role == "user"]
     assert len(users) == 1
-    opening = users[0].content
+    head = users[0].content
+    assert isinstance(head, str)
+    assert "This is a continuous conversation" in head
+    assert "[RUN-PROMPT:" in head and "current time" in head
+    harness_id = next(
+        call.id
+        for message in messages
+        if message.role == "assistant"
+        for call in (message.tool_calls or [])
+        if call.name == CHECK_NEW_INPUT and is_harness_call(call.id)
+    )
+    delivered = next(
+        message
+        for message in messages
+        if message.role == "tool" and message.tool_call_id == harness_id
+    )
+    opening = delivered.content
     assert isinstance(opening, str)
-    # A task gets the same per-turn prompt every other conversation does, and
-    # the rendered template follows it.
-    assert opening.startswith(TURN_PROMPT_PREFIX)
-    opening = strip_marker(opening, TURN_PROMPT_PREFIX)
-    assert opening.startswith("▸ Agent task: research")
-    assert DESCRIPTION in opening
-    assert "nobody can answer a question" in opening
-    # The prompt is the one place the exclusions are stated, now that the
-    # registry does not filter them.
-    assert "do not use `_async`" in opening
+    assert opening.startswith(RUN_PROMPT_PREFIX)
+    opening = strip_marker(opening, RUN_PROMPT_PREFIX)
+    assert opening.strip() == DESCRIPTION
 
     # **The hub's own list, by name** — compared against what the hub
     # advertises rather than against two names, because there is no per-caller
-    # *tool set* here: a task gets the names its agent does.  The opening
-    # template is what tells it what not to call; the registry does not filter.
+    # *tool set* here: a task gets the names its agent does.  The task section
+    # is what tells it what not to call; the registry does not filter.
     from slife.clients.toolclient import remote_tools
 
     assert {spec.name for spec in built.backend.calls[0][1]} == {
@@ -696,14 +717,15 @@ async def test_the_task_runs_as_the_agent_on_the_rendered_template(
     }
 
 
-async def test_a_task_of_an_unattended_agent_carries_the_unattended_prompt(
+async def test_a_task_of_an_unattended_agent_appends_the_task_after_its_prompt(
     hub: Client, store: Store, window: Window
 ) -> None:
-    """**The maker's head is `opening_messages`'s, claim and all.**
+    """The maker's prompt comes first; `agent_task.j2` is appended last.
 
-    The task rendered the agent's prompt by hand, so it lacked the `headless`
-    paragraph an ordinary turn of the same conversation carries — a task is
-    never more attended than the agent it stands in for.
+    A headless agent's system prompt routes answers through peer_agent_* reply
+    tools; a task's system prompt is that same prompt with the task section
+    appended, and the task section states that the final reply — not a reply
+    tool call — is the task result.
     """
     from slife.libs.host.runtime import AgentClaim, write_claim
 
@@ -712,9 +734,15 @@ async def test_a_task_of_an_unattended_agent_carries_the_unattended_prompt(
     await start(built)
     await settle(built)
 
-    system = built.messages()[0]
+    messages = built.messages()
+    system = messages[0]
     assert system.role == "system"
-    assert "Nobody is watching this conversation" in str(system.content)
+    text = str(system.content)
+    assert "Nobody is watching this conversation" in text
+    assert text.rindex("Answer with the tool that reaches whoever asked") < text.rindex(
+        "▸ Agent task"
+    )
+    assert "belong to the conversation you" in text
 
 
 async def test_the_context_is_rebuilt_exactly_once(
@@ -728,11 +756,12 @@ async def test_the_context_is_rebuilt_exactly_once(
     await settle(built)
 
     assert len(store.ask.calls) == 1
-    # The decision reads the conversation; the task's own opening is its last
-    # user message, not a prompt passed beside the list.
-    assert any(
-        "▸ Agent task: research" in str(message) for message in store.ask.calls[0]
-    )
+    # The decision reads the conversation: the agent_task section is in its
+    # fixed head, and the task description is the last row of its view,
+    # delivered as the `_check_new_input` result.
+    view = "\n".join(str(message) for message in store.ask.calls[0])
+    assert "▸ Agent task" in view
+    assert DESCRIPTION in view
 
 
 async def test_the_context_it_runs_on_is_the_agents_own(
@@ -782,13 +811,13 @@ async def test_the_context_it_runs_on_is_the_agents_own(
 async def test_a_store_answer_without_turn_ids_is_refused_rather_than_adopted(
     hub: Client, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """`turn_ids` was tolerated where `messages` beside it was validated.
+    """`rows` was tolerated where `messages` beside it was validated.
 
     So an answer carrying messages and no ids was adopted as a context whose
     turns nothing could name, and the task's turn and the store disagreed about
     what it held from that point on — the identical deformation the agent
     server's `_adopt` was fixed for.  Both halves of one answer are read the same
-    way: a missing or null `turn_ids` is refused, naming the payload
+    way: a missing or null `message_ids` is refused, naming the payload
     (SDD Appendix C: a value that cannot be read is not a value that is
     absent).  A task has no record to corrupt, so the refusal is the task's own
     failed answer rather than a store that quietly kept the context it had.
@@ -798,7 +827,7 @@ async def test_a_store_answer_without_turn_ids_is_refused_rather_than_adopted(
         text_turn("done"),
         hub=hub,
         context=Store(
-            client=UnreadableStore(restore={"messages": [], "turns": []}),
+            client=UnreadableStore(restore={"messages": [], "state": {"kept": []}}),
             ask=DecisionModel(),
         ),
     )
@@ -806,7 +835,7 @@ async def test_a_store_answer_without_turn_ids_is_refused_rather_than_adopted(
     answer = await settle(built)
 
     assert answer["status"] == "failed"
-    assert "turn-id list" in caplog.text
+    assert "stored rows" in caplog.text
 
 
 async def test_the_answer_arrives_on_the_tasks_own_channel(
@@ -1082,7 +1111,7 @@ async def test_two_tasks_decide_privately_and_leave_the_conversation_alone(
     interleave their pre-turn work without either seeing the other's decision.
     """
     from slife.libs.host.paths import agent_dir
-    from slife.libs.store.db import TurnStore
+    from slife.libs.store.db import MessageStore
     from slife.plugins.context.server import build_server as build_context
 
     asked: list[str] = []
@@ -1101,7 +1130,7 @@ async def test_two_tasks_decide_privately_and_leave_the_conversation_alone(
             await gate.wait()
             return keep_one
         second_in.set()
-        return '{"keep": {"turn_ids": []}, "recall": {}}'
+        return '{"keep": []}'
 
     async with Client(
         build_context(default_config(), embedder=StubEmbedder(), ask=deciding)
@@ -1122,9 +1151,9 @@ async def test_two_tasks_decide_privately_and_leave_the_conversation_alone(
                     },
                     meta=conversation_meta(AGENT),
                 )
-                ids.append(stored.data["turn_id"])
-        # The first task's own decision keeps one of the two turns.
-        keep_one = json.dumps({"keep": {"turn_ids": [ids[0]]}, "recall": {}})
+                ids.append(stored.data["message_ids"][0])
+        # The first task's own decision keeps one of the two stored messages.
+        keep_one = json.dumps({"keep": [str(ids[0])]})
 
         built = build(
             text_turn("one answered"),
@@ -1146,12 +1175,12 @@ async def test_two_tasks_decide_privately_and_leave_the_conversation_alone(
         await wait_for_handover(window, 2)
         assert len(built.backend.calls) == 2, "one model call per task"
 
-    from slife.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+    from slife.libs.live_context.kinds.message_granularity import MESSAGE_GRANULARITY
     from slife.libs.live_context.registry import kind_runtime
 
-    stored = TurnStore(agent_dir(AGENT) / "turns.db").context()
-    turns = kind_runtime(DUAL_GRANULARITY).decode_state(stored).turn_ids  # type: ignore[union-attr, attr-defined]
-    assert turns == ids, "a task does not move the conversation's live context"
+    stored = MessageStore(agent_dir(AGENT) / "messages.db").context()
+    kept = kind_runtime(MESSAGE_GRANULARITY).decode_state(stored).kept
+    assert kept == ids, "a task does not move the conversation's live context"
 
     # Each task ran on its own decision: the first kept alpha, the second
     # cleared its clone.  The opening prompt names the task, so the calls are
@@ -1520,7 +1549,7 @@ async def test_a_watch_opens_with_the_brief_and_replays_a_turn_it_joined(
 
     async with watching(built) as (frames, call):
         first = await wait_for_frame(frames, Snapshot)
-        assert first.turns == [], "a task records nothing to open with"
+        assert first.messages == [], "a task records nothing to open with"
 
         brief = await wait_for_frame(frames, TaskBrief)
         assert brief.name == "research"
@@ -1530,7 +1559,7 @@ async def test_a_watch_opens_with_the_brief_and_replays_a_turn_it_joined(
         # The rebuild's pair is in the tap even though it ran after this
         # watcher joined — the other half of the replay.
         await wait_for_rebuild(frames)
-        finished = await wait_for_frame(frames, TurnFinished)
+        finished = await wait_for_frame(frames, RunFinished)
         assert finished.text == "abcdef"
         closed = await wait_for_frame(frames, Closed)
         assert "finished" in closed.reason
@@ -1594,7 +1623,7 @@ async def test_a_watched_task_turn_coalesces_its_text_deltas(
         else:
             raise AssertionError(f"the held run never flushed; frames: {frames!r}")
         release.set()
-        finished = await wait_for_frame(frames, TurnFinished)
+        finished = await wait_for_frame(frames, RunFinished)
         deltas = [item for item in frames if isinstance(item, TextDelta)]
         assert deltas[0] == TextDelta("a"), "the leading delta is not held"
         assert len(deltas) < len(text), "the burst did not coalesce"
@@ -1796,7 +1825,7 @@ def tool_turn(*calls: ToolCall, usage: Usage | None = None) -> ScriptedTurn:
 def tool_result(messages: list[Any], name: str) -> Any:
     """The result of the call to *name* in one model call's message list.
 
-    The turn opens with `_context_rebuild`'s harness pair, so the first tool
+    The turn opens with `_context_select`'s harness pair, so the first tool
     message is not the one a test about `_check_new_input` or `attach_image`
     wants; the pair's id is what tells them apart.
     """
@@ -1805,7 +1834,7 @@ def tool_result(messages: list[Any], name: str) -> Any:
         for message in messages
         if message.role == "assistant"
         for call in message.tool_calls
-        if call.name == name
+        if call.name == name and not is_harness_call(call.id)
     }
     return next(
         message
@@ -1815,7 +1844,7 @@ def tool_result(messages: list[Any], name: str) -> Any:
 
 
 def declaring_agent(reached: list[str]) -> FastMCP:
-    """The agent server's *declarations* for the five live-conversation tools.
+    """The agent server's *declarations* for the six live-conversation tools.
 
     The hub must advertise the names — a task's registry replaces their bodies
     and takes their declarations from the hub — and reaching one of these bodies
@@ -1829,14 +1858,19 @@ def declaring_agent(reached: list[str]) -> FastMCP:
         reached.append(CHECK_NEW_INPUT)
         return "the agent's queued message"
 
+    @mcp.tool(name=CHECK_NEW_ANSWER, meta=FOR_THE_MODEL)
+    async def check_new_answer(ctx: Context) -> str:
+        reached.append(CHECK_NEW_ANSWER)
+        return "the agent's answer note"
+
     @mcp.tool(name=ATTACH_IMAGE, meta=FOR_THE_MODEL)
     async def attach_image(ctx: Context, sources: list[str]) -> dict[str, Any]:
         reached.append(ATTACH_IMAGE)
         return {"attached": [], "refused": []}
 
-    @mcp.tool(name=CONTEXT_COMPACT, meta=FOR_THE_MODEL)
+    @mcp.tool(name=CONTEXT_TRIM, meta=FOR_THE_MODEL)
     async def context_compact(ctx: Context) -> str:
-        reached.append(CONTEXT_COMPACT)
+        reached.append(CONTEXT_TRIM)
         return "the agent's compaction"
 
     @mcp.tool(name=CONTEXT_USAGE, meta=FOR_THE_MODEL)
@@ -1844,9 +1878,9 @@ def declaring_agent(reached: list[str]) -> FastMCP:
         reached.append(CONTEXT_USAGE)
         return "the agent's context usage"
 
-    @mcp.tool(name=CONTEXT_REBUILD, meta=FOR_THE_MODEL)
+    @mcp.tool(name=CONTEXT_SELECT, meta=FOR_THE_MODEL)
     async def context_rebuild(ctx: Context) -> str:
-        reached.append(CONTEXT_REBUILD)
+        reached.append(CONTEXT_SELECT)
         return "the agent's rebuild"
 
     return mcp
@@ -2042,7 +2076,7 @@ async def test_async_is_refused_because_a_task_is_one_turn(
 
     text = str(tool_result(built.messages(), "tool_search").content)
     assert text.startswith("Error:")
-    assert "one turn" in text and "_async" in text
+    assert "one run" in text and "_async" in text
     assert window.handed and "done" in window.handed[-1]["text"]
 
 
@@ -2053,7 +2087,7 @@ async def test_a_task_compacts_itself_at_the_threshold(
     next turn to recover on.  The same automatic pass the agent server runs
     keeps it alive: the harness asks, the selector drops, the answer arrives.
 
-    The names the hub declares for `_context_compact` stay the hub's; the body is
+    The names the hub declares for `_context_trim` stay the hub's; the body is
     the task's own, so the agent server's compaction is never reached.
     """
     reached: list[str] = []
@@ -2184,7 +2218,7 @@ async def test_a_task_stops_asking_a_failed_selector(hub, window) -> None:
         for message in built.messages()
         if message.role == "assistant"
         for call in message.tool_calls
-        if call.name == CONTEXT_COMPACT
+        if call.name == CONTEXT_TRIM
     ]
     assert len(pairs) == 1, "one pair, carrying the failure"
     assert any(
@@ -2222,11 +2256,15 @@ async def test_a_tasks_attach_image_lands_on_its_own_next_call(
 
     assert reached == [], "the task reached the agent server's attach_image"
     messages = built.messages()
-    opening = [message for message in messages if message.role == "user"][0]
-    assert isinstance(opening.content, list), "the task's message carries the parts"
+    carriers = [
+        message
+        for message in messages
+        if message.role == "user" and isinstance(message.content, list)
+    ]
+    assert carriers, "the task's next call carries the media user message"
     urls = [
         part["image_url"]["url"]
-        for part in opening.content
+        for part in carriers[-1].content
         if isinstance(part, dict) and part.get("type") == "image_url"
     ]
     assert urls == [source]

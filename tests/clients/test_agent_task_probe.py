@@ -56,10 +56,10 @@ class FakeAgent:
             '{"task_id": ' if self.malformed else report
         )
         return {
-            "turns": [
+            "messages": [
                 {
-                    "turn_id": 1,
-                    "messages": [{"role": "user", "content": f"{marker}] the answer"}],
+                    "message_id": 1,
+                    "message": {"role": "user", "content": f"{marker}] the answer"},
                 }
             ]
         }
@@ -133,19 +133,17 @@ async def test_a_marker_that_will_not_parse_is_not_reported_as_undelivered(
 
 
 def test_the_marker_is_matched_by_its_task_id() -> None:
-    turns = [
+    rows = [
         {
-            "messages": [
-                {
-                    "content": (
-                        agent_task.MARKER_PREFIX
-                        + '{"task_id": "agent-task:probe-1", "name": "probe-1"}]'
-                        " the answer"
-                    )
-                }
-            ]
+            "message": {
+                "content": (
+                    agent_task.MARKER_PREFIX
+                    + '{"task_id": "agent-task:probe-1", "name": "probe-1"}]'
+                    " the answer"
+                )
+            }
         }
     ]
 
-    assert agent_task._answer(turns, "agent-task:probe-1") == "the answer"
-    assert agent_task._answer(turns, "agent-task:another") is None
+    assert agent_task._answer(rows, "agent-task:probe-1") == "the answer"
+    assert agent_task._answer(rows, "agent-task:another") is None

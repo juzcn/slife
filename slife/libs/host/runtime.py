@@ -1191,7 +1191,7 @@ def spawn(argv: list[str], *, url: str) -> subprocess.Popen:
             # **The log is read as UTF-8, so the child has to write UTF-8.**
             # Otherwise Python picks the locale's encoding (cp936 on the
             # machine this was found on, cp1252 elsewhere), and `tail_log`'s
-            # UTF-8 decode turns every non-ASCII line into replacement
+            # UTF-8 decode runs every non-ASCII line into replacement
             # characters — a masked credential's ellipsis, and any message in
             # the operator's own language, arrive unreadable.  Non-Python
             # children ignore the variable.
@@ -1259,7 +1259,7 @@ def truncate_if_huge(path: Path) -> None:
 def _signal_tree(pid: int, sig: int) -> None:
     """Send `sig` to a process, and to what it spawned, as far as allowed.
 
-    **The group, not only the process**, so that what a server spawned in turn
+    **The group, not only the process**, so that what a server spawned in run
     goes with it — `spawn` sets `start_new_session=True`, which is what makes the
     child a group leader.  Checked rather than assumed: a server started by hand
     writes its own record, and a pid that is not a group leader makes `killpg`
@@ -1273,7 +1273,7 @@ def _signal_tree(pid: int, sig: int) -> None:
     "there is nothing left to signal" rather than allowed to escape.  That is
     why the lookup is inside a function and guarded rather than inlined: a
     plugin that exits during the grace poll — or between the deadline and the
-    force — would otherwise turn a successful stop into a `ProcessLookupError`
+    force — would otherwise run a successful stop into a `ProcessLookupError`
     out of `terminate`, and `slife down` would report a crash for a daemon that
     stopped exactly as asked.
     """

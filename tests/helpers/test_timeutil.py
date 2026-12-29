@@ -359,7 +359,7 @@ def test_a_moment_the_local_zone_cannot_write_is_a_refusal(
     where `9999-12-31T23:59:59+00:00` raised `OSError [Errno 22]` and
     `can_place` with it.
 
-    The predicate is the one that must not raise: `slife.libs.turn.context`
+    The predicate is the one that must not raise: `slife.libs.agent.context`
     asks it about a decision model's `since`/`until` while a bad bound is still
     something it can drop, and an `OSError` out of there failed the turn the
     refusal exists to keep.  `at` is replaced here so the claim is the same on
@@ -422,7 +422,7 @@ def test_the_tool_tells_the_model_the_grammar_it_implements() -> None:
     source and arrives unwrapped.
     """
     for plugin, tool in (
-        *(("context", name) for name in ("turn_list", "turn_search")),
+        *(("context", name) for name in ("message_list", "message_search")),
         *(
             ("cabinet", name)
             for name in (

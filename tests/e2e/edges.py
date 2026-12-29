@@ -14,7 +14,7 @@ the narrowest one the real stack can be driven against:
   runner — a native package on three operating systems — for a test whose
   subject is slife's traffic, not the broker's.
 * :class:`Window` is the terminal: it attaches to `slife-tui` the way the app
-  does, and runs every hand-over as a turn in the conversation it is showing.
+  does, and runs every hand-over as a run in the conversation it is showing.
 
 :class:`Peer` is not a double: it is the SDK's own requester, in a thread so it
 can have the selector loop aiomqtt needs on Windows.  What it stands in for is
@@ -51,7 +51,7 @@ from a2a_over_mqtt import TERMINAL_KINDS, MqttConfig, Requester, TopicSpace
 from fastmcp import Client
 
 from slife.libs.plugin.vocabulary import Handover
-from slife.tui.client import MCPAgentClient, MCPWindowClient, TurnReply
+from slife.tui.client import MCPAgentClient, MCPWindowClient, RunReply
 
 
 def _thread_loop() -> asyncio.AbstractEventLoop:
@@ -129,23 +129,15 @@ class ChatAnswer:
         return _sse(self.text)
 
 
-def decision(
-    arguments: str = '{"keep": {"turn_ids": []}, "recall": {}}',
-) -> ChatAnswer:
-    """The context decision's forced tool call; the default keeps the context.
+def decision(keep: list[str] | None = None) -> ChatAnswer:
+    """The context decision's answer: one JSON object in the reply text.
 
-    The decision call advertises one tool and forces it, so a scripted text
-    answer is not a decision this build can read — it would be a failed
-    decision and a tool error.  The stub therefore answers it the
-    way a real provider does: with the tool's arguments.
+    `message_granularity` decision calls advertise no tool — the decision model
+    answers `{"keep": [...]}` as plain text and the harness parses it.  The
+    default keeps no saved message: on a fresh conversation every in-hand row
+    is the running run's (`cur.*`), which the harness always carries.
     """
-    return ChatAnswer(
-        tool=ToolAsk(
-            id="call_e2e_decision",
-            name="_context_rebuild",
-            arguments=arguments,
-        )
-    )
+    return ChatAnswer(text=json.dumps({"keep": list(keep or [])}))
 
 
 class _ProviderHandler(BaseHTTPRequestHandler):
@@ -229,10 +221,10 @@ class StubProvider:
     Both are the *wire* shapes the real SDKs parse — a stub that answered a
     simplified shape would prove nothing about the server in between.
 
-    **It answers a script rather than one answer**, because one turn is more
+    **It answers a script rather than one answer**, because one run is more
     than one model call: the context decision is a call of its own
-    before the turn runs, and a turn whose model asks for a tool has another
-    after the tool has answered.  The last entry repeats, so the single-answer
+    before the run's model is asked, and a run whose model asks for a tool has
+    another after the tool has answered.  The last entry repeats, so the single-answer
     script the other tests write is this mechanism's one-entry case rather than
     a second one beside it.
     """
@@ -483,7 +475,7 @@ class IlinkStub:
         return 404, {"error": f"no {path}"}
 
     async def wait_for_send(self, *, timeout: float = 60.0) -> dict[str, str]:
-        """The first outbound message, waiting for the turn to get there."""
+        """The first outbound message, waiting for the run to get there."""
         deadline = time.monotonic() + timeout
         while True:
             with self._lock:
@@ -921,11 +913,11 @@ class Window:
     a second way to read one.  It holds `attach` open exactly as `slife.tui.app`
     does, and each message another channel hands over is submitted to the agent
     server with the channel it came in on — so a WeChat message, a peer's task
-    or an agent task's answer runs the same turn a person's typing would, and a
+    or an agent task's answer runs the same run a person's typing would, and a
     test reads the result from the same transcript the terminal reads.
 
     `run=False` is for a test whose subject is the delivery itself: the
-    hand-over is still taken and acknowledged, and no turn is spent on it.
+    hand-over is still taken and acknowledged, and no run is spent on it.
     """
 
     def __init__(self, config, agent: str, *, run: bool = True) -> None:
@@ -934,14 +926,14 @@ class Window:
         self.run = run
         #: Every hand-over this window was handed, in arrival order.
         self.handovers: list[Handover] = []
-        #: The turns it ran, as `(handover, reply)`, for the tests that read
+        #: The runs it ran, as `(handover, reply)`, for the tests that read
         #: what the conversation answered.
-        self.replies: list[tuple[Handover, TurnReply]] = []
+        self.replies: list[tuple[Handover, RunReply]] = []
         self.failures: list[BaseException] = []
         self._window = MCPWindowClient(config.server("tui").url, agent=agent)
         self._agent = MCPAgentClient(config.server("agent").url, agent=agent)
         self._attach: asyncio.Task[None] | None = None
-        self._turns: set[asyncio.Task[None]] = set()
+        self._runs: set[asyncio.Task[None]] = set()
         self._changed = asyncio.Event()
 
     async def start(self, *, timeout: float = 60.0) -> None:
@@ -965,15 +957,15 @@ class Window:
         """One message off the attach stream: remember it, and run it."""
         self.handovers.append(handover)
         self._changed.set()
-        if not self.run or handover.kind != "turn":
+        if not self.run or handover.kind != "run":
             return
         task = asyncio.create_task(self._answer(handover))
-        self._turns.add(task)
-        task.add_done_callback(self._turns.discard)
+        self._runs.add(task)
+        task.add_done_callback(self._runs.discard)
 
     async def _answer(self, handover: Handover) -> None:
         try:
-            reply = await self._agent.run_turn(
+            reply = await self._agent.run_message(
                 handover.text, lambda _event: None, channel=handover.channel
             )
         except Exception as exc:  # noqa: BLE001 - the test reads it, not a log
@@ -1000,12 +992,12 @@ class Window:
         )
         return found
 
-    async def wait_reply(self, *, timeout: float = 120.0) -> TurnReply:
-        """The first turn this window ran to its end."""
+    async def wait_reply(self, *, timeout: float = 120.0) -> RunReply:
+        """The first run this window ran to its end."""
         reply = await self._wait_for(
             lambda: self.replies[0][1] if self.replies else None,
             timeout=timeout,
-            what="the window's turn to answer",
+            what="the window's run to answer",
         )
         return reply
 
@@ -1024,9 +1016,9 @@ class Window:
                 await asyncio.wait_for(self._changed.wait(), 0.1)
 
     async def stop(self) -> None:
-        """Let the turns finish, then detach and close both connections."""
-        if self._turns:
-            await asyncio.gather(*self._turns, return_exceptions=True)
+        """Let the runs finish, then detach and close both connections."""
+        if self._runs:
+            await asyncio.gather(*self._runs, return_exceptions=True)
         attach, self._attach = self._attach, None
         if attach is not None:
             attach.cancel()

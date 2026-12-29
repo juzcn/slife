@@ -160,7 +160,7 @@ class Exposure:
     rather than silently serving new content to everyone holding the old link.
     An exposure that could not be pinned at all — the file was absent for the
     moment ``register`` looked — has no baseline to compare against, so it is
-    refused too rather than serving whatever turns up at that path.
+    refused too rather than serving whatever runs up at that path.
     """
 
     __slots__ = ("token", "path", "owner", "dev", "ino", "size", "mtime_ns")

@@ -1,15 +1,15 @@
 """The `message_granularity` kind's flow: live state, agent side, store-side pipeline.
 
 **One kind, two halves, the same package.**  The agent-side half answers the
-turn servers: the message keep-list state (`MGState`), the message view, and
-the parameterless harness tools (`_context_select`, `_context_trim`,
-`context_usage`) whose bodies ask the decision model inside the context plugin
-and apply the result to the live state.  The store-side half answers the
-context plugin's RPC endpoints: `restore` renders the kept messages from their
-rows; `rebuild` runs the keep-list → recall → screen → closure → budget
-pipeline over in-memory message documents and returns the new keep-list;
-`trim` runs the transient keep selection over the visible rows and returns the
-ids to hide — it enforces no message budget.
+run servers: the message keep-list state (`MGState`), the message view, and
+the parameterless harness tools (`_context_select`, `_context_trim`) whose
+bodies ask the decision model inside the context plugin and apply the result to
+the live state.  The store-side half answers the context plugin's RPC
+endpoints: `restore` renders the kept messages from their rows; `rebuild` runs
+the keep-list → recall → screen → closure → budget pipeline over in-memory
+message documents and returns the new keep-list; `trim` runs the transient keep
+selection over the visible rows and returns the ids to hide — it enforces no
+message budget.
 
 **The agent never sees a message id.**  The decision model reads an in-memory
 document (a header plus one JSON row per message; `document.py`), paged under
@@ -34,6 +34,18 @@ from slife import __version__
 from slife.helpers.clock import now
 from slife.helpers.threads import off_loop
 from slife.lab.trace import TRACE_VERSION
+from slife.libs.agent.context import (
+    context_usage,
+    failure_text,
+)
+from slife.libs.agent.events import ContextRebuilt, ViewCompacted
+from slife.libs.agent.loop import AutoCall
+from slife.libs.agent.messages import Message
+from slife.libs.agent.prompt import render_instruction
+from slife.libs.agent.tokens import (
+    estimate_messages_tokens,
+    estimate_text_tokens,
+)
 from slife.libs.live_context.contract import (
     INHERITED_SETTINGS,
     AgentContext,
@@ -46,21 +58,18 @@ from slife.libs.live_context.contract import (
     Unanswered,
     context_messages,
     gate_ranked,
-    opening_index,
     read_messages,
     tool_for,
 )
-from slife.libs.live_context.kinds.message_granularity import (
-    selection,
-)
+from slife.libs.live_context.kinds.message_granularity import selection
 from slife.libs.live_context.kinds.message_granularity.document import (
     CURRENT_PREFIX,
     Row,
     fixed_rows,
     header_text,
+    message_text,
     pack_pages,
     row_of,
-    rows_for_turn,
     rows_from_wire,
     view_messages,
 )
@@ -69,37 +78,18 @@ from slife.libs.live_context.kinds.message_granularity.policy import (
 )
 from slife.libs.plugin.protocol import UnreadableAnswer, describe, unreadable
 from slife.libs.store.db import (
-    MissingTurns,
-    TurnStore,
-    UnreadableTurns,
-    _row_id,
-    assistant_message,
-    user_message,
+    MessageStore,
+    MissingMessages,
+    UnreadableMessages,
 )
 from slife.libs.store.textindex import EmptyQuery
-from slife.libs.turn.context import (
-    context_usage,
-    failure_text,
-    normalise_mids,
-    turn_note,
-    with_note,
-)
-from slife.libs.turn.events import ContextRebuilt, ViewCompacted
-from slife.libs.turn.loop import AutoCall
-from slife.libs.turn.messages import Message
-from slife.libs.turn.prompt import render_instruction
-from slife.libs.turn.tokens import (
-    estimate_message_tokens,
-    estimate_text_tokens,
-    estimate_turn_tokens,
-)
 
 logger = logging.getLogger(__name__)
 
 #: The directory holding this kind's forced-call instructions.
 TEMPLATES = Path(__file__).parent / "templates"
 
-#: How much of a candidate a cross-encoder reads: its exchange, bounded.
+#: How much of a candidate a cross-encoder reads, bounded.
 RERANK_DOC_CHARS = 2000
 
 #: The one task paragraph each decision carries (the field rules are the schema's).
@@ -114,25 +104,24 @@ DECISION_TEMPLATES = {
 class MGState:
     """The message-granularity live state for one conversation (or task clone).
 
-    `kept` is the persisted part: the ordered message addresses
-    (`{turn_id}.{index}`) of the saved turns the live context is made of; the
-    system prompt and the running turn's tail are never in it.  `hidden`,
-    `compact_hold`, `rebuilt` and `turn_opening` are the turn-scoped working
-    fields.
+    `kept` is the persisted part: the ordered ids of the saved messages the
+    live context is made of; the fixed head (system and opening user message)
+    and the running run's messages are never in it.  `hidden`, `compact_hold`,
+    `rebuilt` and `run_opening` are the run-scoped working fields.
     """
 
-    #: Saved-turn message addresses kept, in time order.  Persisted as
-    #: `{"kept": [...]}` under `context.state`.
-    kept: list[str] = field(default_factory=list)
-    #: Whole saved turns kept by a state written for `dual_granularity` (a
-    #: switched conversation): expanded to message addresses on restore and
-    #: appended whole on save.  `None` when the state is message addresses.
-    whole_turns: list[int] | None = None
-    #: The visible ids this turn's trim has hidden; turn-scoped, never persisted.
+    #: Saved message ids kept, in time order.  Persisted as `{"kept": [...]}`
+    #: under `context.message_ids`.
+    kept: list[int] = field(default_factory=list)
+    #: The visible ids this run's trim has hidden; run-scoped, never persisted.
     hidden: set[str] = field(default_factory=set)
     compact_hold: bool = False
+    #: The last measured call's total the latest trim decision ran against.  The
+    #: automatic pass is not asked twice at one usage figure: the boundary drain
+    #: re-asks at the same boundary, and the trim's own pair is selectable.
+    trimmed_usage: int = 0
     rebuilt: bool = False
-    turn_opening: int = 0
+    run_opening: int = 0
 
 
 @dataclass
@@ -160,15 +149,15 @@ def _recall_funnel(stage: MGRecallStage) -> dict[str, Any]:
         "ask": stage.ask,
         "embedder": stage.embedder,
         "rerank_model": stage.rerank_model,
-        "ranked": [[int(turn_id), sim] for turn_id, sim in stage.ranked],
-        "gated": [int(turn_id) for turn_id in stage.gated],
-        "reranked": [[int(turn_id), score] for turn_id, score in stage.scored],
-        "order": [int(turn_id) for turn_id in stage.order],
-        "kept": [int(turn_id) for turn_id in stage.kept],
+        "ranked": [[int(mid), sim] for mid, sim in stage.ranked],
+        "gated": [int(mid) for mid in stage.gated],
+        "reranked": [[int(mid), score] for mid, score in stage.scored],
+        "order": [int(mid) for mid in stage.order],
+        "kept": [int(mid) for mid in stage.kept],
     }
 
 
-def _ids_text(ids: Sequence[str], limit: int = 40) -> str:
+def _ids_text(ids: Sequence[Any], limit: int = 40) -> str:
     """A compact id list for one log line, bounded so one decision cannot flood it."""
     items = list(ids)
     if len(items) <= limit:
@@ -178,14 +167,30 @@ def _ids_text(ids: Sequence[str], limit: int = 40) -> str:
 
 
 def _scores_text(pairs: Sequence[tuple[int, float | None]]) -> str:
-    """Ranked turn ids and scores as compact JSON, for the recall funnel log."""
+    """Ranked message ids and scores as compact JSON, for the recall funnel log."""
     return json.dumps(
         [
-            [int(turn_id), None if score is None else round(float(score), 4)]
-            for turn_id, score in pairs
+            [int(mid), None if score is None else round(float(score), 4)]
+            for mid, score in pairs
         ],
         separators=(",", ":"),
     )
+
+
+def _trace_id(mid: str) -> int | str:
+    """A live id in the trace: saved row ids as ints, running rows as `cur.N`."""
+    return int(mid) if mid.isdigit() else mid
+
+
+def _saved_id(mid: Any) -> int | None:
+    """The saved message id a trace value names, or None for a running row."""
+    if isinstance(mid, bool):
+        return None
+    if isinstance(mid, int) and mid >= 0:
+        return mid
+    if isinstance(mid, str) and mid.isdigit():
+        return int(mid)
+    return None
 
 
 class MessageGranularityRuntime:
@@ -200,140 +205,74 @@ class MessageGranularityRuntime:
         """A brand-new conversation's live state: no saved messages kept."""
         return MGState()
 
-    def initial_state(
-        self, turn_ids: Sequence[int], messages: Mapping[int, Sequence[Any]]
-    ) -> MGState:
-        """The live state keeping every message of those saved turns."""
-        kept: list[str] = []
-        seen: set[int] = set()
-        for turn_id in turn_ids:
-            key = int(turn_id)
-            if key in seen:
-                continue
-            seen.add(key)
-            count = len(messages.get(key) or ())
-            kept.extend(f"{key}.{index}" for index in range(count))
+    def initial_state(self, message_ids: Sequence[int]) -> MGState:
+        """The live state keeping exactly those saved messages."""
+        kept: list[int] = []
+        for value in message_ids:
+            message_id = int(value)
+            if message_id not in kept:
+                kept.append(message_id)
         return MGState(kept=kept)
 
     def encode_state(self, state: MGState) -> dict[str, Any]:
-        """The persisted payload: the kind stamp around this kind's state.
-
-        A message state is `{"kept": [...]}`.  A state that arrived as whole
-        turns from `dual_granularity` and has not been rebuilt yet stays whole
-        turns (`{"turn_ids": [...]}`), so either kind can read it again.
-        """
-        if state.whole_turns is not None and not state.kept:
-            return {
-                "kind": self.policy.kind,
-                "state": {"turn_ids": [int(turn_id) for turn_id in state.whole_turns]},
-            }
-        return {
-            "kind": self.policy.kind,
-            "state": {"kept": [str(mid) for mid in state.kept]},
-        }
+        """The persisted payload: the kept message ids, in context order."""
+        return {"kept": [int(mid) for mid in state.kept]}
 
     def decode_state(self, payload: Any) -> MGState:
-        """The live state a stored payload describes.
-
-        Accepts this kind's `{"kept": [...]}` state and the `dual_granularity`
-        state (`{"turn_ids": [...]}` or its legacy bare turn-id list) as whole
-        turns, so switching `live_context.policy` on an existing conversation
-        carries its turns across.  Bare state objects (a direct RPC caller's
-        state) are read the same way; anything else is damage.
-        """
+        """The live state a stored payload describes; a damaged one is a ValueError."""
         if payload is None:
             return MGState()
-        if isinstance(payload, Mapping) and ("kind" in payload or "state" in payload):
-            if set(payload) != {"kind", "state"}:
-                raise ValueError(
-                    f"a stored live state envelope holds kind and state, not "
-                    f"{sorted(str(key) for key in payload)}"
-                )
-            kind = payload.get("kind")
-            if not isinstance(kind, str) or not kind:
-                raise ValueError(
-                    f"a stored live state envelope needs a policy kind, not {kind!r}"
-                )
-            if kind not in ("message_granularity", "dual_granularity"):
-                raise ValueError(
-                    f"this conversation's live state names an unknown policy "
-                    f"kind {kind!r}; known kinds: dual_granularity, "
-                    f"message_granularity"
-                )
-            payload = payload.get("state")
-        if isinstance(payload, list):
-            turns = _turn_ids(payload)
-            if turns is None:
-                raise ValueError(
-                    f"a stored value did not read as turn ids: live state "
-                    f"turn_ids ({payload!r})"
-                )
-            return MGState(whole_turns=turns)
-        if isinstance(payload, Mapping) and set(payload) == {"turn_ids"}:
-            turns = _turn_ids(payload.get("turn_ids"))
-            if turns is None:
-                raise ValueError(
-                    f"a stored value did not read as turn ids: live state "
-                    f"turn_ids ({payload.get('turn_ids')!r})"
-                )
-            return MGState(whole_turns=turns)
         if not isinstance(payload, Mapping) or set(payload) != {"kept"}:
             raise ValueError(
                 f"a stored live state is one object holding kept, not {payload!r}"
             )
         raw = payload.get("kept")
         if not isinstance(raw, list) or any(
-            not isinstance(mid, str) or not _saved_address(mid) for mid in raw
+            isinstance(mid, bool) or not isinstance(mid, int) or mid < 0
+            for mid in raw
         ):
             raise ValueError(
                 f"a stored value did not read as message ids: live state kept ({raw!r})"
             )
-        return MGState(kept=normalise_mids(raw))
+        kept: list[int] = []
+        for mid in raw:
+            if mid not in kept:
+                kept.append(int(mid))
+        return MGState(kept=kept)
 
-    def new_turn(self, state: MGState) -> None:
-        """A new turn's view starts whole; its rebuild attempt has not been made."""
+    def new_run(self, state: MGState) -> None:
+        """A new run's view starts whole; its rebuild attempt has not been made."""
         state.hidden.clear()
         state.compact_hold = False
+        state.trimmed_usage = 0
         state.rebuilt = False
 
-    def on_turn_saved(
-        self, state: MGState, turn_id: int, messages: Sequence[Any]
-    ) -> None:
-        """A saved turn joins the live context: its messages `T.0..T.k` are kept."""
-        if state.whole_turns is not None and not state.kept:
-            state.whole_turns.append(int(turn_id))
-            return
-        state.kept.extend(f"{int(turn_id)}.{index}" for index in range(len(messages)))
+    def on_run_saved(self, state: MGState, message_ids: Sequence[int]) -> None:
+        """A saved run joins the live context: its message ids are kept in order."""
+        for value in message_ids:
+            message_id = int(value)
+            if message_id not in state.kept:
+                state.kept.append(message_id)
 
     def opening(self, state: MGState) -> int:
-        """Where the running turn's opening sits in the host's list."""
-        return state.turn_opening
+        """Where the running run's messages start in the host's list."""
+        return state.run_opening
 
     def set_opening(self, state: MGState, index: int) -> None:
-        """Move the running turn's opening index."""
-        state.turn_opening = int(index)
+        """Move the running run's opening index."""
+        state.run_opening = int(index)
 
-    def state_turns(self, state: MGState) -> list[int]:
-        """The saved turns the kept messages belong to, in order."""
-        if state.whole_turns is not None and not state.kept:
-            return list(state.whole_turns)
-        turns: list[int] = []
-        for mid in state.kept:
-            turn = _turn_of(mid)
-            if turn is not None and turn not in turns:
-                turns.append(turn)
-        return turns
+    def state_messages(self, state: MGState) -> list[int]:
+        """The saved message ids the kept messages belong to, in order."""
+        return list(state.kept)
 
     def present(self, messages: Sequence[Message], state: MGState) -> list[Message]:
-        """The messages the model is sent: the live list minus the hidden ids.
+        """The messages the model is sent: the live list minus the hidden ids."""
+        return view_messages(messages, state.hidden, state.run_opening)
 
-        No annotation is written: the agent never sees a message id.
-        """
-        return view_messages(messages, state.hidden)
-
-    def live_id(self, messages: Sequence[Message], index: int) -> str:
+    def live_id(self, messages: Sequence[Message], index: int, state: MGState) -> str:
         """The internal id the loop's events name the message at *index* with."""
-        return self.policy.live_id(messages, index)
+        return self.policy.live_id(messages, index, state.run_opening)
 
     # ── agent side: restore ─────────────────────────────────────────────
 
@@ -362,9 +301,9 @@ class MessageGranularityRuntime:
             raise unreadable(
                 "the context store", "return the live state", payload
             ) from exc
-        turns = payload.get("turns")
-        if not isinstance(turns, list):
-            raise unreadable("the context store", "return the stored turns", payload)
+        rows = payload.get("rows")
+        if not isinstance(rows, list):
+            raise unreadable("the context store", "return the stored rows", payload)
         missing = payload.get("missing") or []
         unreadable_rows = payload.get("unreadable") or []
         if not isinstance(missing, list) or not isinstance(unreadable_rows, list):
@@ -375,35 +314,37 @@ class MessageGranularityRuntime:
             raise RuntimeError(
                 "the stored conversation cannot be restored: "
                 + (
-                    f"turn(s) {missing} in the live context have no row; "
+                    f"message(s) {missing} in the live context have no row; "
                     if missing
                     else ""
                 )
                 + (
-                    f"the stored body of turn(s) {unreadable_rows} cannot be read; "
+                    f"the stored body of message(s) {unreadable_rows} cannot be read; "
                     if unreadable_rows
                     else ""
                 )
-                + "repair the turn store (restore a backup, or delete it and "
+                + "repair the message store (restore a backup, or delete it and "
                 "start afresh)"
             )
         context_tokens = 0
-        if turns:
-            last = turns[-1]
-            if isinstance(last, dict):
-                found = last.get("context_tokens")
-                if isinstance(found, int) and not isinstance(found, bool):
+        for row in rows:
+            if isinstance(row, dict):
+                found = row.get("context_tokens")
+                if isinstance(found, int) and not isinstance(found, bool) and found:
                     context_tokens = found
         return Restored(messages=restored, state=state, context_tokens=context_tokens)
 
-    # ── agent side: the turn boundary ───────────────────────────────────
+    # ── agent side: the run boundary ────────────────────────────────────
+
+    def input_delivered(self, state: MGState) -> None:
+        """A `_check_new_input` message landed: the next boundary re-decides."""
+        state.rebuilt = False
 
     async def boundary_call(self, ctx: AgentContext) -> AutoCall | None:
-        """The once-per-turn `_context_select` call, or `None`.
+        """The `_context_select` call when a decision is due, or `None`.
 
-        **Parameterless.**  Unlike the dual kind, no helper assembles arguments
-        before the call: the decision is asked inside the tool body over the
-        in-memory document, so the harness call carries `{}`.
+        Called at every boundary; it fires after the run opens and again after
+        each `_check_new_input` delivery (`input_delivered` clears `rebuilt`).
         """
         if ctx.state.rebuilt or ctx.live is None:
             return None
@@ -422,10 +363,13 @@ class MessageGranularityRuntime:
             return None
         if ctx.compact_at <= 0 or ctx.state.compact_hold:
             return None
-        if ctx.live.last_usage.total_tokens < ctx.prompt_window * ctx.compact_at:
+        last = ctx.live.last_usage.total_tokens
+        if last < ctx.prompt_window * ctx.compact_at:
             return None
-        visible = view_messages(ctx.messages, ctx.state.hidden)
-        if not selection.selectable_ids(visible):
+        if ctx.state.trimmed_usage and last <= ctx.state.trimmed_usage:
+            return None
+        visible = view_messages(ctx.messages, ctx.state.hidden, ctx.state.run_opening)
+        if not selection.selectable_ids(visible, ctx.state.run_opening):
             return None
         return AutoCall(trim.name, arguments={})
 
@@ -449,9 +393,9 @@ class MessageGranularityRuntime:
 
     async def _apply_select(self, ctx: AgentContext) -> str:
         """`_context_select`: ask the store-side decision and adopt its keep-list."""
-        opening = opening_index(ctx.messages)
-        if opening is None:
-            return "This turn has no opening message; nothing to rebuild."
+        opening = ctx.state.run_opening
+        if opening > len(ctx.messages):
+            opening = len(ctx.messages)
         carried = len(ctx.messages) - opening
         had_hidden = bool(ctx.state.hidden)
         try:
@@ -467,7 +411,6 @@ class MessageGranularityRuntime:
                     "publish": ctx.publish,
                     "context_tokens": ctx.context_tokens,
                     "prompt_window": ctx.prompt_window,
-                    "selection": None,
                 },
             )
             rebuilt = read_messages(payload)
@@ -493,7 +436,6 @@ class MessageGranularityRuntime:
                     "kept",
                     "in_hand",
                     "running",
-                    "recalled_turns",
                     "recalled_messages",
                     "outside",
                     "screen_dropped",
@@ -519,22 +461,19 @@ class MessageGranularityRuntime:
             raise ToolRefusal(selection.select_failure(reason)) from None
         ctx.messages[:] = rebuilt
         ctx.state.kept = list(state.kept)
-        ctx.state.whole_turns = None
         ctx.state.hidden.clear()
         ctx.state.compact_hold = False
-        ctx.state.turn_opening = len(rebuilt) - carried
+        ctx.state.run_opening = len(rebuilt) - carried
         if (changed or had_hidden) and ctx.live is not None:
-            ctx.live.view_changed(ContextRebuilt(tuple(self.state_turns(ctx.state))))
+            ctx.live.view_changed(ContextRebuilt(tuple(self.state_messages(ctx.state))))
         ctx.logger.info(
             "context_rebuilt %s changed=%s kept=%d in_hand=%d running=%d "
-            "recalled_turns=%d recalled_messages=%d screen_dropped=%d "
-            "final=%d trimmed=%d decision=%s",
+            "recalled_messages=%d screen_dropped=%d final=%d trimmed=%d decision=%s",
             ctx.subject or describe(ctx.identity),
             changed,
             counts["kept"],
             counts["in_hand"],
             counts["running"],
-            counts["recalled_turns"],
             counts["recalled_messages"],
             counts["screen_dropped"],
             counts["final_keep"],
@@ -546,7 +485,6 @@ class MessageGranularityRuntime:
                 kept=counts["kept"],
                 in_hand=counts["in_hand"],
                 running=counts["running"],
-                recalled_turns=counts["recalled_turns"],
                 recalled_messages=counts["recalled_messages"],
                 outside=counts["outside"],
                 final_keep=counts["final_keep"],
@@ -562,9 +500,14 @@ class MessageGranularityRuntime:
 
     async def _apply_trim(self, ctx: AgentContext) -> str:
         """`_context_trim`: ask the store-side selector over the visible rows."""
-        opening = opening_index(ctx.messages)
-        if opening is None:
-            return "This turn has no opening message; nothing to compact."
+        # One trim decision per usage figure: the boundary drain asks again at
+        # the same boundary, and the trim's own pair would be offered to it.
+        ctx.state.trimmed_usage = (
+            int(ctx.live.last_usage.total_tokens) if ctx.live is not None else 0
+        )
+        opening = ctx.state.run_opening
+        if opening > len(ctx.messages):
+            opening = len(ctx.messages)
         carried = len(ctx.messages) - opening
         try:
             payload = await ctx.transport.context_tool(
@@ -621,15 +564,7 @@ class MessageGranularityRuntime:
     # ── decision call shaping ───────────────────────────────────────────
 
     def decision_call(self, role: str, material: DecisionMaterial) -> DecisionCall:
-        """The structured decision call for *role*, as this kind asks it.
-
-        **System = the contract, user = the page's document.**  The material's
-        `messages` is the document's one user message (built by the store-half
-        runtime); the instruction is the kind's template for that role and asks
-        for one JSON object in the reply text.  The decision model has no tool
-        to call: the harness asks the model, reads the structured data and
-        applies the decision itself.
-        """
+        """The structured decision call for *role*, as this kind asks it."""
         template = DECISION_TEMPLATES.get(role)
         if template is None:
             raise KeyError(
@@ -650,36 +585,26 @@ class MessageGranularityRuntime:
         stored: Any | None,
         messages: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        """The `restore` RPC's answer: the kept messages replayed from their rows."""
+        """The `restore` RPC's answer: the kept messages replayed from their rows.
+
+        `messages` is the fixed head (system prompt and opening user message),
+        returned unchanged in front of the restored rows.
+        """
         if stored is None:
             return self._empty_restore(messages)
         try:
             state = self.decode_state(stored)
         except ValueError as exc:
             raise _tool_error(str(exc)) from None
-        if not state.kept and state.whole_turns is None:
+        if not state.kept:
             return self._empty_restore(messages)
-        if state.whole_turns is not None and not state.kept:
-            turn_ids = list(state.whole_turns)
-            rows, missing = await off_loop(_rows, services.store, turn_ids)
-            unreadable_rows = _damaged(rows)
-            readable = [row for row in rows if not bool(row.get("unreadable"))]
-            kept: list[str] = []
-            for row in readable:
-                turn_id = int(row["turn_id"])
-                count = len(row.get("messages") or ())
-                kept.extend(f"{turn_id}.{index}" for index in range(count))
-            rebuilt = render_kept(readable, kept, head=_head(messages))
-            state = MGState(kept=kept)
-        else:
-            turn_ids = self.state_turns(state)
-            rows, missing = await off_loop(_rows, services.store, turn_ids)
-            unreadable_rows = _damaged(rows)
-            readable = [row for row in rows if not bool(row.get("unreadable"))]
-            rebuilt = render_kept(readable, state.kept, head=_head(messages))
+        records, missing = await off_loop(_fetch, services.store, state.kept)
+        unreadable_rows = [record.message_id for record in records if record.body_unreadable]
+        readable = [record.to_wire() for record in records if not record.body_unreadable]
+        rebuilt = render_kept(readable, state.kept, head=messages)
         services.logger.info(
             "restored %d message(s) for %s",
-            len(rebuilt) - (1 if _head(messages) else 0),
+            len(rebuilt) - len(messages),
             describe((services.agent, services.subagent)),
         )
         if missing or unreadable_rows:
@@ -692,7 +617,7 @@ class MessageGranularityRuntime:
         return {
             "messages": rebuilt,
             "state": self.encode_state(state),
-            "turns": rows,
+            "rows": readable,
             "missing": missing,
             "unreadable": unreadable_rows,
         }
@@ -701,7 +626,7 @@ class MessageGranularityRuntime:
         return {
             "messages": list(messages),
             "state": self.encode_state(MGState()),
-            "turns": [],
+            "rows": [],
             "missing": [],
             "unreadable": [],
         }
@@ -715,25 +640,15 @@ class MessageGranularityRuntime:
         state: Any,
         carried: int,
         publish: bool,
-        selection_in: Any,
     ) -> dict[str, Any]:
         """The `rebuild` RPC's answer: keep → recall → screen → closure → budget.
 
-        **The decision is asked inside the pipeline.**  The agent's tool is
-        parameterless, so there is no caller-supplied selection; the decision
-        model reads the in-memory document (paged by whole turns), answers a
-        keep-list (a message named is kept; `[]` keeps none of the rows shown),
-        and the harness closes legality and trims over budget.
-        **Both keeps page under the decision model's context limit** so all
-        current-context rows and all merged rows are decided, however many
-        pages they take.  Recall has no budget control of its own — every
-        survivor reaches the screen in hit-rank order.
+        **The decision is asked inside the pipeline.**  The decision model reads
+        the in-memory document (paged by message), answers a keep-list (a message
+        named is kept; `[]` keeps none of the rows shown), and the harness closes
+        legality and trims over budget.  Recall has no budget control of its own
+        — every survivor reaches the screen in message-id priority order.
         """
-        if selection_in is not None:
-            raise _tool_error(
-                "message_granularity takes no selection on its rebuild RPC: its "
-                "decision is asked inside the pipeline"
-            )
         settings = self.policy.settings
         store = services.store
         usage_text, _pct = context_usage(
@@ -750,17 +665,19 @@ class MessageGranularityRuntime:
             except ValueError as exc:
                 raise _tool_error(str(exc)) from None
         rows = rows_from_wire(messages, carried=carried)
-        in_hand_turns = _turns_of(rows)
-        outside = max(await off_loop(store.count) - len(in_hand_turns), 0)
-        head = _head(messages)
-        head_tokens = estimate_message_tokens(head) if head is not None else 0
-        tail_tokens = sum(row.tokens for row in rows if row.turn == _CUR_TURN)
+        saved_rows = [row for row in rows if not row.id.startswith(CURRENT_PREFIX)]
+        running_rows = [row for row in rows if row.id.startswith(CURRENT_PREFIX)]
+        in_hand_ids = [int(row.id) for row in saved_rows if row.id.isdigit()]
+        outside = max(await off_loop(store.count) - len(saved_rows), 0)
+        head = _heads(messages, carried)
+        head_tokens = estimate_messages_tokens(head)
+        tail_tokens = sum(row.tokens for row in running_rows)
         base_cost = head_tokens + tail_tokens
         budget = int(services.prompt_window * settings.ceiling) - base_cost
         budget_line = (
             f"The message budget for kept messages is {max(budget, 0)} tokens "
             f"(ceiling {settings.ceiling:.0%} of {services.prompt_window} prompt "
-            f"tokens minus the system prompt and the running turn's tail, which "
+            f"tokens minus the fixed head and the running run's tail, which "
             f"cost {base_cost})."
         )
         header = header_text(
@@ -805,7 +722,7 @@ class MessageGranularityRuntime:
             else:
                 kept_ids.update(known)
         decision = decisions[0] if decisions else ""
-        carried_ids = {row.id for row in rows if row.turn == _CUR_TURN}
+        carried_ids = {row.id for row in running_rows}
         first_keep = selection.close(
             rows,
             [row.id for row in rows if row.id in kept_ids],
@@ -829,7 +746,7 @@ class MessageGranularityRuntime:
         stage = MGRecallStage()
         recalled_rows: list[Row] = []
         if recall_condition is not None:
-            stage = await self._recall_into(services, recall_condition, in_hand_turns)
+            stage = await self._recall_into(services, recall_condition, in_hand_ids)
             services.logger.info(
                 "message_recall_funnel status=%s embedder=%s rerank_model=%s "
                 "ranked=%s gated=%s reranked=%s order=%s",
@@ -843,15 +760,26 @@ class MessageGranularityRuntime:
             )
             if stage.kept:
                 records = await off_loop(_strict_records, store, stage.kept)
+                # **A recalled message may be half an exchange**: a text recall
+                # finds the tool result and not the call.  Its partners join the
+                # recalled rows so the closure can keep the exchange whole.
+                partners = await off_loop(store.exchange_partners, stage.kept)
+                known = {int(record.message_id) for record in records}
+                records = [
+                    *records,
+                    *(
+                        record
+                        for record in partners
+                        if int(record.message_id) not in known
+                        and not record.body_unreadable
+                    ),
+                ]
                 recalled_rows = [
-                    row
+                    row_of(str(int(record.message_id)), record.message)
                     for record in records
-                    for row in rows_for_turn(record.turn_id, record.messages)
                 ]
 
         # ── screen ───────────────────────────────────────────────────────
-        # The final keep reads the merged rows in priority order: the messages
-        # the first keep kept first, then the recalled turns in hit-rank order.
         complete = _ordered_rows([*base_rows, *recalled_rows])
         screen_rows = _priority_rows([*base_rows, *recalled_rows])
         screen = ""
@@ -872,64 +800,57 @@ class MessageGranularityRuntime:
             decision = decision or (decisions[0] if decisions else "")
         else:
             final_candidates = {row.id for row in complete}
-        historical = [row for row in complete if row.turn != _CUR_TURN]
-        historical_kept = {row.id for row in historical if row.id in final_candidates}
-        screen_dropped = len(historical) - len(historical_kept) if recalled_rows else 0
+        saved_complete = [
+            row for row in complete if not row.id.startswith(CURRENT_PREFIX)
+        ]
+        saved_kept = {row.id for row in saved_complete if row.id in final_candidates}
+        screen_dropped = (
+            len(saved_complete) - len(saved_kept) if recalled_rows else 0
+        )
         services.logger.info(
             "message_screen_decided pages=%d offered=%d dropped=%d kept=%s status=%s",
             screen_pages,
-            len(historical),
+            len(saved_complete),
             screen_dropped,
-            _ids_text([row.id for row in historical if row.id in final_candidates]),
+            _ids_text([row.id for row in saved_complete if row.id in final_candidates]),
             screen or "ok",
         )
         complete_keep = selection.close(
             complete, final_candidates, fixed=fixed_rows(complete)
         )
-        historical_keep = [row.id for row in historical if row.id in complete_keep]
+        saved_keep = [row.id for row in saved_complete if row.id in complete_keep]
         final_ids, trimmed_ids = selection.trim_to_budget(
-            historical,
-            historical_keep,
+            saved_complete,
+            saved_keep,
             budget=budget,
-            fixed=fixed_rows(historical),
+            fixed=fixed_rows(saved_complete),
         )
 
         # ── render and publish ───────────────────────────────────────────
-        final_turns = _turns_of_ids(final_ids)
-        if final_turns:
-            records = await off_loop(_strict_records, store, final_turns)
+        final_int_ids = [int(mid) for mid in final_ids]
+        if final_int_ids:
+            records = await off_loop(_strict_records, store, final_int_ids)
             rebuilt = render_kept(
-                [record.to_wire() for record in records], final_ids, head=head
+                [record.to_wire() for record in records], final_int_ids, head=head
             )
         else:
-            rebuilt = [dict(head)] if head is not None else []
+            rebuilt = [dict(message) for message in head]
         if carried > 0:
             rebuilt.extend(dict(message) for message in messages[-carried:])
-        if in_state.whole_turns is not None and not in_state.kept:
-            old_ids: list[str] = []
-            if in_state.whole_turns:
-                old_records, _missing = await off_loop(
-                    store.fetch_turns, list(in_state.whole_turns)
-                )
-                old_ids = [
-                    f"{int(record.turn_id)}.{index}"
-                    for record in old_records
-                    for index in range(len(record.messages))
-                ]
-        else:
-            old_ids = list(in_state.kept)
-        changed = list(final_ids) != old_ids
-        new_state = MGState(kept=list(final_ids))
+        old_ids = list(in_state.kept)
+        changed = final_int_ids != old_ids
+        new_state = MGState(kept=final_int_ids)
         if publish:
             await off_loop(store.set_context, self.encode_state(new_state))
         recalled_set = {row.id for row in recalled_rows}
-        in_hand_saved = {row.id for row in rows if row.turn != _CUR_TURN}
-        running_count = sum(1 for row in rows if row.turn == _CUR_TURN)
+        in_hand_saved = {row.id for row in saved_rows}
+        running_count = len(running_rows)
         final_set = set(final_ids)
         kept_saved = len(in_hand_saved & final_set)
-        recalled_turns = len(_turns_of(recalled_rows))
-        final_keep_count = len([m for m in rebuilt if m.get("role") != "system"])
-        rebuilt_tokens = estimate_turn_tokens(rebuilt)
+        final_keep_count = len(
+            [message for message in rebuilt if message.get("role") != "system"]
+        )
+        rebuilt_tokens = estimate_messages_tokens(rebuilt)
         tokens_text = context_usage(rebuilt_tokens, services.prompt_window)[0]
         if services.tracing:
             await services.trace(
@@ -947,7 +868,7 @@ class MessageGranularityRuntime:
                     "policy": self.policy.name,
                     "policy_kind": self.policy.kind,
                     "settings": asdict(settings),
-                    "in_hand": [row.id for row in rows],
+                    "in_hand": [_trace_id(row.id) for row in rows],
                     "outside": outside,
                     "carried": carried,
                     "pages": len(pages),
@@ -956,35 +877,35 @@ class MessageGranularityRuntime:
                     "carried_tokens": tail_tokens,
                     "base_cost": base_cost,
                     "budget": budget,
-                    "keep": [row.id for row in rows if row.id in first_keep],
+                    "keep": [_trace_id(row.id) for row in rows if row.id in first_keep],
                     "recall": recall_condition,
                     "recall_funnel": (
                         _recall_funnel(stage) if recall_condition is not None else None
                     ),
                     "recall_status": stage.status,
                     "recall_kept": list(stage.kept),
-                    "recalled": [row.id for row in recalled_rows],
+                    "recalled": [_trace_id(row.id) for row in recalled_rows],
                     "screen": screen,
-                    "screen_offered": [row.id for row in complete],
+                    "screen_offered": [_trace_id(row.id) for row in complete],
                     "screen_kept": [
-                        row.id for row in complete if row.id in final_candidates
+                        _trace_id(row.id)
+                        for row in complete
+                        if row.id in final_candidates
                     ],
-                    "pre_trim": list(historical_keep),
-                    "final": list(final_ids),
-                    "trimmed": list(trimmed_ids),
+                    "pre_trim": [_trace_id(mid) for mid in saved_keep],
+                    "final": final_int_ids,
+                    "trimmed": [int(mid) for mid in trimmed_ids],
                     "tokens": rebuilt_tokens,
                     "changed": changed,
                 }
             )
         services.logger.info(
-            "recall_rebuilt turns=%d messages=%d kept_saved=%d/%d running=%d "
-            "recalled_turns=%d recalled_messages=%d screen_dropped=%d published=%s",
-            len(final_turns),
+            "recall_rebuilt messages=%d kept_saved=%d/%d running=%d "
+            "recalled_messages=%d screen_dropped=%d published=%s",
             len(final_ids),
             kept_saved,
             len(in_hand_saved),
             running_count,
-            recalled_turns,
             len(recalled_rows),
             screen_dropped,
             publish,
@@ -996,7 +917,6 @@ class MessageGranularityRuntime:
             "kept": kept_saved,
             "in_hand": len(in_hand_saved),
             "running": running_count,
-            "recalled_turns": recalled_turns,
             "recalled_messages": len(recalled_rows),
             "outside": outside,
             "recalled": len(final_set & recalled_set),
@@ -1050,18 +970,12 @@ class MessageGranularityRuntime:
         services: StoreServices,
         candidates: Sequence[Row],
         complete: Sequence[Row],
-        head: Mapping[str, Any] | None,
+        head: Sequence[Mapping[str, Any]],
         usage_text: str,
         budget_line: str,
         decisions: list[str],
     ) -> tuple[set[str], str, int]:
-        """The screen's keep-list over the complete rows; `(kept ids, status, pages)`.
-
-        Pages are packed from *candidates* in priority order — the messages the
-        first keep kept first, then the recalled turns in hit-rank order — and
-        every page is asked, so merged rows over one decision call's context
-        limit still all reach the decision.
-        """
+        """The screen's keep-list over the complete rows; `(kept ids, status, pages)`."""
         header = header_text(
             head=head,
             rows=candidates,
@@ -1107,13 +1021,7 @@ class MessageGranularityRuntime:
         condition: dict[str, Any],
         in_hand: Sequence[int],
     ) -> MGRecallStage:
-        """Run one recall condition over the turn log; no budget control.
-
-        **A turn is the index unit; its messages become rows.**  The store's
-        hybrid retrieval returns turns, the floors gate and rerank them, and
-        every survivor is carried to the screen in hit-rank order; the screen
-        pages all of them and the final budget trim decides what stays.
-        """
+        """Run one recall condition over the message log; no budget control."""
         settings = self.policy.settings
         store = services.store
         query = str(condition.get("query") or "").strip()
@@ -1155,7 +1063,7 @@ class MessageGranularityRuntime:
             return replace(stage, status="empty_query")
         stage = replace(stage, ranked=list(ranked))
         gated = gate_ranked(ranked, settings.min_similarity)
-        order = [turn_id for turn_id, _ in gated]
+        order = [message_id for message_id, _ in gated]
         stage = replace(stage, gated=list(order))
         if not order:
             return replace(stage, status="no_candidates")
@@ -1176,9 +1084,9 @@ class MessageGranularityRuntime:
             return order, "", []
         if not services.rerank:
             return order, "unavailable", []
-        rows = await off_loop(_strict_records, services.store, order)
-        ids = [int(record.turn_id) for record in rows]
-        documents = [_rerank_text(record.messages) for record in rows]
+        records = await off_loop(_strict_records, services.store, order)
+        ids = [int(record.message_id) for record in records]
+        documents = [_rerank_text(record.message) for record in records]
         try:
             scored = await services.rerank(ask, documents, len(documents))
         except Exception as exc:  # noqa: BLE001 — an optional stage's failure
@@ -1194,20 +1102,15 @@ class MessageGranularityRuntime:
         kept: list[int] = []
         for index, score in scored:
             if score >= settings.rerank_min_score:
-                turn_id = ids[index]
-                if turn_id not in kept:
-                    kept.append(turn_id)
+                message_id = ids[index]
+                if message_id not in kept:
+                    kept.append(message_id)
         if not kept:
             return [], "", every
         return kept, "", every
 
     def _page_budget(self, services: StoreServices, role: str) -> int:
-        """The tokens one page's whole document may take: window − instruction − output.
-
-        The repeated page header and the message marker are subtracted by
-        `pack_pages`, which lays the document out; subtracting the header here
-        as well charged it twice and paged rows far below the decision window.
-        """
+        """The tokens one page's whole document may take: window − instruction − output."""
         template = DECISION_TEMPLATES[role]
         instruction = render_instruction(TEMPLATES / template, usage="")
         return max(
@@ -1230,12 +1133,11 @@ class MessageGranularityRuntime:
         """The `trim` RPC's answer: the transient keep selection over the visible rows.
 
         The document covers the visible rows of the live list (durable kept
-        messages plus the running turn's tail, minus what this turn already
-        hid) — the same in-hand list `_context_select` decides over.  The
-        model's keep-list is closed (exchanges whole, a turn's opening kept,
-        running opening/frontier fixed); **no message budget is enforced** —
-        the view shrinks only by what the decision leaves out.  The left-out
-        ids are the new hidden ids; nothing is persisted.
+        messages plus the running run's tail, minus what this run already hid) —
+        the same in-hand list `_context_select` decides over.  The model's
+        keep-list is closed (exchanges whole, running opening/frontier fixed);
+        **no message budget is enforced** — the view shrinks only by what the
+        decision leaves out.
         """
         try:
             self.decode_state(state)
@@ -1244,14 +1146,14 @@ class MessageGranularityRuntime:
         hidden_set = set(hidden)
         rows = [
             row
-            for row in rows_from_wire(messages, carried=carried or None)
+            for row in rows_from_wire(messages, carried=carried)
             if row.id not in hidden_set
         ]
         usage_text, _pct = context_usage(
             services.context_tokens, services.prompt_window
         )
-        head = _head(messages)
-        head_tokens = estimate_message_tokens(head) if head is not None else 0
+        head = _heads(messages, carried)
+        head_tokens = estimate_messages_tokens(head)
         context_line = (
             "No message budget applies to this trim: the harness keeps the "
             "visible messages the decision selects."
@@ -1353,21 +1255,6 @@ class MessageGranularityRuntime:
             "tokens": tokens_text,
         }
 
-    # ── store side: helpers (none: parameterless tools) ─────────────────
-
-    async def store_helper(
-        self,
-        services: StoreServices,
-        role: str,
-        messages: list[dict[str, Any]],
-        selectable: list[str] | None,
-    ) -> dict[str, Any]:
-        """The message-granularity kind has no helper endpoints."""
-        raise RuntimeError(
-            "message_granularity's harness tools are parameterless; the decision "
-            "is asked inside the tool body, and the kind has no helper endpoint"
-        )
-
     # ── the offline replay ──────────────────────────────────────────────
 
     def replay_event(
@@ -1381,13 +1268,12 @@ class MessageGranularityRuntime:
         """Put one recorded rebuild through this policy under *ceiling*.
 
         **The decisions and the screen are the event's; the arithmetic is the
-        policy's.**  The recalled turns come from the recorded recall funnel
+        policy's.**  The recalled messages come from the recorded recall funnel
         re-gated by this policy's `min_similarity` and `rerank_min_score`, the
         first keep and the screen's drops are the recorded model inputs, and
         closure, the message budget (`ceiling × prompt_window − base`) and the
-        budget trim are recomputed from the stored rows — so a policy change is
-        the only difference.  `matches_recorded` is the replayed final message
-        selection against the recorded `final`.
+        budget trim are recomputed from the stored rows.  `matches_recorded` is
+        the replayed final message selection against the recorded `final`.
         """
         policy = self.policy
         settings = policy.settings
@@ -1398,11 +1284,18 @@ class MessageGranularityRuntime:
         ceiling_now = float(ceiling if ceiling is not None else settings.ceiling)
         budget = int(prompt_window * ceiling_now) - base_cost
 
-        keep = [str(mid) for mid in event.get("keep") or []]
-        base_ids = [mid for mid in keep if _saved_address(mid)]
+        base_ids = [
+            mid
+            for value in event.get("keep") or []
+            if (mid := _saved_id(value)) is not None
+        ]
         funnel = event.get("recall_funnel")
         if funnel is None:
-            order = [int(turn_id) for turn_id in event.get("recall_kept") or []]
+            order = [
+                mid
+                for value in event.get("recall_kept") or []
+                if (mid := _saved_id(value)) is not None
+            ]
             inherited: tuple[str, ...] = ()
             mismatches: tuple[str, ...] = ()
         else:
@@ -1416,68 +1309,67 @@ class MessageGranularityRuntime:
                 if name in recorded_settings
                 and recorded_settings[name] != own.get(name)
             )
-        screen_offered = {str(mid) for mid in event.get("screen_offered") or []}
-        screen_kept = {str(mid) for mid in event.get("screen_kept") or []}
+        screen_offered = {
+            mid
+            for value in event.get("screen_offered") or []
+            if (mid := _saved_id(value)) is not None
+        }
+        screen_kept = {
+            mid
+            for value in event.get("screen_kept") or []
+            if (mid := _saved_id(value)) is not None
+        }
         screen_dropped = screen_offered - screen_kept
 
-        recorded_final = [str(mid) for mid in event.get("final") or []]
+        recorded_final = [
+            mid
+            for value in event.get("final") or []
+            if (mid := _saved_id(value)) is not None
+        ]
         needed: list[int] = []
-        for mid in [*base_ids, *recorded_final]:
-            turn_id = _turn_of(mid)
-            if turn_id is not None and turn_id not in needed:
-                needed.append(turn_id)
-        for turn_id in order:
-            if turn_id not in needed:
-                needed.append(turn_id)
-        records, missing = store.fetch_turns(needed) if needed else ([], [])
+        for mid in [*base_ids, *recorded_final, *order]:
+            if mid not in needed:
+                needed.append(mid)
+        records, missing = store.fetch_messages(needed) if needed else ([], [])
         if missing:
-            raise ValueError(f"turn(s) {missing} are not in the turn store")
-        by_turn = {int(record.turn_id): record for record in records}
-        unreadable = [turn_id for turn_id in needed if by_turn[turn_id].body_unreadable]
-        if unreadable:
-            raise ValueError(f"turn(s) {unreadable} have an unreadable body")
-
-        def base_row(mid: str) -> Row:
-            """A kept in-hand row as the agent's wire list carried it."""
-            turn_id = _turn_of(mid)
-            assert turn_id is not None
-            record = by_turn[turn_id]
-            index = int(mid.rpartition(".")[2])
-            if index >= len(record.messages):
-                raise ValueError(f"message {mid!r} is not in turn {turn_id}")
-            message = dict(record.messages[index])
-            if index == 0:
-                note = turn_note(
-                    turn_id,
-                    str(record.created_at or ""),
-                    record.completed_at,
-                    str(record.channel or ""),
-                )
-                if note:
-                    message["content"] = with_note(message.get("content"), note)
-            return row_of(mid, message)
-
-        base_rows = [base_row(mid) for mid in base_ids]
+            raise ValueError(f"message(s) {missing} are not in the message store")
+        by_id = {int(record.message_id): record for record in records}
+        unreadable_ids = [mid for mid in needed if by_id[mid].body_unreadable]
+        if unreadable_ids:
+            raise ValueError(
+                f"message(s) {unreadable_ids} have an unreadable body"
+            )
+        base_rows = [
+            row_of(str(mid), by_id[mid].message) for mid in base_ids if mid in by_id
+        ]
         recalled_rows = [
-            row
-            for turn_id in order
-            for row in rows_for_turn(turn_id, by_turn[turn_id].messages)
+            row_of(str(mid), by_id[mid].message) for mid in order if mid in by_id
         ]
         complete = _ordered_rows([*base_rows, *recalled_rows])
-        keep_now = [row.id for row in complete if row.id not in screen_dropped]
+        keep_now = [
+            row.id
+            for row in complete
+            if _saved_id(row.id) not in screen_dropped
+        ]
         complete_keep = selection.close(complete, keep_now, fixed=())
-        historical = [row for row in complete if row.turn != _CUR_TURN]
-        historical_keep = [row.id for row in historical if row.id in complete_keep]
+        saved_complete = list(complete)
+        saved_keep = [
+            row.id for row in saved_complete if row.id in complete_keep
+        ]
         final_ids, trimmed_ids = selection.trim_to_budget(
-            historical, historical_keep, budget=budget, fixed=()
+            saved_complete, saved_keep, budget=budget, fixed=()
         )
-        final_turns = _turns_of_ids(final_ids)
-        rendered = render_kept(
-            [by_turn[turn_id].to_wire() for turn_id in final_turns],
-            final_ids,
-            head=None,
+        final_int = [int(mid) for mid in final_ids]
+        rendered = (
+            render_kept(
+                [by_id[mid].to_wire() for mid in final_int if mid in by_id],
+                final_int,
+                head=[],
+            )
+            if final_int
+            else []
         )
-        tokens = estimate_turn_tokens(rendered) + head_tokens + carried_tokens
+        tokens = estimate_messages_tokens(rendered) + head_tokens + carried_tokens
         return {
             "policy": policy.name,
             "ceiling": ceiling_now,
@@ -1485,92 +1377,51 @@ class MessageGranularityRuntime:
             "budget": budget,
             "headroom": "",
             "kept": list(dict.fromkeys(order)),
-            "over_budget": _turns_of_ids(trimmed_ids),
-            "target": final_turns,
+            "over_budget": [int(mid) for mid in trimmed_ids],
+            "target": final_int,
             "rendered_tokens": tokens,
             "prompt_window": prompt_window,
-            "matches_recorded": recorded_final == final_ids,
+            "matches_recorded": recorded_final == final_int,
             "recorded_tokens": int(event.get("tokens") or 0),
             "inherited": inherited,
             "mismatches": mismatches,
-            "relevant": tuple(int(turn_id) for turn_id in relevant),
+            "relevant": tuple(int(mid) for mid in relevant),
             "pool_missing": False,
         }
 
 
-_CUR_TURN = CURRENT_PREFIX.rstrip(".")
+# ── shared readers and renderers ─────────────────────────────────────────────
 
 
-# ── shared readers, moved with the pipeline ──────────────────────────────────
-
-
-def _saved_address(mid: str) -> bool:
-    """Whether *mid* is a saved turn's message address: `{int}.{int}`."""
-    turn, dot, index = mid.partition(".")
-    if not dot or not turn.isdigit() or not index.isdigit():
-        return False
-    return True
-
-
-def _turn_ids(raw: Any) -> list[int] | None:
-    """A list of turn ids, normalised; `None` when any entry is not a whole int.
-
-    An id past SQLite's signed 64-bit range names no row that can exist, so it
-    is dropped (with a warning) rather than handed to a bind that would raise
-    `OverflowError` on restore — the same rule `dual_granularity`'s codec applies.
-    """
-    if not isinstance(raw, list):
-        return None
-    ids: list[int] = []
-    for value in raw:
-        if isinstance(value, bool) or not isinstance(value, int):
-            return None
-        if value not in ids:
-            ids.append(value)
-    bindable = [value for value in ids if _row_id(value) is not None]
-    if len(bindable) != len(ids):
-        logger.warning(
-            "%d of %d live-context id(s) are outside SQLite's integer range "
-            "and were dropped: %s",
-            len(ids) - len(bindable),
-            len(ids),
-            [value for value in ids if _row_id(value) is None],
-        )
-    return bindable
-
-
-def _turn_of(mid: str) -> int | None:
-    turn, dot, _index = mid.partition(".")
-    if not dot or not turn.isdigit():
-        return None
-    return int(turn)
-
-
-def _turns_of(rows: Sequence[Row]) -> list[int]:
-    """The saved turns those rows belong to, in order."""
-    return _turns_of_ids([row.id for row in rows])
-
-
-def _turns_of_ids(ids: Sequence[str]) -> list[int]:
-    turns: list[int] = []
-    for mid in ids:
-        turn = _turn_of(mid)
-        if turn is not None and turn not in turns:
-            turns.append(turn)
-    return turns
+def _heads(
+    messages: Sequence[Mapping[str, Any]], carried: int = 0
+) -> list[dict[str, Any]]:
+    """The fixed head messages: those before the carried tail with no saved id."""
+    at = len(messages) - carried
+    heads: list[dict[str, Any]] = []
+    for index, message in enumerate(messages):
+        if index >= at:
+            break
+        if message.get("_mid") or message.get("mid"):
+            continue
+        heads.append(dict(message))
+    return heads
 
 
 def _ordered_rows(rows: Sequence[Row]) -> list[Row]:
-    """Rows in time order: saved turns by id, then the running turn."""
+    """Rows in time order: saved messages by id, then the running run's tail."""
     unique = {row.id: row for row in rows}
 
     def key(row: Row) -> tuple[int, int, int]:
-        if row.turn == _CUR_TURN:
-            return (1, 0, row.index)
+        if row.id.startswith(CURRENT_PREFIX):
+            try:
+                return (1, 0, int(row.id[len(CURRENT_PREFIX) :]))
+            except ValueError:
+                return (1, 0, 0)
         try:
-            return (0, int(row.turn), row.index)
+            return (0, int(row.id), 0)
         except ValueError:
-            return (0, 0, row.index)
+            return (0, 0, 0)
 
     return sorted(unique.values(), key=key)
 
@@ -1588,12 +1439,7 @@ def _priority_rows(rows: Sequence[Row]) -> list[Row]:
 
 
 def _replayed_order(funnel: Mapping[str, Any], policy: Any) -> list[int]:
-    """The candidate turn order *policy*'s score floors leave from the funnel.
-
-    The same rule `_recall_into` applies live: `min_similarity` gates the
-    ranked pool, then the reranker's scores gate and reorder it when a
-    cross-encoder ran; without reranked scores the gated order stands.
-    """
+    """The candidate message order *policy*'s score floors leave from the funnel."""
     if str(funnel.get("status") or "") != "asked":
         return []
     ranked = [
@@ -1601,94 +1447,65 @@ def _replayed_order(funnel: Mapping[str, Any], policy: Any) -> list[int]:
         for pair in funnel.get("ranked") or []
     ]
     gated = [
-        turn_id for turn_id, _ in gate_ranked(ranked, policy.settings.min_similarity)
+        message_id
+        for message_id, _ in gate_ranked(ranked, policy.settings.min_similarity)
     ]
-    reranked = [(int(pair[0]), float(pair[1])) for pair in funnel.get("reranked") or []]
+    reranked = [
+        (int(pair[0]), float(pair[1])) for pair in funnel.get("reranked") or []
+    ]
     if not reranked:
         return gated
     order: list[int] = []
     seen: set[int] = set()
-    for turn_id, score in reranked:
-        if score >= policy.settings.rerank_min_score and turn_id not in seen:
-            seen.add(turn_id)
-            order.append(turn_id)
+    for message_id, score in reranked:
+        if score >= policy.settings.rerank_min_score and message_id not in seen:
+            seen.add(message_id)
+            order.append(message_id)
     return order
 
 
-def _head(messages: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The caller's system message, if it leads with one."""
-    if messages and messages[0].get("role") == "system":
-        return messages[0]
-    return None
+def _fetch(
+    store: MessageStore, message_ids: Sequence[int]
+) -> tuple[list[Any], list[int]]:
+    """The stored records, with missing ids carried rather than dropped."""
+    return store.fetch_messages(message_ids)
 
 
-def _rows(
-    store: TurnStore, turn_ids: list[int]
-) -> tuple[list[dict[str, Any]], list[int]]:
-    """The stored rows, with damage carried rather than dropped."""
-    records, missing = store.fetch_turns(turn_ids)
-    return [record.to_wire() for record in records], missing
-
-
-def _damaged(rows: list[dict[str, Any]]) -> list[int]:
-    return [int(row["turn_id"]) for row in rows if bool(row.get("unreadable"))]
-
-
-def _strict_records(store: TurnStore, turn_ids: list[int]) -> list[Any]:
-    """Those rows, with a missing or damaged one as the tool's error."""
+def _strict_records(store: MessageStore, message_ids: Sequence[int]) -> list[Any]:
+    """Those records, with a missing or damaged one as the tool's error."""
     try:
-        return store.turns_by_ids(turn_ids)
-    except (MissingTurns, UnreadableTurns) as exc:
+        return store.messages_by_ids(message_ids)
+    except (MissingMessages, UnreadableMessages) as exc:
         raise ToolError(str(exc)) from None
 
 
 def render_kept(
     rows: Sequence[Mapping[str, Any]],
-    kept: Sequence[str],
+    kept: Sequence[int],
     *,
-    head: Mapping[str, Any] | None = None,
+    head: Sequence[Mapping[str, Any]] = (),
 ) -> list[dict[str, Any]]:
-    """The messages of the kept addresses, rendered from their stored rows.
+    """The messages of the kept ids, rendered from their stored rows.
 
-    Shared by restore and the rebuild: each turn's opening message (index 0)
-    carries its `[TURN:]` footnote, every kept message carries its `_mid`
-    (`{turn_id}.{index}`), and the rows render in the given order with kept
-    messages at their original positions — the same footnote and id a live
-    turn gets, so a restored list and a rebuilt one are the same conversation.
+    The fixed head comes first, then each kept message in the given order with
+    its `_mid` (`str(message_id)`).  A restored list and a rebuilt one are the
+    same conversation.
     """
-    wanted = set(kept)
-    built: list[dict[str, Any]] = [dict(head)] if head else []
-    for turn in rows:
-        messages = list(turn.get("messages") or [])
-        if not messages:
+    wanted = {int(mid) for mid in kept}
+    built: list[dict[str, Any]] = [dict(message) for message in head]
+    for row in rows:
+        message_id = int(row["message_id"])
+        if message_id not in wanted:
             continue
-        turn_id = int(turn.get("turn_id") or 0)
-        note = turn_note(
-            turn_id,
-            str(turn.get("created_at") or ""),
-            turn.get("completed_at"),
-            str(turn.get("channel") or ""),
-        )
-        for index, message in enumerate(messages):
-            mid = f"{turn_id}.{index}"
-            if mid not in wanted:
-                continue
-            carried = dict(message)
-            carried["_mid"] = mid
-            if index == 0 and note:
-                carried["content"] = with_note(carried.get("content"), note)
-            built.append(carried)
+        carried = dict(row["message"])
+        carried["_mid"] = str(message_id)
+        built.append(carried)
     return built
 
 
-def _rerank_text(messages: list[dict[str, Any]]) -> str:
-    """The exchange a cross-encoder judges: the question and the answer, clipped."""
-    question, answer = user_message(messages), assistant_message(messages)
-    if question and answer:
-        share = (RERANK_DOC_CHARS - len("\n\n")) // 2
-        return "\n\n".join([question[:share], answer[:share]])
-    only = question or answer
-    return only[:RERANK_DOC_CHARS]
+def _rerank_text(message: Mapping[str, Any]) -> str:
+    """The text a cross-encoder judges for one message, clipped."""
+    return message_text(message)[:RERANK_DOC_CHARS]
 
 
 def _read_count(payload: Mapping[str, Any], key: str) -> int:

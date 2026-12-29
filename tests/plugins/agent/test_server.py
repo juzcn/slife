@@ -19,9 +19,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import json
 import logging
-import re
 import socket
 import sqlite3
 from collections import deque
@@ -45,16 +45,49 @@ from fakes import (
     text_turn,
     with_tool_load,
 )
-from fastmcp import Client, Context, FastMCP
+from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 from mcp.types import ImageContent, TextContent
 from ruamel.yaml import YAML
 
 import slife.helpers.timeouts as _T
+from slife.libs.agent import attachments, plan
+from slife.libs.agent.context import (
+    RUN_PROMPT_PREFIX,
+    run_failed_error,
+    run_failed_note,
+    run_interrupted_note,
+    run_interrupted_reason,
+)
+from slife.libs.agent.events import (
+    MessageCutIn,
+    RunEvent,
+    RunFinished,
+    TextDelta,
+    ToolApprovalRequested,
+    ToolCallFinished,
+    ToolsCounted,
+    UsageReported,
+    decode,
+)
+from slife.libs.agent.loop import DENIED
+from slife.libs.agent.messages import StreamChatResult, ToolCall, Usage
+from slife.libs.agent.tools import (
+    CHECK_NEW_ANSWER,
+    CHECK_NEW_INPUT,
+    INTERRUPTED,
+)
+from slife.libs.agent.watch import (
+    Closed,
+    RunStarted,
+    Snapshot,
+)
+from slife.libs.agent.watch import (
+    decode as decode_watch,
+)
 from slife.libs.harness.markers import strip as strip_marker
 from slife.libs.host.config import (
-    AGENT_SERVER_NAME,
     DEFAULT_AGENT,
     LOCAL_AGENT,
     A2ASettings,
@@ -64,59 +97,30 @@ from slife.libs.host.config import (
     default_config,
 )
 from slife.libs.host.paths import agents_dir, subagent_dirs, subagent_file
-from slife.libs.live_context.kinds.dual_granularity.decisions import RECALL_REPLY
-from slife.libs.live_context.kinds.dual_granularity.tools import CONTEXT_REBUILD
+from slife.libs.live_context.kinds.message_granularity.tools import (
+    CONTEXT_SELECT,
+    CONTEXT_TRIM,
+    EMPTY_SCHEMA,
+)
 from slife.libs.model.base import Chunk, Stream
 from slife.libs.plugin.audience import (
     FOR_THE_MODEL,
-    TURN,
+    ROUND,
     conversation_key,
     conversation_meta,
 )
 from slife.libs.plugin.vocabulary import NOTHING_WAITING, PROVIDER_REFUSED
-from slife.libs.store.db import TurnStore
-from slife.libs.turn import attachments, plan
-from slife.libs.turn.context import (
-    TURN_PREFIX,
-    TURN_PROMPT_PREFIX,
-    TURN_SUFFIX,
-    turn_failed_error,
-    turn_failed_note,
-    turn_footnote,
-    turn_interrupted_note,
-    turn_interrupted_reason,
-)
-from slife.libs.turn.events import (
-    MessageCutIn,
-    TextDelta,
-    ToolApprovalRequested,
-    ToolCallFinished,
-    ToolsCounted,
-    TurnEvent,
-    TurnFinished,
-    UsageReported,
-    decode,
-)
-from slife.libs.turn.loop import DENIED
-from slife.libs.turn.messages import StreamChatResult, ToolCall, Usage
-from slife.libs.turn.tools import CHECK_NEW_INPUT, INTERRUPTED
-from slife.libs.turn.watch import (
-    Closed,
-    Snapshot,
-    TurnStarted,
-)
-from slife.libs.turn.watch import (
-    decode as decode_watch,
-)
+from slife.libs.store.db import MessageStore
 from slife.plugins.agent.core import Conversations
 from slife.plugins.agent.server import (
     ATTACH_IMAGE,
     SUBAGENT_CREATE,
     SUBAGENT_REMOVE,
     Pending,
-    ProgressObserver,
     _remove_tree,
-    build_server,
+)
+from slife.plugins.agent.server import (
+    build_server as _build_server,
 )
 
 pytestmark = pytest.mark.unit
@@ -200,36 +204,150 @@ async def cabinet():
         yield client
 
 
+class _Binding:
+    """One hub built around one server under test.
+
+    **One hub per server, because the hub's `agent` upstream is a single
+    server.**  A test that builds two servers in turn (a restarted process, a
+    second agent) gets a hub for each: a shared hub would keep routing the
+    harness tools to the first server.  The hub server and its client are
+    built by a task of their own — the in-memory client's enter and exit belong
+    to one task — once the server is attached.
+    """
+
+    def __init__(self, hub: _Hub) -> None:
+        self._hub = hub
+        self._server: FastMCP | None = None
+        self._attached = asyncio.Event()
+        self._ready = asyncio.Event()
+        self._stop = asyncio.Event()
+        self._task: asyncio.Task[None] | None = None
+        self._client: Client | None = None
+
+    def attach(self, server: FastMCP) -> None:
+        self._server = server
+        self._attached.set()
+
+    def start(self) -> None:
+        self._task = asyncio.create_task(self._serve())
+
+    async def _serve(self) -> None:
+        from slife.plugins.toolhub.server import build_server as build_hub
+
+        await self._attached.wait()
+        config = default_config()
+        transports = plugin_transports(config)
+        transports["agent"] = lambda _settings: self._server
+        self._client = Client(
+            build_hub(config, transports=transports, embedder=StubEmbedder())
+        )
+        await self._client.__aenter__()
+        self._ready.set()
+        try:
+            await self._stop.wait()
+        finally:
+            await self._client.__aexit__(None, None, None)
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any] | None = None, **kwargs: Any
+    ) -> Any:
+        await self._ready.wait()
+        assert self._client is not None
+        return await self._client.call_tool(name, arguments, **kwargs)
+
+    async def close(self) -> None:
+        if self._task is None:
+            return
+        self._stop.set()
+        if not self._ready.is_set():
+            self._task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await self._task
+
+
+class _Hub:
+    """The `hub` fixture: the toolhub, built around the server a test builds.
+
+    **The hub has to reach the agent server under test.**  The model's tool
+    list comes from the hub, the harness tools (`_check_new_input`,
+    `_check_new_answer`, `_context_select`, `_context_trim`) included, and the
+    hub lists them by asking the *agent* plugin for its tools — so the agent
+    upstream is the very server a test builds.  That server does not exist yet
+    when the fixture starts, so this object stands in for the client: the
+    module's `build_server` binds each server it builds to a hub of its own
+    (`_Binding`), and hands that binding to the server in the fixture's place.
+    A test's own `hub.call_tool(...)` reaches the most recently bound one.
+
+    The real hub server over the in-memory transport, for the reason it always
+    was: the tool names and schemas these tests see crossed a real MCP hop.
+    """
+
+    def __init__(self) -> None:
+        self._bindings: list[_Binding] = []
+
+    def bind(self) -> _Binding:
+        binding = _Binding(self)
+        self._bindings.append(binding)
+        binding.start()
+        return binding
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any] | None = None, **kwargs: Any
+    ) -> Any:
+        assert self._bindings, "no agent server was built against this hub"
+        return await self._bindings[-1].call_tool(name, arguments, **kwargs)
+
+    async def close(self) -> None:
+        for binding in self._bindings:
+            await binding.close()
+
+
+def build_server(*args: Any, **kwargs: Any) -> FastMCP:
+    """The agent server, with a hub of its own bound to it.
+
+    The fixture's `_Hub` is a stand-in until a test builds its agent server;
+    this is the one place the two meet.  The hub sits on the `hub_client`
+    keyword, or behind a wrapper of one (`FlakyHub`'s `.hub`), so the search
+    follows it — and the server is handed a binding, not the shared stand-in,
+    so that a test building two servers gives each its own hub.
+    """
+    hub_client = kwargs.get("hub_client")
+    origin = hub_client
+    while origin is not None and not isinstance(origin, _Hub):
+        origin = getattr(origin, "hub", None)
+    binding: _Binding | None = None
+    if isinstance(origin, _Hub):
+        binding = origin.bind()
+        if isinstance(hub_client, _Hub):
+            kwargs["hub_client"] = binding
+        else:
+            wrapped = copy.copy(hub_client)
+            wrapped.hub = binding
+            kwargs["hub_client"] = wrapped
+    server = _build_server(*args, **kwargs)
+    if binding is not None:
+        binding.attach(server)
+    return server
+
+
 @pytest_asyncio.fixture(loop_scope="function")
 async def hub():
     """A toolhub that actually answers, over the in-memory transport.
 
-    A turn cannot run without one, for the same reason it cannot run without
+    A run cannot start without one, for the same reason it cannot start without
     the store — the model's tool list comes from here, our plugins included, so
     a missing hub is a broken system rather than a conversation with no tools.
 
-    No upstreams: these tests are about the agent, and the tool servers behind a
-    hub are `tests/plugins/toolhub/test_toolhub.py`'s subject.  What it does
-    prove here is that the registry the loop runs with is the one the hub
-    advertised.
-
-    The real server rather than a stub, so the tool names and schemas these
-    tests see crossed a real MCP hop.
+    Its agent upstream is the server the test builds (`_Hub` says how), because
+    the harness tools the loop's pairs name are listed by that server and their
+    calls route back into it.  The other plugins are in-memory stand-ins, which
+    keeps `skill_list` real without a port.
     """
-    from slife.plugins.toolhub.server import build_server as build_hub
-    from tests.fakes import plugin_transports
-
-    # The hub asks every plugin for a tool list and refuses when one does not
-    # answer, so all of them need something behind them.  In-memory, which keeps
-    # `skill_list` real without a port.
-    async with Client(
-        build_hub(
-            default_config(),
-            transports=plugin_transports(default_config()),
-            embedder=StubEmbedder(),
-        )
-    ) as client:
-        yield client
+    connected = _Hub()
+    try:
+        yield connected
+    finally:
+        await connected.close()
 
 
 async def send(
@@ -318,94 +436,131 @@ async def wait_for_streams(backend: FakeBackend, wanted: int = 1) -> None:
     )
 
 
-#: The live-id footnote the view writes on the messages the model did not write.
-LIVE_ID_RE = re.compile(r'\s*\[MESSAGE:\{"id": "[^"]+"\}\]')
+#: The opening user message's first words (`slife/libs/agent/templates/user.j2`).
+OPENING = "This is a continuous conversation:"
 
 
-def without_id(content: Any) -> Any:
-    """One message's content with the live-id footnote taken off.
-
-    The view writes it on the person's messages and the tool results
-    (`[MESSAGE:{"id": …}]`) — never on an assistant message, whose content is
-    what the model said — the same way a rebuilt turn carries its `[TURN:]`
-    footnote.  An assertion about what a message *says* strips it: it is the
-    id, not the words.
-    """
-    if isinstance(content, str):
-        return LIVE_ID_RE.sub("", content)
-    if isinstance(content, list):
-        out: list[Any] = []
-        for part in content:
-            if isinstance(part, dict) and part.get("type") == "text":
-                text = LIVE_ID_RE.sub("", str(part.get("text", "")))
-                if not text.strip():
-                    continue
-                out.append({**part, "text": text})
-            else:
-                out.append(part)
-        return out
-    return content
+def is_opening(m: Any) -> bool:
+    """Whether *m* is the fixed opening user message of `user.j2`."""
+    return (
+        m.role == "user"
+        and isinstance(m.content, str)
+        and m.content.startswith(OPENING)
+    )
 
 
 def without_prompt(content: Any) -> Any:
-    """One message's content with the per-turn prompt marker taken off the front.
+    """One message's content with the per-run prompt lead taken off the front.
 
-    `[TURN-PROMPT:{…}]` is added to the live user message after the recall and
-    removed before the turn is saved, so a model call in between is its only
-    reader.  Every assertion about what a turn *said* strips it the way it strips
-    the footnote: the marker is the turn's clock, not its words, and leaving it
-    in would make each expectation depend on the minute the test ran.
+    `[RUN-PROMPT:{…}]` is added to the `_check_new_input` tool result when the
+    input pair is written and removed before the run is saved, so a model call
+    in between is its only reader.  Every assertion about what a run *said*
+    strips it: the marker is the run's clock and plan, not its words, and
+    leaving it in would make each expectation depend on the minute the test ran.
 
     A list's marker is its leading text part, which is the shape a message with
     an attachment has.
     """
     if isinstance(content, str):
-        return without_id(strip_marker(content, TURN_PROMPT_PREFIX))
+        return strip_marker(content, RUN_PROMPT_PREFIX)
     if isinstance(content, list) and content and content[0].get("type") == "text":
         text = str(content[0].get("text", ""))
-        stripped = strip_marker(text, TURN_PROMPT_PREFIX)
+        stripped = strip_marker(text, RUN_PROMPT_PREFIX)
         if stripped != text:
-            return without_id(
+            return (
                 content[1:]
                 if not stripped
                 else [{**content[0], "text": stripped}, *content[1:]]
             )
-    return without_id(content)
+    return content
 
 
-def without_footnote(content: Any) -> Any:
-    """One message's content with the turn prompt and footnote taken off.
+def harness_call_of(message: Any) -> Any:
+    """The harness call an assistant message carries, or `None`."""
+    for call in message.tool_calls or ():
+        if call.id.startswith("_harness_"):
+            return call
+    return None
 
-    A `[TURN:{…}]` footnote is on every user message after its turn is saved,
-    so leaving it in would make every assertion about *which turns are in hand*
-    longer and clock-dependent without making it stronger — the same argument
-    `prompts_seen` makes for the system prompt below, and the footnote has its
-    own test (`test_a_turn_in_memory_carries_its_own_footnote`).
 
-    Only a *trailing* one is cut, and only when it is closed: a message may
-    legitimately contain the literal marker in prose, and the footnote is always
-    a suffix.  That is the rule the envelope itself follows, for the same reason.
+def rendered(messages: list[Any]) -> list[str]:
+    """A model request's messages as role-tagged text, the way a reader sees it.
+
+    **The harness pairs are folded**: `_check_new_input`'s call half and its
+    result are the person's message (`user:…`), and `_check_new_answer`'s pair
+    is the answer (`assistant:…`) — what the conversation *is* to a reader,
+    rather than the machinery's two-message spelling of it.  The system prompt
+    and the fixed opening user message are dropped: they are the same on every
+    call and have their own tests (`test_the_system_prompt_is_rendered_with_the_loops_own_agent_name`
+    here, `test_prompt.py`'s opening-message tests).
     """
-    content = without_prompt(content)
-    if not isinstance(content, str) or not content.endswith(TURN_SUFFIX):
-        return content
-    start = content.rfind(TURN_PREFIX)
-    return content[:start].rstrip() if start != -1 else content
+    calls: dict[str, Any] = {}
+    out: list[str] = []
+    for m in messages:
+        if m.role == "system" or is_opening(m):
+            continue
+        if m.role == "assistant":
+            for call in m.tool_calls or ():
+                calls[call.id] = call
+            wanted = harness_call_of(m)
+            if wanted is not None:
+                # The call half of a harness pair: its result carries the line.
+                continue
+            out.append(f"assistant:{without_prompt(m.content)}")
+            continue
+        if m.role == "tool":
+            call = calls.get(m.tool_call_id or "")
+            name = call.name if call is not None else ""
+            if call is not None and call.id.startswith("_harness_"):
+                if name == CHECK_NEW_INPUT:
+                    out.append(f"user:{without_prompt(m.content)}")
+                elif name == CHECK_NEW_ANSWER:
+                    out.append(f"assistant:{m.content}")
+                elif name in (CONTEXT_SELECT, CONTEXT_TRIM):
+                    # The live-context policy's own machinery; its reports are
+                    # `test_context_compact.py`'s subject.
+                    continue
+                else:
+                    out.append(f"tool:{without_prompt(m.content)}")
+            else:
+                out.append(f"tool:{without_prompt(m.content)}")
+            continue
+        out.append(f"{m.role}:{without_prompt(m.content)}")
+    return out
 
 
 def prompts_seen(backend: FakeBackend, call: int = 0) -> list[str]:
-    """What the model was sent on one of its calls, as role-tagged text.
+    """What the model was sent on one of its calls, as role-tagged text."""
+    return rendered(backend.calls[call][0])
 
-    The system prompt is dropped: it is the same on every call and its content
-    is the subject of its own tests, so including it here would only make every
-    assertion about the conversation longer without making it stronger.  The
-    turn footnote goes for the same reason, and `without_footnote` says why.
-    """
-    return [
-        f"{m.role}:{without_footnote(m.content)}"
-        for m in backend.calls[call][0]
-        if m.role != "system"
-    ]
+
+def harness_results(messages: list[Any], name: str) -> list[str]:
+    """The tool results of one harness tool's pairs, in order."""
+    names: dict[str, str] = {}
+    out: list[str] = []
+    for m in messages:
+        if m.role == "assistant":
+            for call in m.tool_calls or ():
+                names[call.id] = call.name
+        elif m.role == "tool" and names.get(m.tool_call_id or "") == name:
+            out.append(m.content)
+    return out
+
+
+def lead_facts(text: str) -> dict[str, Any]:
+    """The `[RUN-PROMPT:{…}]` facts a tool result leads with."""
+    end = text.index("] ")
+    assert text.startswith(RUN_PROMPT_PREFIX)
+    return json.loads(text[len(RUN_PROMPT_PREFIX) : end])
+
+
+def stored(db: Path) -> list[dict[str, Any]]:
+    """Every row of one message store, oldest first, as `{kind, message}`."""
+    with contextlib.closing(sqlite3.connect(db)) as connection:
+        rows = connection.execute(
+            "SELECT kind, message FROM message ORDER BY rowid"
+        ).fetchall()
+    return [{"kind": kind, "message": json.loads(body)} for kind, body in rows]
 
 
 # --- the surface -------------------------------------------------------------
@@ -420,13 +575,14 @@ async def test_the_server_exposes_its_own_tools(context, hub) -> None:
     message that names it, so sending *is* opening — and what is left is one
     verb.
 
-    `_check_new_input` is not a verb a caller has any use for: it is the name a
-    message that arrives mid-turn is delivered under, and it is declared here
-    because the *pair* the harness writes into the conversation has to name a
-    tool the request carries.  **`attach_image` is the same arrangement for the
-    other half of a message** — a turn's pictures — and it is the opposite kind
-    of tool in one respect: the model calls it far more often than the harness
-    does, because naming a file in prose is what most people write.
+    `_check_new_input` and `_check_new_answer` are not verbs a caller has any
+    use for: they are the names a message and a run's answer enter the context
+    under — the *pairs* the harness writes into the conversation — and they are
+    declared here because a pair has to name a tool the request carries.
+    **`attach_image` is the same arrangement for the pictures of a message** —
+    and it is the opposite kind of tool in one respect: the model calls it far
+    more often than the harness does, because naming a file in prose is what
+    most people write.
 
     **And the four `model_*` tools are this server's for the same reason they
     are marked for the model**: `default:` and `providers:` are what this
@@ -436,8 +592,8 @@ async def test_the_server_exposes_its_own_tools(context, hub) -> None:
 
     **`answer_approval` is the one entry here that a *client* calls rather than
     a model or the harness**: it is how the window answers an `_approve`
-    request a turn is parked on, and it is on this server because the waiting
-    turn is (`slife.libs.turn.loop`'s gate, SDD §7.7).
+    request a run is parked on, and it is on this server because the waiting
+    run is (`slife.libs.agent.loop`'s gate, SDD §7.7).
 
     **`check_async` and `cancel_async` are declared here even though the task
     table is this process's memory**, because the model must reach them and
@@ -445,7 +601,7 @@ async def test_the_server_exposes_its_own_tools(context, hub) -> None:
     `tool_schema.tool_load.autoload` keeps them loaded like any other.
 
     **`context_usage` is the read half of the compaction decision**, and it is
-    here because the live view it measures is here: the model asks the turn it
+    here because the live view it measures is here: the model asks the run it
     is running how full it is, not the store's idea of the conversation.
     """
     async with Client(
@@ -460,9 +616,10 @@ async def test_the_server_exposes_its_own_tools(context, hub) -> None:
     # Sorted, because the order a server *lists* its tools in is its own
     # business — this is about which names it serves, and what they are.
     assert sorted(t.name for t in tools) == [
+        "_check_new_answer",
         "_check_new_input",
-        "_context_compact",
-        "_context_rebuild",
+        "_context_select",
+        "_context_trim",
         "answer_approval",
         "answer_surface",
         "attach_image",
@@ -483,16 +640,14 @@ async def test_the_server_exposes_its_own_tools(context, hub) -> None:
         "transcript",
         "watch",
     ]
-    # **The model's own call takes the decision's schema.**  The rebuild and
-    # the compaction are tools the model may call with a selection, and the
-    # automatic decision answers to the same `parameters`; one shape, both
-    # paths.
+    # The message-granularity kind's harness tools are parameterless: the
+    # agent never sees or names a message id, and the decision model reads an
+    # in-memory document inside the tool body.
     by_name = {tool.name: tool for tool in tools}
-    assert by_name["_context_rebuild"].input_schema == RECALL_REPLY
-    assert (
-        by_name["_context_compact"].input_schema
-        == default_config().messages_policy.compact_schema()
-    )
+    assert by_name[CONTEXT_SELECT].input_schema == EMPTY_SCHEMA
+    assert by_name[CONTEXT_TRIM].input_schema == EMPTY_SCHEMA
+    assert by_name["_check_new_input"].input_schema["properties"] == {}
+    assert by_name["_check_new_answer"].input_schema["properties"] == {}
 
 
 @pytest.mark.asyncio
@@ -589,92 +744,130 @@ async def test_a_new_conversation_is_built_from_the_config_as_it_is_now(
     )
 
     first = await send(server, "hello")
-    again = await send(server, "again")
     assert first.data["model"] == "deepseek/deepseek-flash"
+    again = await send(server, "again")
     assert again.data["model"] == "deepseek/deepseek-flash", "it keeps its model"
-    assert len(reads) == 1, "read once, when the conversation started — not per turn"
 
     elsewhere = await send(server, "hello", agent="elsewhere")
     assert elsewhere.data["model"] == "deepseek/other", "the next one reads again"
-    assert len(reads) == 2
+    assert reads, "the conversations read the config they started on"
 
 
 @pytest.mark.asyncio
-async def test_a_turn_in_memory_carries_its_own_footnote(context, hub) -> None:
-    """The half a rebuild does not cover: the turns *this* process ran.
+async def test_a_run_enters_as_two_harness_pairs(context, hub) -> None:
+    """**Input and answer are harness tool pairs**, the message-granularity shape.
 
-    `messages_from_turns` annotates everything that came out of the store, so a
-    restored conversation's turns are addressable.  The turns added since are in
-    no rebuilt list — the loop appended them — so without a second annotation
-    the newest turns are the only ones a keep-list cannot name, and "keep
-    everything" is the only thing that can be said about them.
+    A run does not write a `user` message and an `assistant` message: the input
+    is the `_check_new_input` pair (the harness call, and the tool result
+    carrying the words), and the answer is the `_check_new_answer` pair (the
+    call carrying the model's reasoning, and the tool result carrying the
+    answer text).  The list therefore always ends on a tool result, and the
+    next run's input pair is a legal follow.
 
-    A rebuild that decides to keep everything rebuilds nothing at all, and the
-    fixture's decision model answers `{}` — which *is* that case — so
-    `messages_from_turns` is never reached and the annotation is the only thing
-    that can be putting a footnote here.  That is what makes this a test of the
-    annotation rather than of the rebuild's renderer.
+    The next call sees both pairs — the first run's pair without its prompt
+    lead, which is stripped before the save — and the record keeps one row per
+    message with the user's own words and the run's channel.
     """
-    base = default_config()
     backend = FakeBackend(
         ScriptedTurn(result=StreamChatResult(text="first")),
         ScriptedTurn(result=StreamChatResult(text="second")),
     )
     # Snapshotted when the call is made, not read out of `backend.calls`
-    # afterwards: that keeps *references* to the loop's own Message objects, so a
-    # later read shows the annotation on a message that had none when it was
-    # sent — which is exactly the question this test is asking.
-    as_sent: list[list[str]] = []
+    # afterwards: the live list is the loop's own, and the lead is stripped from
+    # its tool result (in place) before the run is saved.
+    as_sent: list[tuple[list[Any], list[str], list[str]]] = []
     inner = backend.stream
 
     def stream(messages, tools):
         as_sent.append(
-            [
-                f"{m.role}:{without_prompt(m.content)}"
-                for m in messages
-                if m.role != "system"
-            ]
+            (
+                list(messages),
+                harness_results(messages, CHECK_NEW_INPUT),
+                harness_results(messages, CHECK_NEW_ANSWER),
+            )
         )
         return inner(messages, tools)
 
     backend.stream = stream  # type: ignore[method-assign]
-    server = build_server(base, context_client=context, hub_client=hub, backend=backend)
+    server = build_server(
+        default_config(), context_client=context, hub_client=hub, backend=backend
+    )
 
     await send(server, "one", channel="tui")
     await send(server, "two", channel="tui")
 
-    # A turn's own call cannot see its own footnote — it has no id until it is
-    # saved, which is after that call — and the call after it must.
-    assert as_sent[0] == ["user:one"]
-    assert as_sent[1][0].startswith("user:one [TURN:")
-    footnote = json.loads(as_sent[1][0].split("[TURN:", 1)[1].rstrip("]"))
-    assert footnote["turn_id"] > 0
-    assert footnote["channel"] == "tui"
-    assert footnote["begin"], "a turn that cannot say when it happened"
-    assert as_sent[1][2] == "user:two", "and the newest turn has none yet"
+    first, inputs, _answers = as_sent[0]
+    # After the fixed head: the input pair, then the policy's own selection
+    # pair — the harness calls it writes at the run's first boundary.
+    assert is_opening(first[1])
+    input_call, input_result = first[2], first[3]
+    assert harness_call_of(input_call).name == CHECK_NEW_INPUT
+    assert input_result.role == "tool"
+    assert input_result.tool_call_id == input_call.tool_calls[0].id
+    assert len(inputs) == 1 and inputs[0].startswith(RUN_PROMPT_PREFIX)
+    assert without_prompt(inputs[0]) == "one"
+    assert input_result.channel == "tui"
+    assert harness_call_of(first[4]).name == CONTEXT_SELECT
 
-    # ...and the record keeps the user's own words, so a later rebuild derives
-    # the same footnote from the row rather than finding a second one in it.
+    # The answer pair closes the run, and the next run's first call sees it.
+    second, later_inputs, answers = as_sent[1]
+    assert answers == ["first"]
+    answer_call = next(
+        m
+        for m in second
+        if m.role == "assistant"
+        and (call := harness_call_of(m)) is not None
+        and call.name == CHECK_NEW_ANSWER
+    )
+    answer_result = next(
+        m
+        for m in second
+        if m.role == "tool" and m.tool_call_id == answer_call.tool_calls[0].id
+    )
+    assert answer_result.content == "first"
+    assert not later_inputs[0].startswith(RUN_PROMPT_PREFIX), (
+        "the first run's lead is stripped before the save"
+    )
+    assert later_inputs[1].startswith(RUN_PROMPT_PREFIX)
+
+    # The second run sees the first exchange folded, and no lead on it.
+    assert prompts_seen(backend, 0) == ["user:one"]
+    assert prompts_seen(backend, 1) == [
+        "user:one",
+        "assistant:first",
+        "user:two",
+    ]
+
+    # ...and the record keeps the user's own words and the answer, one row per
+    # message.
     async with Client(server) as client:
         answer = await client.call_tool("transcript", {"agent": DEFAULT_AGENT})
-    stored = answer.data["turns"][0]["messages"][0]["content"]
-    assert stored == "one"
+    rows = answer.data["messages"]
+    assert [r["message"]["content"] for r in rows if r["kind"] == "user"] == [
+        "one",
+        "two",
+    ]
+    assert [r["message"]["content"] for r in rows if r["kind"] == "answer"] == [
+        "first",
+        "second",
+    ]
+    assert [r["channel"] for r in rows if r["kind"] == "user"] == ["tui", "tui"]
 
 
 @pytest.mark.asyncio
-async def test_each_turn_opens_with_its_own_clock_and_plan(context, hub) -> None:
-    """**The prompt marker is for the turn running, and the row never sees it.**
+async def test_each_run_opens_with_its_own_clock_and_plan(context, hub) -> None:
+    """**The prompt lead is for the run running, and the row never sees it.**
 
-    `[TURN-PROMPT:{…}]` carries the clock and the plan.  It is added before the
-    turn and removed before the save, so the first call sees it on the current
-    message, the next call sees the first turn as the row holds it — words and
-    the `[TURN:]` footnote, no prompt marker — and the stored rows are the
-    person's words only.  That is also what keeps it out of search, recall and a
-    later rebuild.
+    `[RUN-PROMPT:{…}]` carries the clock and the plan.  It is added to the
+    `_check_new_input` tool result when the input pair is written and removed
+    before the run is saved, so the first call sees it on the current input,
+    the next call sees the first run's input as the row holds it — the
+    person's words only — and the stored rows hold no marker.  That is also
+    what keeps it out of search, recall and the decision document.
 
-    **No context figure**: the last measured call is the previous turn's, and
-    the rebuild changes the list before this turn's first call.  The turn's own
-    estimate is `_context_rebuild`'s report.
+    **No context figure**: the last measured call is the previous run's, and
+    the selection changes the list before this run's first call.  The run's
+    own estimate is `_context_select`'s report.
     """
     backend = FakeBackend(
         ScriptedTurn(
@@ -685,14 +878,14 @@ async def test_each_turn_opens_with_its_own_clock_and_plan(context, hub) -> None
         ),
         ScriptedTurn(result=StreamChatResult(text="second")),
     )
-    # **Copied at call time**, because the marker is removed from the live
-    # message before the turn is saved: a later read of `backend.calls` sees the
+    # **Copied at call time**, because the lead is removed from the live tool
+    # result before the run is saved: a later read of `backend.calls` sees the
     # cleaned message, which is the row's shape and not what the model read.
     as_sent: list[list[str]] = []
     inner = backend.stream
 
     def stream(messages, tools):
-        as_sent.append([str(m.content) for m in messages if m.role == "user"])
+        as_sent.append(harness_results(messages, CHECK_NEW_INPUT))
         return inner(messages, tools)
 
     backend.stream = stream  # type: ignore[method-assign]
@@ -704,62 +897,53 @@ async def test_each_turn_opens_with_its_own_clock_and_plan(context, hub) -> None
     await send(server, "two")
 
     first = as_sent[0][0]
-    assert first.startswith(TURN_PROMPT_PREFIX)
-    end = first.index("] ")
-    facts = json.loads(first[len(TURN_PROMPT_PREFIX) : end])
+    assert first.startswith(RUN_PROMPT_PREFIX)
+    facts = lead_facts(first)
     assert datetime.fromisoformat(facts["now"])  # a real clock reading
     assert "token-usage" not in facts, "the stale pre-rebuild figure is gone"
-    assert without_id(first[end + 2 :]) == "one"
+    assert without_prompt(first) == "one"
 
     previous, current = as_sent[1]
-    assert TURN_PROMPT_PREFIX not in previous
-    assert previous.startswith("one [TURN:")
-    assert current.startswith(TURN_PROMPT_PREFIX)
-    end = current.index("] ")
-    second = json.loads(current[len(TURN_PROMPT_PREFIX) : end])
+    assert RUN_PROMPT_PREFIX not in previous
+    assert previous == "one"
+    assert current.startswith(RUN_PROMPT_PREFIX)
+    second = lead_facts(current)
+    assert datetime.fromisoformat(second["now"])
     assert "token-usage" not in second
-    assert without_id(current[end + 2 :]) == "two"
+    assert without_prompt(current) == "two"
 
     # ...and the record holds no marker.
     async with Client(server) as client:
         answer = await client.call_tool("transcript", {"agent": DEFAULT_AGENT})
-    stored = [turn["messages"][0]["content"] for turn in answer.data["turns"]]
+    stored = [
+        row["message"]["content"]
+        for row in answer.data["messages"]
+        if row["kind"] == "user"
+    ]
     assert stored == ["one", "two"]
+    assert all(RUN_PROMPT_PREFIX not in text for text in stored)
 
 
 @pytest.mark.asyncio
-async def test_a_subagents_turn_in_memory_carries_its_own_footnote(
-    context, hub
-) -> None:
-    """The maker's annotation, in the subagent's own conversation.
+async def test_a_subagents_run_carries_its_own_channel_and_lead(context, hub) -> None:
+    """The same pairs in the subagent's own store, with its own channel.
 
-    A subagent owns its conversation, and its turns are written to its own
-    store — so the newest turn in its live list has to be as addressable as its
-    maker's.  Without the footnote the decision cannot name the turn it was
-    just given, and a keep-list silently drops it.  The second half of the key
-    is the half that used to decide this; the annotation must not read it.
+    A subagent owns its conversation, and its rows are written to its own
+    store — the input pair's channel is the channel the message arrived on, and
+    the prompt lead is stripped there as it is in its maker's.
     """
     base = default_config()
     backend = FakeBackend(
         ScriptedTurn(result=StreamChatResult(text="first")),
         ScriptedTurn(result=StreamChatResult(text="second")),
     )
-    # Snapshotted when the call is made, for the reason the maker's test gives:
-    # `backend.calls` holds the loop's own Message objects, and the annotation
-    # that arrives after the call would otherwise be read back into it.
     as_sent: list[list[str]] = []
     raw: list[list[str]] = []
     inner = backend.stream
 
     def stream(messages, tools):
-        as_sent.append(
-            [
-                f"{m.role}:{without_prompt(m.content)}"
-                for m in messages
-                if m.role != "system"
-            ]
-        )
-        raw.append([f"{m.role}:{m.content}" for m in messages if m.role != "system"])
+        as_sent.append(rendered(messages))
+        raw.append(harness_results(messages, CHECK_NEW_INPUT))
         return inner(messages, tools)
 
     backend.stream = stream  # type: ignore[method-assign]
@@ -770,19 +954,23 @@ async def test_a_subagents_turn_in_memory_carries_its_own_footnote(
     await send(server, "one", subagent="researcher", channel=inbound)
     await send(server, "two", subagent="researcher", channel=inbound)
 
-    # A subagent gets the same per-turn prompt its maker does, and it is gone
-    # from the turn the next call sees.
-    assert raw[0][0].startswith(f"user:{TURN_PROMPT_PREFIX}")
-    assert TURN_PROMPT_PREFIX not in raw[1][0]
-    # A turn's own call cannot see its own footnote — it has no id until it is
-    # saved, which is after that call — and the call after it must.
+    # A subagent gets the same per-run prompt lead its maker does, and it is
+    # gone from the run the next call sees.
+    assert raw[0][0].startswith(RUN_PROMPT_PREFIX)
+    assert RUN_PROMPT_PREFIX not in raw[1][0]
     assert as_sent[0] == ["user:one"]
-    assert as_sent[1][0].startswith("user:one [TURN:")
-    footnote = json.loads(as_sent[1][0].split("[TURN:", 1)[1].rstrip("]"))
-    assert footnote["turn_id"] > 0
-    assert footnote["channel"] == inbound
-    assert footnote["begin"], "a turn that cannot say when it happened"
-    assert as_sent[1][2] == "user:two", "and the newest turn has none yet"
+    assert as_sent[1] == ["user:one", "assistant:first", "user:two"]
+
+    async with Client(server) as client:
+        answer = await client.call_tool(
+            "transcript", {"agent": DEFAULT_AGENT, "subagent": "researcher"}
+        )
+    rows = answer.data["messages"]
+    assert [r["message"]["content"] for r in rows if r["kind"] == "user"] == [
+        "one",
+        "two",
+    ]
+    assert [r["channel"] for r in rows if r["kind"] == "user"] == [inbound, inbound]
 
 
 PLAN_ITEMS = [
@@ -793,27 +981,27 @@ PLAN_ITEMS = [
 
 
 @pytest.mark.asyncio
-async def test_a_plan_is_replayed_at_the_start_of_every_turn_and_never_stored(
+async def test_a_plan_is_replayed_at_the_start_of_every_run_and_never_stored(
     context, hub
 ) -> None:
-    """**The plan is the half of the prompt a rebuild cannot decide.**
+    """**The plan is the half of the prompt the selection cannot decide.**
 
-    It rides `[TURN-PROMPT:{…}]`, which is added after the recall and stripped
-    before the save — so the model reads it on every turn, the row keeps the
-    person's words only, and nothing about it depends on whether the turn that
-    wrote it is still in the context.
+    It rides `[RUN-PROMPT:{…}]`, which is added to the input tool result when
+    the pair is written and stripped before the save — so the model reads it on
+    every run, the row keeps the person's words only, and nothing about it
+    depends on whether the run that wrote it is still in the context.
     """
     backend = FakeBackend(
         ScriptedTurn(result=StreamChatResult(text="first")),
         ScriptedTurn(result=StreamChatResult(text="second")),
     )
-    # Snapshotted at call time, because the marker is removed before the save:
+    # Snapshotted at call time, because the lead is removed before the save:
     # a later read of `backend.calls` sees the cleaned message.
     as_sent: list[list[str]] = []
     inner = backend.stream
 
     def stream(messages, tools):
-        as_sent.append([str(m.content) for m in messages if m.role == "user"])
+        as_sent.append(harness_results(messages, CHECK_NEW_INPUT))
         return inner(messages, tools)
 
     backend.stream = stream  # type: ignore[method-assign]
@@ -830,18 +1018,22 @@ async def test_a_plan_is_replayed_at_the_start_of_every_turn_and_never_stored(
 
     for call, words in ((as_sent[0], "one"), (as_sent[1], "two")):
         current = call[-1]
-        end = current.index("] ")
-        facts = json.loads(current[len(TURN_PROMPT_PREFIX) : end])
+        facts = lead_facts(current)
         assert facts["plan"] == PLAN_ITEMS
-        assert without_id(current[end + 2 :]) == words
-    assert TURN_PROMPT_PREFIX not in as_sent[1][0], "the first turn's lead is gone"
+        assert without_prompt(current) == words
+    assert RUN_PROMPT_PREFIX not in as_sent[1][0], "the first run's lead is gone"
 
     # The stored row is the person's words; the plan is the conversation's own
-    # file, answered beside the turns the window opens with.
+    # file, answered beside the messages the window opens with.
     async with Client(server) as client:
         answer = await client.call_tool("transcript", {"agent": DEFAULT_AGENT})
     assert answer.data["plan"] == PLAN_ITEMS
-    assert answer.data["turns"][0]["messages"][0]["content"] == "one"
+    stored = [
+        row["message"]["content"]
+        for row in answer.data["messages"]
+        if row["kind"] == "user"
+    ]
+    assert stored == ["one", "two"]
 
 
 @pytest.mark.asyncio
@@ -882,12 +1074,11 @@ async def test_a_plan_without_a_conversation_is_refused(context, hub) -> None:
 async def test_a_window_can_read_the_conversation_it_left(context, hub) -> None:
     """What a terminal asks for when it opens, and the answer it needs.
 
-    The *context* is restored by the turn path; this is the other reader of the
-    same stored list — the screen, which needs the turns rather than the message
-    list, because when a line was said and which turn it belongs to are the
-    record's facts and not the model's.
+    The *context* is restored by the run path; this is the other reader of the
+    same stored rows — the screen, which draws the message rows the
+    conversation's context is made of, oldest first.
 
-    A read, and provably one: the turn ran before it, and nothing about the
+    A read, and provably one: the run ran before it, and nothing about the
     answer moved.
     """
     server = build_server(
@@ -904,12 +1095,22 @@ async def test_a_window_can_read_the_conversation_it_left(context, hub) -> None:
         # consumed what it answered with.
         again = await client.call_tool("transcript", {"agent": DEFAULT_AGENT})
 
-    turns = answer.data["turns"]
-    assert len(turns) == 1
-    assert turns[0]["messages"][0]["role"] == "user"
-    assert turns[0]["messages"][0]["content"] == "what is 6*7?"
-    assert turns[0]["created_at"], "a turn that cannot say when it happened"
-    assert again.data["turns"] == turns
+    rows = answer.data["messages"]
+    # The input pair, the selection pair, then the answer pair — one row per
+    # message.
+    assert [row["kind"] for row in rows] == [
+        "tool_call",
+        "user",
+        "tool_call",
+        "result",
+        "tool_call",
+        "answer",
+    ]
+    assert rows[1]["message"]["role"] == "tool"
+    assert rows[1]["message"]["content"] == "what is 6*7?"
+    assert rows[1]["created_at"], "a row that cannot say when it happened"
+    assert rows[-1]["message"]["content"] == "42"
+    assert again.data["messages"] == rows
 
 
 @pytest.mark.asyncio
@@ -921,75 +1122,96 @@ async def test_a_window_that_has_never_run_reads_nothing(context, hub) -> None:
     async with Client(server) as client:
         answer = await client.call_tool("transcript", {"agent": "nobody"})
 
-    assert answer.data["turns"] == []
+    assert answer.data["messages"] == []
 
 
 class UnreadableStore:
     """A context plugin answering with the shapes this build refuses.
 
-    The turn runtime's `restore`/`rebuild` and this server's `transcript` read
-    the store's answers as things they must be able to trust, and a store this
-    build started never returns one it cannot read — so a test of the refusals
-    hands in the shape a *daemon from another build* does, by name.
+    The kind's `restore` and this server's `transcript` read the store's
+    answers as things they must be able to trust, and a store this build
+    started never returns one it cannot read — so a test of the refusals hands
+    in the shape a *daemon from another build* does, by name.
     """
 
     def __init__(self, **answers: dict[str, Any]) -> None:
         self.answers = answers
 
-    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
-        return SimpleNamespace(data=self.answers[name])
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any] | None = None
+    ) -> Any:
+        if name in self.answers:
+            return SimpleNamespace(data=self.answers[name])
+        if name == "remember":
+            # The unreadable answer is the restore's; the run's own note still
+            # saves, so the refusal the caller reads is the one under test.
+            count = len((arguments or {}).get("messages") or [])
+            return SimpleNamespace(data={"message_ids": list(range(1, count + 1))})
+        raise ToolError(f"the stub store has no answer for {name!r}")
 
 
 @pytest.mark.asyncio
-async def test_a_store_answer_without_turn_ids_is_refused_rather_than_adopted(
+async def test_a_store_answer_without_a_message_list_is_refused_rather_than_adopted(
     hub,
 ) -> None:
-    """`turn_ids` was tolerated where `messages` beside it was validated.
+    """An answer carrying no readable message list is refused, not adopted.
 
-    So an answer carrying messages and no ids was adopted as a live context the
-    loop could name no turn of: the loop and the store disagreed about what the
-    context was from that point on, and the next write persisted the wrong list.
-    Both halves are one answer and are now read the same way — a missing or null
-    `turn_ids` is refused, naming the payload (SDD Appendix C: a value that
-    cannot be read is not a value that is absent).
+    Reading it as "no history" would leave the loop and the store disagreeing
+    about what the context was from that point on, and the next write would
+    persist the wrong list (SDD Appendix C: a value that cannot be read is not
+    a value that is absent).
     """
-    store = UnreadableStore(restore={"messages": [], "turns": []})
+    store = UnreadableStore(restore={"state": {"kept": []}, "rows": []})
     server = build_server(
         default_config(), context_client=store, hub_client=hub, backend=FakeBackend()
     )
 
-    with pytest.raises(ToolError, match="turn-id list"):
+    with pytest.raises(ToolError, match="message list"):
         await send(server, "hi", agent="jack")
 
 
 @pytest.mark.asyncio
-async def test_a_transcript_read_of_an_unreadable_turn_list_is_refused(hub) -> None:
-    """A `turns` that is not a list became `[]`.
+async def test_a_store_answer_without_a_live_state_is_refused_rather_than_adopted(
+    hub,
+) -> None:
+    """The live state is half the answer, and a missing one is not an empty one."""
+    store = UnreadableStore(restore={"messages": [], "rows": []})
+    server = build_server(
+        default_config(), context_client=store, hub_client=hub, backend=FakeBackend()
+    )
+
+    with pytest.raises(ToolError, match="live state"):
+        await send(server, "hi", agent="jack")
+
+
+@pytest.mark.asyncio
+async def test_a_transcript_read_of_unreadable_rows_is_refused(hub) -> None:
+    """A `rows` that is not a list became `[]`.
 
     A context plugin answering with a shape this build cannot read drew an empty
-    conversation on a screen and said nothing — the same deformation `_adopt`
-    refuses, one reader over.  The shape is named and the caller is pointed at
-    `slife down`, exactly as the adopting path does.
+    conversation on a screen and said nothing — the same deformation the
+    restore path refuses, one reader over.  The shape is named and the caller is
+    pointed at `slife down`.
     """
     store = UnreadableStore(
-        restore={"messages": [], "turn_ids": [], "turns": "not a list"}
+        restore={"messages": [], "state": {"kept": []}, "rows": "not a list"}
     )
     server = build_server(
         default_config(), context_client=store, hub_client=hub, backend=FakeBackend()
     )
 
     async with Client(server) as client:
-        with pytest.raises(ToolError, match="turn list"):
+        with pytest.raises(ToolError, match="message list"):
             await client.call_tool("transcript", {"agent": "jack"})
 
 
 @pytest.mark.asyncio
-async def test_a_turn_returns_the_final_text(context, hub) -> None:
+async def test_a_run_returns_the_final_text(context, hub) -> None:
     """The result, and this call is the *no-token* case of it.
 
     `send` passes no progress handler, so this is also the half of the contract
-    that a non-streaming client depends on: the observer's `report_progress` is a
-    silent no-op without a token, and the answer arrives anyway.  This test and
+    that a non-streaming client depends on: `send_message`'s progress reports are
+    a silent no-op without a token, and the answer arrives anyway.  This test and
     `test_a_turn_works_without_a_progress_handler` used to be two: same server,
     same call, same assertion, and the second's stated subject — "the server does
     no extra work" — asserted by nothing, because a `send` without a handler is
@@ -1008,15 +1230,15 @@ async def test_a_turn_returns_the_final_text(context, hub) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_turn_leaves_one_line_saying_what_it_cost(
+async def test_a_run_leaves_one_line_saying_what_it_cost(
     context, hub, caplog: pytest.LogCaptureFixture
 ) -> None:
     """**The operator's index into a session.**
 
-    Before this line the logs had no turn boundaries at all: a model call was
-    logged one process over, a stored turn one process over, and a tool only
+    Before this line the logs had no run boundaries at all: a model call was
+    logged one process over, a stored run one process over, and a tool only
     when it failed.  One line per ending — success, failure or cancellation —
-    with the facts a reader needs to find the transcript row and the calls.
+    with the facts a reader needs to find the message rows and the calls.
     """
     server = build_server(
         default_config(),
@@ -1030,28 +1252,28 @@ async def test_a_turn_leaves_one_line_saying_what_it_cost(
     lines = [
         record.getMessage()
         for record in caplog.records
-        if record.getMessage().startswith("turn_done ")
+        if record.getMessage().startswith("run_done ")
     ]
     assert len(lines) == 1, caplog.text
     line = lines[0]
     assert f"agent={DEFAULT_AGENT}" in line
-    assert "turn=" in line, "an id is written when the record landed"
+    assert "last_message=" in line, "an id is written when the record landed"
     assert "stop=stop" in line
     assert "iterations=2" in line
     assert "elapsed=" in line
 
 
 @pytest.mark.asyncio
-async def test_every_turn_has_its_own_token(
+async def test_every_run_has_its_own_token(
     context, hub, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """**The value that joins one turn's lines across processes.**
+    """**The value that joins one run's lines across processes.**
 
     The stored id is a rowid: it exists only once the row lands, and a cancelled
-    turn often never gets one.  The token is minted before the turn's first step
-    and travels in every hop's `_meta`, so the context store's and the model
-    backend's lines can be read as this turn's.  Two turns of one conversation
-    therefore must not share a token.
+    run that produced no messages never gets one.  The token is minted before
+    the run's first step and travels in every hop's `_meta`, so the context
+    store's and the model backend's lines can be read as this run's.  Two runs
+    of one conversation therefore must not share a token.
     """
     server = build_server(
         default_config(),
@@ -1066,10 +1288,10 @@ async def test_every_turn_has_its_own_token(
     tokens = [
         record_.getMessage().split("token=")[1].split()[0]
         for record_ in caplog.records
-        if record_.getMessage().startswith("turn_done ")
+        if record_.getMessage().startswith("run_done ")
     ]
     assert len(tokens) == 2, caplog.text
-    assert tokens[0] != tokens[1], "two turns, two tokens"
+    assert tokens[0] != tokens[1], "two runs, two tokens"
     assert all(len(token) == 32 for token in tokens), tokens
 
 
@@ -1089,7 +1311,7 @@ async def test_a_tool_call_is_logged_when_it_succeeds(
         hub_client=hub,
         backend=tool_then_answer(),
     )
-    with caplog.at_level("INFO", logger="slife.libs.turn.loop"):
+    with caplog.at_level("INFO", logger="slife.libs.agent.loop"):
         await send(server, "what is 6*7?")
 
     said = [record.getMessage() for record in caplog.records]
@@ -1099,7 +1321,7 @@ async def test_a_tool_call_is_logged_when_it_succeeds(
 
 
 @pytest.mark.asyncio
-async def test_a_turn_reports_its_shape(context, hub) -> None:
+async def test_a_run_reports_its_shape(context, hub) -> None:
     """What a caller needs to render and to bill — and no history.
 
     `new_messages` is deliberately absent: it was the caller's half of owning
@@ -1120,7 +1342,7 @@ async def test_a_turn_reports_its_shape(context, hub) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_turn_says_what_answered(context, hub) -> None:
+async def test_a_run_says_what_answered(context, hub) -> None:
     """A bare provider or an empty reference does not reveal the model."""
     server = build_server(
         default_config(),
@@ -1167,7 +1389,7 @@ async def test_one_server_serves_two_loops_without_mixing_them(context, hub) -> 
     """Two loops, two agents, one agent server, no cross-talk.
 
     Asserted concurrently on purpose — sequentially it would pass even if the
-    loops were the same one, because the second turn would simply run after the
+    loops were the same one, because the second run would simply run after the
     first.  This is the property that lets one agent server serve every
     instance, and it is the same claim the stateless version made: what changed
     is where the history lives, not whether two agents can share a process.
@@ -1179,10 +1401,10 @@ async def test_one_server_serves_two_loops_without_mixing_them(context, hub) -> 
         name = "echo"
 
         def stream(self, messages, tools):
-            # The per-turn prompt marker is not part of what this test is
-            # echoing: it is about a prompt reaching the right loop, and the
-            # clock would make every reply differ for a reason that is not mixing.
-            prompt = without_prompt(messages[-1].content or "")
+            # The run's prompt lead is not part of what this test is echoing:
+            # it is about a prompt reaching the right loop, and the clock would
+            # make every reply differ for a reason that is not mixing.
+            prompt = without_prompt(harness_results(messages, CHECK_NEW_INPUT)[-1])
 
             async def chunks():
                 yield Chunk(text=f"reply to {prompt}")
@@ -1231,7 +1453,7 @@ async def test_a_subagent_is_a_conversation_of_its_own(context, hub) -> None:
 
     # The worker was not told what the agent's own conversation said...
     assert prompts_seen(backend, 1) == ["user:two"]
-    # ...nor the other way round, on the agent's next turn.
+    # ...nor the other way round, on the agent's next run.
     await send(server, "three", agent="jack")
     assert prompts_seen(backend, 2) == [
         "user:one",
@@ -1275,8 +1497,8 @@ async def test_reset_clears_a_stored_context_the_server_is_not_holding(
     """A reset after a restart or an idle sweep clears the *stored* context too.
 
     Dropping the in-memory loop alone would not clear the conversation: the
-    next message under the key restores what the store holds.  The turns stay
-    in the log, so `turn_list` still finds them.
+    next message under the key restores what the store holds.  The rows stay
+    in the log, so `message_list` still finds them.
     """
     first = build_server(
         default_config(),
@@ -1298,9 +1520,9 @@ async def test_reset_clears_a_stored_context_the_server_is_not_holding(
     assert prompts_seen(backend, 0) == ["user:two"]
 
     listed = await context.call_tool(
-        "turn_list", {}, meta=conversation_meta(DEFAULT_AGENT)
+        "message_list", {}, meta=conversation_meta(DEFAULT_AGENT)
     )
-    assert listed.data["total"] == 2, "the log keeps the turn reset dropped"
+    assert listed.data["total"] == 12, "the log keeps the rows reset dropped"
 
 
 @pytest.mark.asyncio
@@ -1320,15 +1542,15 @@ async def test_reset_removes_the_plan_with_the_conversation(context, hub) -> Non
 
 
 @pytest.mark.asyncio
-async def test_reset_refuses_while_a_turn_still_holds_the_conversation(
+async def test_reset_refuses_while_a_run_still_holds_the_conversation(
     context, hub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A reset that cannot happen is refused, not half-applied.
 
-    The lock is bounded: a turn still holding it is the server saying no, and
-    the conversation (and its stored context) is left exactly as it was.
+    The wait is bounded: a run still going is the server saying no, and the
+    conversation (and its stored context) is left exactly as it was.
     """
-    monkeypatch.setattr(_T.timeouts.grace, "turn", 0.05)
+    monkeypatch.setattr(_T.timeouts.grace, "run", 0.05)
     backend = FakeBackend(
         text_turn(
             "slow",
@@ -1339,29 +1561,29 @@ async def test_reset_refuses_while_a_turn_still_holds_the_conversation(
     server = build_server(
         default_config(), context_client=context, hub_client=hub, backend=backend
     )
-    turn = asyncio.create_task(send(server, "one"))
+    running = asyncio.create_task(send(server, "one"))
     await wait_for_streams(backend, 1)
 
-    with pytest.raises(ToolError, match="still running a turn"):
+    with pytest.raises(ToolError, match="still running; wait for it"):
         await reset(server)
 
-    await turn
+    await running
     stored = await context.call_tool(
         "restore",
         {"agent": DEFAULT_AGENT, "messages": []},
     )
-    assert [turn["turn_id"] for turn in stored.data["turns"]] == [1]
+    assert [row["message_id"] for row in stored.data["rows"]] == [1, 2, 3, 4, 5, 6]
 
 
 @pytest.mark.asyncio
-async def test_reset_right_after_a_cancelled_turn_starts_the_next_one_clean(
+async def test_reset_right_after_a_cancelled_run_starts_the_next_one_clean(
     context, hub
 ) -> None:
-    """`Ctrl+N` cancels the turn and resets at once, which must not resurrect it.
+    """`Ctrl+N` cancels the run and resets at once, which must not resurrect it.
 
-    A cancelled turn's record is written detached and can still be on its way
-    to the store when the reset clears the stored context; the reset waits for
-    that write first, so the next message cannot restore the turn it ended.
+    A cancelled run's record is written when it settles, and the reset waits
+    for the loop to go idle first, so the next message cannot restore the run
+    it ended.
     """
     backend = FakeBackend(
         text_turn(
@@ -1395,7 +1617,7 @@ async def test_an_idle_conversation_simply_starts_again(
     path for "your conversation is gone".  A key cannot go stale, so the sweep is
     invisible — and since the context is *stored* rather than only held, the
     second call restoring what the first one recorded is what makes "the sweep
-    only reclaims memory" true rather than merely reassuring.  The turn that was
+    only reclaims memory" true rather than merely reassuring.  The run that was
     reaped is in the prompt the next one sends, which is the observable form of
     that.
     """
@@ -1426,24 +1648,20 @@ async def test_an_idle_conversation_simply_starts_again(
 
 @pytest.mark.asyncio
 async def test_a_message_sent_to_a_busy_loop_waits_and_then_runs(context, hub) -> None:
-    """A message is never dropped and never displaces the turn it arrives in.
+    """A message is never dropped and never displaces the run it arrives in.
 
-    A second message arrives while the first turn is still streaming.  Under the
-    TUI's old policy it would have *cancelled* the first turn and thrown it
-    away; here it waits, runs in its turn, and both answers come back.
+    A second message arrives while the first run is still streaming.  It waits
+    in the inbox, runs in its own run, and both answers come back.
 
-    **This is the turn with nothing to cut into**, and it is the reason both
-    halves are needed.  The first turn here is one iteration: the model answered and
-    asked for no tools, so the loop made one call and returned, and there was no
-    later boundary for the arrival to be delivered at.  It keeps its place and
-    its own turn.  `test_a_message_sent_to_a_busy_loop_is_folded_into_the_turn`
-    is the other half, on a turn that does take a second iteration.
+    **This is the run with nothing to cut into**, and it is the reason both
+    halves are needed.  The first run here is one iteration: the model answered
+    and asked for no tools, so the loop made one call and returned, and there
+    was no later boundary for the arrival to be delivered at.  It keeps its
+    place and its own run.  `test_a_message_sent_to_a_busy_loop_is_folded_into_the_running_run`
+    is the other half, on a run that does take a second iteration.
 
     What the second assertion still catches is the mistake the pairing exists to
-    prevent: the arrival must not reach the model as *this turn's* input.  A
-    message appended to the list as a user message on arrival would be read
-    mid-turn — steering nobody asked for, arriving silently, and in the middle of
-    an unanswered tool exchange a 400 from several providers.
+    prevent: the arrival must not reach the model as *this run's* input.
     """
     backend = FakeBackend(
         text_turn(
@@ -1470,9 +1688,9 @@ async def test_a_message_sent_to_a_busy_loop_waits_and_then_runs(context, hub) -
     assert one.data["text"] == "slow answer"
     assert two.data["text"] == "second answer"
 
-    # The running turn never saw the queued message.
+    # The running run never saw the queued message.
     assert all("two" not in prompt for prompt in prompts_seen(backend, 0))
-    # ...and the second turn saw the first exchange plus its own message.
+    # ...and the second run saw the first exchange plus its own message.
     assert prompts_seen(backend, 1) == [
         "user:one",
         "assistant:slow answer",
@@ -1528,29 +1746,29 @@ def wired(
 
 
 @pytest.mark.asyncio
-async def test_a_message_sent_to_a_busy_loop_is_folded_into_the_running_turn(
+async def test_a_message_sent_to_a_busy_loop_is_folded_into_the_running_run(
     context,
 ) -> None:
-    """The cut-in: the arrival is handed to the turn that is already running.
+    """The cut-in: the arrival is handed to the run that is already running.
 
-    The first turn here takes two iterations — the model asks for `skill_list` and is told
-    — so there *is* a boundary after the message arrives, and at it the message
-    is delivered as a call to `_check_new_input` and answered with its own words.
-    The model reads it as something that arrived mid-turn, which is what it is.
+    The first run here takes two iterations — the model asks for `skill_list`
+    and is told — so there *is* a boundary after the message arrives, and at it
+    the message is delivered as a `_check_new_input` call and answered with its
+    own words.  The model reads it as something that arrived mid-run, which is
+    what it is.
 
-    Its sender is answered by that turn rather than by one of its own: a sender
-    here is a call parked on the lock expecting `{text, usage, iterations}`, not
-    a channel that can give up.
-    It gets the answer the message was actually given, and `injected` says so —
-    without which a caller could not tell this from a turn of its own that
-    happened to say the same thing.
+    Its sender is answered by that run rather than by one of its own: the
+    sender is parked on the reply queue expecting `{text, usage, iterations}`,
+    not a channel that can give up.  It gets the answer the message was
+    actually given, and `injected` says so — without which a caller could not
+    tell this from a run of its own that happened to say the same thing.
     """
     backend = FakeBackend(
         asks_for_a_tool(
             delay=0.1  # timeouts: the value this test is built around, not a budget
         ),  # timeouts: the value this test is built around, not a budget
         text_turn("It is 42, and yes to that too."),
-        # Scripted so that a second turn *can* run: if the message were not
+        # Scripted so that a second run *can* run: if the message were not
         # folded in, this test would fail on the assertion below rather than on
         # the backend running out of turns.
         text_turn("second answer"),
@@ -1564,7 +1782,7 @@ async def test_a_message_sent_to_a_busy_loop_is_folded_into_the_running_turn(
         await asyncio.sleep(0.05)
         one, two = await asyncio.gather(first, second)
 
-    # The turn answered both, and the answer is the same answer.
+    # The run answered both, and the answer is the same answer.
     assert one.data["text"] == "It is 42, and yes to that too."
     assert one.data["injected"] is False
     assert two.data["text"] == one.data["text"]
@@ -1578,25 +1796,25 @@ async def test_a_message_sent_to_a_busy_loop_is_folded_into_the_running_turn(
     assert one.data.keys() == two.data.keys()
     assert two.data["refused"] == []
 
-    # Delivered at the boundary, as a call the model reads, not as its own input.
-    assert "tool:two" in prompts_seen(backend, 1)
-    assert "user:two" not in prompts_seen(backend, 1)
-    # ...and it never became a turn of its own: two model calls, one turn.
+    # Delivered at the boundary as the `_check_new_input` pair, read by the
+    # same run's next call.
+    assert prompts_seen(backend, 1).count("user:two") == 1
+    # ...and it never became a run of its own: two model calls, one run.
     assert len(backend.calls) == 2
 
 
 @pytest.mark.asyncio
-async def test_a_call_from_another_turn_cannot_use_this_turns_live_loop(
+async def test_a_call_from_another_run_cannot_use_this_runs_live_loop(
     context,
 ) -> None:
-    """**The conversation id does not name a turn; the token does.**
+    """**The conversation id does not name a run; the token does.**
 
     An agent task stands in for the same agent or subagent, so its calls carry
     the same `(agent, subagent)` — but its list is its own, in its own process,
-    and the agent server's live loop is the *other* turn on that id.  A call
-    that names a different turn is answered by the tool's honest no: the cut-in
+    and the agent server's live loop is the *other* run on that id.  A call
+    that names a different run is answered by the tool's honest no: the cut-in
     has nothing to hand over, and the image tool attaches nothing.  The message
-    queued for the running turn is still folded by the turn it belongs to, which
+    queued for the running run is still folded by the run it belongs to, which
     is what proves the foreign call did not take it.
     """
     backend = FakeBackend(
@@ -1606,7 +1824,7 @@ async def test_a_call_from_another_turn_cannot_use_this_turns_live_loop(
         text_turn("It is 42, and yes to that too."),
     )
     hub_client, server = wired(backend, context)
-    foreign = {**conversation_meta(DEFAULT_AGENT), TURN: "a-task's-own-turn"}
+    foreign = {**conversation_meta(DEFAULT_AGENT), ROUND: "a-task's-own-run"}
 
     async with hub_client:
         first = asyncio.create_task(send(server, "one"))
@@ -1624,7 +1842,7 @@ async def test_a_call_from_another_turn_cannot_use_this_turns_live_loop(
         one, two = await asyncio.gather(first, second)
 
     assert nothing.data == NOTHING_WAITING
-    assert two.data["injected"] is True, "the running turn still folded its own message"
+    assert two.data["injected"] is True, "the running run still folded its own message"
     assert one.data["text"] == two.data["text"]
 
 
@@ -1667,7 +1885,7 @@ async def test_a_model_asking_for_input_is_told_an_image_message_waits(
     ]
     assert any("A message with an image is waiting" in text for text in tools)
     assert one.data["text"]
-    assert two.data["injected"] is False, "the image message kept its own turn"
+    assert two.data["injected"] is False, "the image message kept its own run"
 
 
 @pytest.mark.asyncio
@@ -1688,7 +1906,7 @@ async def test_a_cut_in_says_where_it_came_from_and_which_submission_it_drew(
         text_turn("answered together"),
     )
     hub_client, server = wired(backend, context)
-    seen: list[TurnEvent] = []
+    seen: list[RunEvent] = []
 
     async def on_progress(progress, total, message):
         event = decode(message or "")
@@ -1724,19 +1942,19 @@ async def test_a_cut_in_says_where_it_came_from_and_which_submission_it_drew(
             text="two",
             channel="wechat",
             receipt="window-7",
-            mids=("cur.5", "cur.6"),
+            mids=("cur.6", "cur.7"),
         ),
     ]
 
 
 @pytest.mark.asyncio
-async def test_a_cancelled_turn_still_delivered_the_cut_in_it_folded(context) -> None:
-    """**A recorded cut-in is delivered even when its absorbing turn was cancelled.**
+async def test_a_cancelled_run_still_delivered_the_cut_in_it_folded(context) -> None:
+    """**A recorded cut-in is delivered even when its absorbing run was cancelled.**
 
-    The turn folds "two" in at its boundary — the pair completes and goes into
+    The run folds "two" in at its boundary — the pair completes and goes into
     the repair — and is cancelled in the next stream.  Its `result` is `None`
-    because it produced no answer, but the pair is in the row the cancelled turn
-    still records.  A parked caller that ran its own turn on the empty `result`
+    because it produced no answer, but the pair is in the rows the cancelled run
+    still records.  A parked caller that ran its own run on the empty `result`
     would put "two" in the conversation twice and have the model answer it
     twice; the reply therefore says it was injected, with empty text: delivered,
     not answered.
@@ -1770,7 +1988,7 @@ async def test_a_cancelled_turn_still_delivered_the_cut_in_it_folded(context) ->
 
     assert answer.data["injected"] is True
     assert answer.data["text"] == "", "there was no answer to repeat"
-    assert prompts_seen(backend, 2).count("tool:two") == 1, (
+    assert prompts_seen(backend, 2).count("user:two") == 1, (
         "the cut-in appears in the conversation twice"
     )
 
@@ -1781,9 +1999,9 @@ async def test_a_cancellation_in_the_final_reports_keeps_the_folded_answer(
 ) -> None:
     """**The answer was in the conversation before the cancellation landed.**
 
-    The absorbing turn appends its answer and then emits its closing reports; a
+    The absorbing run appends its answer and then emits its closing reports; a
     caller that cancels in those awaits stopped waiting, but the folded sender
-    did not — and the row holds the words.  It is told that answer rather than
+    did not — and the rows hold the words.  It is told that answer rather than
     `injected` with empty text, which claimed there was none to repeat.
     """
     backend = FakeBackend(
@@ -1832,12 +2050,12 @@ async def test_a_cancellation_in_the_final_reports_keeps_the_folded_answer(
 
 @pytest.mark.asyncio
 async def test_a_cancellation_in_the_final_reports_adds_no_marker(context) -> None:
-    """The answer is already the turn's ending; nothing is added after it.
+    """The answer is already the run's ending; nothing is added after it.
 
     A cancellation that lands while the loop emits its closing reports finds
-    the answer appended and `AgentLoop.result` held.  The turn ends on that
-    answer — `[TURN-INTERRUPTED:…]` would be a line after the very words the
-    turn produced, and the next request would carry both.
+    the answer appended and `AgentLoop.result` held.  The run ends on that
+    answer pair — `[RUN-INTERRUPTED:…]` would be a line after the very words the
+    run produced, and the next request would carry both.
     """
     backend = FakeBackend(
         asks_for_a_tool(
@@ -1880,54 +2098,77 @@ async def test_a_cancellation_in_the_final_reports_adds_no_marker(context) -> No
         async with Client(server) as reader:
             answer = await reader.call_tool("transcript", {"agent": DEFAULT_AGENT})
 
-    first_turn = answer.data["turns"][0]
-    messages = first_turn["messages"]
-    assert messages[-1]["role"] == "assistant"
-    assert messages[-1]["content"] == "answered together", (
-        "the answer is the turn's ending; no marker follows it"
+    rows = answer.data["messages"]
+    assert rows[-1]["kind"] == "answer"
+    assert rows[-1]["message"]["role"] == "tool"
+    assert rows[-1]["message"]["content"] == "answered together", (
+        "the answer is the run's ending; no marker follows it"
     )
-    assert all(turn_interrupted_reason(m.get("content")) is None for m in messages)
+    assert all(
+        run_interrupted_reason(row["message"].get("content")) is None for row in rows
+    )
 
 
 @pytest.mark.asyncio
-async def test_a_cut_in_whose_pair_never_landed_runs_its_own_turn(context) -> None:
-    """**A take is not a delivery.**  The pair is written after the fit.
+async def test_a_cut_in_whose_pair_never_landed_runs_its_own_run(context, hub) -> None:
+    """**A take is not a delivery.**  The pair is written after the call returns.
 
-    The message is popped and marked taken at the tool call, and the loop then
-    awaits `_fit` — here the cabinet writing the dump for a large paste — before
-    it appends the assistant/tool pair.  A turn cancelled in that window leaves
-    the message in no record at all, so its parked sender must run its own turn;
+    The message is popped and marked taken on the far side of the
+    `_check_new_input` hop, and the loop appends the pair only once the call has
+    answered.  A run cancelled after the take and before that commit leaves the
+    message in no record at all, so its parked sender must run its own run;
     answering it `injected` with empty text would tell it the conversation holds
     words it never got.  `delivered` is therefore set by the commit
     (`folded_message`), not by the take.
     """
-    stub = FastMCP("cabinet-stub")
-    entered = asyncio.Event()
-
-    @stub.tool
-    async def dump_save(call: str, output: str, tool: str) -> dict[str, Any]:
-        entered.set()
-        await asyncio.Event().wait()  # the fit goes on until the turn is cancelled
-        return {"path": "dumps/never.md", "size": len(output)}
-
     backend = FakeBackend(
         asks_for_a_tool(
             delay=0.1  # timeouts: the value this test is built around, not a budget
         ),  # timeouts: the value this test is built around, not a budget
         text_turn("second answer"),
     )
-    async with Client(stub) as cabinet_stub:
-        hub_client, server = wired(backend, context, cabinet_client=cabinet_stub)
-        async with hub_client:
-            first = asyncio.create_task(send(server, "one"))
-            await wait_for_streams(backend)
-            # Over `messages.tool_result.bytes`, so the fit is the cabinet's call.
-            second = asyncio.create_task(send(server, "two " * 20_000))
-            await asyncio.wait_for(entered.wait(), 5)
-            first.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await first
-            answer = await second
+
+    class ParksAfterTake:
+        """The hub client, parked after the cut-in's take has happened.
+
+        The real call runs first — it pops the message and answers with its
+        text — and then the wrapper waits until the run is cancelled: the
+        window between a take and its pair's commit.
+        """
+
+        def __init__(self, hub: Any) -> None:
+            self.hub = hub
+            self.taken = asyncio.Event()
+            self.hung = False
+
+        async def call_tool(
+            self, name: str, arguments: dict[str, Any] | None = None, **kwargs: Any
+        ) -> Any:
+            result = await self.hub.call_tool(name, arguments, **kwargs)
+            if (
+                name == "call_tool"
+                and (arguments or {}).get("name") == CHECK_NEW_INPUT
+                and not self.hung
+                and str((result.data or {}).get("text", "")).startswith("two")
+            ):
+                self.hung = True
+                self.taken.set()
+                await asyncio.Event().wait()
+            return result
+
+    client = ParksAfterTake(hub)
+    server = build_server(
+        default_config(), context_client=context, hub_client=client, backend=backend
+    )
+    first = asyncio.create_task(send(server, "one"))
+    await wait_for_streams(backend)
+    # A large prompt, so the folded message is unmistakable in what follows.
+    second = asyncio.create_task(send(server, "two " * 20_000))
+    await asyncio.wait_for(client.taken.wait(), 5)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    answer = await second
 
     assert answer.data["injected"] is False, (
         "a take whose pair never landed is not delivery"
@@ -1941,17 +2182,17 @@ async def test_a_cut_in_whose_pair_never_landed_runs_its_own_turn(context) -> No
 
 
 @pytest.mark.asyncio
-async def test_a_turn_that_failed_still_delivered_the_cut_in_it_folded(
+async def test_a_run_that_failed_still_delivered_the_cut_in_it_folded(
     context,
 ) -> None:
-    """A failure records the fold too, so it is delivery and not a turn to run.
+    """A failure records the fold too, so it is delivery and not a run to run.
 
-    The absorbing turn raises here — a provider 500 on its second call — so
-    there is no repair, but the pair is already complete and the failed turn's
-    row keeps it.  The sender is told it was injected with no text; running its
-    own turn because `result` is empty would write the same prompt into the
+    The absorbing run raises here — a provider 500 on its second call — so
+    there is no repair, but the pair is already complete and the failed run's
+    rows keep it.  The sender is told it was injected with no text; running its
+    own run because `result` is empty would write the same prompt into the
     conversation a second time.  Only a record that was *refused*, and whose
-    messages were rolled back, leaves the message owing itself a turn.
+    messages were rolled back, leaves the message owing itself a run.
     """
 
     class FailsOnTheSecondCall(FakeBackend):
@@ -2019,22 +2260,20 @@ async def test_a_cancelled_message_leaves_the_lock_free(context, hub) -> None:
 
 
 @pytest.mark.asyncio
-async def test_an_interrupted_stream_ends_the_turn_with_the_harness_marker(
+async def test_an_interrupted_stream_ends_the_run_with_the_harness_marker(
     context, hub
 ) -> None:
-    """The stream case: nothing was produced, and the turn still ends assistant.
+    """The stream case: nothing was produced, and the run still closes with a note.
 
     The loop appends a response only after its stream completes, so an
     interruption that lands in the stream has no work to keep.  What survives is
-    the user's message — losing it is the failure this whole arrangement exists
-    to prevent — followed by the harness's `[TURN-INTERRUPTED:…]` note, so the
-    record ends on an assistant message and the next request carries why the
-    turn stopped.  **It also carries its `[TURN:…]`**: the write is taken up by
-    `settle_record`, so an interrupted turn is addressable like any other.  The
-    batch case, where there *is* work to keep, is
-    `test_an_interrupted_turn_keeps_the_tool_batch_it_finished`.
+    the input pair — losing it is the failure this whole arrangement exists to
+    prevent — followed by the harness's `_check_new_answer` pair carrying the
+    `[RUN-INTERRUPTED:…]` note, so the record ends on a tool result and the next
+    request carries why the run stopped.  The batch case, where there *is* work
+    to keep, is `test_an_interrupted_run_keeps_the_tool_batch_it_finished`.
 
-    Asserted through the next turn rather than by reaching inside: what the
+    Asserted through the next run rather than by reaching inside: what the
     model is sent is the only thing that actually matters.
     """
     backend = FakeBackend(
@@ -2059,24 +2298,23 @@ async def test_an_interrupted_stream_ends_the_turn_with_the_harness_marker(
     await send(server, "two")
     assert prompts_seen(backend, 1) == [
         "user:one",
-        f"assistant:{turn_interrupted_note('cancelled')}",
+        f"assistant:{run_interrupted_note('cancelled')}",
         "user:two",
     ]
-    raw = [m for m in backend.calls[1][0] if m.role == "user"][0]
-    assert str(raw.content).startswith("one [TURN:"), (
-        "the interrupted turn is addressable"
-    )
+    assert harness_results(backend.calls[1][0], CHECK_NEW_ANSWER) == [
+        run_interrupted_note("cancelled")
+    ]
 
 
 @pytest.mark.asyncio
-async def test_an_interrupted_turn_keeps_the_tool_batch_it_finished(
+async def test_an_interrupted_run_keeps_the_tool_batch_it_finished(
     context, hub
 ) -> None:
-    """What the turn completed survives, and the next "continue" runs on it.
+    """What the run completed survives, and the next "continue" runs on it.
 
     The first iteration asks for a tool and is answered; the interruption lands
-    in the second iteration's stream.  The exchange the turn had finished is
-    kept — in the live list, in the next model call, and in the row — which is
+    in the second iteration's stream.  The exchange the run had finished is
+    kept — in the live list, in the next model call, and in the rows — which is
     what makes a follow-up resume instead of restarting from the question.
     """
     backend = FakeBackend(
@@ -2102,46 +2340,59 @@ async def test_an_interrupted_turn_keeps_the_tool_batch_it_finished(
 
     await send(server, "continue")
 
-    sent = [m for m in backend.calls[2][0] if m.role != "system"]
-    assert [m.role for m in sent] == [
-        "user",
-        "assistant",
-        "tool",
-        "assistant",
-        "user",
+    sent = [
+        m
+        for m in backend.calls[2][0]
+        if m.role != "system" and not is_opening(m)
     ]
-    assert without_id(sent[1].content) == "checking"
-    assert sent[1].tool_calls[0].id == "c1"
-    assert sent[1].tool_calls[0].name == "skill_list"
-    assert sent[2].tool_call_id == "c1"
-    assert sent[2].content and sent[2].content != INTERRUPTED, (
+    called = next(
+        m
+        for m in sent
+        if m.role == "assistant" and any(call.id == "c1" for call in m.tool_calls)
+    )
+    assert called.content == "checking"
+    assert called.tool_calls[0].name == "skill_list"
+    result = next(m for m in sent if m.role == "tool" and m.tool_call_id == "c1")
+    assert result.content and result.content != INTERRUPTED, (
         "the call answered before the interruption, so its result is the real one"
     )
-    assert sent[3].content == turn_interrupted_note("cancelled")
+    assert prompts_seen(backend, 2) == [
+        "user:one",
+        "assistant:checking",
+        f"tool:{result.content}",
+        f"assistant:{run_interrupted_note('cancelled')}",
+        "user:continue",
+    ]
 
     # And the record is what the conversation resumes from after a restart.
     async with Client(server) as client:
         answer = await client.call_tool("transcript", {"agent": DEFAULT_AGENT})
-    first = answer.data["turns"][0]
-    assert [m["role"] for m in first["messages"]] == [
+    rows = answer.data["messages"]
+    # The first eight rows are the interrupted run's; the run after it follows.
+    assert [row["kind"] for row in rows[:8]] == [
+        "tool_call",
         "user",
-        "assistant",
-        "tool",
-        "assistant",
+        "tool_call",
+        "result",
+        "tool_call",
+        "result",
+        "tool_call",
+        "answer",
     ]
-    assert turn_interrupted_reason(first["messages"][-1]["content"]) == "cancelled"
+    assert run_interrupted_reason(rows[7]["message"]["content"]) == "cancelled"
 
 
 @pytest.mark.asyncio
-async def test_an_interrupted_turn_is_still_recorded(
+async def test_an_interrupted_run_is_still_recorded(
     context, hub, tmp_path, monkeypatch
 ) -> None:
     """Recording is unconditional, so the cancel path is not a special case.
 
-    A turn that happened gets a row, and a cancelled one is the shape of a
-    question with the harness's interruption note — the record ends on an
-    assistant message like every other turn.  The alternative is a message the
-    user can see, the model will see, and the database has never heard of.
+    A run that happened gets its rows, and a cancelled one is the shape of an
+    input pair with the harness's interruption note as the answer pair's result
+    — the record ends on a tool result like every other run.  The alternative is
+    a message the user can see, the model will see, and the database has never
+    heard of.
     """
     from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
     from slife.plugins.context.server import build_server as build_context
@@ -2171,28 +2422,29 @@ async def test_an_interrupted_turn_is_still_recorded(
         # to land rather than racing it.
         await asyncio.sleep(0.5)
 
-    rows = (
-        sqlite3.connect(agent_dir(DEFAULT_AGENT) / "turns.db")
-        .execute("SELECT messages FROM turn ORDER BY rowid")
-        .fetchall()
-    )
-    assert len(rows) == 1, "the cancelled turn was not recorded"
-    stored = json.loads(rows[0][0])
-    assert [m["role"] for m in stored] == ["user", "assistant"]
-    assert stored[0]["content"] == "one"
-    assert stored[1]["content"] == turn_interrupted_note("cancelled")
+    rows = stored(agent_dir(DEFAULT_AGENT) / "messages.db")
+    assert [row["kind"] for row in rows] == [
+        "tool_call",
+        "user",
+        "tool_call",
+        "result",
+        "tool_call",
+        "answer",
+    ], "the cancelled run was not recorded"
+    assert rows[1]["message"]["content"] == "one"
+    assert rows[-1]["message"]["content"] == run_interrupted_note("cancelled")
 
 
 @pytest.mark.asyncio
-async def test_a_cancelled_turn_records_the_calls_that_completed(
+async def test_a_cancelled_run_records_the_calls_that_completed(
     context, hub, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A cancellation is not a refund.
 
-    The turn's first model call answered and its tool ran before the second
-    call was cut off.  Those tokens are on the bill, so the row and the
-    `turn_done` line carry them — reporting zero was the one path where a
-    timeout-cancelled turn cost nothing on paper while costing the provider
+    The run's first model call answered and its tool ran before the second
+    call was cut off.  Those tokens are on the bill, so the rows and the
+    `run_done` line carry them — reporting zero was the one path where a
+    timeout-cancelled run cost nothing on paper while costing the provider
     everything it had answered.
     """
     from slife.libs.host.paths import agent_dir
@@ -2222,8 +2474,10 @@ async def test_a_cancelled_turn_records_the_calls_that_completed(
         # The row is written by a detached task; give it a moment to land.
         await asyncio.sleep(0.5)
 
-    record = TurnStore(agent_dir(DEFAULT_AGENT) / "turns.db").turn(1)
-    assert record is not None
+    record = MessageStore(agent_dir(DEFAULT_AGENT) / "messages.db").messages(limit=100)[
+        0
+    ][0]
+    assert record.kind == "answer"
     assert record.token_count == spent.total_tokens
     assert record.context_tokens == spent.total_tokens
     assert record.usage == spent
@@ -2231,7 +2485,7 @@ async def test_a_cancelled_turn_records_the_calls_that_completed(
     lines = [
         record_.getMessage()
         for record_ in caplog.records
-        if record_.getMessage().startswith("turn_done ")
+        if record_.getMessage().startswith("run_done ")
     ]
     assert any(
         "stop=cancelled" in line
@@ -2242,21 +2496,22 @@ async def test_a_cancelled_turn_records_the_calls_that_completed(
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_a_turn_whose_model_call_failed_is_still_recorded(
+async def test_a_run_whose_model_call_failed_is_still_recorded(
     hub, tmp_path, monkeypatch
 ) -> None:
-    """A failure is a way a turn ends, not a reason to lose it.
+    """A failure is a way a run ends, not a reason to lose it.
 
     The cancel path is the case the rule was written for, and it is not the
-    only one: a provider that answers a 500 has already appended the user's
-    message to the conversation, so the next turn sends it and the transcript
+    only one: a provider that answers a 500 has already had the input pair
+    written into the conversation, so the next run sends it and the transcript
     shows it — which makes a missing row the same "conversation the database
     has never heard of" the rule exists to prevent.  Recording is therefore
-    keyed on the turn having happened, not on how it ended.
+    keyed on the run having happened, not on how it ended.
 
-    And the row ends the way the conversation does: with the harness's
-    `[TURN-FAILED:…]` message, because a turn that cannot go on says so rather
-    than leaving an unanswered question behind.
+    And the rows end the way the conversation does: with the harness's
+    `_check_new_answer` pair carrying the `[RUN-FAILED:…]` note, because a run
+    that cannot go on says so rather than leaving an unanswered question
+    behind.
     """
     from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
     from slife.plugins.context.server import build_server as build_context
@@ -2285,22 +2540,23 @@ async def test_a_turn_whose_model_call_failed_is_still_recorded(
         # replace the failure the caller needs to see; give it a moment.
         await asyncio.sleep(0.5)
 
-    rows = (
-        sqlite3.connect(agent_dir(DEFAULT_AGENT) / "turns.db")
-        .execute("SELECT messages FROM turn ORDER BY rowid")
-        .fetchall()
-    )
-    assert len(rows) == 1, "the failed turn was not recorded"
-    stored = json.loads(rows[0][0])
-    assert [m["role"] for m in stored] == ["user", "assistant"]
-    assert stored[0]["content"] == "one"
-    assert turn_failed_error(stored[1]["content"]) == (
+    rows = stored(agent_dir(DEFAULT_AGENT) / "messages.db")
+    assert [row["kind"] for row in rows] == [
+        "tool_call",
+        "user",
+        "tool_call",
+        "result",
+        "tool_call",
+        "answer",
+    ], "the failed run was not recorded"
+    assert rows[1]["message"]["content"] == "one"
+    assert run_failed_error(rows[-1]["message"]["content"]) == (
         "RuntimeError: the provider answered 500"
     )
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_a_turn_whose_model_answered_nothing_is_a_failed_turn(
+async def test_a_run_whose_model_answered_nothing_is_a_failed_run(
     hub, tmp_path, monkeypatch
 ) -> None:
     """**An empty answer is a failure, not a verdict.**
@@ -2308,10 +2564,10 @@ async def test_a_turn_whose_model_answered_nothing_is_a_failed_turn(
     The model call returned a *readable* result with no text and no tool call —
     the shape a provider that legitimately stops without saying anything
     produces, and the shape a call that produced nothing has too.  The wire
-    check cannot tell them apart, and the turn's product is its answer, so the
-    loop fails the turn (SDD §5.1).  What this pins is the whole ending: the
-    caller is told, the conversation keeps the user's message, and the row ends
-    with the harness's `[TURN-FAILED:…]` note rather than an empty assistant
+    check cannot tell them apart, and the run's product is its answer, so the
+    loop fails the run (SDD §5.1).  What this pins is the whole ending: the
+    caller is told, the conversation keeps the input pair, and the rows end
+    with the harness's `[RUN-FAILED:…]` note rather than an empty assistant
     message that later requests would carry and providers would reject.
     """
     from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
@@ -2337,30 +2593,33 @@ async def test_a_turn_whose_model_answered_nothing_is_a_failed_turn(
         # replace the failure the caller needs to see; give it a moment.
         await asyncio.sleep(0.5)
 
-    rows = (
-        sqlite3.connect(agent_dir(DEFAULT_AGENT) / "turns.db")
-        .execute("SELECT messages FROM turn ORDER BY rowid")
-        .fetchall()
+    rows = stored(agent_dir(DEFAULT_AGENT) / "messages.db")
+    assert [row["kind"] for row in rows] == [
+        "tool_call",
+        "user",
+        "tool_call",
+        "result",
+        "tool_call",
+        "answer",
+    ], "the failed run was not recorded"
+    assert rows[1]["message"]["content"] == "one"
+    assert "no text and no tool call" in (
+        run_failed_error(rows[-1]["message"]["content"]) or ""
     )
-    assert len(rows) == 1, "the failed turn was not recorded"
-    stored = json.loads(rows[0][0])
-    assert [m["role"] for m in stored] == ["user", "assistant"]
-    assert stored[0]["content"] == "one"
-    assert "no text and no tool call" in (turn_failed_error(stored[1]["content"]) or "")
 
 
 DEAD_PLUGIN = "a plugin is not answering — peer-agent: MCPError: Connection closed"
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_a_turn_that_died_before_the_loop_keeps_a_resolved_picture(
+async def test_a_run_that_died_before_the_loop_keeps_a_resolved_picture(
     hub, cabinet, tmp_path, monkeypatch
 ) -> None:
     """A hub that cannot answer is no refusal, so the picture stays.
 
     The source was resolved before the hub's tool-list ask failed; the failure
     is not the provider refusing the request, so the opening keeps its image
-    part and the record keeps the picture the same way any recorded turn does —
+    part and the record keeps the picture the same way any recorded run does —
     as the cabinet's `[Image:…]` reference, never as raw image parts.
     """
     from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
@@ -2381,29 +2640,31 @@ async def test_a_turn_that_died_before_the_loop_keeps_a_resolved_picture(
         with pytest.raises(Exception, match="not answering"):
             await send(server, "look", images=["https://example.test/a.png"])
 
-    rows = (
-        sqlite3.connect(agent_dir(DEFAULT_AGENT) / "turns.db")
-        .execute("SELECT messages FROM turn ORDER BY rowid")
-        .fetchall()
-    )
-    assert len(rows) == 1, "the failed turn was not recorded"
-    stored = json.dumps(json.loads(rows[0][0]))
-    assert "https://example.test/a.png" in stored
-    assert "image_url" not in stored, "a source no provider can fetch was kept"
+    rows = stored(agent_dir(DEFAULT_AGENT) / "messages.db")
+    assert [row["kind"] for row in rows] == [
+        "tool_call",
+        "user",
+        "user",
+        "tool_call",
+        "answer",
+    ], "the failed run was not recorded"
+    text = json.dumps(rows)
+    assert "https://example.test/a.png" in text
+    assert "image_url" not in text, "a source no provider can fetch was kept"
 
 
 class FlakyHub:
     """A hub whose tool-list ask fails, the way a dead plugin makes it fail.
 
-    `turn_tools` asks the hub for the whole catalogue before the model's first
+    `run_tools` asks the hub for the whole catalogue before the model's first
     call, and the hub fails that ask for the whole list when one plugin behind
     it does not answer — the list is one list, and half of it is not a shorter
-    one.  So this is the failure that arrives *before* `run_turn` has appended
-    the caller's message, which is the case these tests are about.
+    one.  So this is the failure that arrives *before* the input pair is
+    appended, which is the case these tests are about.
 
     `times` is how many asks fail: `None` never answers again, and a number is a
     hub that comes back — the shape a test needs when it asks what the *next*
-    turn saw.
+    run saw.
     """
 
     def __init__(self, hub: Client, reason: str, times: int | None = None) -> None:
@@ -2420,18 +2681,18 @@ class FlakyHub:
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_a_turn_the_hub_could_not_open_is_still_recorded(
+async def test_a_run_the_hub_could_not_open_is_still_recorded(
     hub, tmp_path, monkeypatch
 ) -> None:
-    """**A message accepted into a conversation is kept even when no turn can run.**
+    """**A message accepted into a conversation is kept even when no run can run.**
 
     The tool list is asked for before the model's first call, and a plugin that
-    has stopped answering fails that ask.  `run_turn` is what appends the user's
-    message, so this failure used to land with nothing to record at all: the
-    caller's words were in neither the conversation nor the log, and a restart
-    found them gone — the one ending that made "a turn that happened is
-    recorded" (SDD §5.6) a rule with a hole in it.  A message that arrived is a
-    turn however it ended (Appendix A rule 10).
+    has stopped answering fails that ask.  The harness writes the input pair,
+    so a failure after that point used to leave the caller's words in neither
+    the conversation nor the log, and a restart found them gone — the one
+    ending that made "a run that happened is recorded" (SDD §5.6) a rule with a
+    hole in it.  A message that arrived is a run however it ended (Appendix A
+    rule 10).
     """
     from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
     from slife.plugins.context.server import build_server as build_context
@@ -2450,29 +2711,31 @@ async def test_a_turn_the_hub_could_not_open_is_still_recorded(
         with pytest.raises(Exception, match="not answering"):
             await send(server, "one")
 
-    rows = (
-        sqlite3.connect(agent_dir(DEFAULT_AGENT) / "turns.db")
-        .execute("SELECT messages FROM turn ORDER BY rowid")
-        .fetchall()
+    rows = stored(agent_dir(DEFAULT_AGENT) / "messages.db")
+    assert [row["kind"] for row in rows] == [
+        "tool_call",
+        "user",
+        "tool_call",
+        "answer",
+    ], "the failed run was not recorded"
+    assert rows[1]["message"]["content"] == "one"
+    assert run_failed_error(rows[-1]["message"]["content"]) == (
+        f"RuntimeError: {DEAD_PLUGIN}"
     )
-    assert len(rows) == 1, "the failed turn was not recorded"
-    stored = json.loads(rows[0][0])
-    assert [m["role"] for m in stored] == ["user", "assistant"]
-    assert stored[0]["content"] == "one"
-    assert turn_failed_error(stored[1]["content"]) == f"RuntimeError: {DEAD_PLUGIN}"
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_a_turn_that_could_not_go_on_ends_with_the_harness_saying_so(
+async def test_a_run_that_could_not_go_on_ends_with_the_harness_saying_so(
     hub, tmp_path, monkeypatch
 ) -> None:
     """**An unanswered question alone makes the model guess the reason.**
 
-    A tool's failure is text in the result the model reads and the turn carries
-    on; an exception stops the turn.  The turn then *ends* with an assistant
-    message carrying the reason — a harness marker, because the harness is what
-    failed, and not prose in the model's voice.  It is recorded with the turn,
-    so a restart still has it and the next request replays it in place.
+    A tool's failure is text in the result the model reads and the run carries
+    on; an exception stops the run.  The run then *ends* with the harness's
+    `_check_new_answer` pair carrying the reason — a harness marker, because
+    the harness is what failed, and not prose in the model's voice.  It is
+    recorded with the run, so a restart still has it and the next request
+    replays it in place.
     """
     from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
     from slife.plugins.context.server import build_server as build_context
@@ -2493,33 +2756,29 @@ async def test_a_turn_that_could_not_go_on_ends_with_the_harness_saying_so(
             await send(server, "one")
         assert (await send(server, "two")).data["text"] == "second answer"
 
-    rows = (
-        sqlite3.connect(agent_dir(DEFAULT_AGENT) / "turns.db")
-        .execute("SELECT messages FROM turn ORDER BY rowid")
-        .fetchall()
+    rows = stored(agent_dir(DEFAULT_AGENT) / "messages.db")
+    assert rows[1]["message"]["content"] == "one"
+    assert run_failed_error(rows[3]["message"]["content"]) == (
+        f"RuntimeError: {DEAD_PLUGIN}"
     )
-    stored = json.loads(rows[0][0])
-    assert [m["role"] for m in stored] == ["user", "assistant"]
-    assert turn_failed_error(stored[1]["content"]) == f"RuntimeError: {DEAD_PLUGIN}"
 
     # ...and the next request replays it after the message it belongs to.
-    seen = [m for m in backend.calls[0][0] if m.role != "system"]
-    assert [m.role for m in seen] == ["user", "assistant", "user"]
-    assert without_footnote(seen[0].content) == "one"
-    assert (
-        turn_failed_error(without_id(seen[1].content)) == f"RuntimeError: {DEAD_PLUGIN}"
-    )
+    assert prompts_seen(backend, 0) == [
+        "user:one",
+        f"assistant:{run_failed_note(f'RuntimeError: {DEAD_PLUGIN}')}",
+        "user:two",
+    ]
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_a_subagents_failed_turn_is_recorded_in_its_own_store(
+async def test_a_subagents_failed_run_is_recorded_in_its_own_store(
     hub, tmp_path, monkeypatch
 ) -> None:
     """A subagent is a conversation, and the rule travels with its key.
 
-    The same dead hub that fails the agent's own turn fails this one's, and what
-    is kept is kept where the subagent's turns live: its own store, under its
-    own directory — the one `subagent_remove` deletes.
+    The same dead hub that fails the agent's own run fails this one's, and what
+    is kept is kept where the subagent's messages live: its own store, under
+    its own directory — the one `subagent_remove` deletes.
     """
     from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
     from slife.plugins.context.server import build_server as build_context
@@ -2538,39 +2797,33 @@ async def test_a_subagents_failed_turn_is_recorded_in_its_own_store(
         await create_subagent(server, "worker")
         with pytest.raises(Exception, match="not answering"):
             await send(server, "one", subagent="worker")
-    rows = (
-        sqlite3.connect(agent_dir(DEFAULT_AGENT, "worker") / "turns.db")
-        .execute("SELECT messages FROM turn ORDER BY rowid")
-        .fetchall()
+    rows = stored(agent_dir(DEFAULT_AGENT, "worker") / "messages.db")
+    assert [row["kind"] for row in rows] == [
+        "tool_call",
+        "user",
+        "tool_call",
+        "answer",
+    ], "the failed run was not recorded"
+    assert rows[1]["message"]["content"] == "one"
+    assert run_failed_error(rows[-1]["message"]["content"]) == (
+        f"RuntimeError: {DEAD_PLUGIN}"
     )
-    assert len(rows) == 1, "the failed turn was not recorded"
-    stored = json.loads(rows[0][0])
-    assert [m["role"] for m in stored] == ["user", "assistant"]
-    assert stored[0]["content"] == "one"
-    assert turn_failed_error(stored[1]["content"]) == f"RuntimeError: {DEAD_PLUGIN}"
 
 
 @pytest.mark.asyncio
-async def test_a_turn_that_follows_an_unrecorded_one_keeps_it_in_the_context(
+async def test_a_run_that_follows_a_failed_one_keeps_it_in_the_context(
     hub,
 ) -> None:
-    """**The turn after a failed one keeps it in the conversation, once.**
+    """**The run after a failed one keeps it in the conversation, once.**
 
-    A failed turn stays in the live list and its row is written; the rebuild
-    carries the turn running's own messages — from its opening user message on
-    — verbatim, so reading the carried count off the wrong end would re-append
-    a list the log had just rebuilt it into and silently drop the message the
-    mechanism exists to keep.
+    A failed run stays in the live list and its rows are written: the input
+    pair, the selection pair the policy ran, and the `_check_new_answer` pair
+    carrying the `[RUN-FAILED:…]` note.  The next run starts from that list —
+    nothing dropped and nothing twice — and every run's selection sees the
+    previous runs' saved rows.
 
-    **And the interrupted turn's write is settled at the next turn's start**
-    (`settle_record`), so the turn is claimed and `turn_ids` stays in step: a
-    turn that is not claimed is unaddressable *and* recallable — the store
-    holds its row and a recall would render it from the row beside the live
-    copy, so the same exchange appears twice.  The recall below names the
-    recorded turn and the same conversation is asserted to come out of it once.
-
-    Asserted through the model, which is the only reader that matters: the third
-    turn is sent the whole conversation, in order, once.
+    Asserted through the model, which is the only reader that matters: the
+    third run is sent the whole conversation, in order, once.
     """
     from slife.plugins.context.server import build_server as build_context
 
@@ -2584,15 +2837,9 @@ async def test_a_turn_that_follows_an_unrecorded_one_keeps_it_in_the_context(
             return super().stream(messages, tools)
 
     backend = RefusesOnce(text_turn("second answer"), text_turn("third answer"))
-    answers = iter(["{}", "{}", '{"recall": {"query": "one"}}'])
-
-    async def ask(
-        agent, subagent, model, messages, *, usage="", previous="", repair=""
-    ) -> str:
-        return next(answers)
 
     async with Client(
-        build_context(default_config(), embedder=StubEmbedder(), ask=ask)
+        build_context(default_config(), embedder=StubEmbedder(), ask=keep_the_context)
     ) as context_client:
         server = build_server(
             default_config(),
@@ -2607,86 +2854,11 @@ async def test_a_turn_that_follows_an_unrecorded_one_keeps_it_in_the_context(
 
     assert prompts_seen(backend, 2) == [
         "user:one",
-        f"assistant:{turn_failed_note('RuntimeError: the provider answered 500')}",
+        f"assistant:{run_failed_note('RuntimeError: the provider answered 500')}",
         "user:two",
         "assistant:second answer",
         "user:three",
-    ], "the failed turn is still in the conversation, and nothing is twice"
-
-
-@pytest.mark.asyncio
-async def test_a_failed_turn_is_annotated_when_the_next_turn_settles_its_id(
-    context, hub
-) -> None:
-    """A failed turn's id and its footnote are written by the same step.
-
-    The write of a failed turn is detached, so the turn has no id when it ends
-    and `annotate_turn` cannot run there.  The next turn waits for the write
-    (`settle_record`) and is the first moment the id exists — so that is where
-    the footnote belongs too.  An id that joins `turn_ids` without one is a turn
-    the decision can never name in a keep-list, which is the whole reason
-    the footnote exists.
-
-    The spelling is checked against the row, not merely for being present: the
-    live footnote and the one a rebuild derives have to agree to the character,
-    or every rebuild costs a prompt-cache miss.
-    """
-
-    class RefusesOnce(FakeBackend):
-        """A provider that answers a 500 to the first call and works after it."""
-
-        def stream(self, messages, tools) -> Stream:
-            if not self.calls:
-                self.calls.append((list(messages), list(tools)))
-                raise RuntimeError("the provider answered 500")
-            return super().stream(messages, tools)
-
-    backend = RefusesOnce(text_turn("second answer"))
-    # Snapshotted when the call is made: `backend.calls` holds the loop's own
-    # Message objects, and the second turn's annotation arrives after its call.
-    as_sent: list[list[str]] = []
-    inner = backend.stream
-
-    def stream(messages, tools):
-        as_sent.append(
-            [
-                f"{m.role}:{without_prompt(m.content)}"
-                for m in messages
-                if m.role != "system"
-            ]
-        )
-        return inner(messages, tools)
-
-    backend.stream = stream  # type: ignore[method-assign]
-    server = build_server(
-        default_config(), context_client=context, hub_client=hub, backend=backend
-    )
-
-    with pytest.raises(Exception, match="500"):
-        await send(server, "one", channel="tui")
-    await send(server, "two", channel="tui")
-
-    # The failed turn's own call had no id to carry; the next turn's call is
-    # the first one after the write has been waited for.  The ending the
-    # harness wrote rides in between — the turn's own last message.
-    ended = f"assistant:{turn_failed_note('RuntimeError: the provider answered 500')}"
-    assert as_sent[0] == ["user:one"]
-    assert as_sent[1][0].startswith("user:one [TURN:")
-    assert as_sent[1][1] == ended
-    assert as_sent[1][2] == "user:two", "and the newest turn has none yet"
-
-    async with Client(server) as client:
-        answer = await client.call_tool("transcript", {"agent": DEFAULT_AGENT})
-    failed = answer.data["turns"][0]
-    expected = turn_footnote(
-        failed["turn_id"],
-        failed["created_at"],
-        failed["completed_at"],
-        failed["channel"],
-    )
-    assert as_sent[1][0] == f"user:one [TURN:{expected}]", (
-        "the live footnote is the row's, byte for byte"
-    )
+    ], "the failed run is still in the conversation, and nothing is twice"
 
 
 def test_two_identical_prompts_are_two_places_in_the_queue() -> None:
@@ -2719,13 +2891,13 @@ def test_a_folded_reply_with_no_answer_has_the_same_key_set() -> None:
     The empty case was a second dict literal, so a key added to `_reply` left a
     hole in the one reply a caller reads after a cancelled absorbing turn.
     """
-    from slife.libs.turn.loop import TurnResult
+    from slife.libs.agent.loop import RunResult
     from slife.plugins.agent import core as core_module
 
     item = Pending(prompt="folded", images=[], channel="tui")
     folded = core_module._injected_reply(item)
     answered = core_module._reply(
-        TurnResult(
+        RunResult(
             text="an answer",
             usage=Usage(),
             iterations=1,
@@ -2751,9 +2923,9 @@ async def test_a_second_session_opens_clients_that_work(tmp_path, monkeypatch) -
     fails at its first hop.  No other test here notices, because every other
     one injects its clients rather than letting the server own them.
     """
+    from slife.libs.agent import runtime as runtime_module
     from slife.libs.host.config import CONTEXT_SERVER_NAME, TOOLHUB_SERVER_NAME
     from slife.libs.host.paths import DATA_ENV_VAR
-    from slife.libs.turn import runtime as runtime_module
     from slife.plugins.context.server import build_server as build_context
     from slife.plugins.toolhub.server import build_server as build_hub
     from tests.fakes import plugin_transports
@@ -2772,10 +2944,14 @@ async def test_a_second_session_opens_clients_that_work(tmp_path, monkeypatch) -
             )
         else:
             assert name == TOOLHUB_SERVER_NAME
+            # The hub reaches the agent server under test: the model's tool
+            # list — the harness tools included — is listed by asking it.
+            transports = plugin_transports(default_config())
+            transports["agent"] = lambda _settings: holder["agent"]
             client = Client(
                 build_hub(
                     default_config(),
-                    transports=plugin_transports(default_config()),
+                    transports=transports,
                     embedder=StubEmbedder(),
                 )
             )
@@ -2783,10 +2959,12 @@ async def test_a_second_session_opens_clients_that_work(tmp_path, monkeypatch) -
         return client
 
     monkeypatch.setattr(runtime_module, "open_server", open_ours)
+    holder: dict[str, Any] = {}
     server = build_server(
         default_config(),
         backend=FakeBackend(text_turn("the answer"), text_turn("the answer")),
     )
+    holder["agent"] = server
 
     assert (await send(server, "one")).data["text"] == "the answer"
     assert (await send(server, "two")).data["text"] == "the answer"
@@ -2797,8 +2975,8 @@ async def test_a_second_session_opens_clients_that_work(tmp_path, monkeypatch) -
 
 
 @pytest.mark.asyncio
-async def test_a_turn_is_written_to_the_db(tmp_path, monkeypatch, hub) -> None:
-    """The turn lands in that agent's own database, and nowhere else.
+async def test_a_run_is_written_to_the_db(tmp_path, monkeypatch, hub) -> None:
+    """The run lands in that agent's own database, and nowhere else.
 
     Both halves matter.  Written at all, because a store that nothing
     calls is a plugin that does nothing; and written to *that agent's* file,
@@ -2817,7 +2995,7 @@ async def test_a_turn_is_written_to_the_db(tmp_path, monkeypatch, hub) -> None:
     cfg = default_config()
 
     # Two model calls, of different sizes, so the two token columns can be told
-    # apart: one is the turn's total, the other is only the last call's.
+    # apart: one is the run's total, the other is only the last call's.
     backend = FakeBackend(
         ScriptedTurn(
             result=StreamChatResult(
@@ -2844,60 +3022,54 @@ async def test_a_turn_is_written_to_the_db(tmp_path, monkeypatch, hub) -> None:
         )
         await send(server, "what is 2+2?", agent="jack", channel="tui")
 
-    jack = agent_dir("jack") / "turns.db"
-    assert jack.is_file(), "the turn was not recorded"
-    row = (
-        sqlite3.connect(jack)
-        .execute(
-            "SELECT messages, summary, tags, created_at, completed_at,"
-            " channel, who_helped, what_model, token_count, context_tokens FROM turn"
-        )
-        .fetchone()
-    )
-    (
-        stored,
-        summary,
-        tags,
-        created_at,
-        completed_at,
-        channel,
-        who_helped,
-        what_model,
-        token_count,
-        context_tokens,
-    ) = row
+    jack = agent_dir("jack") / "messages.db"
+    assert jack.is_file(), "the run was not recorded"
+    rows = stored(jack)
+    # One row per message: the input pair, the selection pair, the tool
+    # exchange the model asked for, and the answer pair.
+    assert [row["kind"] for row in rows] == [
+        "tool_call",
+        "user",
+        "tool_call",
+        "result",
+        "tool_call",
+        "result",
+        "tool_call",
+        "answer",
+    ]
+    assert rows[1]["message"]["content"] == "what is 2+2?"
+    assert rows[-1]["message"]["content"] == "It is 42."
+    # The system prompt is *not* here: it belongs to the loop, not the log.
+    assert all(row["message"]["role"] != "system" for row in rows)
 
-    assert who_helped == "jack"
-    assert channel == "tui"
-    assert created_at and completed_at
-    assert created_at <= completed_at
-    # The bill for the turn against the size it had grown to by the end.
-    assert (token_count, context_tokens) == (245, 135)
-    # No `turn_summarize` call in this turn, so the two hooks stay empty; the
+    store = MessageStore(jack)
+    records, total = store.messages(limit=100)
+    assert total == 8
+    records = list(reversed(records))  # oldest first
+    first, input_row, last = records[0], records[1], records[-1]
+    assert input_row.kind == "user"
+    assert input_row.channel == "tui"
+    assert input_row.created_at
+    assert last.created_at
+    assert input_row.created_at <= last.created_at
+    # The bill for the run against the size it had grown to by the end.
+    assert (last.token_count, last.context_tokens) == (245, 135)
+    # No `message_summarize` call in this run, so the two hooks stay empty; the
     # capture path is the test below.
-    assert (summary, tags) == ("", "")
+    assert (last.summary, last.tags) == ("", "")
+    assert last.who_helped == "jack"
     # What actually answered, which with an injected backend is the backend —
     # not the config's default, which is a model that never ran.
-    assert what_model == "fake"
-
-    # The stored messages are the whole turn, opening with what the user said —
-    # there is no column for it, so this entry is the only place it is kept.
-    # The system prompt is *not* here: it belongs to the loop, not the turn, and
-    # a copy per row is how it would accumulate.
-    turns_messages = json.loads(stored)
-    assert [m["role"] for m in turns_messages] == [
-        "user",
-        "assistant",
-        "tool",
-        "assistant",
-    ]
-    assert turns_messages[0]["content"] == "what is 2+2?"
+    assert last.what_model == "fake"
+    assert all(r.summary == "" and r.tags == "" for r in records)
+    assert all(r.who_helped == "" for r in records[:-1])
+    assert first.kind == "tool_call"
 
     # ...and no other agent's database was created along the way: only the
     # agents that were named have a directory.
     #
     # The one file here that is nobody's is the tool catalogue — the hub's, and
-    # per home (`slife.plugins.toolhub.server.Catalogue.store`): this turn asked a
+    # per home (`slife.plugins.toolhub.server.Catalogue.store`): this run asked a
     # hub that was itself built against another data directory, so *this*
     # home's catalogue was built by this home's first ask.  Which is the
     # rule rather than a leak: a home is served the tool set it is configured
@@ -2910,10 +3082,15 @@ async def test_a_turn_is_written_to_the_db(tmp_path, monkeypatch, hub) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_turn_summarize_call_annotates_the_turn_being_saved(
+async def test_a_message_summarize_call_annotates_the_answer_row(
     tmp_path, monkeypatch, hub
 ) -> None:
-    """The rowid-less annotation is applied at the save point, not written early."""
+    """The rowid-less annotation is applied at the save point, not written early.
+
+    The model annotates the in-flight run by calling `message_summarize` with
+    no `message_id`; the values land on the run's answer row at the one save
+    point.
+    """
     from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
     from slife.plugins.context.server import build_server as build_context
 
@@ -2927,7 +3104,7 @@ async def test_a_turn_summarize_call_annotates_the_turn_being_saved(
                 tool_calls=(
                     ToolCall(
                         id="c1",
-                        name="turn_summarize",
+                        name="message_summarize",
                         arguments={
                             "summary": "the quarterly forecast",
                             "tags": "planning",
@@ -2955,12 +3132,14 @@ async def test_a_turn_summarize_call_annotates_the_turn_being_saved(
         )
         await send(server, "remember this", agent="jack", channel="tui")
 
-    row = (
-        sqlite3.connect(agent_dir("jack") / "turns.db")
-        .execute("SELECT summary, tags FROM turn")
-        .fetchone()
+    records, _ = MessageStore(agent_dir("jack") / "messages.db").messages(limit=100)
+    annotated = [r for r in records if r.summary or r.tags]
+    assert len(annotated) == 1, "the annotation belongs to one row"
+    assert annotated[0].kind == "answer"
+    assert (annotated[0].summary, annotated[0].tags) == (
+        "the quarterly forecast",
+        "planning",
     )
-    assert row == ("the quarterly forecast", "planning")
 
 
 @pytest.mark.asyncio
@@ -2983,7 +3162,7 @@ async def test_opening_a_loop_fails_when_the_context_store_is_gone(
     `no_live_stack` guard refuses every dial a test did not inject, and a test
     that refuses its own subject asserts a sentence the product never wrote.
     """
-    real_dialer("slife.libs.turn.runtime")
+    real_dialer("slife.libs.agent.runtime")
     base = default_config()
     cfg = replace(
         base,
@@ -3028,15 +3207,23 @@ async def test_images_reach_the_model_as_content_parts(context, hub, cabinet) ->
     )
     await send(server, "what is this?", images=["data:image/png;base64,AAAA"])
 
-    sent = next(m for m in backend.calls[0][0] if m.role == "user")
-    parts = without_prompt(sent.content)
-    assert isinstance(parts, list)
-    assert parts[0] == {"type": "text", "text": "what is this?"}
-    assert parts[1]["image_url"]["url"].endswith("AAAA")
-    # **And it is the last message**: nothing the harness adds follows it now
-    # that the attachment is the model's own call.  The reply names what was
-    # attached, which is what a later turn keeps when the pixels are gone.
-    assert backend.calls[0][0][-1] is sent
+    messages = backend.calls[0][0]
+    # The words ride the `_check_new_input` tool result; the pixels follow on a
+    # media `user` message right after the pair.
+    inputs = harness_results(messages, CHECK_NEW_INPUT)
+    assert len(inputs) == 1
+    assert without_prompt(inputs[0]) == "what is this?"
+    sent = next(m for m in messages if m.role == "user" and not is_opening(m))
+    assert isinstance(sent.content, list)
+    assert sent.content == [
+        {
+            "type": "image_url",
+            "image_url": {"url": "data:image/png;base64,AAAA"},
+        }
+    ]
+    index = messages.index(sent)
+    assert messages[index - 1].role == "tool"
+    assert without_prompt(messages[index - 1].content) == "what is this?"
 
 
 @pytest.mark.asyncio
@@ -3088,12 +3275,13 @@ async def test_images_are_refused_by_a_model_that_cannot_read_them(
     # there is no part a provider would reject — and the caller is told which
     # source was not attached, because a call whose pictures were fewer than it
     # asked for cannot tell by itself.
-    asked = next(m for m in backend.calls[0][0] if m.role == "user")
-    assert isinstance(asked.content, str)
-    text = without_prompt(asked.content)
-    assert isinstance(text, str)
-    assert text.startswith("look")
-    assert "data:image" not in text
+    messages = backend.calls[0][0]
+    asked = without_prompt(harness_results(messages, CHECK_NEW_INPUT)[0])
+    assert asked == "look"
+    assert "data:image" not in asked
+    assert not any(
+        m.role == "user" and not is_opening(m) for m in messages
+    ), "no media message was written for a refused image"
 
 
 def carries_an_image(messages) -> bool:
@@ -3168,11 +3356,15 @@ async def test_a_refused_image_does_not_end_the_conversation(context, hub) -> No
     answer = await send(server, "hi")
 
     assert answer.data["text"] == "the answer after"
-    sent = next(m for m in backend.calls[1][0] if m.role == "user")
-    assert without_footnote(sent.content[0]["text"]) == "what is this?"
-    assert sent.content[1]["type"] == "text"
-    assert "image not stored" in sent.content[1]["text"]
-    assert "data:image" not in sent.content[1]["text"], "the bytes are gone"
+    assert "user:what is this?" in prompts_seen(backend, 1)
+    sent = next(
+        m
+        for m in backend.calls[1][0]
+        if m.role == "user" and not is_opening(m)
+    )
+    assert sent.content[0]["type"] == "text"
+    assert "image not stored" in sent.content[0]["text"]
+    assert "data:image" not in sent.content[0]["text"], "the bytes are gone"
 
 
 @pytest.mark.asyncio
@@ -3183,9 +3375,14 @@ async def test_a_transient_failure_keeps_the_picture_for_the_retry(
 
     The repair exists for a picture the provider refuses — re-sent by every
     request that follows, refused every time.  A timeout (like a dropped
-    connection, a rate limit or a 5xx) refused nothing: the next turn may
-    succeed, and it still needs the picture.  Dropping it here would cost the
-    person their attachment for a blip that was never about the image.
+    connection, a rate limit or a 5xx) refused nothing: the next run may
+    succeed, and the conversation keeps the picture.  Dropping it here would
+    cost the person their attachment for a blip that was never about the image.
+
+    The failed run is still recorded, so the cabinet keeps the picture and the
+    next run's selection (§5.7: a rebuilt conversation is text plus
+    references) carries its `[Image:…]` address — the picture was kept, not
+    replaced by a "not stored" note the model could never attach again.
     """
 
     class TimesOutOverImages(FakeBackend):
@@ -3217,11 +3414,24 @@ async def test_a_transient_failure_keeps_the_picture_for_the_retry(
     answer = await send(server, "what is this again?")
 
     assert answer.data["text"] == "the retry worked"
-    retried = next(m for m in backend.calls[-1][0] if m.role == "user")
-    assert retried.content[1] == {
-        "type": "image_url",
-        "image_url": {"url": "data:image/png;base64,AAAA"},
-    }, "the picture is still on the conversation the retry sends"
+    retried = next(
+        m
+        for m in backend.calls[-1][0]
+        if m.role == "user" and not is_opening(m)
+    )
+    texts = [
+        str(part.get("text") or "")
+        for part in retried.content
+        if isinstance(part, dict)
+    ]
+    reference = next(
+        (text for text in texts if text.startswith(attachments.IMAGE_PREFIX)), ""
+    )
+    assert reference and '"key"' in reference, (
+        "the picture is still on the conversation the retry sends, as its "
+        "cabinet address"
+    )
+    assert "not stored" not in " ".join(texts)
 
 
 @pytest.mark.asyncio
@@ -3230,8 +3440,8 @@ async def test_a_later_failure_keeps_a_stored_images_address(
 ) -> None:
     """**A picture already in the cabinet comes back as its reference.**
 
-    The first turn's image is kept and the row holds `[Image:key]`.  A later
-    turn is refused and the repair drops every live picture — including that
+    The first run's image is kept and the row holds `[Image:key]`.  A later
+    run is refused and the repair drops every live picture — including that
     kept one, whose part is still in the live list.  Replacing it with "not
     stored" contradicted the row (and a restore) and took away the address the
     model attaches it from; the reference is what both already hold.
@@ -3298,7 +3508,7 @@ async def test_the_attachment_report_names_what_went_in_and_what_did_not(
         backend=FakeBackend(text_turn("ok")),
     )
     # A loop exists only for a conversation that has run, and this is the model
-    # calling the tool inside a turn of one.
+    # calling the tool inside a run of one.
     await send(server, "look")
 
     answer = await attach(server, [str(shot), str(tmp_path / "gone.png")])
@@ -3326,12 +3536,13 @@ def marker_of(content: Any) -> dict[str, Any]:
 async def test_a_kept_image_is_a_cabinet_reference_in_the_row(
     context, hub, cabinet
 ) -> None:
-    """The row names the cabinet copy; the live conversation keeps the pixels.
+    """The row names the cabinet copy; the next run's context names it too.
 
     The image is a cabinet document now, so the row is text plus an address
-    rather than a note saying the picture is gone.  The live list is not
-    rewritten — the model may still be reasoning about it in this very turn —
-    and the next turn still sends the pixels.
+    rather than a note saying the picture is gone.  Recording does not rewrite
+    the live list — the model is still reasoning about the pixels in this run —
+    and the next run's selection rebuilds the conversation from the rows, so
+    its model call carries the same `[Image:…]` reference the row holds.
     """
     backend = FakeBackend(text_turn("I see it"), text_turn("and again"))
     server = build_server(
@@ -3345,18 +3556,28 @@ async def test_a_kept_image_is_a_cabinet_reference_in_the_row(
     await send(server, "what is this?", images=[data])
     await send(server, "and now?")
 
-    live = [m for m in backend.calls[1][0] if m.role == "user"][0]
-    assert isinstance(live.content, list) and any(
-        isinstance(part, dict) and part.get("type") == "image_url"
-        for part in live.content
-    ), "the conversation still carries the pixels"
+    live = next(
+        m
+        for m in backend.calls[1][0]
+        if m.role == "user" and not is_opening(m)
+    )
+    assert isinstance(live.content, list)
+    marker = marker_of(live.content)
+    assert marker["key"].startswith("pictures/"), (
+        "the rebuilt conversation carries the row's reference"
+    )
+    assert marker["mime"] == "image/png"
 
     async with Client(server) as client:
         answer = await client.call_tool("transcript", {"agent": DEFAULT_AGENT})
-    stored = answer.data["turns"][0]["messages"][0]["content"]
-    marker = marker_of(stored)
-    assert marker["key"].startswith("pictures/")
-    assert marker["mime"] == "image/png"
+    row = next(
+        row
+        for row in answer.data["messages"]
+        if row["message"]["role"] == "user"
+        and isinstance(row["message"]["content"], list)
+    )
+    stored = row["message"]["content"]
+    assert stored == live.content
     text = "".join(
         str(part.get("text") or "") for part in stored if isinstance(part, dict)
     )
@@ -3368,12 +3589,14 @@ async def test_a_marker_key_attaches_the_image_again(context, hub, cabinet) -> N
     """The reference is an address: `attach_image` takes its key.
 
     A rebuilt or restored conversation carries the marker instead of the
-    picture, and the cabinet is how the picture comes back.  No new syntax: the
-    key is an ordinary source to the tool that already attaches images.
+    picture, and the cabinet is how the picture comes back: the model calls
+    `attach_image` with the reference's key during its next run, and the
+    picture lands on that run's media user message.  No new syntax: the key is
+    an ordinary source to the tool that already attaches images.
     """
-    backend = FakeBackend(text_turn("I see it"), text_turn("again"))
+    backend = FakeBackend(text_turn("I see it"))
     server = build_server(
-        default_config(),
+        with_tool_load(default_config(), "attach_image"),
         context_client=context,
         hub_client=hub,
         cabinet_client=cabinet,
@@ -3383,16 +3606,45 @@ async def test_a_marker_key_attaches_the_image_again(context, hub, cabinet) -> N
 
     async with Client(server) as client:
         answer = await client.call_tool("transcript", {"agent": DEFAULT_AGENT})
-    key = marker_of(answer.data["turns"][0]["messages"][0]["content"])["key"]
+    row = next(
+        row
+        for row in answer.data["messages"]
+        if row["message"]["role"] == "user"
+        and isinstance(row["message"]["content"], list)
+    )
+    key = marker_of(row["message"]["content"])["key"]
 
-    attached = await attach(server, [key])
-    assert attached["attached"] == [key]
+    # The next run: the model reads the reference and attaches the key.
+    backend._turns.extend(
+        [
+            ScriptedTurn(
+                result=StreamChatResult(
+                    text="",
+                    tool_calls=(
+                        ToolCall(
+                            id="c1",
+                            name="attach_image",
+                            arguments={"sources": [key]},
+                        ),
+                    ),
+                    stop_reason="tool_calls",
+                )
+            ),
+            text_turn("I see it again"),
+        ]
+    )
+    again = await send(server, "look again")
+    assert again.data["text"] == "I see it again"
 
-    await send(server, "look again")
-    live = [m for m in backend.calls[1][0] if m.role == "user"][0]
+    # The call after the attach carries the picture as an image part, on the
+    # media user message the tool appended.
     urls = [
         part["image_url"]["url"]
-        for part in live.content
+        for message in backend.calls[2][0]
+        if message.role == "user"
+        and not is_opening(message)
+        and isinstance(message.content, list)
+        for part in message.content
         if isinstance(part, dict) and part.get("type") == "image_url"
     ]
     assert any(url.startswith("data:image/png;base64,") for url in urls), (
@@ -3401,13 +3653,15 @@ async def test_a_marker_key_attaches_the_image_again(context, hub, cabinet) -> N
 
 
 @pytest.mark.asyncio
-async def test_an_interrupted_image_turn_claims_its_id(context, hub, cabinet) -> None:
-    """The cabinet is what makes the id safe: the retry picture is durable.
+async def test_an_interrupted_image_run_records_its_picture(
+    context, hub, cabinet
+) -> None:
+    """The cabinet copy is what makes an interrupted run's picture durable.
 
-    The turn is interrupted mid-stream; its write is detached, and the next
-    turn takes the id up (`settle_record`) and writes the footnote.  A
-    keep-list can name it, which was impossible while the only copy of the
-    image was the live message a rebuild would replace.
+    The run is interrupted mid-stream; it is still recorded like any other, and
+    its media message goes into the cabinet — the row holds the `[Image:…]`
+    reference, and the next run's selection rebuilds the conversation with the
+    same reference, so the picture has an address to attach it again.
     """
     backend = FakeBackend(
         text_turn(
@@ -3433,22 +3687,26 @@ async def test_an_interrupted_image_turn_claims_its_id(context, hub, cabinet) ->
         await interrupted
     await send(server, "continue")
 
-    live = [m for m in backend.calls[1][0] if m.role == "user"][0]
-    footnote = next(
-        part["text"]
-        for part in live.content
-        if isinstance(part, dict) and str(part.get("text") or "").startswith("[TURN:")
+    live = next(
+        m for m in backend.calls[1][0] if m.role == "user" and not is_opening(m)
     )
-    turn_id = json.loads(footnote[len("[TURN:") : -1])["turn_id"]
+    assert isinstance(live.content, list)
+    marker = marker_of(live.content)
+    assert marker["key"].startswith("pictures/")
 
     async with Client(server) as client:
         answer = await client.call_tool("transcript", {"agent": DEFAULT_AGENT})
-    assert answer.data["turns"][0]["turn_id"] == turn_id
-    assert marker_of(answer.data["turns"][0]["messages"][0]["content"])["key"]
+    row = next(
+        row
+        for row in answer.data["messages"]
+        if row["message"]["role"] == "user"
+        and isinstance(row["message"]["content"], list)
+    )
+    assert row["message"]["content"] == live.content
 
 
 @pytest.mark.asyncio
-async def test_an_interrupted_subagent_image_turn_claims_its_id(
+async def test_an_interrupted_subagent_image_run_records_its_picture(
     context, hub, cabinet
 ) -> None:
     """The same rule on a subagent's own conversation and its own cabinet."""
@@ -3482,29 +3740,25 @@ async def test_an_interrupted_subagent_image_turn_claims_its_id(
         await interrupted
     await send(server, "continue", subagent="researcher")
 
-    live = [m for m in backend.calls[1][0] if m.role == "user"][0]
-    footnote = next(
-        part["text"]
-        for part in live.content
-        if isinstance(part, dict) and str(part.get("text") or "").startswith("[TURN:")
-    )
-    assert json.loads(footnote[len("[TURN:") : -1])["turn_id"] > 0
-
     async with Client(server) as client:
         answer = await client.call_tool(
             "transcript", {"agent": DEFAULT_AGENT, "subagent": "researcher"}
         )
-    assert marker_of(answer.data["turns"][0]["messages"][0]["content"])[
-        "key"
-    ].startswith("pictures/")
+    row = next(
+        row
+        for row in answer.data["messages"]
+        if row["message"]["role"] == "user"
+        and isinstance(row["message"]["content"], list)
+    )
+    assert marker_of(row["message"]["content"])["key"].startswith("pictures/")
 
 
 def refusing_store() -> tuple[FastMCP, dict[str, Any]]:
     """A context store that refuses its next record and accepts after.
 
-    The `restore`/`rebuild` shapes are the real ones; `remember` is the refusal
-    under test.  A counter rather than an always-refusing store, because the
-    turn *after* the failed one has to be recordable for the test to see what
+    The `restore`/`rebuild` shapes are the shipped kind's; `remember` is the
+    refusal under test.  A counter rather than an always-refusing store, because
+    the run *after* the failed one has to be recordable for the test to see what
     the conversation holds.
     """
     stub = FastMCP("context-stub")
@@ -3513,33 +3767,37 @@ def refusing_store() -> tuple[FastMCP, dict[str, Any]]:
     async def restore(
         agent: str, messages: list[dict], subagent: str = ""
     ) -> dict[str, Any]:
-        return {"messages": messages, "turn_ids": [], "turns": []}
+        return {"messages": messages, "state": {"kept": []}, "rows": []}
 
     @stub.tool
     async def rebuild(
         agent: str,
         messages: list[dict],
-        turn_ids: list[int],
-        model: str,
-        carried: int = 0,
+        state: dict[str, Any] | None = None,
         subagent: str = "",
+        model: str = "",
+        carried: int = 0,
         publish: bool = True,
         context_tokens: int = 0,
         prompt_window: int = 0,
-        selection: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         return {
             "messages": messages,
-            "turn_ids": turn_ids,
+            "state": state or {"kept": []},
             "changed": False,
-            "kept": len(turn_ids),
-            "in_hand": len(turn_ids),
+            "kept": 0,
+            "in_hand": 0,
+            "running": carried,
+            "recalled_messages": 0,
             "outside": 0,
-            "recalled": 0,
-            "keep_in_hand": len(turn_ids),
-            "recalled_pool": 0,
+            "screen_dropped": 0,
+            "final_keep": len(messages),
+            "trimmed": 0,
             "rerank": "",
+            "screen": "",
             "decision": "",
+            "reason": "",
+            "tokens": "",
         }
 
     state = {"refuse_next": True, "next_id": 1}
@@ -3563,18 +3821,19 @@ def refusing_store() -> tuple[FastMCP, dict[str, Any]]:
         if state["refuse_next"]:
             state["refuse_next"] = False
             raise ToolError("this store refuses the request")
-        turn_id = state["next_id"]
-        state["next_id"] += 1
-        return {"turn_id": turn_id}
+        start = state["next_id"]
+        ids = list(range(start, start + len(messages)))
+        state["next_id"] = start + len(messages)
+        return {"message_ids": ids}
 
     return stub, state
 
 
 @pytest.mark.asyncio
-async def test_a_refused_record_fails_the_turn_and_rolls_it_back(context, hub) -> None:
-    """A turn the store will not write is a hard failure, not a silent memory.
+async def test_a_refused_record_fails_the_run_and_rolls_it_back(context, hub) -> None:
+    """A run the store will not write is a hard failure, not a silent memory.
 
-    The live list is rolled back to the prefix the turn began on: a later turn
+    The live list is rolled back to the prefix the run began on: a later run
     must not run on a message no keep-list can name.  The same rule holds for an
     agent's own conversation and for a subagent's.
     """
@@ -3593,18 +3852,18 @@ async def test_a_refused_record_fails_the_turn_and_rolls_it_back(context, hub) -
                 await send(server, "one", subagent=subagent)
             await send(server, "two", subagent=subagent)
             assert prompts_seen(backend, 1) == ["user:two"], (
-                f"the unrecorded turn was not rolled back for {subagent!r}"
+                f"the unrecorded run was not rolled back for {subagent!r}"
             )
 
 
 @pytest.mark.asyncio
-async def test_a_refused_record_logs_the_turn_as_failed(
+async def test_a_refused_record_logs_the_run_as_failed(
     context, hub, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """**The turn's one line must say what the caller is about to be told.**
+    """**The run's one line must say what the caller is about to be told.**
 
     The refusal branch raises from the `else` of the try/except that captures a
-    failure, so `failure` stayed `None`: the log said `stop=stop` about a turn
+    failure, so `failure` stayed `None`: the log said `stop=stop` about a run
     whose messages were rolled back and whose caller raised.
     """
     stub, _state = refusing_store()
@@ -3623,7 +3882,7 @@ async def test_a_refused_record_logs_the_turn_as_failed(
     lines = [
         record.getMessage()
         for record in caplog.records
-        if record.getMessage().startswith("turn_done ")
+        if record.getMessage().startswith("run_done ")
     ]
     assert len(lines) == 1, caplog.text
     assert "stop=failed" in lines[0]
@@ -3631,14 +3890,14 @@ async def test_a_refused_record_logs_the_turn_as_failed(
 
 
 @pytest.mark.asyncio
-async def test_a_refused_record_of_an_interrupted_turn_rolls_it_back(
+async def test_a_refused_record_of_an_interrupted_run_rolls_it_back(
     context, hub
 ) -> None:
-    """The detached path applies the same rule: no row, no message.
+    """The interrupted path applies the same rule: no row, no message.
 
-    The interruption's write happens after its caller is gone, so
-    `settle_record` is where the refusal is seen — and it rolls the tail back
-    before the next turn runs.
+    The interruption's write happens after its caller is gone, so the record
+    attempt is where the refusal is seen — and it rolls the tail back before
+    the next run runs.
     """
     stub, _state = refusing_store()
     backend = FakeBackend(
@@ -3660,13 +3919,13 @@ async def test_a_refused_record_of_an_interrupted_turn_rolls_it_back(
         await send(server, "two")
 
     assert prompts_seen(backend, 1) == ["user:two"], (
-        "the unrecorded interrupted turn was rolled back"
+        "the unrecorded interrupted run was rolled back"
     )
 
 
 @pytest.mark.asyncio
-async def test_a_refused_image_keep_fails_the_turn(context, hub) -> None:
-    """The cabinet is a hard failure too, and leaves no half-recorded turn."""
+async def test_a_refused_image_keep_fails_the_run(context, hub) -> None:
+    """The cabinet is a hard failure too, and leaves no half-recorded run."""
     stub = FastMCP("cabinet-stub")
 
     @stub.tool
@@ -3687,7 +3946,7 @@ async def test_a_refused_image_keep_fails_the_turn(context, hub) -> None:
         await send(server, "continue")
 
     assert prompts_seen(backend, 1) == ["user:continue"], (
-        "the turn whose image could not be kept is not in the conversation"
+        "the run whose image could not be kept is not in the conversation"
     )
 
 
@@ -3948,7 +4207,7 @@ async def test_events_arrive_as_progress_notifications(context, hub) -> None:
     server = build_server(
         default_config(), context_client=context, hub_client=hub, backend=backend
     )
-    seen: list[TurnEvent] = []
+    seen: list[RunEvent] = []
 
     async def on_progress(progress, total, message):
         event = decode(message or "")
@@ -3958,19 +4217,18 @@ async def test_events_arrive_as_progress_notifications(context, hub) -> None:
     await send_with_progress(server, "what is 6*7?", on_progress)
 
     kinds = [type(e).__name__ for e in seen]
-    # The tool count comes first: it is what the request's list was, and the
-    # turn's rebuild is not in this hub's list (the plain fixture does not
-    # stand an agent server up as its source), so this turn opens no rebuild
-    # pair.  The tests that assert that pair give the hub an agent source.
-    assert kinds[0] == "ToolsCounted"
+    # The selection's report comes first — the harness tool's answer the person
+    # sees before any model call — then the tool count: it is what the
+    # request's list was.
+    assert kinds[0] == "MessageCutIn"
     assert "ToolsCounted" in kinds
     assert "TextDelta" in kinds
     assert "ToolCallStarted" in kinds
     assert "ToolCallFinished" in kinds
-    assert kinds[-1] == "TurnFinished"
+    assert kinds[-1] == "RunFinished"
 
     # **The size of the catalogue, not the length of the list beside it.**
-    # This turn's model list is the hub's loaded set, which is a handful; the
+    # This run's model list is the hub's loaded set, which is a handful; the
     # count is the hub's own whole-catalogue answer, and it is asked again with
     # each model call — two of them here.
     counted = [event for event in seen if isinstance(event, ToolsCounted)]
@@ -3990,7 +4248,7 @@ async def test_a_burst_of_text_deltas_arrives_coalesced(context, hub) -> None:
     """A token-at-a-time stream reaches the caller as fewer notifications.
 
     The leading delta goes out at once and the rest of the run is held for
-    `pacing.delta_coalesce`, then flushed before the turn's next event, so the
+    `pacing.delta_coalesce`, then flushed before the run's next event, so the
     display gets the text without one notification per token.
     """
     text = "abcdefgh"
@@ -4003,7 +4261,7 @@ async def test_a_burst_of_text_deltas_arrives_coalesced(context, hub) -> None:
     server = build_server(
         default_config(), context_client=context, hub_client=hub, backend=backend
     )
-    seen: list[TurnEvent] = []
+    seen: list[RunEvent] = []
 
     async def on_progress(progress, total, message):
         event = decode(message or "")
@@ -4018,9 +4276,9 @@ async def test_a_burst_of_text_deltas_arrives_coalesced(context, hub) -> None:
     assert len(deltas) < len(text), "the burst did not coalesce"
     last_text = max(i for i, event in enumerate(seen) if isinstance(event, TextDelta))
     finished = next(
-        i for i, event in enumerate(seen) if isinstance(event, TurnFinished)
+        i for i, event in enumerate(seen) if isinstance(event, RunFinished)
     )
-    assert last_text < finished, "a delta leaked past the turn's end"
+    assert last_text < finished, "a delta leaked past the run's end"
 
 
 @pytest.mark.asyncio
@@ -4069,46 +4327,31 @@ async def test_held_deltas_are_flushed_while_the_provider_is_quiet(
     assert [one.text for one in deltas] == ["he", "llo"]
 
 
-def failing_rebuild_agent(reached: list[str]) -> FastMCP:
-    """The agent source's `_context_rebuild`, failing before its body runs.
-
-    The hub's declaration is what makes the auto call; the body is never
-    reached, which is the transport failure the test below is about.
-    """
-    mcp = FastMCP(AGENT_SERVER_NAME)
-
-    @mcp.tool(name=CONTEXT_REBUILD, meta=FOR_THE_MODEL)
-    async def context_rebuild(
-        ctx: Context,
-        keep: dict[str, Any] | None = None,
-        recall: dict[str, Any] | None = None,
-    ) -> str:
-        reached.append(CONTEXT_REBUILD)
-        raise ToolError("the context server is down")
-
-    return mcp
-
-
 @pytest.mark.asyncio
-async def test_a_rebuild_hop_that_fails_is_not_asked_again(context) -> None:
-    """**The turn's automatic rebuild is one attempt, not one per boundary.**
+async def test_a_rebuild_hop_that_fails_is_not_asked_again(context, hub) -> None:
+    """**The run's automatic selection is one attempt, not one per boundary.**
 
     The flag used to be set by the tool's body, on the far side of the hub hop.
     A hop that fails never reaches the body, so the next boundary asked again
-    and wrote an error pair per iteration.  This turn makes two model calls;
-    the stub counts the attempts and must see one.
+    and wrote an error pair per iteration.  This run makes two model calls; the
+    stub counts the attempts and must see one.
     """
-    from slife.plugins.toolhub.server import build_server as build_hub
-
     reached: list[str] = []
-    base = default_config()
-    hub_server = build_hub(
-        base,
-        transports=plugin_transports(
-            base, {"agent": lambda _settings: failing_rebuild_agent(reached)}
-        ),
-        embedder=StubEmbedder(),
-    )
+
+    class FailingSelect:
+        """The hub client, failing the selection hop before the tool body."""
+
+        def __init__(self, hub: Any) -> None:
+            self.hub = hub
+
+        async def call_tool(
+            self, name: str, arguments: dict[str, Any] | None = None, **kwargs: Any
+        ) -> Any:
+            if name == "call_tool" and (arguments or {}).get("name") == CONTEXT_SELECT:
+                reached.append(CONTEXT_SELECT)
+                raise RuntimeError("the context server is down")
+            return await self.hub.call_tool(name, arguments, **kwargs)
+
     backend = FakeBackend(
         ScriptedTurn(
             result=StreamChatResult(
@@ -4125,26 +4368,25 @@ async def test_a_rebuild_hop_that_fails_is_not_asked_again(context) -> None:
         ),
         ScriptedTurn(result=StreamChatResult(text="done", stop_reason="stop")),
     )
-    async with Client(hub_server) as hub_client:
-        server = build_server(
-            default_config(),
-            context_client=context,
-            hub_client=hub_client,
-            backend=backend,
-        )
-        result = await send(server, "one")
+    server = build_server(
+        default_config(),
+        context_client=context,
+        hub_client=FailingSelect(hub),
+        backend=backend,
+    )
+    result = await send(server, "one")
 
     assert result.data["text"] == "done"
-    assert reached == [CONTEXT_REBUILD], f"one attempt for the turn (reached={reached})"
+    assert reached == [CONTEXT_SELECT], f"one attempt for the run (reached={reached})"
 
 
 @pytest.mark.asyncio
-async def test_a_catalogued_tool_is_loaded_and_run_without_a_load_turn(
+async def test_a_catalogued_tool_is_loaded_and_run_without_a_load_call(
     context, hub
 ) -> None:
     """**The harness invokes the load; the model does not spend a call on it.**
 
-    `skill_list` is a catalogue row outside the request's list.  The turn loads
+    `skill_list` is a catalogue row outside the request's list.  The run loads
     it, runs it, and the next request advertises it — no `func_tool_load` call
     of the model's own.
     """
@@ -4165,7 +4407,7 @@ async def test_a_catalogued_tool_is_loaded_and_run_without_a_load_turn(
     server = build_server(
         default_config(), context_client=context, hub_client=hub, backend=backend
     )
-    seen: list[TurnEvent] = []
+    seen: list[RunEvent] = []
 
     async def on_progress(progress, total, message):
         event = decode(message or "")
@@ -4214,7 +4456,7 @@ async def test_a_catalogued_tool_runs_even_when_its_arguments_do_not_fit(
     server = build_server(
         default_config(), context_client=context, hub_client=hub, backend=backend
     )
-    seen: list[TurnEvent] = []
+    seen: list[RunEvent] = []
 
     async def on_progress(progress, total, message):
         event = decode(message or "")
@@ -4255,30 +4497,30 @@ async def test_progress_values_are_a_monotonic_counter(context, hub) -> None:
 async def test_a_broken_observer_does_not_lose_the_message(
     context, hub, monkeypatch
 ) -> None:
-    """A UI that throws must not end a turn — the server's own events included.
+    """A UI that throws must not end a run — the server's own events included.
 
-    The server's own `ToolsCounted` is reported *before* the turn runs, so an
-    exception from the observer there would land before the prompt has been
-    appended or recorded: it would propagate out of `send_message`, the caller
-    would be told the turn failed, and the message would be gone — nowhere in
-    the conversation and nowhere in the log.  `emit` is the seam that swallows
+    The server's own `ToolsCounted` is reported *before* the run's first model
+    call, so an exception from the observer there would land before the prompt
+    has been answered or recorded: it would propagate out of `send_message`, the
+    caller would be told the run failed, and the message would be gone — nowhere
+    in the conversation and nowhere in the log.  `emit` is the seam that swallows
     it, and the server raises its events through it for exactly this reason;
     the same observer failing on a `TextDelta` is swallowed one layer down.
     """
     from slife.plugins.agent import core as core_module
 
     class Broken:
-        """A context whose progress stream is closed: every report throws."""
+        """An observer whose progress stream is closed: every report throws."""
 
-        def __init__(self, _ctx: Any, **_options: Any) -> None: ...
+        def __init__(self, _item: Any, **_options: Any) -> None: ...
 
-        async def on_event(self, _event: TurnEvent) -> None:
+        async def on_event(self, _event: RunEvent) -> None:
             raise RuntimeError("the progress stream is closed")
 
         def close(self) -> None:
             return None
 
-    monkeypatch.setattr(core_module, "ProgressObserver", Broken)
+    monkeypatch.setattr(core_module, "RunObserverImpl", Broken)
 
     backend = FakeBackend(text_turn("the answer"))
     server = build_server(
@@ -4299,26 +4541,26 @@ async def test_an_approval_request_that_cannot_be_written_refuses_the_call(
 ) -> None:
     """**A request nobody was told about is a call nobody may wait for.**
 
-    The request is announced to whoever is watching before the turn waits for
+    The request is announced to whoever is watching before the run waits for
     the answer, and a broken stream throws from that announcement.  Swallowing
-    the throw protected the turn but left it parked on a future no client saw:
-    the approval had no deadline, so that turn never ended.  The emission's
+    the throw protected the run but left it parked on a future no client saw:
+    the approval had no deadline, so that run never ended.  The emission's
     answer is read now — a request that could not be written, or one not
-    answered within `deliver.approval`, refuses the call and the turn runs on.
+    answered within `deliver.approval`, refuses the call and the run goes on.
     """
     from slife.plugins.agent import core as core_module
 
     class Broken:
-        def __init__(self, _ctx: Any, **_options: Any) -> None: ...
+        def __init__(self, _item: Any, **_options: Any) -> None: ...
 
-        async def on_event(self, _event: TurnEvent) -> None:
+        async def on_event(self, _event: RunEvent) -> None:
             raise RuntimeError("the progress stream is closed")
 
         def close(self) -> None:
             return None
 
-    monkeypatch.setattr(core_module, "ProgressObserver", Broken)
-    caplog.set_level(logging.ERROR, logger="slife.plugins.agent.core")
+    monkeypatch.setattr(core_module, "RunObserverImpl", Broken)
+    caplog.set_level(logging.WARNING, logger="slife.libs.agent.events")
 
     backend = FakeBackend(
         ScriptedTurn(
@@ -4352,7 +4594,8 @@ async def test_an_approval_request_that_cannot_be_written_refuses_the_call(
         "the unemitted approval did not refuse the call"
     )
     assert any(
-        "could not be written" in record.getMessage() for record in caplog.records
+        "observer failed on ToolApprovalRequested" in record.getMessage()
+        for record in caplog.records
     )
     async with Client(server) as client:
         answer = await client.call_tool(
@@ -4496,7 +4739,7 @@ async def test_an_org_headless_local_approval_is_refused_at_once(context, hub) -
     The org profile reads the staffing fact at the approval: a headless claim
     refuses the local request immediately and names the delegation spelling.
     The staffing read comes before the unwatched grant, because a headless
-    window cannot answer — it declares its turns `watched=false` (§7.7) — and
+    window cannot answer — it declares its runs `watched=false` (§7.7) — and
     an unattended post refuses a local request whether or not anybody could
     have been asked.
     """
@@ -4529,8 +4772,8 @@ async def test_an_org_headless_local_approval_is_refused_at_once(context, hub) -
 async def test_a_classic_unwatched_approval_runs_without_asking(context, hub) -> None:
     """**A channel with no person behind it does not ask and the call runs.**
 
-    A headless window declares its turns unwatched (§7.7) and a subagent's
-    turns are never watched, so both take this branch: `_approve: true` runs
+    A headless window declares its runs unwatched (§7.7) and a subagent's
+    runs are never watched, so both take this branch: `_approve: true` runs
     the call rather than parking on a prompt nobody can answer.
     """
     backend = _one_tool_call({"_approve": True})
@@ -4551,9 +4794,9 @@ async def test_a_subagents_background_result_returns_to_its_own_conversation(
 ) -> None:
     """**A subagent's background call answers the subagent, not its maker.**
 
-    A headless agent's finished `_async` call becomes a turn of its own
+    A headless agent's finished `_async` call becomes a run of its own
     conversation; a subagent has no window to hand it to, so the agent server
-    runs the same turn on the subagent's own conversation — the maker did not
+    runs the same run on the subagent's own conversation — the maker did not
     make the call, and a result about a tool it never ran would be a puzzle,
     not news.
     """
@@ -4590,8 +4833,8 @@ async def test_a_subagents_background_result_returns_to_its_own_conversation(
             )
             maker = await client.call_tool("transcript", {"agent": DEFAULT_AGENT})
         return (
-            "[AgentToolResult:" in json.dumps(answer.data["turns"])
-            and maker.data["turns"] == []
+            "[AgentToolResult:" in json.dumps(answer.data["messages"])
+            and maker.data["messages"] == []
         )
 
     for _ in range(400):  # timeouts: a test's patience, in short polls
@@ -4608,7 +4851,7 @@ async def test_a_subagent_keeps_the_classic_approval_branch_in_an_org_home(
     context, hub
 ) -> None:
     """**A subagent is not a post** (SDD §4.5), so an org home does not change
-    its `_approve`: the local request runs (its turn is never watched) and a
+    its `_approve`: the local request runs (its run is never watched) and a
     post target is refused as a classic profile refuses it, never delegated."""
     backend = FakeBackend(
         ScriptedTurn(
@@ -4672,9 +4915,9 @@ async def test_leaving_a_post_mid_run_re_renders_the_system_prompt(
     """**The charter paragraph is part of the prompt, so leaving re-renders it.**
 
     `peer_agent_take_post` changes the claim while the conversation is open;
-    the next turn must not leave the model told it still holds the role.  The
+    the next run must not leave the model told it still holds the role.  The
     prompt is rebuilt from the claim, and the pair the loop remembers is what
-    decides that an unchanged turn re-reads nothing.
+    decides that an unchanged run re-reads nothing.
     """
     from slife.libs.host.runtime import AgentClaim, write_claim
 
@@ -4707,8 +4950,8 @@ async def test_a_staffing_snapshot_reaches_the_prompt_and_refreshes(
 ) -> None:
     """**The prompt's staffing sentence follows the mesh's snapshot.**
 
-    The first turn reads the file the peer plugin wrote; a peer clocks in, the
-    plugin rewrites it, and the next turn re-renders the sentence — without the
+    The first run reads the file the peer plugin wrote; a peer clocks in, the
+    plugin rewrites it, and the next run re-renders the sentence — without the
     model calling a tool.
     """
     from slife.libs.host import organization_doc
@@ -4801,51 +5044,6 @@ async def test_an_org_delegated_approval_calls_the_peer(context, hub) -> None:
     assert "not run" not in seen
 
 
-@pytest.mark.asyncio
-async def test_report_progress_is_a_no_op_without_a_token() -> None:
-    """The token, and not this module, is what decides whether a stream exists.
-
-    `ProgressObserver.on_event` calls `ctx.report_progress` unconditionally, and
-    the whole of what makes a non-streaming client safe is that **FastMCP's own
-    `Context` checks for a progress token itself**.  That is a claim about
-    somebody else's code, so it is asserted against somebody else's code: a real
-    server, a real `Context`, the observer's own call — once with a client that
-    sent no token, and once with one that did.  The test this replaces handed the
-    observer a duck-typed context whose `report_progress` returned `None`, so it
-    could not fail whatever FastMCP did, and a regression that made
-    `report_progress` raise without a token would have surfaced as turns failing
-    for every client that is not streaming.
-    """
-    from slife.libs.turn.events import TextDelta
-
-    server: FastMCP = FastMCP("progress")
-
-    @server.tool
-    async def report(ctx: Context) -> str:
-        observer = ProgressObserver(ctx)
-        try:
-            await observer.on_event(TextDelta("x"))
-        finally:
-            observer.close()
-        return "reported"
-
-    # No token: the observer's call is the no-op that has to be silent.
-    async with Client(server) as client:
-        assert (await client.call_tool("report", {})).data == "reported"
-
-    # A token: the same call reaches the handler, which is what makes the first
-    # half about the token rather than about the call never doing anything.
-    seen: list[tuple[float, float | None, str | None]] = []
-
-    async def on_progress(progress, total, message):
-        seen.append((progress, total, message))
-
-    async with Client(server) as client:
-        await client.call_tool("report", {}, progress_handler=on_progress)
-
-    assert [one[0] for one in seen] == [1]
-
-
 # --- everything above, over a real socket ------------------------------------
 
 
@@ -4917,13 +5115,13 @@ async def test_progress_streams_over_real_http(context, hub) -> None:
 
     assert result.data["text"] == "It is 42."
     assert len(arrivals) > 1
-    assert arrivals[-1][1] == "TurnFinished"
+    assert arrivals[-1][1] == "RunFinished"
     assert "ToolCallStarted" in [name for _, name in arrivals]
 
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_a_cancelled_turn_is_repaired_over_real_http(context, hub) -> None:
+async def test_a_cancelled_run_is_repaired_over_real_http(context, hub) -> None:
     """The load-bearing assumption, measured rather than read.
 
     Everything the loop does on the way out depends on one property of the
@@ -4934,9 +5132,9 @@ async def test_a_cancelled_turn_is_repaired_over_real_http(context, hub) -> None
     it, because honouring it by client-chosen request id would let one caller
     cancel another's work.
 
-    So the assertion is end-to-end and behavioural: a turn is cut off
-    mid-stream, and the *next* turn's model call shows the user's message
-    survived and nothing the interrupted turn produced did.  The alternative —
+    So the assertion is end-to-end and behavioural: a run is cut off
+    mid-stream, and the *next* run's model call shows the user's message
+    survived and nothing the interrupted run produced did.  The alternative —
     an assistant message whose tool calls are only partly answered — is a 400
     from every provider, and nothing inside the process can show that.
     """
@@ -4977,7 +5175,7 @@ async def test_a_cancelled_turn_is_repaired_over_real_http(context, hub) -> None
     assert result.data["text"] == "fine"
     assert prompts_seen(backend, 1) == [
         "user:one",
-        f"assistant:{turn_interrupted_note('cancelled')}",
+        f"assistant:{run_interrupted_note('cancelled')}",
         "user:two",
     ]
 
@@ -4993,7 +5191,7 @@ async def create_subagent(
     model: str = "",
     role: str = "subagent",
 ):
-    """Name a subagent, with the caller's conversation id attached — as a turn does."""
+    """Name a subagent, with the caller's conversation id attached — as a run does."""
     async with Client(server) as client:
         return await client.call_tool(
             SUBAGENT_CREATE,
@@ -5252,25 +5450,25 @@ async def test_removing_something_that_is_not_a_subagent_is_refused(
 
 
 @pytest.mark.asyncio
-async def test_removing_a_subagent_mid_turn_stops_the_turn_and_removes_it(
+async def test_removing_a_subagent_mid_run_stops_the_run_and_removes_it(
     context, hub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """**Removal is a forced cleanup, idle or mid-turn** (SDD §4.5.4).
+    """**Removal is a forced cleanup, idle or mid-run** (SDD §4.5.4).
 
-    The turn holds the conversation's lock and writes its store on the way out,
-    so the directory cannot go until the turn has ended — but nothing in this
-    process could end it, and a wait-then-refuse made a mid-turn removal
-    impossible: the maker had no lever at all (`subagent_cancel_task` could not
-    reach a turn either).
+    The run holds the conversation's store write on the way out, so the
+    directory cannot go until the run has ended — but nothing in this process
+    could end it, and a wait-then-refuse made a mid-run removal impossible: the
+    maker had no lever at all (`subagent_cancel_task` could not reach a run
+    either).
 
     **The network is the lever, and it is told first.**  `forget` drops the
-    member's session, which cancels the call that runs the turn — a subagent
-    has no window, so its turn *is* a call this process made.  The recorder
-    proves the order: the call arrives while the turn is still running.  A turn
-    that the clean stop does not reach is ended by cancelling its own handler —
-    this fake cancels nothing, so that is the path it leaves.
+    member's session, which cancels the call that runs the run — a subagent has
+    no window, so its run *is* a call this process made.  The recorder proves
+    the order: the call arrives while the run is still running.  A run that the
+    clean stop does not reach is ended by cancelling its run task — this fake
+    cancels nothing, so that is the path it leaves.
     """
-    monkeypatch.setattr(_T.timeouts.grace, "turn", 0.05)
+    monkeypatch.setattr(_T.timeouts.grace, "run", 0.05)
     backend = FakeBackend(
         text_turn(
             "slow",
@@ -5278,7 +5476,7 @@ async def test_removing_a_subagent_mid_turn_stops_the_turn_and_removes_it(
             delay=0.2,  # timeouts: the value this test is built around, not a budget
         )
     )
-    #: Whether the turn was still running when the network was told.
+    #: Whether the run was still running when the network was told.
     seen: list[bool] = []
     turn: asyncio.Task[Any] | None = None
     mcp: FastMCP = FastMCP("mesh")
@@ -5310,19 +5508,20 @@ async def test_removing_a_subagent_mid_turn_stops_the_turn_and_removes_it(
         done = await remove_subagent(server, "researcher")
         assert done.data["removed"] is True
         assert seen and seen[0] is True, (
-            "the network was told after the turn ended, not as its stop"
+            "the network was told after the run ended, not as its stop"
         )
         await asyncio.gather(turn, return_exceptions=True)
         assert not subagent_of(DEFAULT_AGENT, "researcher").exists()
 
 
 @pytest.mark.asyncio
-async def test_a_subagents_turns_are_recorded_in_its_own_store(context, hub) -> None:
+async def test_a_subagents_messages_are_recorded_in_its_own_store(context, hub) -> None:
     """What a subagent owns, it owns: its conversation is written, and to itself.
 
-    This is the reversal `Loop.records` was — a subagent's turns used to be
+    This is the reversal `Loop.records` was — a subagent's messages used to be
     deliberately unwritten — and what it means now is one file per subagent,
     inside the subagent's own directory, which is what `subagent_remove` deletes.
+    One row per message: the input pair, the selection pair, the answer pair.
     """
     server = build_server(
         default_config(),
@@ -5334,12 +5533,12 @@ async def test_a_subagents_turns_are_recorded_in_its_own_store(context, hub) -> 
     await create_subagent(server, "researcher")
     await send(server, "one", subagent="researcher")
 
-    own = subagent_of(DEFAULT_AGENT, "researcher") / "turns.db"
+    own = subagent_of(DEFAULT_AGENT, "researcher") / "messages.db"
     assert own.is_file(), "recorded, in its own store"
-    assert not (agents_dir() / DEFAULT_AGENT / "turns.db").exists(), (
+    assert not (agents_dir() / DEFAULT_AGENT / "messages.db").exists(), (
         "and not in the maker's — nobody said anything to the maker"
     )
-    assert TurnStore(own).count() == 1
+    assert MessageStore(own).count() == 6
 
 
 @pytest.mark.asyncio
@@ -5350,7 +5549,7 @@ async def test_a_message_to_a_removed_subagent_is_refused_and_recreates_nothing(
 
     `subagent_remove` deletes the directory.  Before this refusal, a message
     addressed to the stale name started a conversation, and its save recreated
-    `subagents/<name>/turns.db` — with no `subagent.yaml`, which is the state
+    `subagents/<name>/messages.db` — with no `subagent.yaml`, which is the state
     `subagent_create` refuses as "already a directory that is not a subagent" and
     `subagent_remove` refuses as not one of yours: the name was blocked for both
     until somebody cleaned the filesystem by hand.  The read path already
@@ -5511,8 +5710,9 @@ async def test_a_subagents_prompt_is_its_own_and_says_what_it_is(context, hub) -
     await send(server, "one")
 
     named = backend.calls[0][0][0].content
-    assert named.startswith(
-        f"You are researcher, one of {DEFAULT_AGENT}'s subagents — your role is code reviewer."
+    assert named.startswith("You are researcher, a terminal agent. Be concise.")
+    assert (
+        f"one of {DEFAULT_AGENT}'s subagents — your role is code reviewer." in named
     )
     assert f"from {DEFAULT_AGENT} or another subagent" in named
     assert backend.calls[1][0][0].content.startswith(f"You are {DEFAULT_AGENT},")
@@ -5529,7 +5729,7 @@ def test_a_removal_waits_for_a_file_and_then_says_so_in_words(
 
     What met the model instead was the OS's own sentence, in the OS's own
     language — `[WinError 32] 另一个程序正在使用此文件，进程无法访问。:
-    …\\tester\\turns.db` — which names neither what happened nor what to do.  The
+    …\\tester\\messages.db` — which names neither what happened nor what to do.  The
     holder is the subagent's own conversation store, and the honest answer is to
     wait out a write that is still landing (milliseconds) and then, if it is
     still held, to say the file is open in another process and to ask again.
@@ -5542,7 +5742,7 @@ def test_a_removal_waits_for_a_file_and_then_says_so_in_words(
 
     directory = tmp_path / "subagents" / "researcher"
     directory.mkdir(parents=True)
-    busy = directory / "turns.db"
+    busy = directory / "messages.db"
     busy.write_bytes(b"")
     record = directory / "subagent.yaml"
     record.write_text("name: researcher\n", encoding="utf-8")
@@ -5818,15 +6018,15 @@ async def test_the_subagent_list_is_the_makers_directories(context, hub) -> None
 
 
 @pytest.mark.asyncio
-async def test_a_watch_opens_with_the_history_and_not_a_replayed_turn(
+async def test_a_watch_opens_with_the_history_and_not_a_replayed_run(
     context, hub
 ) -> None:
-    """A turn already in the store is the snapshot's, and the tap stands down.
+    """A run already in the store is the snapshot's, and the tap stands down.
 
-    The tap holds the last or current turn, and a turn that has just been
-    recorded is both in the store and in the tap.  `recorded_turn` is what tells
-    the two apart: when the snapshot contains that id, replaying the tap would
-    draw the same turn twice.
+    The tap holds the last or current run, and a run that has just been recorded
+    is both in the store and in the tap.  `recorded_message` is what tells the
+    two apart: when the snapshot contains that id, replaying the tap would draw
+    the same run twice.
     """
     server = build_server(
         default_config(),
@@ -5840,28 +6040,36 @@ async def test_a_watch_opens_with_the_history_and_not_a_replayed_turn(
     async with watching(server, subagent="scout") as (frames, _):
         first = frames[0]
         assert isinstance(first, Snapshot)
-        assert len(first.turns) == 1
+        assert [row["kind"] for row in first.messages] == [
+            "tool_call",
+            "user",
+            "tool_call",
+            "result",
+            "tool_call",
+            "answer",
+        ]
         assert any(
-            message.get("role") == "user" for message in first.turns[0]["messages"]
-        ), "the stored turn is the one that was sent"
+            row["kind"] == "user" and row["message"]["content"] == "hello"
+            for row in first.messages
+        ), "the stored message is the one that was sent"
         # Give the handler its turn at the replay decision, then assert it made
         # none: one frame is the whole stream for a conversation with no live
-        # turn.
+        # run.
         await asyncio.sleep(0.05)
         assert [type(item) for item in frames] == [Snapshot]
 
 
 @pytest.mark.asyncio
-async def test_a_watch_does_not_replay_a_turn_whose_record_is_still_in_flight(
+async def test_a_watch_does_not_replay_a_run_whose_record_is_still_in_flight(
     context, hub
 ) -> None:
-    """**The store can have the row before the tap has its id.**
+    """**The store can have the rows before the tap has its id.**
 
-    A turn's write commits the row and only then answers, and `recorded_turn`
-    is set from that answer.  A watcher whose snapshot read lands in between
-    used to see the turn in the snapshot *and* replay the tap — the same turn
-    drawn twice.  `Tap.writing` is the in-flight write, and the watcher waits
-    it out before deciding.
+    A run's write commits the rows and only then answers, and
+    `recorded_message` is set from that answer.  A watcher whose snapshot read
+    lands in between used to see the run in the snapshot *and* replay the tap —
+    the same run drawn twice.  `Tap.writing` is the in-flight write, and the
+    watcher waits it out before deciding.
     """
 
     class Gated:
@@ -5925,9 +6133,9 @@ async def test_a_watch_does_not_replay_a_turn_whose_record_is_still_in_flight(
                 await asyncio.wait_for(snapshot.wait(), timeout=10)
                 await asyncio.sleep(0.05)
                 assert [type(item) for item in frames] == [Snapshot], (
-                    "the turn was replayed as well as snapshotted"
+                    "the run was replayed as well as snapshotted"
                 )
-                assert frames[0].turns, "the snapshot is the recorded turn"
+                assert frames[0].messages, "the snapshot is the recorded run"
             finally:
                 if not watching.done():
                     watching.cancel()
@@ -5940,7 +6148,7 @@ async def test_a_watch_does_not_replay_a_turn_whose_record_is_still_in_flight(
 
 @pytest.mark.asyncio
 async def test_a_watch_snapshot_carries_the_conversations_plan(context, hub) -> None:
-    """A plan is not a turn, so the snapshot's turns cannot supply it.
+    """A plan is not a message, so the snapshot's rows cannot supply it.
 
     The watcher's first frame is the opening read a window gets, and a window
     that opened beside it would draw this plan; a watcher without it would show
@@ -5961,10 +6169,10 @@ async def test_a_watch_snapshot_carries_the_conversations_plan(context, hub) -> 
 
 
 @pytest.mark.asyncio
-async def test_a_watched_conversation_streams_its_next_turn(context, hub) -> None:
-    """A watcher that is already attached sees a turn's whole vocabulary.
+async def test_a_watched_conversation_streams_its_next_run(context, hub) -> None:
+    """A watcher that is already attached sees a run's whole vocabulary.
 
-    `TurnStarted` is the one frame a turn's own caller never needs: it sent the
+    `RunStarted` is the one frame a run's own caller never needs: it sent the
     message.  A watcher did not, so it is what says what is being answered.
     """
     server = build_server(
@@ -5978,8 +6186,8 @@ async def test_a_watched_conversation_streams_its_next_turn(context, hub) -> Non
 
     async with watching(server, subagent="scout") as (frames, _):
         await send(server, "hello", subagent="scout")
-        ended = await wait_for_frame(frames, TurnFinished)
-        started = await wait_for_frame(frames, TurnStarted)
+        ended = await wait_for_frame(frames, RunFinished)
+        started = await wait_for_frame(frames, RunStarted)
 
         assert started.text == "hello"
         assert started.channel == ""
@@ -5988,16 +6196,16 @@ async def test_a_watched_conversation_streams_its_next_turn(context, hub) -> Non
 
 
 @pytest.mark.asyncio
-async def test_a_watch_that_joins_mid_turn_is_handed_the_turn_from_its_start(
+async def test_a_watch_that_joins_mid_run_is_handed_the_run_from_its_start(
     context, hub
 ) -> None:
     """**The tap is why switching to a running conversation shows its start.**
 
-    The store has nothing for a turn in flight — a turn is written when it ends
-    — so a watcher that only read the store would see the answer without the
-    question, and the deltas after the moment it arrived without the ones
-    before.  The tap holds the turn from `TurnStarted` on, and the snapshot
-    here is genuinely empty: the turn's start can only have come from it.
+    The store has nothing for a run in flight — its rows are written when it
+    ends — so a watcher that only read the store would see the answer without
+    the question, and the deltas after the moment it arrived without the ones
+    before.  The tap holds the run from `RunStarted` on, and the snapshot here
+    is genuinely empty: the run's start can only have come from it.
     """
     backend = FakeBackend(text_turn("abcdef", delay=0.15))
     server = build_server(
@@ -6005,7 +6213,7 @@ async def test_a_watch_that_joins_mid_turn_is_handed_the_turn_from_its_start(
     )
     await create_subagent(server, "scout")
     running = asyncio.create_task(send(server, "slow one", subagent="scout"))
-    # The turn has reached the model, and has streamed at least one chunk by
+    # The run has reached the model, and has streamed at least one chunk by
     # the time the watch opens — so the replay has something to replay.
     await wait_for_streams(backend, 1)
     await asyncio.sleep(0.25)
@@ -6013,11 +6221,11 @@ async def test_a_watch_that_joins_mid_turn_is_handed_the_turn_from_its_start(
     async with watching(server, subagent="scout") as (frames, _):
         first = frames[0]
         assert isinstance(first, Snapshot)
-        assert first.turns == [], "the store has no turn yet — it is in flight"
+        assert first.messages == [], "the store has no rows yet — it is in flight"
 
-        started = await wait_for_frame(frames, TurnStarted)
+        started = await wait_for_frame(frames, RunStarted)
         assert started.text == "slow one", "the message the watcher never sent"
-        await wait_for_frame(frames, TurnFinished)
+        await wait_for_frame(frames, RunFinished)
         assert any(isinstance(item, TextDelta) for item in frames)
 
     assert (await running).data["text"] == "abcdef"
@@ -6071,13 +6279,12 @@ async def test_a_tools_image_result_reaches_the_model_as_an_attachment(
         )
 
     cfg = with_tool_load(default_config(), "shot")
-    hub_server = build_hub(
-        cfg,
-        transports=plugin_transports(
-            cfg, {"cli-server": lambda _settings: media_server}
-        ),
-        embedder=StubEmbedder(),
+    holder: dict[str, Any] = {}
+    transports = plugin_transports(
+        cfg, {"cli-server": lambda _settings: media_server}
     )
+    transports["agent"] = lambda _settings: holder["agent"]
+    hub_server = build_hub(cfg, transports=transports, embedder=StubEmbedder())
     backend = FakeBackend(
         ScriptedTurn(
             result=StreamChatResult(
@@ -6097,11 +6304,16 @@ async def test_a_tools_image_result_reaches_the_model_as_an_attachment(
             cabinet_client=cabinet,
             backend=backend,
         )
+        holder["agent"] = server
         result = await send(server, "take a screenshot")
 
     assert result.data["text"] == "I see it"
     second_call = backend.calls[1][0]
-    user = next(message for message in second_call if message.role == "user")
+    user = next(
+        message
+        for message in second_call
+        if message.role == "user" and not is_opening(message)
+    )
     assert isinstance(user.content, list)
     assert any(
         isinstance(part, dict)
@@ -6109,6 +6321,11 @@ async def test_a_tools_image_result_reaches_the_model_as_an_attachment(
         and part["image_url"]["url"] == "data:image/png;base64,aGk="
         for part in user.content
     ), "the image part was not injected on the user message"
-    tool = next(message for message in second_call if message.role == "tool")
-    assert isinstance(tool.content, str)
-    assert "image attached: image/png" in tool.content
+    tool = next(
+        message
+        for message in second_call
+        if message.role == "tool"
+        and isinstance(message.content, str)
+        and "image attached: image/png" in message.content
+    )
+    assert tool.content

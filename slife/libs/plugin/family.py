@@ -173,7 +173,7 @@ class Link:
         self.rows: list[dict[str, Any]] | None = None
         #: **One edit or teardown at a time.**  Two management calls for one
         #: entry are two conversations on a shared plugin — an `mcp_set` from a
-        #: turn and one from a task — and `reconfigure` is a read (the current
+        #: run and one from a task — and `reconfigure` is a read (the current
         #: connection), an await (`close`), and a write (the new one).  Two that
         #: interleave both read the same old connection and both replace it, so
         #: one of the two replacements is dropped without its `close` ever being
@@ -278,7 +278,7 @@ class Link:
         answers puts back what an older verdict left `error`, and that is the one
         path the merge has for re-enabling a row (`ToolStore._plan`'s
         `reconnected`).  A row stating a verdict of its own would take that
-        decision away from the runtime and turn it into an "update" — what
+        decision away from the runtime and run it into an "update" — what
         marking every row `error` at boot and writing it straight back would look
         like in the log.  Neither document family can do this: a skill
         and a `cli:` entry have no connection whose state a verdict could come
@@ -757,7 +757,7 @@ class Family:
         """The `list_sources` payload: everything this family holds.
 
         **The wait is bounded and only for attempts already begun**, which is
-        what keeps this from being the thing that holds a turn open: a server
+        what keeps this from being the thing that holds a run open: a server
         that started with this process has had the whole of its own start-up to
         answer by now, and one that has not is declared as not up yet rather than
         waited for.
@@ -812,7 +812,7 @@ class Family:
         if not one.settings.enabled:
             return CallAnswer(
                 f"{source!r} is switched off, so nothing was run. Its "
-                f"`{words.enable_tool}` tool turns it on.",
+                f"`{words.enable_tool}` tool runs it on.",
                 False,
             )
         return await one.call_result(tool, arguments, meta)
@@ -1424,7 +1424,7 @@ class Homes[T]:
     nobody asked for.  **A start in a home counts as that ask**, and is the
     commonest one there is — the client makes it before it opens a window
     (`slife._open_catalogue`) — so a home an agent has been started in is built
-    then rather than at its first turn.
+    then rather than at its first run.
 
     `build` is what to make, and **`source` decides which config it is made
     from**: the home's own file in production, the one a caller injected in a
@@ -1518,7 +1518,7 @@ def build_document_server(
     `entries` is the config's own mapping for that section, taken from the
     config of the call that first needed it (a function, for the reason
     `build_family_server` gives: the section belongs to a home), and copied into
-    a mirror **one per home** (`Homes`); `rows` turns a mirror into catalogue
+    a mirror **one per home** (`Homes`); `rows` runs a mirror into catalogue
     rows, which is the one thing a family cannot share because a playbook's row
     *is* its document and a command's is its invocation.  The mirror is
     **re-read from the config on every `list_sources`**, because the file is

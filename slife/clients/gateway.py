@@ -99,12 +99,12 @@ from mcp import ConnectionClosedError
 
 import slife.helpers.timeouts as _T
 from slife.clients.toolclient import SEPARATOR
+from slife.libs.agent.attachments import media_item
 from slife.libs.host.config import ToolServerSettings
 from slife.libs.host.runtime import entry_log_path, truncate_if_huge
 from slife.libs.plugin.audience import with_home
 from slife.libs.plugin.protocol import identity_mismatch
 from slife.libs.plugin.vocabulary import BLOCKING_META_KEY, SURFACE_META_KEY
-from slife.libs.turn.attachments import media_item
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +139,7 @@ def sanitise(part: str) -> str:
 
     Providers restrict tool names to letters, digits, underscore and hyphen, and
     reject the whole request over one that is not — so a single server tool
-    called `read.file` would otherwise 400 every turn of every conversation, with
+    called `read.file` would otherwise 400 every run of every conversation, with
     a message about the tool list that names no server.  Replacing the character
     is the cheap half of the fix; the other half is that the server's own name is
     kept beside it (`UpstreamTool.tool`), because this one can no longer be used
@@ -266,7 +266,7 @@ def make_client(transport: Any, handler: MessageHandler) -> Client:
     initialize handshake, which is this module's own await rather than anybody's
     call.
 
-    `timeout` is deliberately *not* set.  FastMCP turns it into the session's
+    `timeout` is deliberately *not* set.  FastMCP runs it into the session's
     `read_timeout_seconds`, which the SDK applies as a **total deadline on every
     request made over that connection** — so the connect budget would become a
     cap on every tool call to somebody else's server, whatever the caller had
@@ -500,7 +500,7 @@ class Connection:
     again.
 
     Everything here is safe to call concurrently: a caller asks for a tool list
-    while a turn that is already running is calling a tool.
+    while a run that is already running is calling a tool.
     """
 
     def __init__(
@@ -875,7 +875,7 @@ class Connection:
         detail.
 
         **And it schedules the next attempt** when this link retries at all:
-        `pacing.connect_retry` turns the run of failures into a pause, and an
+        `pacing.connect_retry` runs the run of failures into a pause, and an
         ask inside it is answered from what is already known rather than
         starting another cold connect.  `attempts` and `retry_in` are that
         fact; a success is what clears it (`_refresh`).
@@ -957,7 +957,7 @@ class Connection:
         the next ask, at the cost of one call answered with the failure.
 
         **No clock lives here**, which is the other half of the same rule: the
-        caller that gave up cancels this call (`slife.libs.turn.loop`'s `_timeout`, or the
+        caller that gave up cancels this call (`slife.libs.agent.loop`'s `_timeout`, or the
         tool's own declared deadline), and a cancellation is not a failure that
         this method is entitled to answer for.
 

@@ -40,9 +40,9 @@ from typing import Any, Protocol
 import httpx2
 
 import slife.helpers.timeouts as _T
+from slife.libs.agent.attachments import MEDIA_TYPES
 from slife.libs.host.config import unresolved_reference
 from slife.libs.host.paths import work_dir
-from slife.libs.turn.attachments import MEDIA_TYPES
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +128,7 @@ def _decoded(encoded: Any, field: str) -> bytes:
     not base64, and `TypeError` for a field that is not a string at all.  Both
     are the far end answering with something malformed rather than this
     process's fault, which is the same class of answer `_json_object` exists to
-    turn into a sentence one function up: a truncated `b64_json` left the model
+    run into a sentence one function up: a truncated `b64_json` left the model
     with a raw traceback and the plugin's own wording nowhere.
 
     `field` is the vendor's own name for what it sent — `b64_json`, `data` — so
@@ -150,7 +150,7 @@ def _json_object(response: Any, what: str) -> dict[str, Any]:
     result**, which is a family of ways to raise something `slife.plugins.media.server`
     does not convert: a body that is not JSON (`ValueError`), a body that is JSON
     but not an object (`AttributeError` on `.get`), and a key that is missing or
-    the wrong shape (`IndexError`, `TypeError`).  `_run` turns only
+    the wrong shape (`IndexError`, `TypeError`).  `_run` runs only
     `MediaAdapterError` into the sentence SDD §12.2 promises, so
     anything else reached the model as a raw traceback instead — and the fix
     belongs here, once, because both adapters have the same body to read and two
@@ -301,7 +301,7 @@ class MediaAdapter(Protocol):
     Every method returns a result string: the absolute path of the artifact for
     the three that produce one, and the transcript for `transcribe_audio`.
     A capability an endpoint does not have raises `NotImplementedError`, which
-    the plugin turns into a sentence naming the adapter — the alternative,
+    the plugin runs into a sentence naming the adapter — the alternative,
     pretending, is a call that fails at the provider with a worse message.
 
     Keyword-only, so adding a parameter to one adapter cannot silently reorder
@@ -481,7 +481,7 @@ AUDIO_MIME: dict[str, str] = {
 #: Image suffixes as media types, for the one place an image's bytes travel
 #: inline: a reference image that is a *local file*, which the far end has no way
 #: to fetch and so has to be handed.  **The table is the attachment encoder's**
-#: (`slife.libs.turn.attachments.MEDIA_TYPES`), because two routes to a provider
+#: (`slife.libs.agent.attachments.MEDIA_TYPES`), because two routes to a provider
 #: may not disagree about what a suffix means.
 IMAGE_MIME: dict[str, str] = MEDIA_TYPES
 

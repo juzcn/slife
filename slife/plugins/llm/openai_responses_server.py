@@ -11,11 +11,11 @@ It disagrees with the neutral model in four ways, and all four are handled here
 so nothing above this hop has to know:
 
 1. **System prompts are `instructions`,** a top-level parameter rather than a
-   message, so system turns are lifted out of the list.
+   message, so system runs are lifted out of the list.
 2. **Tool definitions are flat** — `{"type": "function", "name", ...}` rather
    than nested under `function`, and the schema is `parameters` at the top.
 3. **Tool calls and their results are input *items*, not fields on a message.**
-   An assistant turn's calls become `function_call` items beside its text, and a
+   An assistant run's calls become `function_call` items beside its text, and a
    tool result becomes a `function_call_output` item addressed by `call_id`.
    This is the part with no analogue in the other two backends.
 4. **Content parts are renamed** — `text` is `input_text`, an image nests a
@@ -37,10 +37,10 @@ from collections.abc import Iterable
 from dataclasses import replace
 from typing import Any
 
+from slife.libs.agent.attachments import AUDIO_FORMATS
+from slife.libs.agent.messages import Message, ToolSpec, Usage
 from slife.libs.host.config import ModelSettings, plugin
 from slife.libs.model.base import Chunk, Finish, ProviderEvent, Streamer, ToolCallDelta
-from slife.libs.turn.attachments import AUDIO_FORMATS
-from slife.libs.turn.messages import Message, ToolSpec, Usage
 from slife.plugins.llm.server_common import (
     Translate,
     WireParts,
@@ -80,7 +80,7 @@ def _image_fields(url: str) -> dict[str, Any]:
     API downloads the remote one on its own side — so passing it through *is* what
     "not fetching" looks like, and dropping it silently would lose the attachment
     the caller sent with nothing anywhere reporting the loss.  That case is
-    exactly what the file tunnel exists to serve (`slife.libs.turn.attachments`
+    exactly what the file tunnel exists to serve (`slife.libs.agent.attachments`
     passes an `http(s)` URL through untouched for the provider to fetch).
 
     `detail` is part of the documented shape and `auto` is the documented
@@ -219,12 +219,12 @@ def to_responses_input(
     """Convert neutral messages into `(instructions, input items)`.
 
     The two halves are separate because this API takes the system prompt as its
-    own parameter.  Several system turns are joined with a blank line rather
+    own parameter.  Several system runs are joined with a blank line rather
     than dropped, which is what the Anthropic adapter does for the same reason:
     a second system message is a legitimate thing to send, and discarding it
     would be a quiet behaviour change.
 
-    An assistant turn becomes a text item followed by one `function_call` per
+    An assistant run becomes a text item followed by one `function_call` per
     call, in that order — which is the order the API itself emits them in, so a
     history that came from a previous response round-trips unchanged.
 
@@ -237,7 +237,7 @@ def to_responses_input(
 
     for message in messages:
         if message.role == "system":
-            # `instructions` is a string parameter, so a system turn's parts are
+            # `instructions` is a string parameter, so a system run's parts are
             # taken for the text in them and the rest is named — `system_text`
             # is the one rule both wires that hoist the prompt follow, and it
             # says why the text is taken rather than dropped.
@@ -287,7 +287,7 @@ def to_responses_input(
                         ),
                     }
                 )
-            # An assistant turn with neither text nor calls carries nothing.
+            # An assistant run with neither text nor calls carries nothing.
             continue
 
         # Only `user` reaches here; the other three roles are handled above.
@@ -441,7 +441,7 @@ def translate(event: Any, *, streamed: set[int] | None = None) -> list[ProviderE
     objects while still working with the real ones.  The event's own `type`
     string is the discriminant, so an event this adapter has never heard of
     produces no events rather than an exception — the API's event list grows,
-    and a new `response.*` event is not a reason to fail a turn.
+    and a new `response.*` event is not a reason to fail a run.
 
     `streamed` is the caller's memory of which **output indexes this stream has
     already delivered content for** — the function-call arguments, the answer
@@ -457,7 +457,7 @@ def translate(event: Any, *, streamed: set[int] | None = None) -> list[ProviderE
     Two events here are errors rather than results, and both **raise**:
     `response.failed` and a bare `error`.  The alternative — returning an empty
     result with a stop reason — is indistinguishable from a successful empty
-    answer: the turn would be recorded as if it had worked, and the
+    answer: the run would be recorded as if it had worked, and the
     only symptom would be a blank reply.  Raising is the shape the rest of the
     system is built for; `MCPBackend` re-raises and the TUI prints the message.
     """
@@ -476,7 +476,7 @@ def translate(event: Any, *, streamed: set[int] | None = None) -> list[ProviderE
         # in: the per-token deltas never came, so `text_parts` stays empty while
         # a `Finish` — the event the cut-stream check reads
         # (`server_common.stream_chat_impl`) — arrives from `response.completed`
-        # anyway, and the turn's *authoritative* answer is recorded as `""`.
+        # anyway, and the run's *authoritative* answer is recorded as `""`.
         # The text this event carries is that answer, so an index that never
         # streamed is filled in from it, on `_arguments_that_never_streamed`'s
         # rule and for its reason.
@@ -519,7 +519,7 @@ def translate(event: Any, *, streamed: set[int] | None = None) -> list[ProviderE
         # channel of its own for it (`response.refusal.delta` / `.done`, and a
         # `refusal` content part on the assembled message), and the answer text
         # is null beside it.  Ignoring the channel made a refusal into an empty
-        # answer and failed the turn.
+        # answer and failed the run.
         text = getattr(event, "delta", "") or ""
         if text:
             _note_streamed(streamed, event)
@@ -626,14 +626,14 @@ def _text_that_never_streamed(
 ) -> list[ProviderEvent]:
     """The answer text of a response whose deltas never came.
 
-    **The text half of `_arguments_that_never_streamed`**: the turn's answer is
+    **The text half of `_arguments_that_never_streamed`**: the run's answer is
     assembled from `response.output_text.delta` — or, for an endpoint that sends
     text whole, from `response.output_text.done`, which `translate` treats as
     the same content — so a response that sends neither leaves `text_parts`
     empty.  An endpoint that sends the text whole is a gateway that implements
     the Responses API partially, which this module already treats as real for
     `store` (`store_parameter`).  A `Finish` arrives
-    regardless, so the cut-stream check passes, and the turn is stored and shown
+    regardless, so the cut-stream check passes, and the run is stored and shown
     with the answer `""`: a blank reply recorded as the model's whole output,
     with nothing anywhere saying a thing was lost.
 
@@ -801,7 +801,7 @@ def _usage_event(response: Any) -> list[ProviderEvent]:
         return []
     # The cached prefix is a *detail* on this wire, and the two fields are the
     # same breakdown the chat-completions adapter reads — parts of the input,
-    # not additions to it (`slife.libs.turn.messages.Usage` states the rule).
+    # not additions to it (`slife.libs.agent.messages.Usage` states the rule).
     details = getattr(raw, "input_tokens_details", None)
     return [
         Chunk(

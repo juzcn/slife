@@ -26,7 +26,7 @@ rather than a directory with a config in it, and one nobody has sent a message i
 still has the tool set its `slife.yaml` names.
 
 `--headless` runs that first one with **no terminal**: the same window, the same
-connections, the same servers, the same turns, and nothing drawn; the start-up
+connections, the same servers, the same runs, and nothing drawn; the start-up
 report is still printed.  What it is for is a machine nobody is sitting in
 front of — the agent
 stays reachable, because its window holds the mesh open for as long as this
@@ -39,7 +39,7 @@ which is the lever for how it behaves.  `Ctrl+C` is the way out.
 agent one task over the peer network and prints the model's `task_response` —
 the one-shot path, without a window of its own. `--channel agent-task` asks
 through an agent task instead, and the task's delivered message is the answer;
-`--channel tui` types the message into the agent's window, and the turn it
+`--channel tui` types the message into the agent's window, and the run it
 starts is the answer.
 
 `--help` lists the options, and the flags may be written before or after the
@@ -251,7 +251,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         default=None,
         help=(
             "which road a probe asks on: the A2A peer network, an agent task's "
-            "delivered answer, or the window's own turn (probe only; default: a2a)"
+            "delivered answer, or the window's own run (probe only; default: a2a)"
         ),
     )
     parser.add_argument(
@@ -280,7 +280,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         action="store_true",
         help=(
             "run without a terminal: the same window, the same servers, the "
-            "same turns, nothing drawn"
+            "same runs, nothing drawn"
         ),
     )
     args = parser.parse_args(rest)
@@ -455,12 +455,12 @@ def _open_catalogue(config: Config) -> ToolCounts | None:
 
     **A home is formed when an agent starts in it**, and `agents/tools.db` is the
     part of that this process cannot write itself: the hub is the file's one
-    writer, so the ask that makes it is `list_tools` — the call a turn makes —
+    writer, so the ask that makes it is `list_tools` — the call a run makes —
     sent once before the window opens
     (`slife.libs.host.launcher.open_catalogue`).
 
     **Both counts are returned rather than only printed**, because the status
-    bar wants them before a turn exists: the window opens on the same pair the
+    bar wants them before a run exists: the window opens on the same pair the
     start-up line names, and `ToolsCounted` keeps it current afterwards.  `None`
     is a distinct value rather than a pair of zeros: a catalogue that could not
     be built is not a catalogue with no tools, and a bar showing `0/0` would say
@@ -473,7 +473,7 @@ def _open_catalogue(config: Config) -> ToolCounts | None:
 
     **Failure is not degraded**, and it is the same answer as a server that would
     not come up: a hub that cannot say what the model may call is this system come
-    apart, and a window opened against it fails its first turn instead — later,
+    apart, and a window opened against it fails its first run instead — later,
     and with less to go on.  Two rather than a traceback, for `_ensure`'s reason.
     A `ToolError` is caught beside a `ConnectionError` because the hub's
     *refusal* is an operational answer too — a home this machine cannot serve —
@@ -842,7 +842,7 @@ def _down(config: Config, *, force: bool = False, everything: bool = False) -> i
     leave the stack half stopped.  `_uninterruptible` states why.
 
     **A stop is not a broadcast.**  The servers are shared, so another live
-    client is another conversation with a turn in flight; `down` refuses while
+    client is another conversation with a run in flight; `down` refuses while
     one exists and asks for `--force`.  The last client out reaches here with
     `others_running()` already empty, which is why the normal exit path needs no
     flag — and passes `everything=True`, because "the last client" is the
@@ -854,7 +854,7 @@ def _down(config: Config, *, force: bool = False, everything: bool = False) -> i
     if others and not force:
         print(
             "slife: other clients are using the shared servers; stop them only "
-            "with `slife down --force` (their turns would be interrupted):",
+            "with `slife down --force` (their runs would be interrupted):",
             file=sys.stderr,
         )
         for record in others:
@@ -1078,11 +1078,11 @@ def _probe(
 
     **Three roads, one answer contract.**  `a2a` (the default) is a mock peer:
     a `task_request` on the peer network, answered by the model's own
-    `task_response`.  `agent-task` starts a task as the agent: it runs one turn
+    `task_response`.  `agent-task` starts a task as the agent: it runs one run
     of the agent's own and its delivered `agent-task:<name>` message is the
     answer — never the window's assistant text, which answers everything folded
-    into the turn.  `tui` types the message into the agent's window through the
-    TUI server, and the turn it starts is the answer.
+    into the run.  `tui` types the message into the agent's window through the
+    TUI server, and the run it starts is the answer.
     """
     import asyncio
 
@@ -1248,12 +1248,12 @@ def main(argv: list[str] | None = None) -> int:
             # What the status bar starts on, from the ask that makes the
             # catalogue.  `None` is "no answer yet" and is what the bar draws
             # nothing for; the start-up path below always replaces it with the
-            # pair before the window opens, and a turn keeps it current.
+            # pair before the window opens, and a run keeps it current.
             tool_counts = None
             code = _ensure(config, config_path)
             if code == 0:
                 # **And the home is made whole before the window opens.**  One
-                # call to the hub, and it is the call a turn would have made:
+                # call to the hub, and it is the call a run would have made:
                 # `agents/tools.db` is the hub's file, so asking is the only way
                 # to make it exist, and a `--data-dir` an agent is started in has
                 # its tool set from the first moment rather than from the first
@@ -1277,7 +1277,7 @@ def main(argv: list[str] | None = None) -> int:
                     vision=model_settings.accepts_images,
                     # What the model holds against what the catalogue holds,
                     # from the ask that made it — the bar's first pair, replaced
-                    # live by each turn's refresh.
+                    # live by each run's refresh.
                     tool_counts=tool_counts,
                     # Where this window attaches, so another channel can hand it
                     # a message (`slife.plugins.tui.server`).  One address for every
@@ -1302,17 +1302,17 @@ def main(argv: list[str] | None = None) -> int:
                     display_mode=config.tui.display,
                     config_path=str(config_path),
                     # A headless window has nobody to press an approval row or
-                    # fill a surface, so its turns are unattended (§7.7): the
+                    # fill a surface, so its runs are unattended (§7.7): the
                     # only thing `--headless` passes into the app beyond the
                     # display mode.
                     watched=not args.headless,
                 )
                 # **The whole of `--headless`, and it is the window either
                 # way.**  The same three connections, the same queue, the same
-                # turns, the same prompts — a message a channel or a peer hands
-                # this agent becomes a turn here exactly as it does on a screen.
+                # runs, the same prompts — a message a channel or a peer hands
+                # this agent becomes a run here exactly as it does on a screen.
                 # What the flag decides is the *driver*, which writes nothing
-                # and reads nothing, and the `watched` its turns declare, which
+                # and reads nothing, and the `watched` its runs declare, which
                 # nothing in this window can answer; what tells a model that
                 # nobody is there is the claim it was written into
                 # (`claim_agent` above), which the agent server renders into the
@@ -1345,7 +1345,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         # **Ctrl+C, and the one path that reaches here is the headless one.**
         # A window reads Ctrl+C as a key (`SlifeApp.action_interrupt`: cancel
-        # the turn, or quit when there is none), so the app returns by itself
+        # the run, or quit when there is none), so the app returns by itself
         # and this branch is never taken.  With no terminal there is no input
         # reader and the signal reaches Python instead, which cancels the app
         # — Textual runs its shutdown on the way out, and *that* is what closes

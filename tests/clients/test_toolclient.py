@@ -33,8 +33,8 @@ from slife.clients.toolclient import (
 from slife.libs.host.config import Config, ToolServerSettings, default_config
 from slife.libs.host.paths import DATA_ENV_VAR, catalogue_db
 from slife.libs.plugin.protocol import UnreadableAnswer
-from slife.libs.turn.messages import ToolCall
-from slife.libs.turn.tools import ToolAnswer, ToolRegistry
+from slife.libs.agent.messages import ToolCall
+from slife.libs.agent.tools import ToolAnswer, ToolRegistry
 from slife.plugins.context.server import build_server as build_context
 from slife.plugins.toolhub.server import build_server as build_hub
 from tests.fakes import StubEmbedder, plugin_transports, with_tool_load
@@ -156,16 +156,15 @@ async def test_the_catalogue_s_size_is_read_beside_the_list() -> None:
 async def test_the_ask_that_builds_a_home_gets_the_building_budget(
     tmp_path, monkeypatch
 ) -> None:
-    """A turn's ask is bounded by `work.hub` only once the catalogue exists.
+    """A run's ask is bounded by `work.hub` only once the catalogue exists.
 
     **The ask that finds no file is the one that builds it.**  A home nobody
     has asked about has no store in the hub, so this call pays the open — the
     machine's whole held set seeded into the file and embedded — and that is
     the cold work `work.catalogue` is sized for.  Bounded by `work.hub`
-    instead, a loaded machine can time the *turn* out before the build
-    finishes: `test_a_turn_summarize_call_annotates_the_turn_being_saved` did
-    exactly that on the Windows runner, 20 seconds in, before its first turn
-    had started.
+    instead, a loaded machine can time the *run* out before the build
+    finishes: one did exactly that on the Windows runner, 20 seconds in, before
+    its first model call had started.
 
     Once the file is there the same ask is a round trip, and an asker that
     states its own patience keeps it either way (`open_catalogue` does).
@@ -218,7 +217,7 @@ async def test_a_failed_call_is_a_failure_not_a_success_with_bad_news() -> None:
     text, ok = await registry.execute(ToolCall(id="c1", name="fake__echo"))
 
     # Rendered bare — no exception class in front of a message that is already
-    # the whole story.  See `slife.libs.turn.tools.ToolFailed`.
+    # the whole story.  See `slife.libs.agent.tools.ToolFailed`.
     assert (text, ok) == ("Error: the peer said no", False)
 
 
@@ -435,9 +434,9 @@ async def test_the_identity_reaches_the_db_through_the_hub(
     """Two hops, and the conversation survives both.
 
     This is the whole point of the arrangement: the model is handed
-    `turn_list` with no `agent` argument to fill in, the loop binds the
+    `message_list` with no `agent` argument to fill in, the loop binds the
     conversation it was built for to the call, the hub forwards it without
-    reading it, and the db server answers with *that* conversation's turns.
+    reading it, and the db server answers with *that* conversation's messages.
     Every hop would be individually plausible with the identity dropped — the
     call would still succeed — and the result would be a model reading a
     history that is not its own, or none at all.
@@ -459,7 +458,7 @@ async def test_the_identity_reaches_the_db_through_the_hub(
             )
 
     # The two this test reads are on the list, so the registry has them.
-    config = with_tool_load(default_config(), "turn_list", "turn_read")
+    config = with_tool_load(default_config(), "message_list", "message_read")
     hub = build_hub(
         config,
         transports=plugin_transports(config, {"context": lambda settings: store}),
@@ -471,13 +470,16 @@ async def test_the_identity_reaches_the_db_through_the_hub(
         by_name = {tool.spec.name: tool for tool in offered}
         # What the db has that the model may not call never left the hub, and
         # what it may call arrived under the name the db's own code gives it.
-        assert "turn_list" in by_name
-        assert "turn_read" in by_name
+        assert "message_list" in by_name
+        assert "message_read" in by_name
         assert "remember" not in by_name
 
-        payload = json.loads(await by_name["turn_list"].run({}))
+        payload = json.loads(await by_name["message_list"].run({}))
 
-    assert [entry["user_message"] for entry in payload["entries"]] == ["jack asked"]
+    assert [(entry["role"], entry["preview"]) for entry in payload["entries"]] == [
+        ("assistant", "…"),
+        ("user", "jack asked"),
+    ]
 
 
 def test_the_hub_reaches_the_store_and_nothing_below_it() -> None:

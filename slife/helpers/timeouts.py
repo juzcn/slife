@@ -35,7 +35,7 @@ There is **no tool-call budget here**, on the argument that a single number
 applied to every tool is a number wrong for most of them — a search and a
 twenty-minute render are both tools.  The bound a call has is the one an
 interested party stated: the model's ``_timeout``, or the tool's own declared
-parameter, and otherwise none (``slife.libs.turn.loop``).
+parameter, and otherwise none (``slife.libs.agent.loop``).
 
 **Every value here is a tuned default, and its comment says what it is for.**
 ``timeouts.py`` intentionally imports nothing from ``slife.*``
@@ -127,11 +127,11 @@ class Work:
     stall: float = 120.0
     #: One call to the context plugin.  Long enough for `restore` (a whole
     #: context replayed) and `rebuild` (a recall that may embed a query), and
-    #: for `remember` to embed and write a long turn: a save that outlasts it
-    #: rolls the whole turn back as recorded-nowhere.
+    #: for `remember` to embed and write a long run: a save that outlasts it
+    #: rolls the whole run back as recorded-nowhere.
     context: float = 300.0
     #: One *ask* of the toolhub by this process — the tool list, and the trim at
-    #: a turn boundary.  **Not a tool call**: that is the loop's, and nothing
+    #: a run boundary.  **Not a tool call**: that is the loop's, and nothing
     #: here bounds it (see the module docstring).  Must outlast the hub's own
     #: settle wait (`validate`).
     hub: float = 20.0
@@ -141,13 +141,13 @@ class Work:
     #: must reach every plugin, ask each family for its declaration, and embed
     #: the rows that are new — on a machine that may still be starting nineteen
     #: servers, and with external sources that can take minutes to declare.  A
-    #: turn's ask stays `hub`; this budget is spent once, and a start-up that
+    #: run's ask stays `hub`; this budget is spent once, and a start-up that
     #: gives up on it leaves the window with no catalogue at all.  `validate`
     #: keeps it >= `hub`.
     catalogue: float = 360.0
     #: One management call from the terminal to the agent server: `model_switch`,
     #: `transcript`.  A question answered from memory or from the store.
-    #: **Not the turn** — a turn's length is the answer's own business, and the
+    #: **Not the run** — a run's length is the answer's own business, and the
     #: person watching has Esc (`slife.tui.client`).
     management: float = 30.0
 
@@ -222,12 +222,12 @@ class Grace:
     drain: float = 5.0
     #: How long one attempt at a lock waits before giving up.
     lock: float = 30.0
-    #: How long `subagent_remove` waits for the target turn to release its lock
+    #: How long `subagent_remove` waits for the target run to release its lock
     #: after asking the subagent network to interrupt it, before cancelling the
-    #: turn's own handler.  Short: the interrupt has already gone out, and a
-    #: turn still holding the lock is one the clean path did not reach; `drain`
+    #: run's own handler.  Short: the interrupt has already gone out, and a
+    #: run still holding the lock is one the clean path did not reach; `drain`
     #: bounds the forced one.
-    turn: float = 2.0
+    run: float = 2.0
 
 
 @dataclass
@@ -253,11 +253,11 @@ class Transport:
     #: One request to the WeChat backend.
     wechat_request: float = 120.0
     #: One of the WeChat calls that is not the long poll: `getconfig` and
-    #: `sendtyping` answer at once, so a hung one must not hold a turn's typing
+    #: `sendtyping` answer at once, so a hung one must not hold a run's typing
     #: keep-alive for the poll's whole budget.
     wechat_config: float = 10.0
     #: Handing a message to a window: it returns when the words are down the
-    #: stream, not when the turn they started ends.
+    #: stream, not when the run they started ends.
     window: float = 10.0
     #: One call to the schedule plugin.
     tasks: float = 30.0
@@ -323,16 +323,16 @@ class Deliver:
     #: it the requester asks ``GetTask`` rather than re-publishing the request.
     stream_idle: float = 30.0
     #: One probe's whole task budget: a headless window may run the task for as
-    #: long as its turns take, and the probe waits for its `task_response`.
+    #: long as its runs take, and the probe waits for its `task_response`.
     probe: float = 3600.0
-    #: How long a turn waits for the person to answer an `_approve` request.
+    #: How long a run waits for the person to answer an `_approve` request.
     #: The route is a progress event out and an `answer_approval` call back, and
     #: the person may be reading the conversation before they answer: this is a
     #: bound on "nobody is coming", not a hurry.  Past it the call is refused —
-    #: a turn parked for ever on a future no client will set is the one ending
+    #: a run parked for ever on a future no client will set is the one ending
     #: worse than a denial, and the client learns the call did not run.
     approval: float = 600.0
-    #: How long a turn waits for the person to submit a blocking surface.  The
+    #: How long a run waits for the person to submit a blocking surface.  The
     #: route is `SurfaceRequested` out and an `answer_surface` call back — the
     #: same shape as `approval` and the same argument for a generous bound: a
     #: form is read and filled before it is submitted.
@@ -569,13 +569,13 @@ def validate(ts: Timeouts) -> list[str]:
     if ts.work.hub < ts.ready.list_settle:
         # The agent's patience for the hub has to outlast the hub's own brief
         # wait for tool servers that are still connecting, or "waiting for a
-        # server that is starting" arrives as a failed turn.
+        # server that is starting" arrives as a failed run.
         errs.append(
             "invariant: work.hub >= ready.list_settle (a listing's wait is "
             "inside the asker's patience)"
         )
     if ts.work.catalogue < ts.work.hub:
-        # The cold build is the same ask as a turn's, with the starting and
+        # The cold build is the same ask as a run's, with the starting and
         # embedding on top; a shorter budget would fail the start first.
         errs.append(
             "invariant: work.catalogue >= work.hub (a catalogue build is a "

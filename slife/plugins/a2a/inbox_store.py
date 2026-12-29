@@ -1,6 +1,6 @@
 """The durable approval inbox: one SQLite file per member.
 
-**The file's job is the wait a restart must survive.**  An approval's turn can
+**The file's job is the wait a restart must survive.**  An approval's run can
 park on a person for a shift; the in-memory table dies with the process, so a
 request received before a restart is re-offered when an attended window joins
 again.  Only approvals are written here: an ordinary task's bridge dies with

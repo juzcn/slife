@@ -15,7 +15,7 @@ refused at load, at `model_get`, and at `model_set` with the same sentence.
 file may omit `reasoning`, `input`, `compat` and the rest; `load_model` fills
 the canonical default before validation, so the object a caller sees is always
 complete.  `context_window` is the exception: a model entry must state it,
-because every bound in a turn is measured against it, and the loader refuses an
+because every bound in a run is measured against it, and the loader refuses an
 entry that does not.  The tools do not fill anything: a `model_set` that leaves
 a field out is a schema error, not a silent reset.  The two behaviours are the
 same object; only the input side differs.
@@ -115,7 +115,7 @@ class ModelConfig(BaseModel):
     )
     name: str = Field(description="The display name; empty falls back to `model`.")
     reasoning: bool = Field(
-        description="The model thinks natively, and its reasoning is kept on the turn."
+        description="The model thinks natively, and its reasoning is kept on the run."
     )
     input: list[Modality] = Field(
         description="What it reads: `text`, `image`, `document` and/or `audio`."
@@ -194,7 +194,7 @@ _REFERENCE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}$")
 API_KEY_REFUSAL = "api_key must be a `${VAR}` reference — not the secret itself"
 
 #: Model fields whose `null` in YAML means "the field was not written", which
-#: the loader turns into the canonical default.  `reasoning`, `max_tokens`,
+#: the loader runs into the canonical default.  `reasoning`, `max_tokens`,
 #: `temperature` and `top_p` are absent here deliberately: a written `null`
 #: there is either refused (the switch) or a real value (the numbers).
 #: `context_window` is absent for the other reason: a written `null` is not a
@@ -226,7 +226,7 @@ def load_model(raw: Any, *, where: str) -> ModelConfig:
     """One model entry, validated and completed with the canonical defaults.
 
     The file may leave out `name`, `input`, `compat` and the numeric fields;
-    this is the one place that turns those absences into the values the rest of
+    this is the one place that runs those absences into the values the rest of
     the system means.  `context_window` is not one of them: it is the one fact
     a model entry must state, and validation refuses the entry that does not.
     *This* is why `model_set` can require every field without making an old file

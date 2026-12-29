@@ -4,7 +4,7 @@ listed tool becomes one the loop can run.
 The agent's tools come from one place — `slife-toolhub` — and this is the half
 of that hop the agent speaks.  It is deliberately thin: the hub has already
 decided what the tools are, so all that happens here is that each listed tool
-becomes a :class:`~slife.libs.turn.tools.Tool` whose body is a call back through the same
+becomes a :class:`~slife.libs.agent.tools.Tool` whose body is a call back through the same
 connection.
 
 Why this is its own module
@@ -14,7 +14,7 @@ not be importable from the agent.  `slife.libs.host.config` already states the r
 server modules — reading a name means importing a module, and importing a server
 drags a server into a process that must not have one — and the agent server is
 the process that rule exists for.  So this is the leaf both halves sit on, the
-way `slife.libs.turn.events` is the leaf the loop and the agent server share.
+way `slife.libs.agent.events` is the leaf the loop and the agent server share.
 
 "Client" is the same word `slife.clients.model` uses for the same position: the
 near side of a protocol boundary, in the process that asks.
@@ -36,16 +36,16 @@ A handful of harness calls — `list_tools`, `call_tool`, `tool_exists`,
   media descriptors.  **A failure is a value, not an exception**: an upstream
   that refused the call is one caller's bad data, which the model gets to read
   and act on.  `ok` is carried separately so the transcript can still show the
-  call as failed — see `slife.libs.turn.tools.ToolFailed`.
+  call as failed — see `slife.libs.agent.tools.ToolFailed`.
 * `tool_exists` → the three-value catalogue answer plus, when the row is
   present, its advertised definition.  `acquire_tool` is the one reader that
   uses the definition: the tool it builds carries the row's spec, which the
-  loop advertises for the rest of the turn and binds a per-call `timeout`
+  loop advertises for the rest of the run and binds a per-call `timeout`
   against, and the tool is loaded (`tool_load`) on the same pass so the next
   request carries it.
 * Anything that *is* broken about the hub — unreachable, or answering with a
   shape this build does not know — raises.  That is the same line every other
-  hop in this system draws: a peer that is gone fails the turn, and a peer that
+  hop in this system draws: a peer that is gone fails the run, and a peer that
   answered and said no does not.
 """
 
@@ -56,12 +56,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import slife.helpers.timeouts as _T
-from slife.libs.host.paths import catalogue_db
-from slife.libs.plugin.audience import conversation_meta
-from slife.libs.plugin.protocol import tool_payload, unreadable
-from slife.libs.turn import attachments
-from slife.libs.turn.messages import ToolSpec
-from slife.libs.turn.tools import (
+from slife.libs.agent import attachments
+from slife.libs.agent.messages import ToolSpec
+from slife.libs.agent.tools import (
     CATALOGUE_MISSING,
     CATALOGUE_PRESENT,
     CATALOGUE_STARTING,
@@ -70,6 +67,9 @@ from slife.libs.turn.tools import (
     ToolAnswer,
     ToolFailed,
 )
+from slife.libs.host.paths import catalogue_db
+from slife.libs.plugin.audience import conversation_meta
+from slife.libs.plugin.protocol import tool_payload, unreadable
 
 logger = logging.getLogger(__name__)
 
@@ -170,7 +170,7 @@ class ServerCounts:
     **Only the servers the operator configured are counted.**  slife's own
     plugins and the local jobs folder are rows of `servers()` too, but they
     are machinery rather than somebody else's server: a plugin that is down is
-    a failed turn, already visible in the connection word.  Counting them made
+    a failed run, already visible in the connection word.  Counting them made
     the fraction read like twice the number of servers in the config.
 
     `failed_names` is every failed server's name in file order, so the bar can
@@ -273,7 +273,7 @@ async def remote_catalogue(
     caller with no conversation behind it (a test, a one-off) is a caller that
     has nobody to be.
 
-    `timeout` is the asker's own patience, resolved at call time.  A turn takes
+    `timeout` is the asker's own patience, resolved at call time.  A run takes
     `work.hub`; the start-up build takes `work.catalogue`, which is longer
     because it is the cold path — see that value's comment.  `None` means "work
     it out": `work.hub` once this home's catalogue file exists, and
@@ -285,17 +285,17 @@ async def remote_catalogue(
     client and hub resolve the same home to the same file.
 
     `wait` is passed to the hub and decides whether *this* ask waits for the
-    sources' declarations.  The start-up build does; a turn's list does not — it
+    sources' declarations.  The start-up build does; a run's list does not — it
     reads the catalogue the last ask built and lets the refresh run on, because a
     declarations refresh can outlast `work.hub` when external sources are
-    connecting, and a late source costs freshness rather than the turn.
+    connecting, and a late source costs freshness rather than the run.
 
     Raises:
         ConnectionError: If the hub answers with something this build cannot
             read.  Deliberately loud, and deliberately not an empty list: the
             likely cause is a hub daemon from another build (SDD §12.5), and
             the alternative — silently handing the model a short tool list —
-            turns a version mismatch into a model that has quietly lost its
+            runs a version mismatch into a model that has quietly lost its
             abilities.  `slife down` is the answer.
     """
     if timeout is None:
@@ -376,7 +376,7 @@ class CatalogueLookup:
     answer: CatalogueAnswer
     #: The advertised definition, when the row is present and its schema is
     #: readable.  `None` for an absent row and for a row whose stored schema the
-    #: hub cannot turn into a definition; the caller then cannot check a call
+    #: hub cannot run into a definition; the caller then cannot check a call
     #: against it.
     tool: UpstreamTool | None = None
 
@@ -402,7 +402,7 @@ async def tool_lookup(
     one file per home, and the identity is what makes it answer for the right
     one.  A hub that cannot be read raises `UnreadableAnswer`; the registry
     catches it, because the call has already failed and its explanation may not
-    turn that into a turn failure.
+    run that into a run failure.
     """
     answer = tool_payload(
         await client.call_tool(
@@ -431,13 +431,13 @@ async def tool_lookup(
 def _definition(raw: Any) -> UpstreamTool | None:
     """The row's advertised definition, or `None` for a row the hub cannot serve.
 
-    `None` is the hub's answer for a row whose stored schema it cannot turn into
+    `None` is the hub's answer for a row whose stored schema it cannot run into
     a definition, and there is then nothing to check a call against, so the
     caller falls back to the hint.  A *present* value with the wrong shape is
     damage, not a tool —
     and the arguments field in particular, because `from_wire` tolerates a
     non-mapping as `{}` and `{}` here means "no schema to check", which would
-    turn a broken answer into a call that runs unchecked.
+    run a broken answer into a call that runs unchecked.
     """
     if raw is None:
         return None
@@ -456,7 +456,7 @@ async def load_tool(
 
     **The harness's load**, for a call that fit a catalogued tool the model had
     not loaded: the tool goes into the list the next request carries, and the
-    call itself runs in this turn instead of costing the model one of its own.
+    call itself runs in this run instead of costing the model one of its own.
     A name the hub refused — a server that is down, a disabled entry, a playbook
     — answers `False`, and the caller falls back to the three-case sentence.
 
@@ -484,14 +484,14 @@ async def acquire_tool(
     name: str,
     conversation_id: tuple[str, str] | None = None,
 ) -> Tool | None:
-    """A catalogued tool, loaded so this turn can run it; `None` if it cannot.
+    """A catalogued tool, loaded so this run can run it; `None` if it cannot.
 
-    **A name the catalogue holds is a tool this turn can run, whatever its
+    **A name the catalogue holds is a tool this run can run, whatever its
     arguments look like.**  The model named a tool it knows from its history;
     the row is the authority that it exists, and the tool's own server is the
     authority on the arguments.  Loading first is what puts the current
     declaration in the next request, so a call the tool refuses is answered
-    with its own complaint and the model can retry in this turn with the
+    with its own complaint and the model can retry in this run with the
     schema in front of it.  Second-guessing the arguments here only turned a
     call the tool could answer into a dead-end load hint.
 
@@ -518,11 +518,11 @@ def _proxy(client: Client, name: str, conversation_id: tuple[str, str] | None = 
     **The conversation rides in `_meta`, not in the arguments.**  A tool that
     reads the db runs on behalf of one conversation, and which conversation is a
     fact this process holds and the model does not get to assert.  Passing
-    `agent` as an argument would turn "read my history" into "read anybody's",
+    `agent` as an argument would run "read my history" into "read anybody's",
     and make the system prompt's `You are jack` load-bearing in a way nothing
     checks: a model that wrote another name would simply be believed.  So it
     goes beside the call rather than in it — off the schema the model reads, and
-    out of reach of a prompt that asks for somebody else's turns.
+    out of reach of a prompt that asks for somebody else's runs.
     """
     meta = conversation_meta(*conversation_id) if conversation_id else None
 

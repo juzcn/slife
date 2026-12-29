@@ -1,15 +1,15 @@
-"""How a turn becomes searchable text, and how a query becomes a MATCH.
+"""How a run becomes searchable text, and how a query becomes a MATCH.
 
 The keyword leg of the search is one FTS5 table over one derived string per
-turn, and a query has to be built to match it.  Both halves are one grammar, so
+run, and a query has to be built to match it.  Both halves are one grammar, so
 both live here — for the reason `slife.helpers.timeutil` is one module: two spellings
 of "what a term is" is how the index and the query stop agreeing.
 
 **CJK is split into single characters, and the query is split the same way.**
 An FTS5 tokenizer sees a contiguous Chinese run as *one* token, so a
 two-character query is an exact-token lookup and misses the word wherever it
-sits inside a longer run.  Measured on this repository's own turn log, a
-two-character word matched only the turns where it happened to sit beside
+sits inside a longer run.  Measured on this repository's own run log, a
+two-character word matched only the runs where it happened to sit beside
 punctuation or a digit; with the characters separated it matched all of them.
 Text whose CJK characters are space-separated makes every character a token, a
 query mirrors it, and a CJK run becomes an FTS5 *phrase* — whose token
@@ -27,13 +27,13 @@ SQLite has no bigram tokenizer to give it.  Its one loss is English prefixes
 does not miss.
 
 **Terms are ANDed, never ORed.**  With single-character tokens an OR matches
-any turn holding any one of the characters, which on a Chinese turn log is
-every turn — measured, an OR for `计算 792` returned a turn whose text is a
+any run holding any one of the characters, which on a Chinese run log is
+every run — measured, an OR for `计算 792` returned a run whose text is a
 tool catalogue, because a catalogue contains every word.  The cost is that the
-keyword leg fires only on a turn holding *every* term, and Chinese terms are
+keyword leg fires only on a run holding *every* term, and Chinese terms are
 matched as the literal phrase they were written as.  That is the honest trade:
 this leg is the precision one, and the semantic leg carries recall — measured,
-four of twelve realistic queries for this turn log match no keyword at all.
+four of twelve realistic queries for this run log match no keyword at all.
 
 **Nothing here is a LIKE pattern, and nothing is interpolated.**  Every term is
 quoted whole, so `AND`, `*`, `NEAR`, `(` and a stray quote arriving from a
@@ -134,7 +134,7 @@ class EmptyQuery(ValueError):
 
 
 def normalize(text: str) -> str:
-    """The one normalization, applied to a turn's text and to a query alike.
+    """The one normalization, applied to a run's text and to a query alike.
 
     Each CJK character gets a space on either side and the whole is
     case-folded, which is what makes a character an FTS5 token and what makes
@@ -203,7 +203,7 @@ def match_expression(phrases: str | Sequence[str]) -> str:
         EmptyQuery: If there is no term in any of them.  Refused rather than
             answered: an empty `MATCH` pattern matches every row, so accepting
             one would make search an accidental browse, and browsing is what
-            `turn_list` is for.
+            `message_list` is for.
     """
     found: list[str] = []
     for phrase in [phrases] if isinstance(phrases, str) else phrases:
@@ -211,7 +211,7 @@ def match_expression(phrases: str | Sequence[str]) -> str:
     if not found:
         raise EmptyQuery(f"no search term in {phrases!r}")
     # **The expression is bound as UTF-8**, and a provider's JSON can hand a
-    # lone surrogate in an argument (`slife.libs.turn.tools` says so; stored
+    # lone surrogate in an argument (`slife.libs.agent.tools` says so; stored
     # text goes through the same repair).  Unrepaired, the term reached SQLite
     # and raised `UnicodeEncodeError` out of the store instead of answering —
     # so the repair that makes a write storable is what makes a query bindable.

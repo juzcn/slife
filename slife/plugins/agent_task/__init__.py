@@ -1,1 +1,1 @@
-"""slife-agent-task — one turn per task, answered by a message."""
+"""slife-agent-task — one run per task, answered by a message."""

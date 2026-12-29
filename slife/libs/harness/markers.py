@@ -1,9 +1,9 @@
 """`[Name:{…}]` — the marker a plugin puts in front of a message it delivers,
 how one is built, and how a screen takes one back off.
 
-A marker is **content**: it goes into the turn's row along with the message and
+A marker is **content**: it goes into the run's row along with the message and
 comes back out of it verbatim, which is what its word-shaped spelling says and
-`[TURN:…]`'s capitals do not (SDD §5.5).  Its reader is the model — for
+`[RUN-FAILED:…]`'s capitals do not (SDD §5.5).  Its reader is the model — for
 WeChat it carries the two ids a reply needs, and for an agent task it says which
 task an answer came from — and a screen has the channel already, as the bubble's
 own prefix, so it removes one before drawing.
@@ -56,10 +56,10 @@ def wrap(prefix: str, payload: Mapping[str, Any] | str) -> str:
     (the module docstring's rule): `prefix` is handed in, never chosen here.
 
     `payload` is what goes inside the brackets: a mapping this serialises, or
-    the JSON text a writer already built — `turn_footnote` is also a screen's
+    the JSON text a writer already built — `note` is also a screen's
     reader, so its serialisation is shared rather than repeated.
 
-    **`ensure_ascii` off**, unlike the turn-event codec: a marker is content in
+    **`ensure_ascii` off**, unlike the run-event codec: a marker is content in
     a conversation rather than a payload on a progress channel, and a name that
     is not ASCII should read as itself in a transcript.
     """

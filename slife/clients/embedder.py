@@ -4,7 +4,7 @@
 credential — the credential is the embeddings *server's*, which is the process
 that reads the endpoint and the key off the config — and no state beyond one
 connection.  What it is is a client, and there are three of them now: the context
-plugin for the turns' vectors, the toolhub for the catalogue's, and the cabinet
+plugin for the runs' vectors, the toolhub for the catalogue's, and the cabinet
 for its documents.  Three copies of "ask the far side, check the shape of the
 answer" is how they would come to disagree about what an embedding is, so it is
 written once here.
@@ -84,7 +84,7 @@ def _described_facts(described: dict[str, Any]) -> tuple[str, int, int, str]:
 
     All three identity fields are required: a `""` slot makes a changed model
     or a repointed endpoint invisible in the identity, and the identity is the
-    lever that turns either into a rebuild (SDD §5.5) — the same argument the
+    lever that runs either into a rebuild (SDD §5.5) — the same argument the
     width and input limit are refused on.  An empty `rerank_model` is a real
     answer (an endpoint with no cross-encoder); a missing key is another build.
     """
@@ -224,7 +224,7 @@ class RemoteEmbedder:
     async def embed(self, texts: list[str]) -> list[list[float]]:
         """One request to the far side, with the shape of the answer checked.
 
-        Checked because a short answer would otherwise read as "these turns had
+        Checked because a short answer would otherwise read as "these runs had
         nothing worth embedding": they would keep no vector at all, and the hole
         in the index would be silent.  The count is the part a caller cannot
         recover from, so it is the part that fails.
@@ -324,7 +324,7 @@ class EmbedderConnection:
 
     **Opening one is what `slife.libs.plugin.protocol.open_server` decides about a missing
     peer** — it raises, and it is meant to: a store with no embedder is a store
-    that can write nothing, since a turn is written with its vector in one
+    that can write nothing, since a run is written with its vector in one
     transaction.  `close` is the other half, for a lifespan that owns one.
     """
 

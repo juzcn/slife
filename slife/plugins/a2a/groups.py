@@ -36,7 +36,7 @@ against a member removed by a roster replacement continuing to inject into a
 group it no longer belongs to.
 
 The module deliberately knows nothing about FastMCP, the mesh or the server:
-the mesh turns bytes into payloads (``parse_event``), the server applies them
+the mesh runs bytes into payloads (``parse_event``), the server applies them
 to a :class:`GroupStore` and renders the accepted messages.  The policy lives
 here, in one place, because it is the part that is hard to get right.
 """
@@ -224,7 +224,7 @@ def group_marker(net: Net, sender: str, group: str, owner: str) -> str:
 
 
 def group_channel_for(net: Net, group: str, sender: str) -> str:
-    """The channel a group turn arrived on: ``<group_channel>:<group>:<sender>``."""
+    """The channel a group run arrived on: ``<group_channel>:<group>:<sender>``."""
     return f"{net.group_channel}:{group}:{sender}"
 
 

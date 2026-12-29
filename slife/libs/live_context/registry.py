@@ -2,9 +2,9 @@
 
 **A kind is code; a definition is config.**  `context.yaml` names a kind and its
 settings; this module is the one place a kind's name becomes an implementation.
-Each kind is lazy: the import happens when a definition selects it, so a home
-running `dual_granularity` never imports another kind's package and a kind that
-is not registered is refused by name, with the known ones listed.
+The kind is lazy: the import happens when a definition selects it, so a home
+that never selects it does not pay for its import, and a kind that is not
+registered is refused by name, with the known ones listed.
 
 One kind lives in one package under `kinds/`: its policy rules, its settings
 class and definition fields, its decision schemas and parsing, its tool names
@@ -40,28 +40,8 @@ class KindSpec:
     runtime: Callable[[MessagesPolicy], MessagesRuntime]
 
 
-def _dual_granularity() -> KindSpec:
-    """The shipped kind: turns rebuilt whole, messages compacted from the view."""
-    from slife.libs.live_context.kinds.dual_granularity import DualGranularityPolicy
-    from slife.libs.live_context.kinds.dual_granularity.runtime import DualRuntime
-    from slife.libs.live_context.kinds.dual_granularity.settings import (
-        FIELDS,
-        DualGranularitySettings,
-    )
-
-    return KindSpec(
-        kind="dual_granularity",
-        settings=DualGranularitySettings,
-        fields=FIELDS,
-        build=lambda name, settings: DualGranularityPolicy(
-            name=name, settings=settings
-        ),
-        runtime=lambda policy: DualRuntime(policy),  # type: ignore[arg-type]
-    )
-
-
 def _message_granularity() -> KindSpec:
-    """The message-unit kind: the live context is a message keep-list."""
+    """The shipped kind: the live context is a message keep-list."""
     from slife.libs.live_context.kinds.message_granularity import (
         MessageGranularityPolicy,
     )
@@ -85,12 +65,11 @@ def _message_granularity() -> KindSpec:
 
 
 _KINDS: dict[str, Callable[[], KindSpec]] = {
-    "dual_granularity": _dual_granularity,
     "message_granularity": _message_granularity,
 }
 
 #: The kind the surface ships with, by `kind:` and by its definition name.
-SHIPPED_MESSAGES_KIND = "dual_granularity"
+SHIPPED_MESSAGES_KIND = "message_granularity"
 
 
 def messages_policy_kinds() -> tuple[str, ...]:

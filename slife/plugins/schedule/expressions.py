@@ -107,7 +107,7 @@ def _reference(moment: datetime, timezone: str) -> datetime:
 def is_valid(expression: str, *, strict: bool = True) -> bool:
     """Whether this is a cron expression that can fire.
 
-    `strict` is on by default and that is the interesting half: it is what turns
+    `strict` is on by default and that is the interesting half: it is what runs
     "the five fields parse" into "some date matches them", which is the question
     somebody writing a task is actually asking.  `0 9 31 2 *` parses and never
     fires, and a tool that accepted it would have stored a task whose only

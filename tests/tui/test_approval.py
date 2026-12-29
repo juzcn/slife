@@ -32,12 +32,12 @@ from textual.app import App
 
 from slife.libs.harness.signature import SignatureRequest
 from slife.libs.plugin.vocabulary import SIGN, Handover
-from slife.libs.turn.events import (
+from slife.libs.agent.events import (
     ApprovalDelegated,
     ToolApprovalRequested,
-    TurnFinished,
+    RunFinished,
 )
-from slife.libs.turn.messages import Usage
+from slife.libs.agent.messages import Usage
 from slife.tui.app import SlifeApp
 from slife.tui.watch import WatchScreen
 from slife.tui.widgets import (
@@ -152,7 +152,7 @@ async def test_a_delegated_approval_draws_a_waiting_line() -> None:
     def respond(_prompt: str, on_event) -> str:
         on_event(ApprovalDelegated("c1", "pay", "ceo", "payment", {"amount": 10}))
         on_event(
-            TurnFinished(
+            RunFinished(
                 text="done",
                 usage=Usage(),
                 last_usage=Usage(),

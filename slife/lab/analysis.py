@@ -1,7 +1,7 @@
 """Statistics and retrieval metrics for a lab report.
 
 **Why the lab reports intervals and paired tests, not only means.**  A live
-trace is a convenience sample of turns, not a benchmark: a 3-point difference
+trace is a convenience sample of runs, not a benchmark: a 3-point difference
 in overflow rate or a 200-token difference in mean context is a number, not a
 finding, until the report says how much of it survives resampling the same
 events.  The two questions a paper asks — *how uncertain is this estimate* and
@@ -185,11 +185,11 @@ def paired_binary(a: Sequence[bool], b: Sequence[bool]) -> dict[str, Any]:
 
 
 def _dedupe(ranked: Sequence[int]) -> list[int]:
-    return list(dict.fromkeys(int(turn_id) for turn_id in ranked))
+    return list(dict.fromkeys(int(message_id) for message_id in ranked))
 
 
 def recall_at(ranked: Sequence[int], relevant: Sequence[int], k: int) -> float:
-    """Fraction of *relevant* turns present in the first *k* ranked turns."""
+    """Fraction of *relevant* runs present in the first *k* ranked runs."""
     wanted = set(relevant)
     if not wanted:
         return 0.0
@@ -197,10 +197,10 @@ def recall_at(ranked: Sequence[int], relevant: Sequence[int], k: int) -> float:
 
 
 def mrr(ranked: Sequence[int], relevant: Sequence[int]) -> float:
-    """Reciprocal rank of the first relevant turn in *ranked*; `0.0` if none."""
+    """Reciprocal rank of the first relevant run in *ranked*; `0.0` if none."""
     wanted = set(relevant)
-    for position, turn_id in enumerate(_dedupe(ranked), start=1):
-        if turn_id in wanted:
+    for position, message_id in enumerate(_dedupe(ranked), start=1):
+        if message_id in wanted:
             return 1.0 / position
     return 0.0
 
@@ -213,8 +213,8 @@ def ndcg_at(ranked: Sequence[int], relevant: Sequence[int], k: int) -> float:
     ordered = _dedupe(ranked)[:k]
     dcg = sum(
         1.0 / math.log2(position + 2)
-        for position, turn_id in enumerate(ordered)
-        if turn_id in wanted
+        for position, message_id in enumerate(ordered)
+        if message_id in wanted
     )
     ideal = sum(
         1.0 / math.log2(position + 2) for position in range(min(len(wanted), k))

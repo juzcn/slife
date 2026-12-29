@@ -11,28 +11,28 @@ from slife.helpers import timeouts as _T
 from slife.libs.coalesce import DeltaCoalescer
 from slife.libs.model.base import Chunk
 from slife.libs.model.wire import coalesce_chunks
-from slife.libs.turn.events import (
+from slife.libs.agent.events import (
     TextDelta,
     ThinkingDelta,
-    TurnEvent,
+    RunEvent,
     UsageReported,
-    coalesce_turn_events,
+    coalesce_run_events,
 )
-from slife.libs.turn.messages import Usage
+from slife.libs.agent.messages import Usage
 
 pytestmark = pytest.mark.unit
 
 
-def turn_recorder() -> tuple[list[TurnEvent], Callable[[TurnEvent], Awaitable[None]]]:
-    sent: list[TurnEvent] = []
+def turn_recorder() -> tuple[list[RunEvent], Callable[[RunEvent], Awaitable[None]]]:
+    sent: list[RunEvent] = []
 
-    async def send(event: TurnEvent) -> None:
+    async def send(event: RunEvent) -> None:
         sent.append(event)
 
     return sent, send
 
 
-async def settle(sent: list[TurnEvent], wanted: int, *, timeout: float = 5.0) -> None:
+async def settle(sent: list[RunEvent], wanted: int, *, timeout: float = 5.0) -> None:
     """Wait until *sent* holds *wanted* events, or fail naming what arrived."""
     for _ in range(int(timeout / 0.01)):
         if len(sent) >= wanted:
@@ -47,7 +47,7 @@ async def test_the_leading_delta_goes_out_at_once_and_the_burst_merges(
 ) -> None:
     monkeypatch.setattr(_T.timeouts.pacing, "delta_coalesce", 0.02)
     sent, send = turn_recorder()
-    coalescer: DeltaCoalescer[TurnEvent] = coalesce_turn_events(send)
+    coalescer: DeltaCoalescer[RunEvent] = coalesce_run_events(send)
 
     for piece in "abcd":
         await coalescer.on_event(TextDelta(piece))
@@ -63,7 +63,7 @@ async def test_other_events_flush_what_is_held_before_going_out(monkeypatch) -> 
     """A kind change is a boundary, and any non-delta event is one too."""
     monkeypatch.setattr(_T.timeouts.pacing, "delta_coalesce", 60.0)
     sent, send = turn_recorder()
-    coalescer = coalesce_turn_events(send)
+    coalescer = coalesce_run_events(send)
 
     await coalescer.on_event(TextDelta("a"))
     await coalescer.on_event(TextDelta("b"))
@@ -85,7 +85,7 @@ async def test_other_events_flush_what_is_held_before_going_out(monkeypatch) -> 
 async def test_flush_sends_the_held_tail(monkeypatch) -> None:
     monkeypatch.setattr(_T.timeouts.pacing, "delta_coalesce", 60.0)
     sent, send = turn_recorder()
-    coalescer = coalesce_turn_events(send)
+    coalescer = coalesce_run_events(send)
 
     await coalescer.on_event(TextDelta("a"))
     await coalescer.on_event(TextDelta("b"))
@@ -99,7 +99,7 @@ async def test_flush_sends_the_held_tail(monkeypatch) -> None:
 async def test_close_drops_what_is_held_and_stops_the_timer(monkeypatch) -> None:
     monkeypatch.setattr(_T.timeouts.pacing, "delta_coalesce", 0.02)
     sent, send = turn_recorder()
-    coalescer = coalesce_turn_events(send)
+    coalescer = coalesce_run_events(send)
 
     await coalescer.on_event(TextDelta("a"))
     await coalescer.on_event(TextDelta("b"))

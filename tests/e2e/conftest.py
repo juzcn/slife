@@ -44,7 +44,9 @@ import slife.helpers.timeouts as _T
 from slife.libs.host import launcher, statefile
 from slife.libs.host.config import LOCAL_SERVERS, load
 from slife.libs.host.paths import DATA_ENV_VAR, MACHINE_ENV_VAR
-from slife.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+from slife.libs.live_context.kinds.message_granularity.policy import (
+    MESSAGE_GRANULARITY,
+)
 from slife.libs.tool_load import required_autoload
 from tests.e2e.edges import (
     MODEL,
@@ -162,10 +164,10 @@ def _config_text(
     # arrived), and the e2e lane is outside the fast run that would have said
     # so — its first sign is every scenario failing to load this file.
     required = "\n".join(
-        f"          - {name}" for name in required_autoload(DUAL_GRANULARITY)
+        f"          - {name}" for name in required_autoload(MESSAGE_GRANULARITY)
     )
     home = f"""\
-# Written by the e2e test: no sections a turn does not need; the addresses are
+# Written by the e2e test: no sections a run does not need; the addresses are
 # in the machine file beside it and the context surfaces in context.yaml.
 providers:
   default: stub/small
@@ -211,7 +213,7 @@ servers:
     # both sides of the arrangement — the harness shortening an output too
     # large for a conversation, and a tool of ours handing text back — and a
     # test that read it from the default would prove nothing about the config
-    # file every child reads.  `note_write` is the tool the turn test asks the
+    # file every child reads.  `note_write` is the tool the run test asks the
     # model for, so it is in the list the model is offered; `plan_write` proves
     # the plan's audience and route across the hub; the last three are the
     # unattended channels' own send tools.
@@ -238,10 +240,10 @@ messages:
         kind: keep_head_dump
         bytes: {WINDOW}
   live_context:
-    policy: dual_granularity
+    policy: message_granularity
     policies:
-      dual_granularity:
-        kind: dual_granularity
+      message_granularity:
+        kind: message_granularity
 """
     return home, machine, context
 
@@ -337,10 +339,10 @@ async def stack(
         # **The launcher's readiness is per process; the hub's links are the
         # hub's own.**  `agent-task`, `schedule`, `peer-agent` and `subagent`
         # start *after* the hub — they reach it, so it cannot wait for them — so
-        # its first attempts fail while they come up.  A turn's `list_tools`
+        # its first attempts fail while they come up.  A run's `list_tools`
         # bounds its wait at `ready.list_settle` and is entitled to refuse with
         # "a plugin is not answering"; on a loaded runner that is what the
-        # first turn after `ensure_all` gets.  The stack handed to a test is
+        # first run after `ensure_all` gets.  The stack handed to a test is
         # therefore one the hub has linked to, not merely one whose processes
         # are serving.
         async with Client(config.server("toolhub").url) as hub:

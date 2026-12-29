@@ -377,7 +377,7 @@ async def test_describe_reports_the_rerank_model() -> None:
 async def test_the_two_tools_are_not_offered_to_the_model() -> None:
     """Neither carries the audience marker, so the toolhub never lists them.
 
-    Asserted beside the db's `turn_list`, which *does* carry it — without that
+    Asserted beside the db's `message_list`, which *does* carry it — without that
     half the test would pass just as well if the marker never survived the
     transport at all.
     """
@@ -401,7 +401,7 @@ async def test_the_two_tools_are_not_offered_to_the_model() -> None:
     assert offered["embed"] is False
     assert offered["describe"] is False
     assert offered["rerank"] is False
-    assert offered["turn_list"] is True, "the marker did not survive the transport"
+    assert offered["message_list"] is True, "the marker did not survive the transport"
 
 
 @pytest.mark.asyncio

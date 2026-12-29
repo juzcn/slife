@@ -110,7 +110,7 @@ from slife.plugins.a2a.responder import (
     INPUT_REQUIRED,
     PARKED,
     Responder,
-    RoundOutcome,
+    RunOutcome,
 )
 from slife.plugins.a2a.states import (
     CANCELLED,
@@ -283,7 +283,7 @@ class AgentCard:
     #: default description is what the card carried.
     description: str = ""
     #: **Which post the agent took**, as the card advertises it.  A role, not
-    #: the agent's name: an approval names a post and the roster is what turns
+    #: the agent's name: an approval names a post and the roster is what runs
     #: it into the agent holding it.  Empty for a classic run and for a peer
     #: that does not publish the extension.
     post: str = ""
@@ -495,21 +495,21 @@ class _InboundWait:
     __slots__ = ("outcome", "_event", "serial")
 
     def __init__(self) -> None:
-        self.outcome: RoundOutcome | None = None
+        self.outcome: RunOutcome | None = None
         self._event = asyncio.Event()
         #: Which round of its task this bridge serves.  Assigned by
         #: `MeshResponder.on_request`; it is what tells this round's answer
         #: from a retry of the answer to the round before it.
         self.serial = 0
 
-    def resolve(self, outcome: RoundOutcome) -> bool:
+    def resolve(self, outcome: RunOutcome) -> bool:
         if self.outcome is not None:
             return False
         self.outcome = outcome
         self._event.set()
         return True
 
-    async def wait(self) -> RoundOutcome:
+    async def wait(self) -> RunOutcome:
         await self._event.wait()
         assert self.outcome is not None
         return self.outcome
@@ -521,7 +521,7 @@ class MeshResponder(Responder):
     The local :class:`Responder` owns the protocol state machine (rounds,
     continuation, terminal policy) and the LWT/card lifecycle.  slife completes
     a round from OUTSIDE the request scope: the plugin hands the task to the
-    agent's conversation and the model answers, possibly many turns later or
+    agent's conversation and the model answers, possibly many runs later or
     after the peer has continued an interrupted task.  So ``on_request``
     enqueues one round and blocks on its outcome; the responder publishes what
     the outcome says.
@@ -558,7 +558,7 @@ class MeshResponder(Responder):
         """The member's own store, off the event loop while it writes bytes."""
         return await asyncio.to_thread(self._mesh.store_files, task_id, file_parts)
 
-    async def _round(
+    async def _run(
         self,
         client,
         req: A2ARequest,
@@ -573,7 +573,7 @@ class MeshResponder(Responder):
         **The ordering is the durability.**  The base publishes `submitted`
         first, and a requester that hears it stops its ladder — so a process
         that died between that ack and a write would leave a signature nobody
-        could ever answer.  The record is written here, before `super()._round`,
+        could ever answer.  The record is written here, before `super()._run`,
         and a write that fails publishes `failed` instead of an ack.
         """
         from slife.plugins.a2a.approval import ApprovalInfo
@@ -614,7 +614,7 @@ class MeshResponder(Responder):
                         record.context_id,
                     )
                     return
-        await super()._round(
+        await super()._run(
             client, req, reply_topic, correlation, record, continuation, content
         )
 
@@ -625,7 +625,7 @@ class MeshResponder(Responder):
         *,
         continuation: bool = False,
         content: str = "",
-    ) -> RoundOutcome:
+    ) -> RunOutcome:
         task_id = str(request.task_id)
         peer = request.sender or "unknown"
         body = content or request.text
@@ -634,7 +634,7 @@ class MeshResponder(Responder):
         self._completion[task_id] = waiter
 
         # TASK_RESPONSE continuity: keep the standard stream alive while the
-        # agent works on the turn.  Stops the moment the outcome resolves; a
+        # agent works on the run.  Stops the moment the outcome resolves; a
         # dead connection just ends the pings.
         async def _keepalive() -> None:
             try:
@@ -667,7 +667,7 @@ class MeshResponder(Responder):
             # **An approval is a task with a decision for a result.**  Its
             # variables say so; the writer resolves the class against the
             # approver's charter and either signs it, refuses it, or runs the
-            # ordinary turn a machine class gets.  The local import keeps the
+            # ordinary run a machine class gets.  The local import keeps the
             # wire module (which reads `mesh.UNREACHABLE`) out of this module's
             # import cycle.
             from slife.plugins.a2a.approval import ApprovalInfo
@@ -702,12 +702,12 @@ class MeshResponder(Responder):
             try:
                 outcome = await waiter.wait()
             except BaseException:
-                if self._rounds.get(task_id) is not asyncio.current_task():
+                if self._runs.get(task_id) is not asyncio.current_task():
                     raise
                 # **A cancellation this responder caused is not a withdrawal.**
                 # A retry that replaced this round cancels it (`Responder.
-                # _start_round`), and the new round has already taken the id in
-                # `_rounds` by the time this handler runs.  Reading that as the
+                # _start_run`), and the new round has already taken the id in
+                # `_runs` by the time this handler runs.  Reading that as the
                 # peer withdrawing told the agent to abandon work the peer had
                 # actually retried, and `_note_withdrawn` then made a later
                 # `task_response` read as "withdrawn by …".  Only a round that
@@ -741,7 +741,7 @@ class MeshResponder(Responder):
         self._mesh._note_withdrawn(task_id, peer)
         self._mesh.on_peer_cancel(task_id, peer)
 
-    def resolve(self, task_id: str, outcome: RoundOutcome) -> str:
+    def resolve(self, task_id: str, outcome: RunOutcome) -> str:
         """Resolve a round's completion bridge.
 
         Returns ``"ok"``, or an error string.  Refuses unknown or
@@ -849,7 +849,7 @@ def _card_staffing(data: dict | None) -> str:
 
     An absent value is not ``unattended``: a peer from another implementation
     never writes the extension, and reading its silence as "no person" would
-    turn a fact this build publishes into a verdict about somebody else's.
+    run a fact this build publishes into a verdict about somebody else's.
     """
     caps = (data or {}).get("capabilities")
     if not isinstance(caps, dict):
@@ -1068,7 +1068,7 @@ class A2AMesh:
         #: from one this process is abandoning, since both set `_closing` while
         #: the connection goes down.
         self._reviving = False
-        #: Set when another agent turns out to hold our name — the mesh then
+        #: Set when another agent runs out to hold our name — the mesh then
         #: leaves the broker (see :meth:`_note_collision`).
         self._collision = ""
         self._ready = asyncio.Event()  # outbound connected + subscribed
@@ -1103,7 +1103,7 @@ class A2AMesh:
         )
         self.on_agent_change = lambda card, event: None
         # A peer's CancelTask, delivered to the agent: the model is told and
-        # decides, because whether the running turn is working on that task is
+        # decides, because whether the running run is working on that task is
         # known only to the model.  Never a control signal.
         self.on_peer_cancel = lambda task_id, peer: None
         self.on_broadcast_event = lambda sender, text: None
@@ -1392,7 +1392,7 @@ class A2AMesh:
 
         `UNREACHABLE` and not one of the three peer verdicts, because no peer
         verdict arrived: this is the requester's failure, and rendering it as an
-        answer is the confident negative `slife.libs.turn.loop` would act on
+        answer is the confident negative `slife.libs.agent.loop` would act on
         instead of re-sending (SDD Appendix C).
 
         **An acknowledged send is told as one.**  `delivered` says a reply
@@ -1500,7 +1500,7 @@ class A2AMesh:
                     # MQTT v5 otherwise forwards a client its own publications.
                     # The option is the broker's promise not to, which is the
                     # layer that can keep it: the event never crosses the wire
-                    # into a handler, a queue, a channel or a turn.  The
+                    # into a handler, a queue, a channel or a run.  The
                     # payload's `sender` check in `_handle_event` stays as the
                     # receiver's own guard: it is what refuses an event that
                     # *names* us without this client having published it —
@@ -1775,13 +1775,13 @@ class A2AMesh:
             # A reply for an unknown/expired send — nothing to route.
             logger.debug("a2a_reply_unknown_corr corr=%s", corr)
             return
-        task_id, round_no = route.task_id, route.round
+        task_id, run_no = route.task_id, route.round
         send = self._sends.get(task_id)
-        if send is not None and send.round != round_no:
+        if send is not None and send.round != run_no:
             # A late reply from an interrupted round; the continuation that
             # replaced it owns the task now.  Drop only this route.
             self._corr_to_task.pop(corr, None)
-            logger.debug("a2a_reply_stale_round task=%s round=%s", task_id, round_no)
+            logger.debug("a2a_reply_stale_round task=%s round=%s", task_id, run_no)
             return
         data = _decode_payload(msg)
         if data is None:
@@ -1829,7 +1829,7 @@ class A2AMesh:
             return
 
         # **Files are read from the raw shape, not the classifier.**  The
-        # SDK's text rendering turns a raw part into `[binary: name]`; this
+        # SDK's text rendering runs a raw part into `[binary: name]`; this
         # side stores the bytes and names their path, so the parts are taken
         # here and the text parts are joined without them.
         incoming = wire.reply_files(data)
@@ -1853,11 +1853,11 @@ class A2AMesh:
         # the stream then stalls past `stream_idle`.  Every reply re-arms the
         # one-shot watchdog, so a live keepalive never trips it.
         if send is not None:
-            self._arm_watchdog(send, task_id, round_no)
+            self._arm_watchdog(send, task_id, run_no)
 
         if kind in (REPLY_SUBMITTED, REPLY_TEXT):
             return
-        key = (task_id, round_no)
+        key = (task_id, run_no)
         if kind == REPLY_ARTIFACT:
             # The final artifact precedes the terminal status event; hold its
             # text and what it stored so the terminal (which carries no message)
@@ -1889,7 +1889,7 @@ class A2AMesh:
             result = _error_summary(data, result)
         result = wire.with_files(result, files)
         if state in (INPUT_REQUIRED, AUTH_REQUIRED):
-            self._interrupted(send, task_id, round_no, state, result, route)
+            self._interrupted(send, task_id, run_no, state, result, route)
             return
         self._settle_terminal(send, task_id, state, result, route)
         # Terminal reply → the send is finished; drop its delivery tracking and
@@ -2001,7 +2001,7 @@ class A2AMesh:
         self,
         send: _OutboundSend | None,
         task_id: str,
-        round_no: int,
+        run_no: int,
         state: str,
         question: str,
         route: _Route | None = None,
@@ -2024,7 +2024,7 @@ class A2AMesh:
             send.question = question
             send.updated = time.monotonic()
             agent = send.agent
-            self._forget_round(task_id, round_no)
+            self._forget_run(task_id, run_no)
         else:
             record = get_store().get(task_id)
             target = self._answer_target(None, record, route)
@@ -2034,32 +2034,32 @@ class A2AMesh:
             agent = target[0] if target is not None else "the peer"
         self.on_task_completion(task_id, question, state, agent, "task")
 
-    def _forget_round(self, task_id: str, round_no: int) -> None:
+    def _forget_run(self, task_id: str, run_no: int) -> None:
         """Drop one round's routes; the send and its context stay."""
         for c in [
             c
             for c, route in self._corr_to_task.items()
-            if route.task_id == task_id and route.round == round_no
+            if route.task_id == task_id and route.round == run_no
         ]:
             self._corr_to_task.pop(c, None)
-        self._pending.pop((task_id, round_no), None)
+        self._pending.pop((task_id, run_no), None)
 
-    def _forget_rounds_before(self, task_id: str, round_no: int) -> None:
+    def _forget_runs_before(self, task_id: str, run_no: int) -> None:
         for c in [
             c
             for c, route in self._corr_to_task.items()
-            if route.task_id == task_id and route.round < round_no
+            if route.task_id == task_id and route.round < run_no
         ]:
             self._corr_to_task.pop(c, None)
         for key in [
-            k for k in list(self._pending) if k[0] == task_id and k[1] < round_no
+            k for k in list(self._pending) if k[0] == task_id and k[1] < run_no
         ]:
             self._pending.pop(key, None)
 
-    def _arm_watchdog(self, send: _OutboundSend, task_id: str, round_no: int) -> None:
+    def _arm_watchdog(self, send: _OutboundSend, task_id: str, run_no: int) -> None:
         """One GetTask if this round's stream stalls past `stream_idle`."""
         self._disarm_watchdog(send)
-        send.watchdog = asyncio.create_task(self._stall_watch(send, task_id, round_no))
+        send.watchdog = asyncio.create_task(self._stall_watch(send, task_id, run_no))
 
     def _disarm_watchdog(self, send: _OutboundSend | None) -> None:
         if send is not None and send.watchdog is not None:
@@ -2067,22 +2067,22 @@ class A2AMesh:
             send.watchdog = None
 
     async def _stall_watch(
-        self, send: _OutboundSend, task_id: str, round_no: int
+        self, send: _OutboundSend, task_id: str, run_no: int
     ) -> None:
         try:
             await asyncio.sleep(_T.timeouts.deliver.stream_idle)
-            if not send.delivered or send.interrupt or send.round != round_no:
+            if not send.delivered or send.interrupt or send.round != run_no:
                 return
-            await self._get_task(send, task_id, round_no)
+            await self._get_task(send, task_id, run_no)
         except asyncio.CancelledError:
             pass
 
-    async def _get_task(self, send: _OutboundSend, task_id: str, round_no: int) -> None:
+    async def _get_task(self, send: _OutboundSend, task_id: str, run_no: int) -> None:
         """The profile's follow-up when a stream stalls: ask, do not re-send."""
         correlation = uuid.uuid4().hex
         self._corr_to_task[correlation] = _Route(
             task_id,
-            round_no,
+            run_no,
             send.agent,
             "message" if not send.record else "task",
         )
@@ -2103,7 +2103,7 @@ class A2AMesh:
         except Exception:  # noqa: BLE001 - a stalled stream stays stalled; the next reply re-arms it
             self._corr_to_task.pop(correlation, None)
             return
-        logger.info("a2a_get_task task=%s round=%s", task_id, round_no)
+        logger.info("a2a_get_task task=%s round=%s", task_id, run_no)
 
     def _forget_send(self, task_id: str) -> None:
         """Drop a send and every route published under it, every round.
@@ -2303,7 +2303,7 @@ class A2AMesh:
             # when its terminal reply routes (:meth:`_handle_reply`).
             # Bookkeeping must also survive GC of an unawaited coroutine when
             # the loop is already closed: asyncio.current_task() then raises
-            # RuntimeError ("no running event loop"), which would turn the
+            # RuntimeError ("no running event loop"), which would run the
             # GeneratorExit into an unraisable-exception warning.
             try:
                 task = asyncio.current_task()
@@ -2424,7 +2424,7 @@ class A2AMesh:
             variables={"message_type": "task_input"},
         )
         send.payload = _with_file_parts(request.to_json(), files or ())
-        self._forget_rounds_before(task_id, send.round)
+        self._forget_runs_before(task_id, send.round)
         get_store().record_resume(task_id)
         await self._begin_send(send, restore=restore)
         return "ok"
@@ -3078,7 +3078,7 @@ class A2AMesh:
             return f"Error: unknown outcome {outcome!r}."
         return self._responder.resolve(
             task_id,
-            RoundOutcome(outcome, text, tuple(dict(one) for one in (files or ()))),
+            RunOutcome(outcome, text, tuple(dict(one) for one in (files or ()))),
         )
 
     def park(self, task_id: str) -> str:
@@ -3089,7 +3089,7 @@ class A2AMesh:
         round from holding a responder slot while the person takes their time.
         The next attended join re-offers it, and that verdict is the terminal.
         """
-        return self._responder.resolve(task_id, RoundOutcome(PARKED))
+        return self._responder.resolve(task_id, RunOutcome(PARKED))
 
     # ── Inbound task bookkeeping ────────────────────────────────────────
 

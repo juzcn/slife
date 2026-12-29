@@ -20,7 +20,7 @@ root of its own rather than a copy per home.
       agents/       everything that belongs to one agent, one directory each
         tools.db      the tool catalogue — one file for the home, and the
                       only thing here that is not an agent's own
-        <agent>/      turns.db    the conversation, and what it runs on
+        <agent>/      messages.db    the conversation, and what it runs on
                       schedule.db what this agent has scheduled, and every
                                   fire of it — the ledger `slife-schedule`
                                   keeps, and the file it finds agents by
@@ -60,7 +60,7 @@ of those disagreeing with the first is a bug rather than redundancy.  It is also
 Anything that would be a disaster to lose lives there.
 
 **And a home is what a call belongs to.**  The servers are shared, so the
-process that writes an agent's turn file is not the process that was started
+process that writes an agent's message file is not the process that was started
 with `--data-dir`: it is whichever one is already up, and it resolves
 `agents/<agent>/…` in *the caller's* home rather than its own — see `home`,
 which is where a call's home is read, and `in_home`, which is how a server
@@ -118,7 +118,7 @@ adopted by copying the directory in.
 `SLIFE_RUNTIME_DIR` overrides where the machine's runtime is.  Both exist for
 the same reason — a test that wrote into a developer's real state would be a test
 that passes on a clean machine and fails on a busy one — and neither is a knob an
-operator is expected to turn.
+operator is expected to run.
 """
 
 from __future__ import annotations
@@ -344,7 +344,7 @@ def in_home(root: str | Path | None) -> Generator[None]:
     The one way the ambient home is ever set, and it is set **around a whole
     call** rather than consulted at each path: a server is shared, so the home
     is a property of the request in front of it, and everything that request
-    reaches — the turn file it opens, the cabinet it writes to, the catalogue it
+    reaches — the message file it opens, the cabinet it writes to, the catalogue it
     reads — belongs to the caller rather than to the process.
 
     `None` and `""` mean "no home was named", which is not an error: it is the
@@ -614,7 +614,7 @@ def replace_file(src: Path, dst: Path) -> None:
     `os.replace` raises `PermissionError` while another process has the
     destination open without delete sharing — every `read_text` of a record, a
     state file or the config holds it exactly that way for as long as the read
-    takes.  Retrying briefly turns that race into a wait; a destination that is
+    takes.  Retrying briefly runs that race into a wait; a destination that is
     really locked still raises, at the deadline.  The caller's atomicity is
     untouched: nothing is published before this returns, and a copy that never
     returns is deleted by the caller like any other failed write.
@@ -679,7 +679,7 @@ def _write_atomically(path: Path, text: str) -> None:
     opened and emptied first, and the JSON arrives afterwards — and `known_homes`
     lets a `ValueError` out by design: a record it cannot read is a file to look
     at, not a home that is not there (SDD Appendix C).  So a daemon walking the
-    registry in that window — the context store's lifespan pass (`turn_dbs`),
+    registry in that window — the context store's lifespan pass (`message_dbs`),
     the scheduler's poll (`schedule_dbs`), WeChat's resume — would fail its
     *start-up* pass on an empty file that was never damaged, only in flight: a
     server the launcher reports as FAILED and an exit 2 on a first start.
@@ -750,27 +750,27 @@ def homes_dir() -> Path:
 #: two per-agent names below are private, because `slife.libs.store.db.database_path`
 #: *builds* this one while `slife-context` *finds* them — the name is used on
 #: both sides of that split, so a second spelling is a second thing to change.
-TURNS_DB = "turns.db"
+MESSAGES_DB = "messages.db"
 
 
-def turn_dbs() -> list[Path]:
+def message_dbs() -> list[Path]:
     """Every conversation store on this machine: an agent's own, and its subagents'.
 
     **The pattern, named — and the name is the whole point.**  A
-    `glob("*/*.db")` is not a description of the turn files at all:
+    `glob("*/*.db")` is not a description of the message files at all:
     `schedule.db` sits in the same directory and matches it, so the pass would
-    open the *scheduler's* ledger as a `TurnStore` and write the turn schema
-    into it — two plugins sharing one SQLite file, which is the one thing
+    open the *scheduler's* ledger as a `MessageStore` and write the message
+    schema into it — two plugins sharing one SQLite file, which is the one thing
     `SDD` §8.1 says the file layout is for.  A suffix `*.db` means "a database";
     what is wanted here is "a conversation", and only the middle of the name
     says which.
 
     **Two places, and they are the ones `agent_dir` lays down**: the agent's
-    conversation, then each subagent's own (`agents/jack/turns.db`,
-    `agents/jack/subagents/researcher/turns.db`).  Enumerated rather than globbed
+    conversation, then each subagent's own (`agents/jack/messages.db`,
+    `agents/jack/subagents/researcher/messages.db`).  Enumerated rather than globbed
     recursively, because a recursion is a walk of *everything* under an agent —
     a cabinet's index, whatever a tool saved — and what is being looked for here
-    is the one file whose name is `turns.db`, at the agent's own level or under
+    is the one file whose name is `messages.db`, at the agent's own level or under
     `subagents/`.
 
     **Every home, not this process's** (`known_homes`), because the store
@@ -785,8 +785,8 @@ def turn_dbs() -> list[Path]:
         for directory in sorted(agents.iterdir()):
             if not directory.is_dir():
                 continue
-            found.extend(sorted(directory.glob(TURNS_DB)))
-            found.extend(sorted(directory.glob(f"{SUBAGENTS_DIR}/*/{TURNS_DB}")))
+            found.extend(sorted(directory.glob(MESSAGES_DB)))
+            found.extend(sorted(directory.glob(f"{SUBAGENTS_DIR}/*/{MESSAGES_DB}")))
     return found
 
 
@@ -838,7 +838,7 @@ def schedule_dbs() -> list[Ledger]:
 def schedule_db(agent: str) -> Path:
     """One agent's scheduled-task ledger: `<agent>/schedule.db`.
 
-    Beside `turns.db` rather than in a file of its own, for SDD §8.1's reason — an
+    Beside `messages.db` rather than in a file of its own, for SDD §8.1's reason — an
     agent's state is a directory, and isolation is the filesystem rather than a
     `WHERE` clause — and **the file is also how the plugin finds agents**: it is
     one shared process serving every agent, so the poll loop walks
@@ -882,10 +882,10 @@ def a2a_inbox_dbs() -> list[Ledger]:
 
 
 #: The directory an agent's subagents live in, under the agent's own — spelt once
-#: because two functions lay paths down with it (`agent_dir`, `turn_dbs`) and one
+#: because two functions lay paths down with it (`agent_dir`, `message_dbs`) and one
 #: walks them (`subagent_dirs`).  **The name is the relationship and the reason
 #: the layout is safe**: everything else under `agents/<agent>/` is a fixed name
-#: this build writes (`cabinet/`, `media/`, `turns.db`), so a subagent called
+#: this build writes (`cabinet/`, `media/`, `messages.db`), so a subagent called
 #: `cabinet` would be *that* directory — and one segment makes that
 #: unexpressible rather than something a name check has to catch.
 SUBAGENTS_DIR = "subagents"
@@ -958,7 +958,7 @@ def subagent_file(agent: str, subagent: str) -> Path:
 
     What it holds is the whole of what the subagent *is* — the model it runs on,
     the role it was made for, and when it was made — because that is the part of
-    an agent's identity that is neither its conversation (elsewhere: `turns.db`
+    an agent's identity that is neither its conversation (elsewhere: `messages.db`
     beside this) nor its work (elsewhere again).  **The file is deleted with the
     directory**, which is what makes a subagent's settings as short-lived as the
     subagent: nothing else records them, so nothing has to be kept in step when
@@ -1020,7 +1020,7 @@ def agents_doc() -> Path:
     Not created here.  A caller asking where the guide goes is not about to
     write one, and an empty file where a guide should be would render an empty
     section rather than say what is missing; a home without it is refused where
-    the prompt is rendered (`slife.libs.turn.prompt._agents_md`).
+    the prompt is rendered (`slife.libs.agent.prompt._agents_md`).
     """
     return home() / AGENTS_DOC
 

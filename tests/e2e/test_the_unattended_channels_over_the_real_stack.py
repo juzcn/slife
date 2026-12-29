@@ -3,12 +3,12 @@
 **What the fast lane cannot prove, and this file exists for.**  Every channel
 here has a test in the fast lane that drives the plugin's own `build_server`
 over the in-memory transport: WeChat's poll loop, the A2A responder, the
-schedule's clock, and a subagent's watched turn.  What none of those has is a
+schedule's clock, and a subagent's watched run.  What none of those has is a
 *process boundary* — the plugin is the test's own object, the window is a
 recorder, and the transport is a function call.
 
 Here each of the four runs where it really runs: the channel's plugin is a
-daemon the launcher started, the message crosses a socket, the turn is run by
+daemon the launcher started, the message crosses a socket, the run is run by
 the agent server process, and the answer is written by the context process into
 a store under this test's data directory.  The far ends that are not slife are
 the three doubles in `tests/e2e/edges.py`: the model provider, WeChat's iLink
@@ -34,9 +34,9 @@ import pytest
 from a2a_over_mqtt import REPLY_ARTIFACT, REPLY_SUBMITTED, REPLY_TERMINAL, A2ARequest
 from fastmcp import Client
 
+from slife.libs.agent.events import RunFinished
+from slife.libs.agent.watch import RunStarted, Snapshot
 from slife.libs.plugin.audience import conversation_meta
-from slife.libs.turn.events import TurnFinished
-from slife.libs.turn.watch import Snapshot, TurnStarted
 from slife.tui.client import MCPAgentClient, MCPMeshClient
 from tests.e2e.edges import WECHAT_AGENT, ChatAnswer, Peer, ToolAsk, Window, decision
 
@@ -74,8 +74,8 @@ TOKEN = "e2e-context-token"
 
 
 @pytest.mark.asyncio
-async def test_a_wechat_message_becomes_a_turn_and_the_reply_goes_back(stack) -> None:
-    """**Inbound:** a message off a phone reaches a window and runs as its turn.
+async def test_a_wechat_message_becomes_a_run_and_the_reply_goes_back(stack) -> None:
+    """**Inbound:** a message off a phone reaches a window and runs as its run.
 
     Every hop is real except the bridge: the wechat plugin's process polls the
     stub over HTTP, hands the message to the terminal plugin's session over MCP,
@@ -94,7 +94,7 @@ async def test_a_wechat_message_becomes_a_turn_and_the_reply_goes_back(stack) ->
     await window.start()
     try:
         provider.script = [
-            # The context decision, before the turn runs.
+            # The context decision, before the run runs.
             decision(),
             ChatAnswer(
                 tool=ToolAsk(
@@ -116,7 +116,7 @@ async def test_a_wechat_message_becomes_a_turn_and_the_reply_goes_back(stack) ->
         handover = await window.wait_handover(channel="wechat", timeout=120)
         # The marker is content, and it is what the model replies from: the
         # peer and the conversation token travel with the message because the
-        # turn's own record cannot carry them.
+        # run's own record cannot carry them.
         assert handover.text.startswith('[Wechat:{"peer_wechat_id": "wx-peer"'), (
             handover.text[:120]
         )
@@ -129,34 +129,36 @@ async def test_a_wechat_message_becomes_a_turn_and_the_reply_goes_back(stack) ->
     finally:
         await window.stop()
 
-    # Three calls: the decision, the turn's tool request, and the turn
+    # Three calls: the decision, the run's tool request, and the run
     # after the tool answered.  Step by step, so a different count says which.
     assert provider.chats == 3, [len(call) for call in provider.calls]
     assert "wechat_send_message" in provider.tool_names[1], provider.tool_names[1]
-    # The turn's own request carries the marker: the message off the phone is
-    # prompt content, and the rebuild's pair closes the request — so the prompt
-    # is found among the user messages rather than by position.
+    # The run's own request carries the marker: the message off the phone is
+    # the `_check_new_input` pair's tool result, so it is found among the tool
+    # messages rather than among the user ones (the one user message is the
+    # fixed `user.j2` opening).
     turn = "\n".join(
         str(message.get("content") or "")
         for message in provider.calls[1]
-        if message.get("role") == "user"
+        if message.get("role") == "tool"
     )
     assert "[Wechat:" in turn and TOKEN in turn, turn[:200]
     assert "what is the number?" in turn, turn[:200]
 
-    # And the turn is the conversation's, recorded with the channel it came in
-    # on — written by the agent server process, read back through a new
-    # connection.
+    # And the run is the conversation's, recorded one row per message with the
+    # channel it came in on — written by the agent server process, read back
+    # through a new connection.
     client = MCPAgentClient(config.server("agent").url, agent=agent)
     await client.connect()
     try:
         conversation = await client.transcript()
     finally:
         await client.close()
-    turns = conversation.turns
-    assert len(turns) == 1, turns
-    assert turns[0]["channel"] == "wechat", turns[0]
-    assert "what is the number?" in json.dumps(turns[0]["messages"])
+    rows = conversation.messages
+    assert len(rows) == 6, rows
+    input_row = next(row for row in rows if row["kind"] == "user")
+    assert input_row["channel"] == "wechat", input_row
+    assert "what is the number?" in json.dumps(rows)
 
 
 # ── A2A ─────────────────────────────────────────────────────────────────────
@@ -166,7 +168,7 @@ RECEIVER = "e2e-receiver"
 
 
 @pytest.mark.asyncio
-async def test_a_peer_task_runs_a_turn_and_the_answer_returns_over_the_mesh(
+async def test_a_peer_task_runs_a_run_and_the_answer_returns_over_the_mesh(
     stack,
 ) -> None:
     """**Inbound:** a task published to the mesh's request topic, answered.
@@ -267,10 +269,11 @@ async def test_a_peer_task_runs_a_turn_and_the_answer_returns_over_the_mesh(
         conversation = await client.transcript()
     finally:
         await client.close()
-    turns = conversation.turns
-    assert len(turns) == 1, turns
-    assert turns[0]["channel"] == f"peer_agent:{REMOTE_PEER}", turns[0]
-    assert answer in json.dumps(turns[0]["messages"])
+    rows = conversation.messages
+    assert len(rows) == 6, rows
+    input_row = next(row for row in rows if row["kind"] == "user")
+    assert input_row["channel"] == f"peer_agent:{REMOTE_PEER}", input_row
+    assert answer in json.dumps(rows)
 
 
 # ── the scheduled fire ─────────────────────────────────────────────────────
@@ -304,14 +307,14 @@ async def test_a_scheduled_fire_runs_the_task_and_the_answer_reaches_the_window(
             # The agent task's decision, then its answer.
             decision(),
             ChatAnswer(text=TASK_ANSWER),
-            # The window's turn on the delivered answer, then its reply.
+            # The window's run on the delivered answer, then its reply.
             decision(),
             ChatAnswer(text="Noted in the conversation."),
         ]
         # **A fire in the next minute, and not again for an hour.**  `* * * * *`
         # fires every minute; a slow CI can cross a second boundary while the
         # test still waits for the first run to settle, and that starts a second
-        # task and a second window turn — four model calls the assertion below
+        # task and a second window run — four model calls the assertion below
         # is not about.  Cron's granularity is a minute, so the next minute's
         # value is the one that fires soonest.
         next_minute = (datetime.now() + timedelta(minutes=1)).minute
@@ -355,10 +358,10 @@ async def test_a_scheduled_fire_runs_the_task_and_the_answer_reaches_the_window(
     finally:
         await window.stop()
 
-    # Two turns, two decision calls: the task's, and the window's on the
+    # Two runs, two decision calls: the task's, and the window's on the
     # answer it was handed.
     assert provider.chats == 4, [len(call) for call in provider.calls]
-    assert window.replies, "the delivered answer ran a turn of its own"
+    assert window.replies, "the delivered answer ran a run of its own"
     assert window.replies[0][1].text == "Noted in the conversation."
 
 
@@ -376,12 +379,12 @@ async def test_a_watched_subagent_runs_unattended_and_the_watch_sees_it(
     """**Inbound:** a message on the local network wakes a member, and a read
     watches it work.
 
-    A subagent has no window, so the a2a plugin runs its turn through the agent
+    A subagent has no window, so the a2a plugin runs its run through the agent
     server — that is the road the fast lane drives with a recorder.  Here the
     message is published over a broker by one MCP process and received by
-    another, the turn is run by the agent server process with `watched=false`,
-    and a *third* connection — the watch — sees the turn from its `TurnStarted`
-    through its `TurnFinished`.  The member's answer comes back to the maker as
+    another, the run is run by the agent server process with `watched=false`,
+    and a *third* connection — the watch — sees the run from its `RunStarted`
+    through its `RunFinished`.  The member's answer comes back to the maker as
     a message in the maker's own conversation, which is the terminal this test
     attached.
     """
@@ -440,18 +443,18 @@ async def test_a_watched_subagent_runs_unattended_and_the_watch_sees_it(
 
             await _until(
                 lambda: next(
-                    (one for one in items if isinstance(one, TurnFinished)), None
+                    (one for one in items if isinstance(one, RunFinished)), None
                 ),
                 timeout=120,
-                what="watched turn",
+                what="watched run",
             )
-            started = next(one for one in items if isinstance(one, TurnStarted))
-            # The member's turn carries the maker's envelope — the sender is
+            started = next(one for one in items if isinstance(one, RunStarted))
+            # The member's run carries the maker's envelope — the sender is
             # content the model reads, not a property of the transport.
             assert started.text.startswith("[Agent:"), started
             assert '"from": "e2e-maker"' in started.text, started
             assert started.text.endswith("look into it"), started
-            # The sender was the maker, so the member's turn wears the maker's
+            # The sender was the maker, so the member's run wears the maker's
             # word rather than a sibling's.
             assert started.channel == f"agent:{MAKER}", started
 
@@ -470,5 +473,5 @@ async def test_a_watched_subagent_runs_unattended_and_the_watch_sees_it(
     assert provider.chats == 3, [len(call) for call in provider.calls]
     assert "subagent_send_message" in provider.tool_names[1], provider.tool_names[1]
     assert not window.replies, (
-        "a subagent's message is not a turn in the maker's window"
+        "a subagent's message is not a run in the maker's window"
     )

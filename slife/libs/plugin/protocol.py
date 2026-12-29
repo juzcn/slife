@@ -132,10 +132,10 @@ from slife.libs.plugin.audience import (
     request_conversation,
     request_home,
     request_meta,
-    turn_of,
+    run_of,
     unaddressed,
     with_home,
-    with_turn,
+    with_run,
 )
 from slife.libs.plugin.vocabulary import SURFACE_META_KEY
 
@@ -188,7 +188,7 @@ def describe(conversation: ConversationId) -> str:
     """A conversation id as one readable token, for a log line.
 
     **The trace's spelling, not a second one.**  `slife.helpers.logcontext.describe`
-    writes the prefix every log record inside a turn carries; message subjects
+    writes the prefix every log record inside a run carries; message subjects
     and the a2a lines go through this function, and the two used to be copies —
     a change to how a conversation is named for logs could move one surface and
     not the other.
@@ -333,7 +333,7 @@ def agent_or_blank(ctx: Any) -> str:
 
 
 class TraceMiddleware(Middleware):
-    """Name the conversation and turn a tool call serves, for every line it writes.
+    """Name the conversation and run a tool call serves, for every line it writes.
 
     **The conversation is in the arguments, or in `_meta`.**  A management tool
     takes `agent` and most take `subagent`; a model-facing tool carries its
@@ -346,11 +346,11 @@ class TraceMiddleware(Middleware):
     question a reader of those lines is asking — and arguments-first keeps it
     that way.
 
-    **The turn is in `_meta`.**  One process serves every turn of every
-    conversation, so a call cannot infer the turn from its connection, and it is
+    **The run is in `_meta`.**  One process serves every run of every
+    conversation, so a call cannot infer the run from its connection, and it is
     not something a model writes — the caller's harness attaches it
-    (`slife.libs.plugin.audience.TURN`).  Reading it here puts it on the same
-    records as the conversation, which is what joins one turn's lines across
+    (`slife.libs.plugin.audience.ROUND`).  Reading it here puts it on the same
+    records as the conversation, which is what joins one run's lines across
     processes (`slife.helpers.logcontext`).
 
     Registered outermost in `house_server`, so the conversation is in hand
@@ -364,7 +364,7 @@ class TraceMiddleware(Middleware):
         # FastMCP hands middleware the `CallToolRequestParams` for a tool call,
         # so the name and the arguments are fields on it and `.params` is
         # `None`.  The fallback to `message` reads both spellings, because a
-        # FastMCP release that hands the wrapper over should not turn every
+        # FastMCP release that hands the wrapper over should not run every
         # conversation back into `""` silently.
         message = getattr(context, "message", None)
         params = getattr(message, "params", None) or message
@@ -378,7 +378,7 @@ class TraceMiddleware(Middleware):
             named = conversation_of(meta)
             if named is not None:
                 agent, subagent = named
-        with logcontext.tracing(agent, subagent), logcontext.turning(turn_of(meta)):
+        with logcontext.tracing(agent, subagent), logcontext.running(run_of(meta)):
             return await call_next(context)
 
 
@@ -687,7 +687,7 @@ async def identifies(client: Client, expected_name: str, *, fallback_tool: str) 
     **The name is the identity; the build is not.**  A server from another build
     advertises the same name, and whether its tool surface fits this caller is a
     question only the call that uses it can answer — two builds can be
-    compatible, and refusing at the handshake would turn that into a stop.
+    compatible, and refusing at the handshake would run that into a stop.
     `status` reports the build each daemon wrote down, so the operator can see
     what is answering.
 
@@ -702,7 +702,7 @@ async def identifies(client: Client, expected_name: str, *, fallback_tool: str) 
     protocol-level `ping` was.  The spec names no replacement for `ping`, so
     this is a choice rather than an instruction — and it earns its place by
     catching a URL pointed at the wrong MCP server, which a bare connection test
-    waves through and which would otherwise fail in the middle of a turn.
+    waves through and which would otherwise fail in the middle of a run.
     """
     info = client.server_info
     if info is not None and info.name:
@@ -732,8 +732,8 @@ def plugin_transport(url: str) -> StreamableHttpTransport:
     question is *who is on the other end*, and the two paths are the two answers.
 
     **And this system needs it off.**  Whole conversations travel in single
-    messages here by design — `rebuild` sends the context a turn runs on,
-    `remember` sends a turn, `transcript` sends a conversation to a screen — so
+    messages here by design — `rebuild` sends the context a run runs on,
+    `remember` sends a run, `transcript` sends a conversation to a screen — so
     1 MiB is a ceiling on how long a conversation may be.  A conversation can
     reach it: `send_message` fails with "Server-sent event exceeded the 1048576
     byte limit".
@@ -771,7 +771,7 @@ def _ours_http_client(
     message that crosses this socket, so a tool that takes twenty minutes (a
     render) is a tool doing its job, not a link to give up on.  Connect is not
     a duration anybody waits *through*: it is the bound that keeps a port that
-    hangs instead of refusing from holding a turn open.
+    hangs instead of refusing from holding a run open.
     """
     options: dict[str, Any] = {
         "timeout": httpx2.Timeout(
@@ -789,20 +789,20 @@ def _ours_http_client(
 
 
 class Peer(Client):
-    """A connection to one of our own servers, which says which home and turn it
+    """A connection to one of our own servers, which says which home and run it
     is for.
 
     Every call this makes carries the ambient home
     (`slife.libs.plugin.audience.with_home`), which is the other half of
     `ServeTheCallersHome`: a server is told a home by the call it is answering,
     and it has to pass that on, or the second hop of every chain — the context
-    store a turn is remembered in, the cabinet a tool result is saved to, the hub
+    store a run is remembered in, the cabinet a tool result is saved to, the hub
     a tool is routed through — would resolve the files in its own directory.
 
-    **And the ambient turn** (`slife.helpers.logcontext.current_turn`), which
+    **And the ambient run** (`slife.helpers.logcontext.current_run`), which
     is the second thing a call says beside its arguments.  The far end prints it
-    on every line it writes, so one turn's hops share a value a reader can grep;
-    a call made outside any turn carries none and changes nothing.
+    on every line it writes, so one run's hops share a value a reader can grep;
+    a call made outside any run carries none and changes nothing.
 
     A subclass rather than a wrapper, so that the call sites that hold one of
     these are unchanged and still typed as a `Client`: what changed is what a
@@ -820,7 +820,7 @@ class Peer(Client):
         return await super().call_tool(
             name,
             arguments,
-            meta=with_turn(with_home(meta), logcontext.current_turn()),
+            meta=with_run(with_home(meta), logcontext.current_run()),
             **kwargs,
         )
 
@@ -883,7 +883,7 @@ async def open_server(
 
     That convention lives here, in one function, because it had four
     implementations and one of them was its own opposite.  The LLM backend and
-    the TUI each connected and probed and raised; the agent server's turn-store
+    the TUI each connected and probed and raised; the agent server's run-store
     client swallowed the failure and latched itself off, so that the same
     situation was fatal at startup and silent at runtime.
 
@@ -902,7 +902,7 @@ async def open_server(
     # Ask the port before asking the protocol.  A refused TCP connect comes back
     # at once, where building an MCP client against nothing spends a couple of
     # seconds inside the transport's own retries — measured here at 0.27s
-    # against 2.29s.  Any missing peer fails the turn, so the gate is worth it
+    # against 2.29s.  Any missing peer fails the run, so the gate is worth it
     # for all of them, and it costs a quarter of a second only when something
     # is genuinely wrong.
     parts = urlsplit(url)
@@ -930,7 +930,7 @@ async def open_server(
     except asyncio.CancelledError:
         # **A cancellation is a `BaseException`, so it walks straight past the
         # `except Exception` below.**  This function is awaited inside tasks that
-        # a person cancels — Esc, `asyncio.wait_for`, a turn given up on — and a
+        # a person cancels — Esc, `asyncio.wait_for`, a run given up on — and a
         # cancellation during `__aenter__` would otherwise skip the close
         # entirely, leaving a half-entered client holding an open HTTP connection
         # or a spawned stdio child for the GC.  `slife.clients.gateway.Connection` gets
@@ -1040,7 +1040,7 @@ class UnreadableAnswer(ConnectionError):
 
     A `ConnectionError`, because every caller that already treats a dead or
     foreign peer as one keeps working.  A *distinct* type, because the tool
-    registry must not turn a harness failure into a tool result the model reads:
+    registry must not run a harness failure into a tool result the model reads:
     "a failure is not a verdict" cuts both ways, and a hub from another build is
     not a tool that said no (SDD Appendix C).
     """
@@ -1051,8 +1051,8 @@ def unreadable(peer: str, what: str, payload: Any) -> UnreadableAnswer:
 
     **One sentence rather than one per peer**, because the diagnosis is the
     valuable half: the hub's tool list, the model's `stream_chat` result, the
-    context store's message list, its turn-id list, its rebuild counts and its
-    turn list are all this answer, and a reader who learns it from one peer
+    context store's message list, its run-id list, its rebuild counts and its
+    run list are all this answer, and a reader who learns it from one peer
     should recognise it from another.  What varies is only *who* was asked and
     *what* they failed to do, so those are the two arguments and the rest is
     this.
@@ -1107,13 +1107,13 @@ class ServeTheCallersHome(Middleware):
 
     **Registered by `house_server`, so every server has it and no tool has to
     remember it.**  The servers are one set per machine
-    (`slife.libs.host.launcher._reuse`), so the process writing an agent's turn
+    (`slife.libs.host.launcher._reuse`), so the process writing an agent's run
     file is generally not the one that was started with `--data-dir`: it is
     whichever is already up.  What decides where
     that file goes is therefore the call, which says whose home it is for
     (`slife.libs.plugin.audience.conversation_meta`), and this is the one place that
-    turns the saying into an answer — `slife.libs.host.paths.home` for everything the
-    tool reaches, including the plugins it calls in turn, because their outgoing
+    runs the saying into an answer — `slife.libs.host.paths.home` for everything the
+    tool reaches, including the plugins it calls in run, because their outgoing
     calls carry the ambient home as well.
 
     **Around the whole message, not just the tool body.**  A call that fails, a
@@ -1192,7 +1192,7 @@ def _live_owner(url: str) -> ServerRecord | None:
 #: exists to keep a peer nobody here started from making this process buffer an
 #: unbounded message — the argument `plugin_transport` makes for the 1 MiB SSE
 #: default on the client side — and our own clients send a whole conversation per call,
-#: with attached images carried inline (`slife.libs.turn.attachments.MAX_BYTES`
+#: with attached images carried inline (`slife.libs.agent.attachments.MAX_BYTES`
 #: allows 20 MB for one file before base64 inflates it by a third).  4 MiB
 #: therefore refused an attachment the system itself says is valid: `attach_image`
 #: succeeded with a generated picture, and the next `stream_chat` failed with
@@ -1443,7 +1443,7 @@ def configure_logging() -> None:
     stdout is not free here: on a stdio transport it *is* the protocol channel,
     and even over HTTP the house rule is that model output must never be
     printed to a console whose codepage may not be UTF-8 — a `UnicodeEncodeError`
-    mid-turn is a worse failure than a log line nobody reads.
+    mid-run is a worse failure than a log line nobody reads.
 
     **The formatter is the masking point.**  A log line is assembled from the
     message, its arguments and a traceback, and any of the three can carry a
@@ -1510,7 +1510,7 @@ def serve_plugin(
     through `slife.plugins.llm.server_common.serve_backend`, which is a wrapper
     over this and not a second implementation.
 
-    `note` is the one thing a server wants to add to its start-up line — "turns
+    `note` is the one thing a server wants to add to its start-up line — "runs
     in <dir>", "N plugin(s) to ask" — and it is a *callable* because the config
     it reports on is only loaded in here.  It returns the text **inside** the
     parentheses; the parentheses are this function's, so no caller can produce

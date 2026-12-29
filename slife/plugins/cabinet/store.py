@@ -3,13 +3,13 @@
 The cabinet holds **notes** (keyed by subject), a **diary** (keyed by date),
 **files** (bytes on disk, metadata here), **reports** (keyed by title),
 **dumps** (one tool's own output, keyed by the call that produced it) and
-**images** (a picture a turn carried, keyed by its digest).  The first four are
+**images** (a picture a run carried, keyed by its digest).  The first four are
 the **documents the cabinet manages**: a model writes them through its own
 tools, a key is a name it or a person gives, and a search ranks them against
 each other — by words for all four, and by meaning for the three agent-written
 kinds (note, diary, report); a saved file has no vector.  The last two are a
-**turn's attachments**: the harness writes them, the key is an identity the turn
-already carries, and the turn's own marker is the address — so they are stored
+**run's attachments**: the harness writes them, the key is an identity the run
+already carries, and the run's own marker is the address — so they are stored
 here and are **not in the corpus**.
 
 **The file is the document.**  A note, a day, a report and a dump keep their
@@ -44,19 +44,19 @@ feeding the harness's own truncation, which is a loop with this system's
 machinery at both ends.  The bound is a property of the tool rather than a hope
 about how a model uses it.
 
-**An image is the same shape with a different reader.**  A picture a turn
-carried is kept whole because the turn log is text; the conversation keeps an
+**An image is the same shape with a different reader.**  A picture a run
+carried is kept whole because the run log is text; the conversation keeps an
 `[Image:{…}]` reference and `attach_image` is how the picture comes back.  An
 `http(s)` URL has no bytes here at all — an image URL is never fetched, unlike a
 saved file's (`file_save`) — so the row keeps the URL as its `source` and the
-provider fetches it.  Like a dump, it is addressed by the turn rather than
+provider fetches it.  Like a dump, it is addressed by the run rather than
 found by a search, so it is not in the corpus either.
 
 **One row per call, keyed by the call id.**  That id is the one identifier both
-sides already carry: the turn's own messages hold it on the tool message, and
-this row is keyed by it, so the association with the turn is an identity rather
+sides already carry: the run's own messages hold it on the tool message, and
+this row is keyed by it, so the association with the run is an identity rather
 than a column — nothing to write at save time, nothing to keep in step, and
-nothing that has to exist before the turn is saved (which a turn id would not).
+nothing that has to exist before the run is saved (which a run id would not).
 A second write under one key replaces, because it is the same call truncated
 again and not a second fact about anything.
 
@@ -65,7 +65,7 @@ report, a dump and an image are six *values* of `kind` in `cabinet_doc`, with
 the union of the columns they need; the store is one table because they share a
 directory, a key and a write path.  **The corpus is what the two indexes cover,
 and that is the first four.**  A corpus row's rowid **is** the corpus id, so
-the two legs of a search fuse on `rowid` the way the turns and the tool
+the two legs of a search fuse on `rowid` the way the runs and the tool
 catalogue already do (`slife.libs.store.index.fuse_ranked`), with no global id
 synthesised out of a per-kind offset.  Per-kind tables would also mean the FTS
 table could only be kept correct by a trigger per kind per verb; here the
@@ -81,11 +81,11 @@ than once per table, view arm, trigger set and write.
 
 **Every vectorized write embeds, and there is no drainer.**  There is no
 background walk over unembedded documents catching them up on its own schedule,
-and none is needed: a turn is stored with its vector in one transaction, and
+and none is needed: a run is stored with its vector in one transaction, and
 this store is the same — **a note, a day or a report that cannot embed stores
 nothing**.  A saved file is in the keyword corpus and has no vector; a dump and
 an image are not embedded at all, because they are not in the corpus; their
-address is in the turn.  What stands in place of a drainer is the one pass
+address is in the run.  What stands in place of a drainer is the one pass
 `sync` makes when a cabinet is opened by a *different* embedding model, and it
 is a rebuild rather than a drain: it does not remember which rows are missing
 (the index is derived, so "missing" is a query) and it does not run in the
@@ -185,10 +185,10 @@ REPORT = "report"
 #: `dump_read`/`dump_grep` are how a model gets the part it did not get — a
 #: bounded answer, for the reason the module docstring gives.
 DUMP = "dump"
-#: An image attached to a turn, kept whole because the turn log is text.
+#: An image attached to a run, kept whole because the run log is text.
 #: **The second bytes-backed kind**, and the one whose reader is not a text
 #: tool: the conversation keeps an `[Image:{…}]` reference and `attach_image`
-#: is how the picture comes back (`slife.libs.turn.attachments`).  A local
+#: is how the picture comes back (`slife.libs.agent.attachments`).  A local
 #: path or `data:` URI is stored as bytes under `pictures/`; an `http(s)` URL
 #: has no bytes here at all — an image URL is never fetched, unlike a saved
 #: file's `file_save` — so the row keeps the URL as its `source` and the
@@ -207,7 +207,7 @@ CABINET_DIR = "cabinet"
 #: directory, and not a `Spec.mirror`**: an image's bytes *are* the document, so
 #: it has no markdown mirror (`SPECS[IMAGE].mirror` is empty) — but the directory
 #: is still the cabinet's own, and a saved file filed under it would be
-#: indistinguishable from a picture a turn's `[Image:…]` reference points at.
+#: indistinguishable from a picture a run's `[Image:…]` reference points at.
 #: Spelled once here so the collision guard and `image_save` agree about it.
 PICTURES_DIR = "pictures"
 
@@ -255,7 +255,7 @@ class Spec:
     #: Whether this kind is in the cabinet's **corpus** — the rows the keyword
     #: index covers, and therefore the only ones a search ranks.  A note, a
     #: day, a saved file and a report are documents the cabinet manages.  A dump
-    #: and an image are a turn's attachments: the turn's marker is their address
+    #: and an image are a run's attachments: the run's marker is their address
     #: (`dump_read`, `attach_image`), so an index over them would be a second
     #: retrieval path nothing uses — and machine output ranked against a
     #: person's notes is the dilution SDD §8.3 warns about.
@@ -298,7 +298,7 @@ SPECS: dict[str, Spec] = {
     # twice.  The mirror is written in the same call as the row and is the
     # address `dump_read`/`dump_grep` stream.
     #
-    # **Not in the corpus.**  Its address is the call id in the turn's
+    # **Not in the corpus.**  Its address is the call id in the run's
     # `[DUMP:{…}]` marker, and `dump_read` is the reader, so there is nothing
     # for a search to add — and everything for machine output to dilute.
     DUMP: Spec(
@@ -308,7 +308,7 @@ SPECS: dict[str, Spec] = {
     # (`pictures/`), no markdown mirror, one row per content digest so a
     # picture attached twice is stored once.  An `http(s)` source has no file
     # and is found by its URL; the row is still one per digest of that URL.
-    # Its address is the turn's `[Image:{…}]` key, so it is not in the corpus.
+    # Its address is the run's `[Image:{…}]` key, so it is not in the corpus.
     IMAGE: Spec(
         time="created_at", day=False, mirror="", searchable=False, vectorized=False
     ),
@@ -322,7 +322,7 @@ DOCUMENT_KINDS: tuple[str, ...] = tuple(
 VECTOR_KINDS: tuple[str, ...] = tuple(
     kind for kind, spec in SPECS.items() if spec.vectorized
 )
-#: The turn's attachments: stored here, addressed by its markers, never indexed.
+#: The run's attachments: stored here, addressed by its markers, never indexed.
 ATTACHMENT_KINDS: tuple[str, ...] = tuple(
     kind for kind, spec in SPECS.items() if not spec.searchable
 )
@@ -347,7 +347,7 @@ CORPUS_KIND_HINT = (
 #: How a write treats the key it is given.  The first two are a document's own
 #: verbs — `write` creates and refuses an existing key, `update` replaces and
 #: refuses a missing one — and the third is the harness's: a dump and an image
-#: are keyed by an identity the turn already carries, so writing one again is
+#: are keyed by an identity the run already carries, so writing one again is
 #: the same fact restated rather than a second document.  A property of the
 #: call, not of the kind, which is why it is not a `Spec` field.
 CREATE = "create"
@@ -365,7 +365,7 @@ def cabinet_dir(agent: str, subagent: str = "") -> Path:
 
     The name is sanitised by `safe_agent_name` for the reason that function
     gives: an agent name comes from a command line, and `jack` becoming a
-    *directory* is exactly the kind of thing a `..` in the wrong place turns
+    *directory* is exactly the kind of thing a `..` in the wrong place runs
     into a write somewhere nobody intended.
     """
     path = work_dir(agent, subagent) / CABINET_DIR
@@ -376,7 +376,7 @@ def cabinet_dir(agent: str, subagent: str = "") -> Path:
 def index_path(agent: str, subagent: str = "") -> Path:
     """The cabinet's index file, beside the documents it indexes.
 
-    Inside the cabinet rather than beside `turns.db` and `schedule.db` in the
+    Inside the cabinet rather than beside `messages.db` and `schedule.db` in the
     agent's directory, so the cabinet is **one directory** — copy it, back it
     up, or delete it and the cabinet is gone with nothing left behind.  The
     cost is that the store's path is not derivable from the data directory
@@ -398,7 +398,7 @@ def search_text(row: Mapping[str, Any], text: str) -> str:
     associated with it, its text, its tags and a model's summary.  The paths are
     in because a cabinet is where a *path* is the thing somebody remembers —
     "that paper I saved under reference" reaches a row whose text is empty
-    (`slife.libs.store.db.searchable_text` makes the same choice for a turn's tool calls).
+    (`slife.libs.store.db.searchable_text` makes the same choice for a run's tool calls).
 
     **The text is the caller's**, because the row holds none: a write passes
     what it was given, and an index pass reads the file first (`_index_text`).
@@ -594,7 +594,7 @@ def accessible_path(path: Path) -> str:
     """A path the agent can open: **relative to its data directory**.
 
     **Relative, because the marker outlives the directory's location.**  A
-    dump's marker is written into the turn and carried by every later request;
+    dump's marker is written into the run and carried by every later request;
     an absolute path recorded today names a directory that may have moved when
     the home is migrated.  The agent's own tools run in the home — the tool
     servers are started there — so `agents/<agent>/cabinet/dumps/<call>.md` is
@@ -644,8 +644,8 @@ _SCHEMA = f"""
 --
 -- **A corpus row's rowid is the corpus id**, which is what lets a search fuse
 -- its two legs on it (`slife.libs.store.index.fuse_ranked`) exactly as the
--- turns and the catalogue do.  A dump and an image are rows here and not in
--- the corpus: the turn's marker is their address, so they carry no index entry.
+-- runs and the catalogue do.  A dump and an image are rows here and not in
+-- the corpus: the run's marker is their address, so they carry no index entry.
 --
 -- `mirror` is stored rather than derived, so that today's row keeps pointing at
 -- today's file whatever `mirror_path` decides later: the path a row was written
@@ -692,7 +692,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS cabinet_fts USING fts5(
 -- Which corpus document a vector belongs to.  A row here is a *chunk*, not a
 -- document -- `vec0` holds one vector per row and a long document averaged
 -- into one vector describes all of it a little and none of it well -- and this
--- is what remembers whose chunk it was.  The same arrangement as `turn_chunk`.
+-- is what remembers whose chunk it was.  The same arrangement as `message_chunk`.
 
 
 CREATE TABLE IF NOT EXISTS cabinet_chunk (
@@ -752,7 +752,7 @@ class CabinetStore:
     @contextlib.contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         """One connection for this call — `connection_to`'s lifetime, the same
-        rule the turn store and the catalogue keep."""
+        rule the run store and the catalogue keep."""
         with connection_to(self.path) as connection:
             yield connection
 
@@ -783,9 +783,9 @@ class CabinetStore:
         rebuild: DDL, a delete-and-reindex of every row's keyword text, and an
         embed of every document with no vector.  On the loop that is a shared
         process not answering anything else until it finishes — the first call
-        from one agent holding up every other agent's turn — and the plugin's
+        from one agent holding up every other agent's run — and the plugin's
         own `off_loop` cannot reach it, because the embedder is awaited in the
-        middle and a thread cannot await.  So this is `TurnStore.sync_indexes`'
+        middle and a thread cannot await.  So this is `MessageStore.sync_indexes`'
         shape, one step at a time: the store hops each blocking step itself and
         keeps the awaits — `to_thread` is `async`, so an inline `await` of a
         blocking call is exactly the bug, and the hop has to be spelled out per
@@ -802,7 +802,7 @@ class CabinetStore:
         # **Every document, not one batch of them.**  `embed_missing` is bounded
         # per call so that a call cannot embed a thousand documents before it
         # answers, so the loop that *finishes* the index belongs here — with the
-        # same shape `TurnStore.sync_indexes` uses, and for the same reason.
+        # same shape `MessageStore.sync_indexes` uses, and for the same reason.
         # Without it a changed embedding model would leave every document past
         # the first batch with no vector, reported once and never tried again:
         # the cabinet answering meaning queries about part of its corpus,
@@ -855,7 +855,7 @@ class CabinetStore:
             # ones: two models' vectors cannot be ranked against each other.
             #
             # `slife.libs.store.index.rebuild_vector_index` is where that happens — the
-            # same call the turn store and the catalogue make, with the one thing
+            # same call the run store and the catalogue make, with the one thing
             # this corpus adds to it: `cabinet_embedded` goes with the vectors,
             # because a rowid a `vec0` table has freed is reused and a document
             # that took an old id would read as one already tried.
@@ -873,7 +873,7 @@ class CabinetStore:
     def _documents_without_vectors(self) -> list[int]:
         """Vectorized documents the pass finished with and the index lacks.
 
-        `TurnStore._turns_without_vectors` read against a table that remembers
+        `MessageStore._messages_without_vectors` read against a table that remembers
         what it has *tried*: the pass stops asking about a document the moment
         `cabinet_embedded` names it, so a row there with no `cabinet_chunk` is
         one nothing will ever embed again — a hole that is permanent, and the
@@ -886,7 +886,7 @@ class CabinetStore:
         asked for a vector of nothing.  Counted here it would be a problem no
         sync could ever clear — and because the plugin refuses to serve an index
         that is not ready, one empty note would keep the cabinet down
-        (`_turns_without_vectors` describes the same case on the turn side).
+        (`_messages_without_vectors` describes the same case on the run side).
 
         **An attachment cannot be one of these**, because it is never embedded
         and has no `cabinet_embedded` row; the kind filter says so rather than
@@ -1156,7 +1156,7 @@ class CabinetStore:
         existing one is overwritten whole — text, tags and a report's period are
         what the caller passed, including the empty ones, because a replacement
         is not a patch.  `UPSERT` is the harness's: a dump and an image are
-        keyed by an identity the turn already carries, so a second write under
+        keyed by an identity the run already carries, so a second write under
         one key is the same fact restated and the row keeps its `created_at`.
 
         **The text lives in the file, not in the row.**  Every mirrored kind —
@@ -1172,7 +1172,7 @@ class CabinetStore:
         cannot embed raises having stored nothing, which is what a vectorized
         kind's caller relies on.  A saved file is in the keyword corpus but has
         no vector (it passes no embedder, so nothing can fail there); a dump and
-        an image are in neither, because the turn's marker is their address.
+        an image are in neither, because the run's marker is their address.
         **The
         `embedder` is therefore the vectorized kinds' argument**: a caller that
         writes one of the other three passes none, and this method opens no
@@ -1181,11 +1181,11 @@ class CabinetStore:
         if mode not in (CREATE, REPLACE, UPSERT):
             raise ValueError(f"mode must be one of: {CREATE}, {REPLACE}, {UPSERT}")
         # **The text is normalised before anything is written.**  A lone
-        # surrogate arrives from the same model answer the turn store handles,
+        # surrogate arrives from the same model answer the run store handles,
         # and neither copy can hold it: the file refuses to encode it, and the
         # index's text and the file would not be the one text.  `storable` is
         # what makes the mirror and the keyword text agree, and what lets a
-        # text the turn store stores be stored here.
+        # text the run store stores be stored here.
         text = storable(text)
         # **The key is normalised too.**  A lone surrogate in a subject is the
         # same input class the text's comment names; binding the raw key raised
@@ -1445,7 +1445,7 @@ class CabinetStore:
 
         **A dump and an image are refused**, because they are not in the corpus:
         a description is what makes a document findable, and neither is found by
-        a search — the turn's marker is the address.
+        a search — the run's marker is the address.
         """
         spec = SPECS.get(kind)
         if spec is None:
@@ -1590,7 +1590,7 @@ class CabinetStore:
     ) -> dict[str, Any]:
         """One kind's documents, newest first by that kind's own time axis.
 
-        The envelope is `turn_list`'s — `total`, `limit`, `offset` and the rows
+        The envelope is `message_list`'s — `total`, `limit`, `offset` and the rows
         — because two listings in one system that disagree about how a page is
         described are two things a model has to learn.  **Each entry is a
         `choice_row` and not a document**: a page is a thing to choose from, and
@@ -1676,7 +1676,7 @@ class CabinetStore:
         kind and nothing else is asking for.
 
         **The corpus is the four documents the cabinet manages.**  A dump and an
-        image are not in it: their address is the turn's marker
+        image are not in it: their address is the run's marker
         (`[DUMP:{…}]`, `[Image:{…}]`), so they are read with `dump_read` and
         `attach_image` rather than ranked.  Naming one of them as `kind` is
         refused rather than answered with an empty page — an empty page is a
@@ -1763,7 +1763,7 @@ class CabinetStore:
         # inputs to the two searches, and reading the first as the second would
         # make `keywords=[""]` beside a real sentence throw away the sentence
         # (`textindex.EmptyQuery` out of `match_expression`), which is exactly
-        # what the turn store refuses to do.  With no sentence beside it there
+        # what the run store refuses to do.  With no sentence beside it there
         # is nothing to search with at all, and the refusal is the answer.
         expression = ""
         if keywords:

@@ -56,6 +56,9 @@ from textual.widget import Widget
 from textual.widgets import Static, TextArea
 
 from slife.clients.toolclient import ServerCounts, ToolCounts
+from slife.libs.agent import plan
+from slife.libs.agent.context import context_usage
+from slife.libs.agent.events import ToolCallFinished, ToolCallStarted
 from slife.libs.harness.async_tasks import CHANNEL as ASYNC_TOOL_CHANNEL
 from slife.libs.harness.async_tasks import MARKER_PREFIX as ASYNC_CALL_MARKER
 from slife.libs.harness.i18n import t
@@ -80,9 +83,6 @@ from slife.libs.plugin.vocabulary import (
     WECHAT_MARKER,
     WINDOW_CHANNEL,
 )
-from slife.libs.turn import plan
-from slife.libs.turn.context import context_usage
-from slife.libs.turn.events import ToolCallFinished, ToolCallStarted
 from slife.tui.theme import GLYPHS, PALETTE
 
 logger = logging.getLogger(__name__)
@@ -139,18 +139,18 @@ THINKING_PREVIEW_CHARS = 500
 
 
 def is_own_channel(channel: str) -> bool:
-    """Whether a turn came in on this window's own channel.
+    """Whether a run came in on this window's own channel.
 
     **The one predicate for "these are the person's words", asked by both things
     the screen does with a channel**, because a second answer to that question
     disagrees somewhere nobody can see which is right: the bubble
     (:func:`channel_prefix`) and the marker that comes back off the text
-    (:meth:`ChatView.add_user`) are the same claim about the same turn.  Spelled
+    (:meth:`ChatView.add_user`) are the same claim about the same run.  Spelled
     as `channel in ("", WINDOW_CHANNEL)` and `channel != WINDOW_CHANNEL`, an
     *absent* channel is the person's own to the prefix and somebody else's to
-    the strip — and a row can be absent-channel for real: it is what every turn
+    the strip — and a row can be absent-channel for real: it is what every run
     stored before the column existed reads as (`DEFAULT ''`), and what
-    `Client.run_turn` sends when its caller names none, so the disagreement eats
+    `Client.run_message` sends when its caller names none, so the disagreement eats
     the front of a person's own message the moment it begins with a marker.
 
     Absent is this window's own, and that is deliberate rather than a default:
@@ -186,7 +186,7 @@ def task_bubble(name: str) -> str:
 
 
 def channel_prefix(channel: str) -> str:
-    """What a turn's channel is called on screen.
+    """What a run's channel is called on screen.
 
     **One function, and every reader of a channel asks it** — the live prompt and
     the rebuild both go through :meth:`ChatView.add_user`: a prefix decided in
@@ -195,7 +195,7 @@ def channel_prefix(channel: str) -> str:
     are the person's own is :func:`is_own_channel`, asked here rather than
     spelled again.
 
-    `tui` is this window, so its turns are the person's own and read `You> `.
+    `tui` is this window, so its runs are the person's own and read `You> `.
     An absent channel is read the same way: it is this window's own
     (`is_own_channel`).
 
@@ -225,7 +225,7 @@ def channel_prefix(channel: str) -> str:
         return f"AsyncTool({channel.split(':', 1)[1]})> "
     if channel.startswith(f"{REMOTE.group_channel}:"):
         # A group on the peer network.  The bubble names the sender *and* the
-        # group, because a group turn's channel is the only place either can be
+        # group, because a group run's channel is the only place either can be
         # recovered: the marker is stripped before drawing, and the words alone
         # do not say who in the group spoke.
         return _group_bubble(REMOTE.group_bubble, channel)
@@ -253,7 +253,7 @@ def channel_prefix(channel: str) -> str:
         return f"{LOCAL.bubble}({channel.split(':', 1)[1]})> "
     if channel.startswith(f"{LOCAL_AGENT.channel}:"):
         # The agent that made this subagent, speaking into the subagent's own
-        # conversation — drawn on the watch screen, and stored in the turn row
+        # conversation — drawn on the watch screen, and stored in the run row
         # so a rebuilt one says the same.  `Agent(name)` rather than
         # `Subagent(name)`: a person watching sees who spoke, and the model
         # that read the message sees the same word in its envelope
@@ -268,7 +268,7 @@ def channel_prefix(channel: str) -> str:
 def _timestamp(when: datetime | str | None = None) -> str:
     """`HH:MM`, or a longer form once the day is no longer today; `""` for none.
 
-    Accepts the ISO-8601 string a turn records its own time as, so a restored
+    Accepts the ISO-8601 string a run records its own time as, so a restored
     message can carry the moment it was sent rather than the moment the window
     was opened — which is the whole difference between a transcript that reads
     as a conversation and one that reads as a wall of text stamped now.
@@ -276,7 +276,7 @@ def _timestamp(when: datetime | str | None = None) -> str:
     **A stored moment that will not parse is no moment, not this one.**  The
     `now` a caller gets for an *absent* moment is the live path's — a message
     that is arriving has no other moment to carry — and a damaged record must
-    not fall into it, or yesterday's turns wear the moment the window opened
+    not fall into it, or yesterday's runs wear the moment the window opened
     (SDD §5.5: a window that stamped everything now "would render every
     restored conversation as one undivided block stamped now").  A string that
     is not a moment answers `""`, which `add_user` draws as no stamp at all.
@@ -390,40 +390,40 @@ class ChatView(VerticalScroll):
         #: so the authoritative `finish_assistant` text is written as its suffix
         #: — writing it whole drew the prefix a second time.  **Bounded to the
         #: model call in flight**: the answer is the *last* call's text
-        #: (`slife.libs.turn.loop.TurnResult`), so what an earlier iteration
+        #: (`slife.libs.agent.loop.RunResult`), so what an earlier iteration
         #: streamed is not a prefix of it — `add_tool_start` and a note that
         #: marks a new call close an iteration and start this account over.
-        self._turn_drawn = ""
-        #: What this turn's bill turned out to be, held until there is a block to
-        #: print it under.  `set_usage` is called by `TurnFinished`, which arrives
-        #: *before* the turn's answer does, so a turn that has streamed no text
+        self._run_drawn = ""
+        #: What this run's bill turned out to be, held until there is a block to
+        #: print it under.  `set_usage` is called by `RunFinished`, which arrives
+        #: *before* the run's answer does, so a run that has streamed no text
         #: yet has nowhere to put the number — see :meth:`set_usage`.
         self._pending_usage = 0
-        self._turn_open = False
+        self._run_open = False
         #: Tool panels by call id, for a result that is still coming.  **Scoped
-        #: to the turn in progress** — :meth:`add_user` clears it as a turn opens
-        #: — because a call id is only unique within its turn: keeping every id a
+        #: to the run in progress** — :meth:`add_user` clears it as a run opens
+        #: — because a call id is only unique within its run: keeping every id a
         #: window has ever drawn grows without bound (a day of agent work is
-        #: thousands of widget handles) and lets a later turn's result for a
-        #: reused id complete the previous turn's panel.
+        #: thousands of widget handles) and lets a later run's result for a
+        #: reused id complete the previous run's panel.
         self._tools: dict[str, ToolCallWidget] = {}
         #: Whether the view is pinned to the bottom.  Cleared when the user
         #: scrolls up, so streaming does not yank the page out from under
         #: someone reading back.
         self._at_tail = True
-        #: Whether mounting a widget follows the tail.  On for a live turn;
-        #: restore turns it off, mounts the whole history and scrolls exactly
+        #: Whether mounting a widget follows the tail.  On for a live run;
+        #: restore runs it off, mounts the whole history and scrolls exactly
         #: once at the end — a scroll per widget is what makes a rebuild jitter.
         self._autoscroll = True
-        #: The widget that opened the live turn being drawn (`add_user`'s
+        #: The widget that opened the live run being drawn (`add_user`'s
         #: bubble), so a live-mode redraw replaces the history above it without
-        #: touching the running turn's streaming block and tool panels.
+        #: touching the running run's streaming block and tool panels.
         self._live_anchor: Widget | None = None
-        #: Set when a live turn starts; the next widget `_add` mounts is its
+        #: Set when a live run starts; the next widget `_add` mounts is its
         #: anchor.
         self._awaiting_anchor = False
-        #: Where a history redraw mounts its widgets — before the live turn's
-        #: anchor, or the end of the transcript when no turn is running.
+        #: Where a history redraw mounts its widgets — before the live run's
+        #: anchor, or the end of the transcript when no run is running.
         self._insert_before: Widget | None = None
         #: The widgets a history redraw mounted — the live view's history — so a
         #: later redraw replaces only them, and classic mode can hide them.
@@ -435,7 +435,7 @@ class ChatView(VerticalScroll):
         #: stay mounted, so toggling modes is a visibility swap rather than a
         #: re-read of history the classic view no longer has on the server.
         self._inactive: set[Widget] = set()
-        #: The live-view ids (`{turn_id}.{index}`, `cur.{index}`) each message
+        #: The live-view ids (`{message_id}.{index}`, `cur.{index}`) each message
         #: widget belongs to.
         self._mids: dict[Widget, set[str]] = {}
         #: The ids a compaction has hidden from the model's view.
@@ -520,7 +520,7 @@ class ChatView(VerticalScroll):
 
         Every streamed token and every mounted widget lands here, so the guards
         have to be here too: without the second, each token scrolls back to the
-        end and paging up during a turn is impossible; without the first, a
+        end and paging up during a run is impossible; without the first, a
         rebuild scrolls once per widget.
         """
         if self._autoscroll and self._at_tail:
@@ -543,7 +543,7 @@ class ChatView(VerticalScroll):
             await super()._on_key(event)
 
     def _mount_widget(self, widget: Widget) -> None:
-        """Mount at the end, or before the live turn's anchor during a redraw."""
+        """Mount at the end, or before the live run's anchor during a redraw."""
         if self._insert_before is not None:
             self.mount(widget, before=self._insert_before)
         else:
@@ -591,7 +591,7 @@ class ChatView(VerticalScroll):
         belongs to one or two live ids (a tool panel to its call's assistant
         message and its result message; a harness note to both halves of its
         pair), and it is visible exactly when none of them is hidden.  A
-        cleared set shows everything again — a rebuild, a new turn and the
+        cleared set shows everything again — a rebuild, a new run and the
         toggle back to classic all mean the model's view is whole.
         """
         self._hidden = set(hidden)
@@ -607,7 +607,7 @@ class ChatView(VerticalScroll):
 
         **The classic widgets were never removed**, only hidden while live
         redrew the history; the live history widgets go hidden instead.  The
-        running turn's widgets are shared and are made whole again — a
+        running run's widgets are shared and are made whole again — a
         compaction is the model's projection, not a deletion from classic.
         """
         for widget in self._live_widgets:
@@ -624,13 +624,13 @@ class ChatView(VerticalScroll):
                 continue
             widget.display = True
 
-    def begin_live_turn(self) -> None:
-        """Mark the next widget mounted as the live turn's anchor."""
+    def begin_live_run(self) -> None:
+        """Mark the next widget mounted as the live run's anchor."""
         self._live_anchor = None
         self._awaiting_anchor = True
 
-    def end_live_turn(self) -> None:
-        """Forget the live turn's anchor once its events are all drawn."""
+    def end_live_run(self) -> None:
+        """Forget the live run's anchor once its events are all drawn."""
         self._live_anchor = None
         self._awaiting_anchor = False
 
@@ -638,8 +638,8 @@ class ChatView(VerticalScroll):
         """Hide the classic history and replace the live history; return state.
 
         **The classic transcript stays mounted, hidden.**  Re-reads of the
-        model's context know only the selected turns, so removing the classic
-        widgets would lose the turns and messages classic mode was showing;
+        model's context know only the selected runs, so removing the classic
+        widgets would lose the runs and messages classic mode was showing;
         parking them makes the toggle back to classic a visibility swap.  The
         live history widgets from a previous redraw are replaced.  The caller
         draws the new history and calls `end_history_redraw` with the state.
@@ -652,8 +652,8 @@ class ChatView(VerticalScroll):
             anchor = None
             cut = len(children)
         state = (
-            self._turn_open,
-            self._turn_drawn,
+            self._run_open,
+            self._run_drawn,
             self._streaming,
             self._streaming_text,
             self._tools,
@@ -673,8 +673,8 @@ class ChatView(VerticalScroll):
             await self.remove_children(removed)
         self._insert_before = anchor
         self._recording_live = True
-        self._turn_open = False
-        self._turn_drawn = ""
+        self._run_open = False
+        self._run_drawn = ""
         self._streaming = None
         self._streaming_text = ""
         self._tools = {}
@@ -684,10 +684,10 @@ class ChatView(VerticalScroll):
         return state
 
     def end_history_redraw(self, state: tuple[Any, ...]) -> None:
-        """Put the live turn's rendering state back after a history draw."""
+        """Put the live run's rendering state back after a history draw."""
         (
-            self._turn_open,
-            self._turn_drawn,
+            self._run_open,
+            self._run_drawn,
             self._streaming,
             self._streaming_text,
             self._tools,
@@ -709,11 +709,11 @@ class ChatView(VerticalScroll):
         are keyed by call id and the live ids by widget: a map kept across a
         clear addresses widgets that no longer exist, and a hidden set or a
         parked view from the conversation that ended would hide widgets of the
-        one that replaced it.  The live turn's anchor and the redraw marker go
-        for the same reason — a new turn opens with nothing to anchor above.
+        one that replaced it.  The live run's anchor and the redraw marker go
+        for the same reason — a new run opens with nothing to anchor above.
         """
-        self._turn_open = False
-        self._turn_drawn = ""
+        self._run_open = False
+        self._run_drawn = ""
         self._streaming = None
         self._streaming_text = ""
         self._pending_usage = 0
@@ -751,14 +751,14 @@ class ChatView(VerticalScroll):
         than as this one (`_timestamp`), so the bracket is only there when there
         is a moment to put in it.
 
-        `footnote` is the turn's id, channel and span, and restore is its only
-        caller too — a live message has no turn yet to name.  It is drawn as its
+        `footnote` is the run's id, channel and span, and restore is its only
+        caller too — a live message has no run yet to name.  It is drawn as its
         own span rather than found in the text and restyled, which is what keeps
         this widget free of the escaping rules a marker needs: the text a person
         typed is one piece and the metadata is another, and neither has to be
         parsed back out of a string.
 
-        `channel` is where the turn came in on, and it is asked for here rather
+        `channel` is where the run came in on, and it is asked for here rather
         than passed in as a prefix so that the two things the screen does with it
         cannot come apart: the bubble it wears (`channel_prefix`) and the marker
         it must not show (`strip_marker`).  Both are for a message that arrived
@@ -767,15 +767,15 @@ class ChatView(VerticalScroll):
         the person's own is `is_own_channel`, asked here and by `channel_prefix`
         so the two cannot answer differently.
         """
-        self._turn_open = False
-        self._turn_drawn = ""
+        self._run_open = False
+        self._run_drawn = ""
         self._pending_text = []
         self._close_block()
-        # **A new turn, so the previous turn's panels are no longer addressable.**
-        # This is the one place a turn begins on this view — live and rebuilt go
+        # **A new run, so the previous run's panels are no longer addressable.**
+        # This is the one place a run begins on this view — live and rebuilt go
         # through here — and it is where the tool map is bounded: a call id is
-        # scoped to the turn that used it, so an id reused later cannot reach the
-        # earlier panel and the map cannot outlive the turn it belongs to.
+        # scoped to the run that used it, so an id reused later cannot reach the
+        # earlier panel and the map cannot outlive the run it belongs to.
         self._tools.clear()
         self._user_line(text, moment, footnote, channel, mids)
 
@@ -789,7 +789,7 @@ class ChatView(VerticalScroll):
     ) -> None:
         """The one rendering of a message somebody sent.
 
-        `add_user` is the only writer of this shape now; the mid-turn message is
+        `add_user` is the only writer of this shape now; the mid-run message is
         a harness note (`add_note`, `new_call=True`) rather than a user line.
         """
         if not is_own_channel(channel):
@@ -811,7 +811,7 @@ class ChatView(VerticalScroll):
         self,
         text: str,
         *,
-        ends_turn: bool = False,
+        ends_run: bool = False,
         new_call: bool = False,
         channel: str | None = None,
         mids: Sequence[str] = (),
@@ -819,7 +819,7 @@ class ChatView(VerticalScroll):
         """A line from the harness rather than from anyone in the conversation.
 
         **The brackets are applied here, and every harness line wears them.**
-        `[restored 3 turns]`, `[interrupted]`, `[⚡ jill online]` — the shape is
+        `[restored 3 runs]`, `[interrupted]`, `[⚡ jill online]` — the shape is
         what tells a reader this line is not somebody speaking, so it belongs to
         the one widget that draws them rather than to each producer.  A caller
         passing text that already carried them would be a caller spelling the
@@ -838,17 +838,17 @@ class ChatView(VerticalScroll):
         merely begins like a marker is their own words.  `None` — the default —
         is a pure harness note, which never carries one.
 
-        **The turn stays open by default, and that is load-bearing.**  A note
-        lands *inside* a turn that is still going: `_context_rebuild`'s report
+        **The run stays open by default, and that is load-bearing.**  A note
+        lands *inside* a run that is still going: `_context_select`'s report
         arrives before the first delta, and everything the model then streams has
-        to flow into the block under it — closing the turn here would make
+        to flow into the block under it — closing the run here would make
         `append_text` drop the rest of the answer as though it belonged to
-        nobody.  So ending a turn is something a caller asks for.
+        nobody.  So ending a run is something a caller asks for.
 
-        `ends_turn` is for the one note that *is* the end of a turn:
-        `[interrupted]`.  A cancelled turn has no rest to stream, and leaving it
+        `ends_run` is for the one note that *is* the end of a run:
+        `[interrupted]`.  A cancelled run has no rest to stream, and leaving it
         open would let a delta already in the pump for it be drawn under this
-        line as though the turn had gone on — the trigger the module docstring
+        line as though the run had gone on — the trigger the module docstring
         names for the finish boundary, arriving from the other side.
 
         `new_call` is for a note that *is* a model-call boundary: a message that
@@ -858,14 +858,14 @@ class ChatView(VerticalScroll):
         """
         if channel is not None and not is_own_channel(channel):
             text = strip_marker(text, *MARKERS)
-        if ends_turn:
-            self._turn_open = False
+        if ends_run:
+            self._run_open = False
         elif new_call:
-            self._turn_drawn = ""
-        elif self._turn_open:
+            self._run_drawn = ""
+        elif self._run_open:
             # The note lands inside the answer; remember what the block it
             # closes already holds so the final text is not drawn twice.
-            self._turn_drawn += self._streaming_text
+            self._run_drawn += self._streaming_text
         self._close_block()
         self._add(Static(plain(f"[{text}]", PALETTE["dim"])), "system-message", mids)
 
@@ -879,7 +879,7 @@ class ChatView(VerticalScroll):
         return self._add(prompt, "approval-prompt")
 
     def add_error(
-        self, text: str, *, ends_turn: bool = True, mids: Sequence[str] = ()
+        self, text: str, *, ends_run: bool = True, mids: Sequence[str] = ()
     ) -> None:
         """A harness line whose news is bad — `add_note`'s shape, in red.
 
@@ -889,15 +889,15 @@ class ChatView(VerticalScroll):
         inside the bracket, where the bracket is the format rather than part of
         the message.
 
-        `ends_turn` is `add_note`'s: a management error (a model list that
+        `ends_run` is `add_note`'s: a management error (a model list that
         failed, a switch that did not land) arrives in the middle of a streaming
-        answer and must not end it; a turn's own failure does.  Keeping the turn
+        answer and must not end it; a run's own failure does.  Keeping the run
         open records the drawn prefix so `finish_assistant` writes only the rest.
         """
-        if ends_turn:
-            self._turn_open = False
-        elif self._turn_open:
-            self._turn_drawn += self._streaming_text
+        if ends_run:
+            self._run_open = False
+        elif self._run_open:
+            self._run_drawn += self._streaming_text
         self._close_block()
         line = Text.assemble(
             (f"[{GLYPHS['failed']} ", f"bold {PALETTE['red']}"),
@@ -906,29 +906,29 @@ class ChatView(VerticalScroll):
         )
         self._add(Static(line), "system-message", mids)
 
-    # --- the assistant's turn ------------------------------------------------
+    # --- the assistant's run ------------------------------------------------
 
     def begin_assistant(self) -> None:
-        """Open a turn: from here until `finish_assistant`, deltas land.
+        """Open a run: from here until `finish_assistant`, deltas land.
 
         **No block yet, because nothing has been said.**  Opening one here would
         leave it to be closed again by anything that writes a line first:
         `add_note` closes the block it is given, so a note arriving before the
         first delta would leave an empty assistant block in the transcript, a
         blank gap between the prompt and the answer.  The decision model's note
-        is such a line, and so is `[interrupted]` on a turn that streamed
+        is such a line, and so is `[interrupted]` on a run that streamed
         nothing before it was interrupted.
 
         Text, reasoning and the final answer each open the block they need —
         which `append_text` already does for the case after a tool panel — so a
-        turn with nothing to say leaves nothing behind.
+        run with nothing to say leaves nothing behind.
         """
         self._close_block()
-        self._turn_open = True
-        self._turn_drawn = ""
+        self._run_open = True
+        self._run_drawn = ""
         self._pending_text = []
-        # A turn opens with no bill of its own.  `set_usage` fills this in, and
-        # a count left over from a turn that never closed (a cancel, an error)
+        # A run opens with no bill of its own.  `set_usage` fills this in, and
+        # a count left over from a run that never closed (a cancel, an error)
         # would otherwise print under this one's answer.
         self._pending_usage = 0
 
@@ -938,18 +938,18 @@ class ChatView(VerticalScroll):
         return block
 
     def append_text(self, delta: str) -> None:
-        """Add a delta to the current block, if a turn is still open.
+        """Add a delta to the current block, if a run is still open.
 
-        Deltas that arrive after the turn's result are **dropped**, and that is
+        Deltas that arrive after the run's result are **dropped**, and that is
         load-bearing rather than defensive.  Progress events reach the UI as
         queued messages while the result comes back on the awaited call, so a
         delta can be handled after `finish_assistant` has already run.  Letting
         it reopen a block would append a stale fragment under the final answer.
         """
-        if not self._turn_open:
+        if not self._run_open:
             return
         if self._streaming is None:
-            # Text resumed after a tool panel: a new block, same turn.
+            # Text resumed after a tool panel: a new block, same run.
             self._streaming_text = ""
             self._streaming = self._open_block()
         self._streaming_text += delta
@@ -957,12 +957,12 @@ class ChatView(VerticalScroll):
         self.follow_tail()
 
     def append_thinking(self, delta: str) -> None:
-        """Add reasoning to the current block, if a turn is still open.
+        """Add reasoning to the current block, if a run is still open.
 
-        Dropped after the turn's result for the same reason deltas are: a late
+        Dropped after the run's result for the same reason deltas are: a late
         fragment appended under a finished answer is worse than a missing one.
         """
-        if not self._turn_open:
+        if not self._run_open:
             return
         if self._streaming is None:
             self._streaming = self._open_block()
@@ -970,25 +970,25 @@ class ChatView(VerticalScroll):
         self.follow_tail()
 
     def finish_assistant(self, text: str) -> None:
-        """Close the turn with the authoritative answer.
+        """Close the run with the authoritative answer.
 
         Not an optimisation — a correction.  The deltas are a display channel
         and may be incomplete or late; the return value of the tool call is the
         answer, and this is where the two are reconciled.
 
-        **A turn with nothing to say leaves nothing behind**, which
+        **A run with nothing to say leaves nothing behind**, which
         `begin_assistant` promises and which it takes this method to keep: the
-        block is opened here for a turn that streamed nothing, and an *empty*
+        block is opened here for a run that streamed nothing, and an *empty*
         answer must open nothing — a lone dim `…` is the widget's "still
-        working" affordance, and one left under a finished turn is a lie.  The
-        bill goes with it: a turn that drew no answer has no line to print a
+        working" affordance, and one left under a finished run is a lie.  The
+        bill goes with it: a run that drew no answer has no line to print a
         token count under, so the count is dropped rather than hung on the
-        previous turn's block (see :meth:`set_usage`).
+        previous run's block (see :meth:`set_usage`).
         """
-        self._turn_open = False
+        self._run_open = False
         # The authoritative text covers what the closed blocks already hold;
         # only its remainder belongs to the block this call finishes.
-        drawn, self._turn_drawn = self._turn_drawn, ""
+        drawn, self._run_drawn = self._run_drawn, ""
         if drawn and text.startswith(drawn):
             text = text[len(drawn) :]
         if self._streaming is None and not text:
@@ -1007,7 +1007,7 @@ class ChatView(VerticalScroll):
         self._pending_usage = 0
         self._pending_text = []
         self._close_block()
-        # `follow_tail`, not `jump_to_tail`: ending a turn is not a reason to
+        # `follow_tail`, not `jump_to_tail`: ending a run is not a reason to
         # yank the viewport off somebody who scrolled up to read — which is the
         # whole case the `_at_tail` machinery exists for.  It follows when the
         # view is at the tail, and leaves it alone when it is not.
@@ -1016,11 +1016,11 @@ class ChatView(VerticalScroll):
     def set_usage(self, tokens: int) -> None:
         """Put a token count under the answer it belongs to.
 
-        **Aimed at this turn's block, and held when it does not exist yet.**
-        `TurnFinished` arrives on the progress stream, *before* the turn's answer
-        comes back on the awaited call (`slife.tui.app`), so a turn that has
+        **Aimed at this run's block, and held when it does not exist yet.**
+        `RunFinished` arrives on the progress stream, *before* the run's answer
+        comes back on the awaited call (`slife.tui.app`), so a run that has
         streamed no text yet has no block to print the number under.  Holding it
-        keeps this turn's bill off the previous turn's block: a turn that ended
+        keeps this run's bill off the previous run's block: a run that ended
         with nothing to say would otherwise report its own tokens beneath
         somebody else's words.  :meth:`finish_assistant` places what was held.
         """
@@ -1038,7 +1038,7 @@ class ChatView(VerticalScroll):
         iteration: int = 0,
         mids: Sequence[str] = (),
     ) -> None:
-        # Closes the current text block but not the turn: text may resume after.
+        # Closes the current text block but not the run: text may resume after.
         #
         # The block it closes was an iteration on the way somewhere rather than
         # the answer, so its reasoning folds away — the final answer keeps its
@@ -1056,7 +1056,7 @@ class ChatView(VerticalScroll):
         # the authoritative answer is the *last* call's text — carrying the
         # earlier words forward would trim a final answer that happens to
         # begin with them (`finish_assistant`).
-        self._turn_drawn = ""
+        self._run_drawn = ""
         widget = ToolCallWidget(
             call_id=call_id,
             name=name,
@@ -1077,12 +1077,12 @@ class ChatView(VerticalScroll):
         elapsed_ms: int,
         mids: Sequence[str] = (),
     ) -> None:
-        # A miss is a result with no panel of *this* turn to complete: an id this
-        # turn never started, or the same id twice.  The panel is removed as it
+        # A miss is a result with no panel of *this* run to complete: an id this
+        # run never started, or the same id twice.  The panel is removed as it
         # is completed — leaving it in the map made the second result complete
         # the same widget again, a claim the "twice" half of this comment says
-        # cannot happen.  The map is cleared as each turn opens (`add_user`), so
-        # a call id reused by a later turn cannot find the earlier panel either.
+        # cannot happen.  The map is cleared as each run opens (`add_user`), so
+        # a call id reused by a later run cannot find the earlier panel either.
         widget = self._tools.pop(call_id, None)
         if widget is None:
             # **A result with no panel is said, not dropped.**  A live pair
@@ -1106,18 +1106,18 @@ class ChatView(VerticalScroll):
         self.follow_tail()
 
     def settle_tools(self) -> None:
-        """Close out whatever a finished turn left running.
+        """Close out whatever a finished run left running.
 
-        **Every path that ends a turn comes through here**, because a panel
+        **Every path that ends a run comes through here**, because a panel
         showing "running" is a claim about right now and there is no longer
         anything running it: a call's only ending is a `ToolCallFinished` event,
-        and a turn that was cancelled or that failed stops receiving them.  Left
+        and a run that was cancelled or that failed stops receiving them.  Left
         alone, the panel keeps that claim for the rest of the session — the
         ordinary "cancel a slow render" path, and the one a reader is most likely
         to take.
 
-        The map is not cleared: `add_user` owns that, at the next turn's open, and
-        an id has to stay addressable for as long as its turn is on screen.  What
+        The map is not cleared: `add_user` owns that, at the next run's open, and
+        an id has to stay addressable for as long as its run is on screen.  What
         is cleared is the *claim*, which is the part that goes stale.
         """
         for widget in self._tools.values():
@@ -1310,15 +1310,15 @@ class ToolCallWidget(VerticalScroll):
         self.call_id = call_id
         self.tool_name = name
         self.arguments = arguments
-        #: Which iteration of the turn asked for it (1-based), from the event;
-        #: 0 for a panel rebuilt from the turn log, which keeps no such column.
+        #: Which iteration of the run asked for it (1-based), from the event;
+        #: 0 for a panel rebuilt from the run log, which keeps no such column.
         self._iteration = iteration
         self._collapsed = True
         self._result = ""
         self._result_chars = 0
         self._is_error = False
         self._done = False
-        #: Set when the turn this call belongs to ended before the call did.
+        #: Set when the run this call belongs to ended before the call did.
         #: Terminal, and the only one of these four that says something about the
         #: *window* rather than about the call (`_status`).
         self._interrupted = False
@@ -1343,8 +1343,8 @@ class ToolCallWidget(VerticalScroll):
         says about it, and only the first of those belongs in the code.
 
         **Four states, and the fourth is not an error.**  `interrupted` is a call
-        the window was still waiting on when its turn ended — cancelled, or the
-        turn failed — so the answer never arrived and never will.  It is drawn
+        the window was still waiting on when its run ended — cancelled, or the
+        run failed — so the answer never arrived and never will.  It is drawn
         apart from both of the others because it is neither: the call did not
         fail, and saying it had would be this widget inventing a verdict about a
         tool that may have run to completion on the server.  A panel left in
@@ -1382,7 +1382,7 @@ class ToolCallWidget(VerticalScroll):
         line.append("  ")
         line.append(word, colour)
         if self._iteration > 0:
-            # Which iteration of the turn asked for this — a long turn is
+            # Which iteration of the run asked for this — a long run is
             # visibly advancing, which is the whole of what the counter is for;
             # a panel with no iteration to report (a rebuilt one) draws nothing
             # rather than `(0)`.
@@ -1455,9 +1455,9 @@ class ToolCallWidget(VerticalScroll):
         self._refresh_display()
 
     def settle_interrupted(self) -> None:
-        """Say the turn ended before this call did — and say it once.
+        """Say the run ended before this call did — and say it once.
 
-        Called by the view when a turn is over, on every panel the turn opened
+        Called by the view when a run is over, on every panel the run opened
         and never closed.  A call that already has a result keeps it: the events
         and the ending race (`slife.tui.app`), and a result that arrived is the
         answer, whichever of the two got there first.
@@ -1553,7 +1553,7 @@ class HistoryInput(TextArea):
         `n` and `Esc` answer the question the model is parked on, and the focus
         is moved here by any printable keystroke (`redirect_printable`) — before
         this, the next `y` was inserted into the draft instead of answering, and
-        `Esc` cancelled the whole turn.  So the prompt yields those three keys
+        `Esc` cancelled the whole run.  So the prompt yields those three keys
         only while an undecided `ApprovalPrompt` is on the screen; with no
         question up they are ordinary input, and a draft keeps every letter.
         """
@@ -2076,9 +2076,9 @@ class ApprovalPrompt(_Question[bool]):
 
     **The bindings are `priority`, and the `TextArea` below is why** — the
     picker's reason, one keystroke further: without them `y` and `n` would be
-    typed into the prompt and `Esc` would cancel the whole *turn* instead of
+    typed into the prompt and `Esc` would cancel the whole *run* instead of
     refusing one call, so the key a person presses here would sometimes be the
-    one that throws their turn away.  They are the *app's* too
+    one that throws their run away.  They are the *app's* too
     (`slife.tui.app`), because every printable key moves the focus to the
     prompt: a row-scoped binding is out of the chain after that, and the answer
     would be inert exactly when the person had begun to type.
@@ -2098,8 +2098,8 @@ class ApprovalPrompt(_Question[bool]):
     parked on, and then watches the picker `Ctrl+S` had opened cancel itself
     off the refocus that answer set off.  So there is deliberately **no
     `on_blur` override here**: the row stays up and `pending`, and the answers
-    are the keys (`y`, `n`, `Esc`) or a cancel of the turn, which denies the
-    call it holds (`slife.tui.app._cancel_turn`) rather than leaving a future
+    are the keys (`y`, `n`, `Esc`) or a cancel of the run, which denies the
+    call it holds (`slife.tui.app._cancel_run`) rather than leaving a future
     nobody will set.
     """
 
@@ -2251,10 +2251,10 @@ class StatusBar(Static):
             parts.append(
                 f"[{PALETTE['amber']}]{t('status_working')}{GLYPHS['ellipsis']}[/]"
             )
-        # Messages the user has sent that have not had their turn yet.  Shown
+        # Messages the user has sent that have not had their run yet.  Shown
         # because they are deliberately *not* in the transcript until they run:
         # a queued message appearing above the answer still being written would
-        # misreport the order the turns actually happened in.
+        # misreport the order the runs actually happened in.
         if queued:
             parts.append(f"[{PALETTE['dim']}]{t('status_queued', n=queued)}[/]")
         if model:
@@ -2264,7 +2264,7 @@ class StatusBar(Static):
         # what the model's list holds; the second is every row the catalogue
         # has — skills and CLI entries included, and the rows of a server that
         # is down — and both are the hub's own answer to the last ask, not a
-        # count this window keeps (`slife.libs.turn.events.ToolsCounted`).
+        # count this window keeps (`slife.libs.agent.events.ToolsCounted`).
         # `total` of zero is "nobody has said yet" rather than an empty
         # catalogue: the hub always holds its own tools, so the bar says nothing
         # until it knows.
@@ -2298,7 +2298,7 @@ class StatusBar(Static):
 
         # What the model *is*, as opposed to what it is doing — which is why
         # these are dim words beside its name rather than coloured states:
-        # `amber` means a turn is running, and a capability that was amber
+        # `amber` means a run is running, and a capability that was amber
         # whenever the model happened to reason would read as an activity.
         #
         # Both are worth the space.  Reasoning explains the pause before an
@@ -2312,17 +2312,17 @@ class StatusBar(Static):
         if vision:
             parts.append(f"[{PALETTE['dim']}]{GLYPHS['vision']} {t('model_vision')}[/]")
 
-        # The *last model call's* tokens, not a running total and not the turn's
+        # The *last model call's* tokens, not a running total and not the run's
         # bill: what a context percentage is a percentage of is the conversation
         # as it now stands, and a sum over every call is a number that only ever
-        # grows.  It moves once per call (`UsageReported`), so a turn that calls
-        # tools several times does not hold the previous turn's figure until it
+        # grows.  It moves once per call (`UsageReported`), so a run that calls
+        # tools several times does not hold the previous run's figure until it
         # ends.
         #
         # Shown from zero when the model has a window, rather than appearing
         # with the first answer: an indicator that is absent until it has
         # something to say is one nobody knows is there, and the window is a
-        # fact about the model rather than about the turn.
+        # fact about the model rather than about the run.
         if context_window:
             text, used = context_usage(context_tokens, context_window)
             colour = PALETTE["amber"] if used >= 80 else PALETTE["dim"]
@@ -2335,7 +2335,7 @@ class StatusBar(Static):
             )
         # **Which display mode the window is in.**  It is a state rather than an
         # activity, so classic is dim and live wears the active colour the same
-        # way an in-flight turn does.
+        # way an in-flight run does.
         live_mode = display_mode == "live"
         parts.append(
             f"[{PALETTE['amber'] if live_mode else PALETTE['dim']}]"
@@ -2343,7 +2343,7 @@ class StatusBar(Static):
         )
         # Both spellings of the cancel, because they are not interchangeable:
         # the copy actions get first refusal on ctrl+c, and escape is the one
-        # that stops the turn and cannot do anything else — nothing else claims
+        # that stops the run and cannot do anything else — nothing else claims
         # it, and it never quits.
         #
         # **What is named here is what reaches the app in every terminal, and
@@ -2385,11 +2385,11 @@ class PlanView(VerticalScroll):
     panel's verified `done`.
 
     **Two readers, one rule.**  `set_plan` is the opening read (a window's
-    transcript, a watcher's snapshot); `observe` is the live turn event.  Both
+    transcript, a watcher's snapshot); `observe` is the live run event.  Both
     live here so the window and the watch screen cannot render one plan two
     ways.  A write is committed only when the call that made it succeeded: a
     refused write is a plan the server never stored, and drawing it would show
-    a list the next turn will not be given.
+    a list the next run will not be given.
 
     The strip is hidden when the plan is empty, and its text is model output —
     `Text`, never markup.
@@ -2408,9 +2408,9 @@ class PlanView(VerticalScroll):
         self._items: list[plan.PlanItem] = []
         #: A plan write's arguments, by call id, until its outcome arrives.  A
         #: start whose finish never comes leaves the old plan standing, which is
-        #: the same answer a cancelled turn gets.  **Bounded to the turn in
-        #: flight**: :meth:`settle` clears it wherever a turn ends, so a write
-        #: the turn never finished cannot leak into the next one.
+        #: the same answer a cancelled run gets.  **Bounded to the run in
+        #: flight**: :meth:`settle` clears it wherever a run ends, so a write
+        #: the run never finished cannot leak into the next one.
         self._started: dict[str, Any] = {}
         #: The drawn plan.  A child rather than this widget's own content,
         #: because a scroll container measures its children and has no content
@@ -2424,7 +2424,7 @@ class PlanView(VerticalScroll):
     def set_plan(self, items: Any) -> None:
         """Draw this plan, or hide the strip when it is empty.
 
-        The validation is `slife.libs.turn.plan`'s: a list this build would not
+        The validation is `slife.libs.agent.plan`'s: a list this build would not
         have written is a `PlanError`, and a caller that cannot place it keeps
         the plan it has.
         """
@@ -2432,7 +2432,7 @@ class PlanView(VerticalScroll):
         self._refresh()
 
     def observe(self, event: object) -> None:
-        """Take one turn event: a successful plan write becomes the strip."""
+        """Take one run event: a successful plan write becomes the strip."""
         if isinstance(event, ToolCallStarted) and event.name == plan.PLAN_WRITE:
             self._started[event.call_id] = event.arguments.get("items")
             return
@@ -2448,13 +2448,13 @@ class PlanView(VerticalScroll):
                 return
 
     def settle(self) -> None:
-        """Drop the parked writes of a turn that ended without their outcomes.
+        """Drop the parked writes of a run that ended without their outcomes.
 
         A parked write is a claim that an outcome is still coming, and a
-        cancelled or failed turn stops sending them — the same stale claim a
+        cancelled or failed run stops sending them — the same stale claim a
         tool panel's "running" is, settled at the same seams
         (`ChatView.settle_tools`).  Left parked, the entry leaks for the
-        session's life, and a later turn's reused call id pops it and draws a
+        session's life, and a later run's reused call id pops it and draws a
         stale plan as a committed one.  The plan on screen is untouched: a
         write whose outcome never came leaves the old plan standing, which is
         the rule `observe` already keeps.
@@ -2495,7 +2495,7 @@ class QuestionStrip(VerticalScroll):
     """The fixed slot an undecided question waits in.
 
     **A question is current state, not history.**  A picker mounted in the
-    transcript scrolls away under the turn loop that keeps writing — the keys
+    transcript scrolls away under the run loop that keeps writing — the keys
     still reach it, but the list stops being readable, which is the one thing a
     question must not do.  So the picker waits here, out of the transcript's
     scroll; the loop's output lands above it and moves nothing.

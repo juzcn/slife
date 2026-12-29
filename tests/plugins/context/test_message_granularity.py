@@ -1,11 +1,11 @@
-"""The message_granularity kind through the context plugin and the real turn.
+"""The message_granularity kind through the context plugin and a real run.
 
 The store-side pipeline (`rebuild`, `restore`, `trim`) is driven over the
-in-memory transport with the decision seams scripted; the agent turn at the end
+in-memory transport with the decision seams scripted; the agent run at the end
 runs the real servers — context plugin, agent server, toolhub — over a home
 whose selected policy is `message_granularity`, including the dead-end
-regression: one stored turn larger than the prompt window is reduced by
-message-level keep and the turn runs.
+regression: one stored run larger than the prompt window is reduced by
+message-level keep and the run succeeds.
 """
 
 from __future__ import annotations
@@ -17,25 +17,28 @@ from typing import Any
 
 import pytest
 from fastmcp import Client
+from fastmcp.exceptions import ToolError
 
+from slife.libs.agent.events import ViewCompacted, decode
+from slife.libs.agent.messages import StreamChatResult, ToolCall
+from slife.libs.agent.tokens import (
+    estimate_messages_tokens,
+    estimate_text_tokens,
+)
 from slife.libs.host.config import (
     DEFAULT_AGENT,
     ToolServerSettings,
     default_config,
 )
 from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
-from slife.libs.live_context.kinds.message_granularity import MESSAGE_GRANULARITY
+from slife.libs.live_context.kinds.message_granularity import (
+    MESSAGE_GRANULARITY,
+)
 from slife.libs.live_context.kinds.message_granularity.document import (
     CURRENT_PREFIX,
 )
 from slife.libs.plugin.audience import conversation_meta
-from slife.libs.store.db import TurnStore
-from slife.libs.turn.events import ViewCompacted, decode
-from slife.libs.turn.messages import StreamChatResult, ToolCall
-from slife.libs.turn.tokens import (
-    estimate_text_tokens,
-    estimate_turn_tokens,
-)
+from slife.libs.store.db import MessageStore
 from slife.plugins.agent.server import build_server as build_agent
 from slife.plugins.context.server import build_server as build_context
 from slife.plugins.toolhub.server import build_server as build_hub
@@ -57,15 +60,17 @@ EMBEDDER = StubEmbedder()
 SYSTEM = {"role": "system", "content": "You are jack."}
 
 
-def _exchange(question: str, answer: str) -> list[dict[str, Any]]:
-    return [
-        {"role": "user", "content": question},
-        {"role": "assistant", "content": answer},
-    ]
-
-
 def _mid(mid: str, role: str, content: Any, **extra: Any) -> dict[str, Any]:
     return {"_mid": mid, "role": role, "content": content, **extra}
+
+
+def _rows_of(document: str) -> list[dict[str, Any]]:
+    """The JSON row lines a decision document carries."""
+    return [
+        json.loads(line)
+        for line in document.splitlines()
+        if line.startswith('{"id"')
+    ]
 
 
 def _config(*, window: int = 4000, **changes: Any):
@@ -105,12 +110,7 @@ def _config(*, window: int = 4000, **changes: Any):
         ),
     )
     load = config.tool_load_policy
-    base_names = [
-        name
-        for name in load.settings.autoload
-        if name not in ("_context_rebuild", "_context_compact")
-    ]
-    autoload = tuple(dict.fromkeys([*base_names, *policy.required_tools()]))
+    autoload = tuple(dict.fromkeys([*load.settings.autoload, *policy.required_tools()]))
     config = with_tool_load(config, autoload=autoload)
     if compact_at is not None:
         config = with_compact_at(config, compact_at)
@@ -160,7 +160,7 @@ class Screen(Replies):
 
 
 class RankedEmbedder(StubEmbedder):
-    """A reranker whose score follows a marker word in the recalled turn."""
+    """A reranker whose score follows a marker word in the recalled message."""
 
     rerank_model = "stub-rerank"
 
@@ -195,20 +195,24 @@ class ScreenKeeper:
 
 
 def _shown_ids(document: str) -> list[str]:
-    return [
-        json.loads(line)["id"]
-        for line in document.splitlines()
-        if line.startswith('{"id"')
-    ]
+    return [row["id"] for row in _rows_of(document)]
 
 
 async def _seed(client: Client, agent: str, *exchanges: tuple[str, str]) -> list[int]:
+    """Store those exchanges, one row per message, and answer with their ids."""
     written: list[int] = []
     for question, answer in exchanges:
         stored = await client.call_tool(
-            "remember", {"agent": agent, "messages": _exchange(question, answer)}
+            "remember",
+            {
+                "agent": agent,
+                "messages": [
+                    {"role": "user", "content": question},
+                    {"role": "assistant", "content": answer},
+                ],
+            },
         )
-        written.append(stored.data["turn_id"])
+        written.extend(stored.data["message_ids"])
     return written
 
 
@@ -216,41 +220,25 @@ async def _seed(client: Client, agent: str, *exchanges: tuple[str, str]) -> list
 
 
 @pytest.mark.asyncio
-async def test_a_saved_turn_joins_the_message_keep_list_and_restores() -> None:
-    """Saving appends `T.0..T.k` to the state; restore renders exactly those."""
+async def test_a_saved_exchange_joins_the_message_keep_list_and_restores() -> None:
+    """Saving appends the rows' ids to the state; restore renders those rows."""
     async with Client(build_context(_config(), embedder=EMBEDDER)) as client:
         ids = await _seed(client, "jack", ("first", "one"), ("second", "two"))
-        store = TurnStore(agent_dir("jack") / "turns.db")
+        store = MessageStore(agent_dir("jack") / "messages.db")
         stored = store.context()
-        assert stored == {
-            "kind": "message_granularity",
-            "state": {
-                "kept": [
-                    f"{ids[0]}.0",
-                    f"{ids[0]}.1",
-                    f"{ids[1]}.0",
-                    f"{ids[1]}.1",
-                ]
-            },
-        }
+        assert stored == {"kept": ids}
         answer = await client.call_tool(
             "restore", {"agent": "jack", "messages": [SYSTEM]}
         )
     data = answer.data
     assert data["state"] == stored
-    user_texts = [m["content"] for m in data["messages"] if m["role"] == "user"]
-    assert user_texts[0].startswith("first") and "[TURN:" in user_texts[0]
-    assert [m["_mid"] for m in data["messages"][1:]] == [
-        f"{ids[0]}.0",
-        f"{ids[0]}.1",
-        f"{ids[1]}.0",
-        f"{ids[1]}.1",
-    ]
-    assert [row["turn_id"] for row in data["turns"]] == ids
+    assert [m["_mid"] for m in data["messages"][1:]] == [str(mid) for mid in ids]
+    assert [row["message_id"] for row in data["rows"]] == ids
+    assert data["messages"][1]["content"] == "first"
 
 
 @pytest.mark.asyncio
-async def test_forget_clears_the_message_keep_list_and_keeps_every_turn() -> None:
+async def test_forget_clears_the_message_keep_list_and_keeps_every_message() -> None:
     """The reset's write half under this kind: fresh state, the log untouched."""
     async with Client(build_context(_config(), embedder=EMBEDDER)) as client:
         await _seed(client, "jack", ("one", "1"))
@@ -258,60 +246,50 @@ async def test_forget_clears_the_message_keep_list_and_keeps_every_turn() -> Non
         restored = await client.call_tool(
             "restore", {"agent": "jack", "messages": [SYSTEM]}
         )
-        listed = await client.call_tool("turn_list", {}, meta=conversation_meta("jack"))
+        listed = await client.call_tool(
+            "message_list", {}, meta=conversation_meta("jack")
+        )
 
     assert forgotten.data == {"forgotten": True}
-    stored = TurnStore(agent_dir("jack") / "turns.db").context()
-    assert stored == {"kind": "message_granularity", "state": {"kept": []}}
+    stored = MessageStore(agent_dir("jack") / "messages.db").context()
+    assert stored == {"kept": []}
     assert restored.data["messages"] == [SYSTEM]
-    assert restored.data["turns"] == []
-    assert listed.data["total"] == 1, "the log keeps every turn"
+    assert restored.data["rows"] == []
+    assert listed.data["total"] == 2, "the log keeps every message"
 
 
 @pytest.mark.asyncio
-async def test_a_restore_reads_a_dual_state_as_its_kept_messages() -> None:
-    """Switching policy keeps the conversation: dual turn ids restore as messages."""
+async def test_a_restore_refuses_a_state_that_is_not_the_message_keep_list() -> None:
+    """The removed dual-kind state is not read as anything; restore fails loud."""
     async with Client(build_context(_config(), embedder=EMBEDDER)) as client:
         await _seed(client, "jack", ("one", "1"))
-    store = TurnStore(agent_dir("jack") / "turns.db")
-    store.set_context({"kind": "dual_granularity", "state": {"turn_ids": [1]}})
+    store = MessageStore(agent_dir("jack") / "messages.db")
+    store.set_context({"kind": "dual_granularity", "state": {"message_ids": [1]}})
 
     async with Client(build_context(_config(), embedder=EMBEDDER)) as client:
-        answer = await client.call_tool(
-            "restore", {"agent": "jack", "messages": [SYSTEM]}
-        )
-    data = answer.data
-    assert [m["_mid"] for m in data["messages"][1:]] == ["1.0", "1.1"]
-    assert data["state"] == {
-        "kind": "message_granularity",
-        "state": {"kept": ["1.0", "1.1"]},
-    }
+        with pytest.raises(ToolError, match="one object holding kept"):
+            await client.call_tool("restore", {"agent": "jack", "messages": [SYSTEM]})
 
 
 @pytest.mark.asyncio
-async def test_a_remember_reads_a_dual_state_as_whole_turns() -> None:
-    """Saving a turn after a policy switch keeps the old whole turns and adds it."""
+async def test_a_remember_refuses_a_state_that_is_not_the_message_keep_list() -> None:
+    """Saving against a state this kind cannot decode fails rather than guesses."""
     async with Client(build_context(_config(), embedder=EMBEDDER)) as client:
         await _seed(client, "jack", ("one", "1"))
-    store = TurnStore(agent_dir("jack") / "turns.db")
-    store.set_context({"kind": "dual_granularity", "state": {"turn_ids": [1]}})
+    store = MessageStore(agent_dir("jack") / "messages.db")
+    store.set_context({"kind": "dual_granularity", "state": {"message_ids": [1]}})
     async with Client(build_context(_config(), embedder=EMBEDDER)) as client:
-        await client.call_tool(
-            "remember", {"agent": "jack", "messages": _exchange("two", "2")}
-        )
-        answer = await client.call_tool(
-            "restore", {"agent": "jack", "messages": [SYSTEM]}
-        )
-    assert store.context() == {
-        "kind": "message_granularity",
-        "state": {"turn_ids": [1, 2]},
-    }
-    assert [m["_mid"] for m in answer.data["messages"][1:]] == [
-        "1.0",
-        "1.1",
-        "2.0",
-        "2.1",
-    ]
+        with pytest.raises(ToolError, match="one object holding kept"):
+            await client.call_tool(
+                "remember",
+                {
+                    "agent": "jack",
+                    "messages": [
+                        {"role": "user", "content": "two"},
+                        {"role": "assistant", "content": "2"},
+                    ],
+                },
+            )
 
 
 # ── the rebuild pipeline ─────────────────────────────────────────────────────
@@ -319,7 +297,7 @@ async def test_a_remember_reads_a_dual_state_as_whole_turns() -> None:
 
 @pytest.mark.asyncio
 async def test_rebuild_keeps_the_message_keep_list_and_drops_the_rest() -> None:
-    ask = Replies('{"keep": ["2.0", "2.1"], "recall": {}}')
+    ask = Replies('{"keep": ["3", "4"], "recall": {}}')
     async with Client(
         build_context(_config(), embedder=EMBEDDER, ask=ask, screen=Screen())
     ) as client:
@@ -330,49 +308,44 @@ async def test_rebuild_keeps_the_message_keep_list_and_drops_the_rest() -> None:
                 "agent": "jack",
                 "messages": [
                     SYSTEM,
-                    _mid("1.0", "user", "one"),
-                    _mid("1.1", "assistant", "1"),
-                    _mid("2.0", "user", "two"),
-                    _mid("2.1", "assistant", "2"),
+                    _mid(str(ids[0]), "user", "one"),
+                    _mid(str(ids[1]), "assistant", "1"),
+                    _mid(str(ids[2]), "user", "two"),
+                    _mid(str(ids[3]), "assistant", "2"),
                     {"role": "user", "content": "now"},
                 ],
-                "state": {
-                    "kept": [f"{ids[0]}.0", f"{ids[0]}.1", f"{ids[1]}.0", f"{ids[1]}.1"]
-                },
+                "state": {"kept": list(ids)},
                 "carried": 1,
                 "prompt_window": 4000,
             },
         )
     data = answer.data
-    assert data["state"]["state"]["kept"] == [f"{ids[1]}.0", f"{ids[1]}.1"]
+    assert data["state"]["kept"] == [ids[2], ids[3]]
     assert data["changed"] is True
     roles = [(m["role"], m.get("_mid")) for m in data["messages"]]
     assert roles == [
         ("system", None),
-        ("user", f"{ids[1]}.0"),
-        ("assistant", f"{ids[1]}.1"),
+        ("user", str(ids[2])),
+        ("assistant", str(ids[3])),
         ("user", None),
     ]
-    texts = [m["content"] for m in data["messages"] if m["role"] == "user"]
-    assert texts[0].startswith("two") and "[TURN:" in texts[0]
-    assert texts[1] == "now", "the carried running opening survives"
+    assert data["messages"][-1]["content"] == "now", (
+        "the carried running tail survives"
+    )
     # Published: the restart replays the same keep-list.
-    stored = TurnStore(agent_dir("jack") / "turns.db").context()
-    assert stored == {
-        "kind": "message_granularity",
-        "state": {"kept": [f"{ids[1]}.0", f"{ids[1]}.1"]},
-    }
+    stored = MessageStore(agent_dir("jack") / "messages.db").context()
+    assert stored == {"kept": [ids[2], ids[3]]}
     # The decision read the document, not the conversation array.
     document = ask.asked[0][-1]["content"]
-    assert document.startswith("FIXED SYSTEM PROMPT")
+    assert document.startswith("FIXED HEAD")
     assert "MESSAGES (one JSON object per line; use ids exactly as written)" in document
-    assert '"id": "1.0"' in document and '"id": "cur.0"' in document
+    assert f'"id": "{ids[0]}"' in document and '"id": "cur.0"' in document
     assert data["tokens"]
 
 
 @pytest.mark.asyncio
-async def test_an_unknown_keep_id_is_ignored_and_closure_keeps_the_opening() -> None:
-    ask = Replies('{"keep": ["2.1", "9.9"], "recall": {}}')
+async def test_an_unknown_keep_id_is_ignored_and_fixed_rows_stay() -> None:
+    ask = Replies('{"keep": ["4", "99"], "recall": {}}')
     async with Client(
         build_context(_config(), embedder=EMBEDDER, ask=ask, screen=Screen())
     ) as client:
@@ -383,27 +356,25 @@ async def test_an_unknown_keep_id_is_ignored_and_closure_keeps_the_opening() -> 
                 "agent": "jack",
                 "messages": [
                     SYSTEM,
-                    _mid("1.0", "user", "one"),
-                    _mid("1.1", "assistant", "1"),
-                    _mid("2.0", "user", "two"),
-                    _mid("2.1", "assistant", "2"),
+                    _mid(str(ids[0]), "user", "one"),
+                    _mid(str(ids[1]), "assistant", "1"),
+                    _mid(str(ids[2]), "user", "two"),
+                    _mid(str(ids[3]), "assistant", "2"),
                     {"role": "user", "content": "now"},
                 ],
-                "state": {
-                    "kept": [f"{ids[0]}.0", f"{ids[0]}.1", f"{ids[1]}.0", f"{ids[1]}.1"]
-                },
+                "state": {"kept": list(ids)},
                 "carried": 1,
                 "prompt_window": 4000,
             },
         )
-    assert answer.data["state"]["state"]["kept"] == [f"{ids[1]}.0", f"{ids[1]}.1"], (
-        "turn 2's opening stays with its kept answer; the unknown id is ignored"
+    assert answer.data["state"]["kept"] == [ids[3]], (
+        "the one known id stays; the unknown id is ignored"
     )
 
 
 @pytest.mark.asyncio
 async def test_an_unreadable_keep_list_keeps_the_in_hand_rows() -> None:
-    """A decision naming nothing shown (or prose) leaves the context as it was."""
+    """A decision naming nothing shown leaves the context as it was."""
     ask = Replies('{"keep": ["nope"], "recall": {}}')
     async with Client(
         build_context(_config(), embedder=EMBEDDER, ask=ask, screen=Screen())
@@ -415,25 +386,25 @@ async def test_an_unreadable_keep_list_keeps_the_in_hand_rows() -> None:
                 "agent": "jack",
                 "messages": [
                     SYSTEM,
-                    _mid("1.0", "user", "one"),
-                    _mid("1.1", "assistant", "1"),
+                    _mid(str(ids[0]), "user", "one"),
+                    _mid(str(ids[1]), "assistant", "1"),
                     {"role": "user", "content": "now"},
                 ],
-                "state": {"kept": [f"{ids[0]}.0", f"{ids[0]}.1"]},
+                "state": {"kept": list(ids)},
                 "carried": 1,
                 "prompt_window": 4000,
             },
         )
     data = answer.data
-    assert data["state"]["state"]["kept"] == [f"{ids[0]}.0", f"{ids[0]}.1"]
+    assert data["state"]["kept"] == ids
     assert data["changed"] is False
     assert "named no message" in data["decision"]
 
 
 @pytest.mark.asyncio
-async def test_recall_adds_turns_and_the_screen_keeps_messages() -> None:
+async def test_recall_adds_messages_and_the_screen_keeps_messages() -> None:
     """First keep -> recall -> screen over kept + recalled rows -> state."""
-    first = Replies('{"keep": ["1.0", "1.1"], "recall": {"query": "trump"}}')
+    first = Replies('{"keep": ["1", "2"], "recall": {"query": "trump"}}')
     screened = ScreenKeeper()
     async with Client(
         build_context(_config(), embedder=EMBEDDER, ask=first, screen=screened)
@@ -447,26 +418,20 @@ async def test_recall_adds_turns_and_the_screen_keeps_messages() -> None:
                 "agent": "jack",
                 "messages": [
                     SYSTEM,
-                    _mid(f"{ids[0]}.0", "user", "about trump"),
-                    _mid(f"{ids[0]}.1", "assistant", "1"),
+                    _mid(str(ids[0]), "user", "about trump"),
+                    _mid(str(ids[1]), "assistant", "1"),
                     {"role": "user", "content": "now"},
                 ],
-                "state": {"kept": [f"{ids[0]}.0", f"{ids[0]}.1"]},
+                "state": {"kept": [ids[0], ids[1]]},
                 "carried": 1,
                 "prompt_window": 4000,
             },
         )
     data = answer.data
-    assert data["state"]["state"]["kept"] == [
-        f"{ids[0]}.0",
-        f"{ids[0]}.1",
-        f"{ids[2]}.0",
-        f"{ids[2]}.1",
-    ]
-    assert data["recalled_messages"] >= 2
-    assert data["recalled_turns"] >= 1
+    assert data["state"]["kept"] == [ids[0], ids[1], ids[4]]
+    assert data["recalled_messages"] == 1
     assert data["screen"] == ""
-    assert any(f"{ids[2]}.0" in m.get("_mid", "") for m in data["messages"])
+    assert any(m.get("_mid") == str(ids[4]) for m in data["messages"])
 
 
 @pytest.mark.asyncio
@@ -508,29 +473,24 @@ async def test_screen_dropped_counts_saved_messages_not_running_rows() -> None:
                 "agent": "jack",
                 "messages": [
                     SYSTEM,
-                    _mid(f"{ids[0]}.0", "user", "about trump"),
-                    _mid(f"{ids[0]}.1", "assistant", "1"),
+                    _mid(str(ids[0]), "user", "about trump"),
+                    _mid(str(ids[1]), "assistant", "1"),
                     {"role": "user", "content": "now"},
                 ],
-                "state": {"kept": [f"{ids[0]}.0", f"{ids[0]}.1"]},
+                "state": {"kept": [ids[0], ids[1]]},
                 "carried": 1,
                 "prompt_window": 4000,
             },
         )
     data = answer.data
-    assert data["recalled_turns"] >= 1
+    assert data["recalled_messages"] >= 1
     assert data["screen_dropped"] == 0, "the running row is carried, not screen-dropped"
-    assert set(data["state"]["state"]["kept"]) == {
-        f"{ids[0]}.0",
-        f"{ids[0]}.1",
-        f"{ids[2]}.0",
-        f"{ids[2]}.1",
-    }
+    assert set(data["state"]["kept"]) == {ids[0], ids[1], ids[4]}
 
 
 @pytest.mark.asyncio
-async def test_over_budget_whole_turns_are_trimmed_earliest_first() -> None:
-    """The message budget drops whole turns' kept blocks from the front."""
+async def test_over_budget_messages_are_trimmed_earliest_first() -> None:
+    """The message budget drops kept messages from the front, earliest first."""
     keep_everything = Replies()
     config = _config(window=2000, ceiling=0.04)
     async with Client(
@@ -548,29 +508,28 @@ async def test_over_budget_whole_turns_are_trimmed_earliest_first() -> None:
                 "agent": "jack",
                 "messages": [
                     SYSTEM,
-                    _mid(f"{ids[0]}.0", "user", "first " * 20),
-                    _mid(f"{ids[0]}.1", "assistant", "answer " * 20),
-                    _mid(f"{ids[1]}.0", "user", "second " * 20),
-                    _mid(f"{ids[1]}.1", "assistant", "again " * 20),
+                    _mid(str(ids[0]), "user", "first " * 20),
+                    _mid(str(ids[1]), "assistant", "answer " * 20),
+                    _mid(str(ids[2]), "user", "second " * 20),
+                    _mid(str(ids[3]), "assistant", "again " * 20),
                     {"role": "user", "content": "now"},
                 ],
-                "state": {
-                    "kept": [f"{ids[0]}.0", f"{ids[0]}.1", f"{ids[1]}.0", f"{ids[1]}.1"]
-                },
+                "state": {"kept": list(ids)},
                 "carried": 1,
                 "prompt_window": 2000,
             },
         )
     data = answer.data
+    kept = data["state"]["kept"]
     assert data["trimmed"] >= 1
-    assert data["state"]["state"]["kept"] == [f"{ids[1]}.0", f"{ids[1]}.1"], (
-        "the earliest whole turn went first"
-    )
+    assert kept == [mid for mid in ids if mid in kept], "time order kept"
+    assert kept[-1] == ids[-1], "the latest message survives"
+    assert data["trimmed"] == len(ids) - len(kept)
     assert data["changed"] is True
 
 
 @pytest.mark.asyncio
-async def test_pages_union_their_keeps_across_the_in_hand_turns() -> None:
+async def test_pages_union_their_keeps_across_the_in_hand_messages() -> None:
     """A tiny prompt window pages the rows; one call per page; the keeps union."""
     asked: list[list[Any]] = []
 
@@ -579,7 +538,7 @@ async def test_pages_union_their_keeps_across_the_in_hand_turns() -> None:
     ) -> str:
         asked.append(messages)
         shown = _shown_ids(messages[-1]["content"])
-        keep = [mid for mid in shown if mid not in ("1.1", "2.1")]
+        keep = [mid for mid in shown if mid not in ("2", "4")]
         return json.dumps({"keep": keep, "recall": {}})
 
     config = _config(
@@ -598,24 +557,21 @@ async def test_pages_union_their_keeps_across_the_in_hand_turns() -> None:
                 "agent": "jack",
                 "messages": [
                     SYSTEM,
-                    _mid(f"{ids[0]}.0", "user", "one " * 100),
-                    _mid(f"{ids[0]}.1", "assistant", "1 " * 100),
-                    _mid(f"{ids[1]}.0", "user", "two " * 100),
-                    _mid(f"{ids[1]}.1", "assistant", "2 " * 100),
+                    _mid(str(ids[0]), "user", "one " * 100),
+                    _mid(str(ids[1]), "assistant", "1 " * 100),
+                    _mid(str(ids[2]), "user", "two " * 100),
+                    _mid(str(ids[3]), "assistant", "2 " * 100),
                     {"role": "user", "content": "now"},
                 ],
-                "state": {
-                    "kept": [f"{ids[0]}.0", f"{ids[0]}.1", f"{ids[1]}.0", f"{ids[1]}.1"]
-                },
+                "state": {"kept": list(ids)},
                 "carried": 1,
                 "prompt_window": 800,
             },
         )
     assert len(asked) >= 2, "the rows were paged"
-    assert answer.data["state"]["state"]["kept"] == [
-        f"{ids[0]}.0",
-        f"{ids[1]}.0",
-    ], "each page's keep applied; rows a page named to keep stay"
+    assert answer.data["state"]["kept"] == [ids[0], ids[2]], (
+        "each page's keep applied; rows a page named to keep stay"
+    )
 
 
 @pytest.mark.asyncio
@@ -641,20 +597,13 @@ async def test_the_first_keep_pages_every_row_even_when_kept_rows_exceed_budget(
                 "agent": "jack",
                 "messages": [
                     SYSTEM,
-                    _mid(f"{ids[0]}.0", "user", "one " * 100),
-                    _mid(f"{ids[0]}.1", "assistant", "1 " * 100),
-                    _mid(f"{ids[1]}.0", "user", "two " * 100),
-                    _mid(f"{ids[1]}.1", "assistant", "2 " * 100),
+                    _mid(str(ids[0]), "user", "one " * 100),
+                    _mid(str(ids[1]), "assistant", "1 " * 100),
+                    _mid(str(ids[2]), "user", "two " * 100),
+                    _mid(str(ids[3]), "assistant", "2 " * 100),
                     {"role": "user", "content": "now"},
                 ],
-                "state": {
-                    "kept": [
-                        f"{ids[0]}.0",
-                        f"{ids[0]}.1",
-                        f"{ids[1]}.0",
-                        f"{ids[1]}.1",
-                    ]
-                },
+                "state": {"kept": list(ids)},
                 "carried": 1,
                 "prompt_window": 800,
             },
@@ -663,13 +612,13 @@ async def test_the_first_keep_pages_every_row_even_when_kept_rows_exceed_budget(
         "the first page's kept rows spent the message budget, but paging "
         "continues under the decision input budget"
     )
-    assert answer.data["state"]["state"]["kept"] == []
+    assert answer.data["state"]["kept"] == []
     assert answer.data["trimmed"] == 4
 
 
 @pytest.mark.asyncio
 async def test_the_screen_pages_keep_first_then_hit_rank_and_pages_all() -> None:
-    """Screen pages: first-keep rows first, then recalled turns by hit rank."""
+    """Screen pages: first-keep rows first, then recalled messages by hit rank."""
 
     async def ask(
         agent: str, subagent: str, model: str, messages: list[Any], *, usage: str = ""
@@ -708,19 +657,18 @@ async def test_the_screen_pages_keep_first_then_hit_rank_and_pages_all() -> None
                 "agent": "jack",
                 "messages": [
                     SYSTEM,
-                    _mid(f"{ids[0]}.0", "user", "one " * 100),
-                    _mid(f"{ids[0]}.1", "assistant", "1 " * 100),
+                    _mid(str(ids[0]), "user", "one " * 100),
+                    _mid(str(ids[1]), "assistant", "1 " * 100),
                     {"role": "user", "content": "now"},
                 ],
-                "state": {"kept": [f"{ids[0]}.0", f"{ids[0]}.1"]},
+                "state": {"kept": [ids[0], ids[1]]},
                 "carried": 1,
                 "prompt_window": 800,
             },
         )
     data = answer.data
-    assert data["recalled_turns"] == 2
-    assert data["recalled_messages"] == 4, (
-        "recall carried both turns' messages; no budget cut before the screen"
+    assert data["recalled_messages"] >= 2, (
+        "recall carried the candidates; no budget cut before the screen"
     )
     assert len(screen.asked) >= 2, (
         "all merged rows are paged under the decision input budget"
@@ -730,19 +678,18 @@ async def test_the_screen_pages_keep_first_then_hit_rank_and_pages_all() -> None
             mid for page in screen.asked for mid in _shown_ids(page[-1]["content"])
         )
     )
-    assert shown[:3] == [f"{ids[0]}.0", f"{ids[0]}.1", "cur.0"], (
-        "the first-keep rows lead, the running opening included"
+    assert shown[:3] == [str(ids[0]), str(ids[1]), "cur.0"], (
+        "the first-keep rows lead, the running row included"
     )
-    top = [mid for mid in shown if mid.startswith(f"{ids[2]}.")]
-    second = [mid for mid in shown if mid.startswith(f"{ids[1]}.")]
-    assert top and second and shown.index(top[0]) < shown.index(second[0]), (
-        "the hit-ranked turn (ids[2], scoring top) comes before the lower hit"
+    top = str(ids[4])
+    second = str(ids[2])
+    assert top in shown and second in shown, "both recalled hits reached the screen"
+    assert shown.index(top) < shown.index(second), (
+        "the hit-ranked message (ids[4], scoring top) comes before the lower hit"
     )
-    assert data["state"]["state"]["kept"] == [
-        f"{ids[2]}.0",
-        f"{ids[2]}.1",
-    ], "the budget trim kept the newer top-ranked turn"
-    assert data["trimmed"] >= 2
+    kept = data["state"]["kept"]
+    assert ids[4] in kept, "the budget trim kept the newer top-ranked message"
+    assert data["trimmed"] >= 1
 
 
 @pytest.mark.asyncio
@@ -754,8 +701,6 @@ async def test_the_decision_document_fits_the_decision_budget() -> None:
     async def ask(
         agent: str, subagent: str, model: str, messages: list[Any], *, usage: str = ""
     ) -> str:
-        # What the production decision_call sends: the rendered system contract
-        # plus the page's user document.
         doc = messages[-1]["content"]
         seen.append(estimate_text_tokens(doc))
         return '{"keep": [], "recall": {}}'
@@ -774,18 +719,16 @@ async def test_the_decision_document_fits_the_decision_budget() -> None:
                 "agent": "jack",
                 "messages": [
                     SYSTEM,
-                    _mid(f"{ids[0]}.0", "user", "q " + "word " * 200),
-                    _mid(f"{ids[0]}.1", "assistant", "a " + "word " * 200),
+                    _mid(str(ids[0]), "user", "q " + "word " * 200),
+                    _mid(str(ids[1]), "assistant", "a " + "word " * 200),
                     {"role": "user", "content": "now"},
                 ],
-                "state": {"kept": [f"{ids[0]}.0", f"{ids[0]}.1"]},
+                "state": {"kept": list(ids)},
                 "carried": 1,
                 "prompt_window": 600,
             },
         )
     assert seen, "the document was decided over"
-    # The document carries the header and rows under the page budget; the
-    # output reservation and instruction are what is left of the window.
     assert max(seen) < 600
 
 
@@ -794,8 +737,8 @@ async def test_the_decision_document_fits_the_decision_budget() -> None:
 
 @pytest.mark.asyncio
 async def test_the_trim_rpc_returns_the_new_hidden_ids_and_keeps_fixed_rows() -> None:
-    # The model keeps the running rows except cur.2 (the result); cur.1 (the
-    # call) stays named, so the exchange stays whole
+    # The selector keeps the running rows except cur.2 (the result); cur.1 (the
+    # call) stays named, so the exchange stays whole.
     async def selector(
         agent: str,
         subagent: str,
@@ -805,11 +748,7 @@ async def test_the_trim_rpc_returns_the_new_hidden_ids_and_keeps_fixed_rows() ->
         *,
         usage: str = "",
     ) -> str:
-        rows = [
-            json.loads(line)
-            for line in messages[-1]["content"].splitlines()
-            if line.startswith('{"id"')
-        ]
+        rows = _rows_of(messages[-1]["content"])
         keep = [
             row["id"]
             for row in rows
@@ -827,8 +766,8 @@ async def test_the_trim_rpc_returns_the_new_hidden_ids_and_keeps_fixed_rows() ->
                 "agent": "jack",
                 "messages": [
                     SYSTEM,
-                    _mid(f"{ids[0]}.0", "user", "saved q"),
-                    _mid(f"{ids[0]}.1", "assistant", "saved a"),
+                    _mid(str(ids[0]), "user", "saved q"),
+                    _mid(str(ids[1]), "assistant", "saved a"),
                     {"role": "user", "content": "now"},
                     {
                         "role": "assistant",
@@ -844,17 +783,17 @@ async def test_the_trim_rpc_returns_the_new_hidden_ids_and_keeps_fixed_rows() ->
                     {"role": "tool", "tool_call_id": "c1", "content": "echoed"},
                     {"role": "assistant", "content": "done"},
                 ],
-                "state": {"kept": [f"{ids[0]}.0", f"{ids[0]}.1"]},
+                "state": {"kept": list(ids)},
                 "hidden": [],
                 "carried": 4,
                 "prompt_window": 4000,
             },
         )
     data = answer.data
-    assert data["dropped"] == [f"{ids[0]}.0", f"{ids[0]}.1"], (
-        "the half-named exchange stayed whole; the dropped turn hid whole"
+    assert data["dropped"] == [str(ids[0]), str(ids[1])], (
+        "the half-named exchange stayed whole; the saved rows hid"
     )
-    assert data["hidden"] == [f"{ids[0]}.0", f"{ids[0]}.1"]
+    assert data["hidden"] == [str(ids[0]), str(ids[1])]
     assert data["seen"] == 6, "the 6 visible rows: 2 saved + 4 running"
     assert data["tokens"]
 
@@ -888,12 +827,12 @@ async def test_the_trim_has_no_message_budget() -> None:
                 "agent": "jack",
                 "messages": [
                     SYSTEM,
-                    _mid(f"{ids[0]}.0", "user", "saved question " * 10),
-                    _mid(f"{ids[0]}.1", "assistant", "saved answer " * 10),
+                    _mid(str(ids[0]), "user", "saved question " * 10),
+                    _mid(str(ids[1]), "assistant", "saved answer " * 10),
                     {"role": "user", "content": "now"},
                     {"role": "assistant", "content": "done"},
                 ],
-                "state": {"kept": [f"{ids[0]}.0", f"{ids[0]}.1"]},
+                "state": {"kept": list(ids)},
                 "hidden": [],
                 "carried": 2,
                 "prompt_window": 4000,
@@ -932,7 +871,7 @@ async def test_a_trim_decision_failure_keeps_the_view() -> None:
     assert "selector is down" in answer.data["decision"]
 
 
-# ── the turn, end to end ─────────────────────────────────────────────────────
+# ── the run, end to end ──────────────────────────────────────────────────────
 
 
 def _agent_config(*, window: int = 4000, **changes: Any):
@@ -944,7 +883,7 @@ def _agent_config(*, window: int = 4000, **changes: Any):
     return with_tool_load(config, "fake__echo")
 
 
-async def _run_turn(
+async def _run(
     cfg: Any,
     backend: FakeBackend,
     *,
@@ -998,7 +937,7 @@ async def _run_turn(
 
 
 @pytest.mark.asyncio
-async def test_a_turn_runs_on_message_granularity_and_its_view_has_no_ids(
+async def test_a_run_runs_on_message_granularity_and_its_view_has_no_ids(
     tmp_path, monkeypatch
 ) -> None:
     """The automatic select runs; the agent's messages carry no ids or notes."""
@@ -1008,7 +947,7 @@ async def test_a_turn_runs_on_message_granularity_and_its_view_has_no_ids(
     backend = FakeBackend(
         ScriptedTurn(result=StreamChatResult(text="done", stop_reason="stop"))
     )
-    answer = await _run_turn(cfg, backend, ask=ask, screen=Screen())
+    answer = await _run(cfg, backend, ask=ask, screen=Screen())
     assert answer.data["text"] == "done"
     assert ask.asked, "the automatic _context_select asked the decision model"
     final = backend.calls[-1][0]
@@ -1019,39 +958,38 @@ async def test_a_turn_runs_on_message_granularity_and_its_view_has_no_ids(
     tool_names = {spec.name for spec in backend.calls[-1][1]}
     assert "_context_select" in tool_names
     assert "_context_trim" in tool_names
-    assert "_context_rebuild" not in tool_names, "the dual tools are not loaded"
+    assert "_context_rebuild" not in tool_names
 
 
 @pytest.mark.asyncio
-async def test_the_dead_end_regression_a_turn_larger_than_the_window_is_reduced(
+async def test_the_dead_end_regression_a_run_larger_than_the_window_is_reduced(
     tmp_path, monkeypatch
 ) -> None:
-    """**One stored turn larger than the prompt window is reduced and the turn runs.**
+    """**One stored run larger than the prompt window is reduced and the next run runs.**
 
-    The raw trajectory of the first turn exceeds the window whole; a
-    message-level keep drops its big tool exchange while keeping its opening
-    message, so the next turn fits and its model call succeeds.  The saved row
-    keeps every message the turn ever had.
+    The raw trajectory of the first run exceeds the window whole; a message-level
+    keep drops its big tool exchange while keeping its input message, so the
+    next run fits and its model call succeeds.  The saved rows keep every message
+    the run ever had.
     """
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
     window = 800
     cfg = _agent_config(window=window)
     huge = "word " * 1200  # far past the window in tokens
 
-    def rows_of(document: str) -> list[dict[str, Any]]:
-        return [
-            json.loads(line)
-            for line in document.splitlines()
-            if line.startswith('{"id"')
-        ]
-
     async def select_decides(
         agent: str, subagent: str, model: str, messages: list[Any], *, usage: str = ""
     ) -> str:
         document = messages[-1]["content"]
-        # Keep only each turn's opening message: the huge exchange and the
-        # closing answer of the stored turn go.
-        keep = [row["id"] for row in rows_of(document) if row["id"].endswith(".0")]
+        rows = _rows_of(document)
+        # Keep the input message and the running rows: the huge exchange and
+        # the closing answer of the stored run go.
+        keep = [
+            row["id"]
+            for row in rows
+            if "look something up" in str(row.get("text") or "")
+            or row["id"].startswith(CURRENT_PREFIX)
+        ]
         return json.dumps({"keep": keep, "recall": {}})
 
     backend = FakeBackend(
@@ -1066,73 +1004,69 @@ async def test_the_dead_end_regression_a_turn_larger_than_the_window_is_reduced(
         ScriptedTurn(result=StreamChatResult(text="first done", stop_reason="stop")),
         ScriptedTurn(result=StreamChatResult(text="done", stop_reason="stop")),
     )
-    answer = await _run_turn(
+    answer = await _run(
         cfg, backend, ask=select_decides, screen=Screen(), follow_up="again"
     )
     assert answer.data["text"] == "done"
 
-    # The first turn's raw row is larger than the window.
-    rows = json.loads(
-        sqlite3.connect(agent_dir(DEFAULT_AGENT) / "turns.db")
-        .execute("SELECT messages FROM turn ORDER BY rowid ASC LIMIT 1")
-        .fetchone()[0]
-    )
-    assert estimate_turn_tokens(rows) > window, "the premise: one turn over the window"
+    # The first run's raw rows are larger than the window.
+    connection = sqlite3.connect(agent_dir(DEFAULT_AGENT) / "messages.db")
+    stored = [
+        json.loads(row[0])
+        for row in connection.execute("SELECT message FROM message ORDER BY rowid")
+    ]
+    connection.close()
+    assert stored, "the runs were recorded"
+    assert any(
+        huge[:30] in str(message.get("content")) for message in stored
+    ), "the big result is in the record"
+    assert estimate_messages_tokens(
+        [m for m in stored if huge[:30] in str(m.get("content"))]
+    ) > window, "the premise: one stored result over the window"
 
-    # The second turn's first model request fits the prompt window: the
-    # message-level keep dropped the big exchange and kept the opening.
+    # The second run's first model request fits the prompt window: the
+    # message-level keep dropped the big exchange and kept the input.
     assert len(backend.calls) == 3
     first_call = backend.calls[2][0]
-    assert estimate_turn_tokens([m.to_record() for m in first_call]) <= window
+    assert estimate_messages_tokens([m.to_record() for m in first_call]) <= window
     assert not any(
         m.role == "tool" and huge[:30] in str(m.content) for m in first_call
     ), "the big result was dropped from the view"
     assert any(
         isinstance(m.content, str) and "look something up" in m.content
         for m in first_call
-    ), "the turn's opening message is kept"
-    # The saved row still holds every message it ever had, the big result included.
-    assert any(huge[:30] in str(message.get("content")) for message in rows)
-    assert len(rows) >= 5, "the opening, the select pair, the exchange, the answer"
-    closing = rows[-1]
-    assert closing["role"] == "assistant" and closing["content"] == "first done"
+    ), "the run's input message is kept"
+    assert any(
+        isinstance(m.content, str) and "again" in m.content for m in first_call
+    ), "the new run's input is in the view"
+    closing = stored[-1]
+    assert closing["role"] == "tool" and closing["content"] == "done"
 
 
 @pytest.mark.asyncio
-async def test_a_rebuild_against_a_whole_turns_state_reports_the_real_change() -> None:
-    """A dual-style state names whole turns; keeping or dropping them is measured against them."""
-    ask = Replies(
-        '{"keep": [], "recall": {}}',
-        '{"keep": ["1.0", "1.1"], "recall": {}}',
-    )
+async def test_a_rebuild_against_a_damaged_state_is_refused() -> None:
+    """A state this kind cannot decode fails the rebuild as a tool error."""
+    ask = Replies('{"keep": [], "recall": {}}')
     async with Client(
         build_context(_config(), embedder=EMBEDDER, ask=ask, screen=Screen())
     ) as client:
         ids = await _seed(client, "jack", ("one", "1"))
-        messages = [
-            SYSTEM,
-            _mid(f"{ids[0]}.0", "user", "one"),
-            _mid(f"{ids[0]}.1", "assistant", "1"),
-            {"role": "user", "content": "now"},
-        ]
-        request = {
-            "agent": "jack",
-            "messages": messages,
-            "state": {"turn_ids": [ids[0]]},
-            "carried": 1,
-            "prompt_window": 4000,
-        }
-        dropped = await client.call_tool("rebuild", request)
-        kept = await client.call_tool("rebuild", request)
-    assert dropped.data["state"]["state"]["kept"] == []
-    assert dropped.data["changed"] is True, "dropping a turn named whole is a change"
-    assert kept.data["state"]["state"]["kept"] == [
-        f"{ids[0]}.0",
-        f"{ids[0]}.1",
-    ]
-    assert kept.data["changed"] is False, (
-        "keeping every message of the whole turn is not a change"
-    )
+        with pytest.raises(ToolError, match="one object holding kept"):
+            await client.call_tool(
+                "rebuild",
+                {
+                    "agent": "jack",
+                    "messages": [
+                        SYSTEM,
+                        _mid(str(ids[0]), "user", "one"),
+                        _mid(str(ids[1]), "assistant", "1"),
+                        {"role": "user", "content": "now"},
+                    ],
+                    "state": {"message_ids": [ids[0]]},
+                    "carried": 1,
+                    "prompt_window": 4000,
+                },
+            )
 
 
 @pytest.mark.asyncio
@@ -1153,13 +1087,9 @@ async def test_a_trim_page_failure_keeps_the_whole_view() -> None:
         calls += 1
         if calls > 1:
             raise RuntimeError("the selector is down")
-        rows = [
-            json.loads(line)
-            for line in messages[-1]["content"].splitlines()
-            if line.startswith('{"id"')
-        ]
+        rows = _rows_of(messages[-1]["content"])
         return json.dumps(
-            {"keep": [row["id"] for row in rows if not row["id"].endswith(".1")]}
+            {"keep": [row["id"] for row in rows if row["role"] != "user"]}
         )
 
     n = 30
@@ -1179,21 +1109,14 @@ async def test_a_trim_page_failure_keeps_the_whole_view() -> None:
                 "agent": "jack",
                 "messages": [
                     SYSTEM,
-                    _mid(f"{ids[0]}.0", "user", "first q " * n),
-                    _mid(f"{ids[0]}.1", "assistant", "first a " * n),
-                    _mid(f"{ids[1]}.0", "user", "second q " * n),
-                    _mid(f"{ids[1]}.1", "assistant", "second a " * n),
+                    _mid(str(ids[0]), "user", "first q " * n),
+                    _mid(str(ids[1]), "assistant", "first a " * n),
+                    _mid(str(ids[2]), "user", "second q " * n),
+                    _mid(str(ids[3]), "assistant", "second a " * n),
                     {"role": "user", "content": "now"},
                     {"role": "assistant", "content": "done"},
                 ],
-                "state": {
-                    "kept": [
-                        f"{ids[0]}.0",
-                        f"{ids[0]}.1",
-                        f"{ids[1]}.0",
-                        f"{ids[1]}.1",
-                    ]
-                },
+                "state": {"kept": list(ids)},
                 "hidden": [],
                 "carried": 2,
                 "prompt_window": 950,
@@ -1228,8 +1151,8 @@ async def test_a_whitespace_query_leaves_a_time_anchor_in_force() -> None:
             },
         )
     data = answer.data
-    assert data["recalled_turns"] == 1
-    assert data["state"]["state"]["kept"] == [f"{ids[1]}.0", f"{ids[1]}.1"]
+    assert data["recalled_messages"] == 1
+    assert data["state"]["kept"] == [ids[3]]
 
 
 @pytest.mark.asyncio
@@ -1250,16 +1173,16 @@ async def test_the_frontier_kept_under_budget_is_never_trimmed_away() -> None:
                 "agent": "jack",
                 "messages": [
                     SYSTEM,
-                    _mid(f"{ids[0]}.0", "user", "one"),
-                    _mid(f"{ids[0]}.1", "assistant", "1"),
+                    _mid(str(ids[0]), "user", "one"),
+                    _mid(str(ids[1]), "assistant", "1"),
                 ],
-                "state": {"kept": [f"{ids[0]}.0", f"{ids[0]}.1"]},
+                "state": {"kept": list(ids)},
                 "carried": 0,
                 "prompt_window": 2000,
             },
         )
     data = answer.data
-    assert data["state"]["state"]["kept"] == [f"{ids[0]}.0", f"{ids[0]}.1"]
+    assert data["state"]["kept"] == [ids[1]], "the fixed frontier stays"
     assert data["trimmed"] == 0
 
 
@@ -1286,12 +1209,7 @@ async def test_the_parameterless_trim_tool_triggers_the_decision_in_its_body(
         *,
         usage: str = "",
     ) -> str:
-        document = messages[-1]["content"]
-        rows = [
-            json.loads(line)
-            for line in document.splitlines()
-            if line.startswith('{"id"')
-        ]
+        rows = _rows_of(messages[-1]["content"])
         # Leave out the earlier echo exchange (its call and result); the newer
         # one and the running frontier stay.
         keep = [row["id"] for row in rows if "old" not in row["text"]]
@@ -1322,7 +1240,7 @@ async def test_the_parameterless_trim_tool_triggers_the_decision_in_its_body(
         ),
         ScriptedTurn(result=StreamChatResult(text="done", stop_reason="stop")),
     )
-    answer = await _run_turn(
+    answer = await _run(
         cfg, backend, ask=Replies("{}"), select=select_decides, on_progress=on_progress
     )
     assert answer.data["text"] == "done"

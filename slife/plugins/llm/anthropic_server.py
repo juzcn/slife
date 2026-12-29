@@ -10,12 +10,12 @@ Messages API disagrees with the neutral model in three ways that all have to be
 handled here:
 
 1. **System prompts are not messages.**  They are a separate top-level
-   parameter, so system turns are lifted out of the list.
+   parameter, so system runs are lifted out of the list.
 2. **Tool definitions use `input_schema`,** not `parameters`, and tool calls are
    `tool_use` content blocks rather than a `tool_calls` field on the message.
 3. **Roles must alternate.**  Every tool result in a step has to be folded into
-   a single `user` turn, and a user text that follows it merged in — strict
-   endpoints (Bedrock, Bailian) return 400 on two `user` turns in a row.
+   a single `user` run, and a user text that follows it merged in — strict
+   endpoints (Bedrock, Bailian) return 400 on two `user` runs in a row.
 
 A document part becomes a `document` block (PDF or plain text, inline or URL);
 the Messages API has no audio content block, so `content_parts` drops and names
@@ -33,9 +33,9 @@ from collections.abc import Iterable
 from dataclasses import replace
 from typing import Any
 
+from slife.libs.agent.messages import Message, ToolSpec, Usage
 from slife.libs.host.config import ModelSettings, plugin
 from slife.libs.model.base import Chunk, Finish, ProviderEvent, Streamer, ToolCallDelta
-from slife.libs.turn.messages import Message, ToolSpec, Usage
 from slife.plugins.llm.server_common import (
     THINKING_BUDGET_SHARE,
     Translate,
@@ -257,16 +257,16 @@ def to_anthropic_messages(
     """Convert neutral messages into `(system, messages)`.
 
     The two return values are separate because Anthropic takes the system prompt
-    as its own parameter.  Multiple system turns are joined with a blank line
+    as its own parameter.  Multiple system runs are joined with a blank line
     rather than dropped — a second system message is a legitimate thing for a
     caller to send, and silently discarding it would be a quiet behaviour
     change.
 
-    Same-role turns are merged into one.  That is what makes a batch of tool
-    results followed by user text a single `user` turn instead of three, which
+    Same-role runs are merged into one.  That is what makes a batch of tool
+    results followed by user text a single `user` run instead of three, which
     strict endpoints require.
 
-    **`model` is what decides whether a turn's thinking blocks go back.**  The
+    **`model` is what decides whether a run's thinking blocks go back.**  The
     API requires them returned unmodified beside the tool results when thinking
     is on — without them the second call of every tool loop is a 400 — and it
     rejects blocks signed by another model, so this replays exactly the blocks
@@ -288,7 +288,7 @@ def to_anthropic_messages(
 
     for message in messages:
         if message.role == "system":
-            # The system prompt is a string parameter here, so a system turn's
+            # The system prompt is a string parameter here, so a system run's
             # parts are taken for the text in them and the rest is named —
             # `system_text` is the one rule both wires that hoist the prompt
             # follow, and it says why the text is taken rather than dropped.
@@ -351,7 +351,7 @@ def to_anthropic_messages(
                         "input": call.arguments,
                     }
                 )
-            # An assistant turn with neither text nor calls carries nothing and
+            # An assistant run with neither text nor calls carries nothing and
             # would be rejected as an empty content list.
             _append("assistant", blocks)
             continue
@@ -435,7 +435,7 @@ def cache_control_parameter(settings: ModelSettings) -> dict[str, Any] | None:
 
     Anthropic's automatic prompt cache: the API marks the last cacheable block
     in the request and serves that prefix from its cache on the next call.  A
-    conversation here re-sends its history on every turn, so without the field
+    conversation here re-sends its history on every run, so without the field
     the same prefix is paid for again on each one — the numbers in
     `server_common`'s usage line are what makes that visible.
 
@@ -721,11 +721,11 @@ def translate(
 
 #: This protocol's stop reasons, in the vocabulary the rest of the system
 #: speaks.  `slife.plugins.llm.openai_responses_server` normalises for the same
-#: reason: `TurnResult.stop_reason` reaches the TUI's status line and
+#: reason: `RunResult.stop_reason` reaches the TUI's status line and
 #: `send_message`'s result, and a caller comparing two backends must not be
 #: told a different story by one of them.
 _STOP_REASONS = {
-    "end_turn": "stop",
+    "end_run": "stop",
     "stop_sequence": "stop",
     "tool_use": "tool_calls",
     "max_tokens": "length",
@@ -749,9 +749,9 @@ def as_delta(chunk: Chunk, seen: int) -> tuple[Chunk, int]:
     message so far, and the shared accumulator adds every `Usage` it is handed
     (`slife.plugins.llm.server_common`).  That is right for exactly one delta, which is
     what the API sends today — and wrong for a gateway that emits several, each
-    repeating the running total, where the turn would report two or three times
+    repeating the running total, where the run would report two or three times
     the tokens it produced.  The number is not decorative: it is what the status
-    bar shows, what the turn's row records as the bill, and what the budget's
+    bar shows, what the run's row records as the bill, and what the budget's
     arithmetic reads.
 
     So the running total is turned into a difference at the stream, where the
@@ -787,7 +787,7 @@ def _make_streamer() -> Streamer:
                 # `isinstance`, because one raw event produces *both* kinds:
                 # `message_delta` yields a usage chunk and a `Finish`, and the
                 # second has no `usage` at all — reading it on the union is an
-                # AttributeError in the middle of a stream, on every turn.
+                # AttributeError in the middle of a stream, on every run.
                 if (
                     isinstance(out, Chunk)
                     and out.usage is not None

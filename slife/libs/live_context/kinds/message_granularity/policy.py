@@ -1,14 +1,14 @@
 """The `message_granularity` live-context kind: the context is a message keep-list.
 
-The same keep → recall → screen logic as `dual_granularity`, with the message
-as the selection unit.  Its policy arithmetic is `MessageGranularityPolicy`;
-its document, paging, closure and budget trim are beside it in `document.py`
-and `selection.py`, and its flow is `runtime.py`.
+The keep → recall → screen logic with the message as the unit.  Its policy
+arithmetic is `MessageGranularityPolicy`; its document, paging, closure and
+budget trim are beside it in `document.py` and `selection.py`, and its flow is
+`runtime.py`.
 
-The message address scheme is the shared one — a saved turn's message is
-`{turn_id}.{index}`, the running turn's `cur.{index}` from its opening — but
-the agent never sees an id: the kind's harness tools are parameterless and the
-decision model reads an in-memory message document.
+The message address scheme: a saved message is its row id as a string
+(`"12"`), a message of the running run is `cur.{index}` from the run's opening
+— and the agent never sees an id: the kind's harness tools are parameterless
+and the decision model reads an in-memory message document.
 """
 
 from __future__ import annotations
@@ -17,10 +17,13 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from slife.libs.live_context.contract import (
-    HarnessTool,
-    opening_index,
+from slife.libs.agent.context import context_usage, normalise_mids
+from slife.libs.agent.messages import Message
+from slife.libs.agent.tokens import (
+    estimate_message_tokens,
+    estimate_messages_tokens,
 )
+from slife.libs.live_context.contract import HarnessTool
 from slife.libs.live_context.kinds.message_granularity import selection
 from slife.libs.live_context.kinds.message_granularity import tools as mg_tools
 from slife.libs.live_context.kinds.message_granularity.document import (
@@ -32,24 +35,11 @@ from slife.libs.live_context.kinds.message_granularity.document import (
 from slife.libs.live_context.kinds.message_granularity.settings import (
     MessageGranularitySettings,
 )
-from slife.libs.turn.context import context_usage, messages_from_turns, normalise_mids
-from slife.libs.turn.messages import Message
-from slife.libs.turn.tokens import estimate_turn_tokens
 
 
 @dataclass(frozen=True)
 class MessageGranularityPolicy:
-    """The message-granularity kind: messages are the unit a context selects.
-
-    The rebuild half's arithmetic is the runtime's (`selection.py`): the
-    message budget and the closure decide what stays, and both keeps page every
-    row under the decision model's context limit.  Recall has no budget control
-    of its own — the screen pages the merged messages in priority order (the
-    first keep's messages, then the recalled turns by hit rank) and the final
-    budget trim decides what stays.  The compaction half exposes the view rules
-    the shared tool contract reads, without annotating the messages: the agent
-    never sees a message id.
-    """
+    """The message-granularity kind: messages are the unit a context selects."""
 
     name: str = "message_granularity"
     settings: MessageGranularitySettings = field(
@@ -82,28 +72,16 @@ class MessageGranularityPolicy:
     def model_visible_tools(self) -> tuple[str, ...]:
         return tuple(tool.name for tool in self.tools() if tool.name.startswith("_"))
 
-    def turn_cost(self, messages: Sequence[Mapping[str, Any]]) -> int:
-        return estimate_turn_tokens(messages)
+    def message_cost(self, message: Mapping[str, Any]) -> int:
+        return estimate_message_tokens(message)
 
-    def render(
-        self,
-        rows: Sequence[Mapping[str, Any]],
-        *,
-        head: Mapping[str, Any] | None = None,
-    ) -> list[dict[str, Any]]:
-        return messages_from_turns(rows, head=head, message_id=self.turn_message_id)
-
-    def turn_message_id(self, turn_id: int, index: int) -> str:
-        return f"{int(turn_id)}.{int(index)}"
-
-    def live_id(self, messages: Sequence[Message], index: int) -> str:
+    def live_id(self, messages: Sequence[Message], index: int, opening: int) -> str:
         """The internal id of the message at *index* (never shown to the agent)."""
         if index < len(messages) and messages[index].mid:
             return messages[index].mid
-        at = opening_index(messages)
-        if at is None or index < at:
+        if index < opening:
             return ""
-        return f"{CURRENT_PREFIX}{index - at}"
+        return f"{CURRENT_PREFIX}{index - opening}"
 
     def compact_schema(self) -> dict[str, Any]:
         """The agent's trim tool takes no arguments; ids are never shown to the model."""
@@ -113,11 +91,14 @@ class MessageGranularityPolicy:
         self,
         messages: Sequence[Message],
         hidden: Collection[str],
+        opening: int = 0,
     ) -> list[Message]:
-        return view_messages(messages, hidden)
+        return view_messages(messages, hidden, opening)
 
-    def compact_selectable(self, view: Sequence[Message]) -> list[str]:
-        return selection.selectable_ids(view)
+    def compact_selectable(
+        self, view: Sequence[Message], opening: int = 0
+    ) -> list[str]:
+        return selection.selectable_ids(view, opening)
 
     def compact_due(
         self,
@@ -128,13 +109,14 @@ class MessageGranularityPolicy:
         prompt_window: int,
         compact_at: float,
         held: bool,
+        opening: int = 0,
     ) -> tuple[list[Message], list[str]] | None:
         if compact_at <= 0 or held:
             return None
         if last_tokens < prompt_window * compact_at:
             return None
-        projected = self.compact_view(messages, hidden)
-        selectable = self.compact_selectable(projected)
+        projected = self.compact_view(messages, hidden, opening)
+        selectable = self.compact_selectable(projected, opening)
         return (projected, selectable) if selectable else None
 
     def compact_unknown(
@@ -151,10 +133,11 @@ class MessageGranularityPolicy:
         view: Sequence[Message],
         hidden: Collection[str],
         ids: Sequence[str],
+        opening: int = 0,
     ) -> tuple[list[str], list[list[str]]]:
         """The ids a keep-list leaves out, keeping a half-named tool exchange whole."""
         chosen = set(normalise_mids(ids))
-        rows = rows_of_view(view)
+        rows = rows_of_view(view, opening)
         held: list[list[str]] = []
         for group in exchange_members(rows):
             present = [mid for mid in group if mid in {row.id for row in rows}]
@@ -170,10 +153,11 @@ class MessageGranularityPolicy:
         messages: Sequence[Message],
         hidden: Collection[str],
         prompt_window: int,
+        opening: int = 0,
     ) -> str:
-        shown = self.compact_view(messages, hidden)
+        shown = self.compact_view(messages, hidden, opening)
         return context_usage(
-            estimate_turn_tokens([message.to_record() for message in shown]),
+            estimate_messages_tokens([message.to_record() for message in shown]),
             prompt_window,
         )[0]
 

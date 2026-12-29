@@ -1,13 +1,13 @@
 """Encoding a :class:`~slife.libs.model.base.Chunk` onto the progress channel.
 
-This is the agent-loop-to-LLM-server wire, one hop below `slife.libs.turn.events`.  It is
-a separate vocabulary because it carries different things: turn events describe
-what the *agent* is doing (a tool ran, the turn ended), while chunks are raw
+This is the agent-loop-to-LLM-server wire, one hop below `slife.libs.agent.events`.  It is
+a separate vocabulary because it carries different things: run events describe
+what the *agent* is doing (a tool ran, the run ended), while chunks are raw
 provider output (a text fragment, a slice of a tool call's JSON arguments) that
 the agent loop only forwards for display.
 
 Both halves live here so the format has one definition and one round-trip test —
-the same arrangement as `slife.libs.turn.events`, for the same reason.
+the same arrangement as `slife.libs.agent.events`, for the same reason.
 
 Shape
 -----
@@ -23,15 +23,15 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from slife.libs.agent.messages import Usage
 from slife.libs.coalesce import DeltaCoalescer
 from slife.libs.model.base import Chunk, ToolCallDelta
-from slife.libs.turn.messages import Usage
 
 
 def encode_chunk(chunk: Chunk) -> str:
     """Encode a chunk for an MCP progress notification's `message` field.
 
-    `ensure_ascii=True` for the reason given in `slife.libs.turn.messages`: the payload
+    `ensure_ascii=True` for the reason given in `slife.libs.agent.messages`: the payload
     can reach a log on a console whose codepage is not UTF-8.
     """
     if (

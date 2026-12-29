@@ -14,7 +14,7 @@ Two things travel back from a model call, and they are not the same thing:
 :class:`Stream` carries both, and the separation is load-bearing: the chunks can
 be dropped, coalesced, or delayed by a transport without the conversation ever
 noticing, because the loop builds its message from the result.  See
-`slife.libs.turn.messages.StreamChatResult`.
+`slife.libs.agent.messages.StreamChatResult`.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Awaitable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from slife.libs.turn.messages import Message, StreamChatResult, ToolSpec, Usage
+from slife.libs.agent.messages import Message, StreamChatResult, ToolSpec, Usage
 
 
 @dataclass(frozen=True)
@@ -73,7 +73,7 @@ class Finish:
     Kept out of :class:`Chunk` on purpose.  A chunk is *content* and crosses the
     progress wire to the TUI; a finish reason is provider bookkeeping that only
     the LLM server needs, and it travels onward inside
-    :class:`~slife.libs.turn.messages.StreamChatResult`.  Folding it into `Chunk` would
+    :class:`~slife.libs.agent.messages.StreamChatResult`.  Folding it into `Chunk` would
     mean a field that the wire deliberately drops, which is exactly the
     round-trip asymmetry that causes bugs later.
     """
@@ -94,7 +94,7 @@ class Streamer(Protocol):
     without any of the SDK being involved.
 
     **The generator's `aclose` is part of the contract.**  `stream_chat_impl`
-    closes the stream on every way out of the call, so an interrupted turn
+    closes the stream on every way out of the call, so an interrupted run
     releases the SDK response and the provider pool's lease deterministically
     instead of leaving the provider generating on an abandoned connection.
 

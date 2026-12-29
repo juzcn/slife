@@ -45,10 +45,10 @@ def test_wrap_keeps_non_ascii_as_itself() -> None:
 
 
 def test_wrap_takes_a_payload_already_serialised() -> None:
-    """`turn_footnote` is also a screen's reader, so its JSON text is shared
-    rather than serialised twice — the envelope is what `wrap` adds."""
-    payload = '{"turn_id": 12}'
-    assert markers.wrap("[TURN:", payload) == f"[TURN:{payload}]"
+    """`run_prompt_note` hands `wrap` JSON text it serialised itself — the
+    envelope is what `wrap` adds."""
+    payload = '{"now": "2026-12-29T00:00:00+00:00"}'
+    assert markers.wrap("[RUN-PROMPT:", payload) == f"[RUN-PROMPT:{payload}]"
 
 
 def test_both_markers_come_off_and_nothing_else_does() -> None:
@@ -185,7 +185,7 @@ def test_the_agent_speaking_in_a_subagents_conversation_is_drawn_as_an_agent() -
 
 
 def test_a_group_message_names_its_sender_and_its_group() -> None:
-    """**The group word and the sender, because a group turn is either.**
+    """**The group word and the sender, because a group message is either.**
 
     A group's channel is `<group_channel>:<group>:<sender>` and the marker is
     stripped before drawing, so the channel is the only place the window can
@@ -229,7 +229,7 @@ def test_a_group_message_names_its_sender_and_its_group() -> None:
 
 
 def test_the_two_channels_a_window_already_knew_are_unchanged() -> None:
-    """The window's own turns are the person's, and WeChat keeps its
+    """The window's own messages are the person's, and WeChat keeps its
     `Wechat> ` spelling — one less thing to relearn."""
     assert channel_prefix("") == "You> "
     assert channel_prefix("tui") == "You> "

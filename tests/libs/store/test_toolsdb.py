@@ -629,14 +629,14 @@ def test_reconfiguring_applies_an_edited_autoload(tmp_path) -> None:
     the state it had.
     """
     store = store_at(tmp_path)
-    merge(store, "toolhub", "plugin", [tool("turn_read")])
-    assert rows_in(store) == [("turn_read", STATUS_ENABLED, UNLOADED)]
+    merge(store, "toolhub", "plugin", [tool("message_read")])
+    assert rows_in(store) == [("message_read", STATUS_ENABLED, UNLOADED)]
 
-    store.reconfigure(threshold=100, autoload=["turn_read"], known={"toolhub"})
-    assert rows_in(store) == [("turn_read", STATUS_ENABLED, LOADED)]
+    store.reconfigure(threshold=100, autoload=["message_read"], known={"toolhub"})
+    assert rows_in(store) == [("message_read", STATUS_ENABLED, LOADED)]
 
     store.reconfigure(threshold=100, autoload=(), known={"toolhub"})
-    assert rows_in(store) == [("turn_read", STATUS_ENABLED, LOADED)], (
+    assert rows_in(store) == [("message_read", STATUS_ENABLED, LOADED)], (
         "an edit stops the protection; it does not unload"
     )
 
@@ -887,7 +887,7 @@ def test_a_harness_tool_is_injected_only_by_name(tmp_path) -> None:
 
     **The exceptions are the harness pairs, and they are by name and not by
     shape.**  Each is recorded in the conversation as a tool pair — the trim, and
-    the message a running turn is handed — so the model reads both names in its
+    the message a run is handed — so the model reads both names in its
     own history; a tool the model can read there but not call would be
     inconsistent with itself, and the name has to be declared for the backends
     to take the pair at all.  Any other underscore name stays
@@ -916,29 +916,38 @@ def test_a_harness_tool_is_injected_only_by_name(tmp_path) -> None:
 def test_a_policy_tool_is_injected_only_for_the_kind_that_names_it(tmp_path) -> None:
     """**The kind owns its harness pair, so only its policy opens the gate.**
 
-    `_context_rebuild` and `_context_compact` are written as tool pairs by the
-    `dual_granularity` kind; a different kind names its own tools.  The fixed
-    base (`_check_new_input`) stays visible to every kind, and the selected
-    policy's `model_visible_tools()` is passed in as `visible` — without it the
-    kind's own pair stays out of the model's list, which is the bug this gate
-    exists to prevent.
+    `_context_select` and `_context_trim` are written as tool pairs by the
+    `message_granularity` kind; a different kind names its own tools.  The fixed
+    base (`_check_new_input`, `_check_new_answer`) stays visible to every kind,
+    and the selected policy's `model_visible_tools()` is passed in as `visible` —
+    without it the kind's own pair stays out of the model's list.
     """
-    store = store_at(tmp_path, autoload=("_check_new_input",))
+    store = store_at(tmp_path, autoload=("_check_new_input", "_check_new_answer"))
     merge(
         store,
         "agent",
         "plugin",
-        [tool("_check_new_input"), tool("_context_rebuild"), tool("_other_kind")],
+        [
+            tool("_check_new_input"),
+            tool("_check_new_answer"),
+            tool("_context_select"),
+            tool("_context_trim"),
+            tool("_other_kind"),
+        ],
     )
-    store.set_load("_context_rebuild", LOADED)
+    store.set_load("_context_select", LOADED)
     store.set_load("_other_kind", LOADED)
 
     plain = [row["name"] for row in store.injectable(["agent"])["tools"]]
-    assert plain == ["_check_new_input"]
+    assert plain == ["_check_new_answer", "_check_new_input"]
 
-    visible = ("_context_rebuild",)
+    visible = ("_context_select", "_context_trim")
     injected = [row["name"] for row in store.injectable(["agent"], visible)["tools"]]
-    assert injected == ["_check_new_input", "_context_rebuild"]
+    assert injected == [
+        "_check_new_answer",
+        "_check_new_input",
+        "_context_select",
+    ]
 
 
 def test_a_document_row_is_findable_and_never_injected(tmp_path) -> None:
@@ -1027,16 +1036,16 @@ def test_the_autoload_list_decides_which_tools_start_loaded(tmp_path) -> None:
     now one list of names — a plugin's bare name or somebody else's
     `{server}__{tool}` — and it is the same list the budget protects.
     """
-    store = store_at(tmp_path, autoload=("turn_list", "serper__search"))
-    merge(store, "context", "plugin", [tool("turn_list"), tool("turn_search")])
+    store = store_at(tmp_path, autoload=("message_list", "serper__search"))
+    merge(store, "context", "plugin", [tool("message_list"), tool("message_search")])
     merge(store, "serper", "mcp", [tool("serper__search")])
     merge(store, "arxiv", "mcp", [tool("arxiv__search")])
 
     assert rows_in(store) == [
         ("arxiv__search", "enabled", UNLOADED),
+        ("message_list", "enabled", LOADED),
+        ("message_search", "enabled", UNLOADED),
         ("serper__search", "enabled", LOADED),
-        ("turn_list", "enabled", LOADED),
-        ("turn_search", "enabled", UNLOADED),
     ]
 
 
@@ -1056,14 +1065,14 @@ def test_a_name_the_new_list_drops_keeps_the_state_it_had(tmp_path) -> None:
     first = ToolStore(
         path,
         threshold=100,
-        autoload=("turn_list", "turn_search", "cabinet_search"),
+        autoload=("message_list", "message_search", "cabinet_search"),
         known={"context", "serper"},
     )
     merge(
         first,
         "context",
         "plugin",
-        [tool("turn_list"), tool("turn_search"), tool("cabinet_search")],
+        [tool("message_list"), tool("message_search"), tool("cabinet_search")],
     )
     merge(first, "serper", "mcp", [tool("serper__search")])
     # Somebody else's tool the model loaded itself; the next list does not name
@@ -1073,14 +1082,14 @@ def test_a_name_the_new_list_drops_keeps_the_state_it_had(tmp_path) -> None:
     second = ToolStore(
         path,
         threshold=100,
-        autoload=("turn_list",),
+        autoload=("message_list",),
         known={"context", "serper"},
     )
 
     loaded = {name: state for name, _, state in rows_in(second)}
     assert loaded == {
-        "turn_list": LOADED,
-        "turn_search": LOADED,
+        "message_list": LOADED,
+        "message_search": LOADED,
         "cabinet_search": LOADED,
         "serper__search": LOADED,
     }, "an edit does not unload; only the budget or the model does"
@@ -1100,22 +1109,22 @@ def test_a_name_on_the_list_is_loaded_again_at_the_next_start(tmp_path) -> None:
     first = ToolStore(
         path,
         threshold=100,
-        autoload=("turn_list",),
+        autoload=("message_list",),
         known={"context"},
     )
-    merge(first, "context", "plugin", [tool("turn_list"), tool("turn_search")])
-    first.set_load("turn_list", UNLOADED)
+    merge(first, "context", "plugin", [tool("message_list"), tool("message_search")])
+    first.set_load("message_list", UNLOADED)
 
     second = ToolStore(
         path,
         threshold=100,
-        autoload=("turn_list",),
+        autoload=("message_list",),
         known={"context"},
     )
 
     loaded = {name: state for name, _, state in rows_in(second)}
-    assert loaded["turn_list"] == LOADED, "the list is the baseline every start"
-    assert loaded["turn_search"] == UNLOADED
+    assert loaded["message_list"] == LOADED, "the list is the baseline every start"
+    assert loaded["message_search"] == UNLOADED
 
 
 def test_a_reconnect_never_touches_what_the_model_decided(tmp_path) -> None:
@@ -1217,8 +1226,8 @@ def test_the_budget_takes_the_least_recently_used_and_spares_the_list(tmp_path) 
     operator's list, by name, and a plugin's tool outside it is an ordinary
     candidate — while a listed tool of somebody else's is untouchable.
     """
-    store = store_at(tmp_path, threshold=4, autoload=("turn_list", "serper__search"))
-    merge(store, "ours", "plugin", [tool("turn_list"), tool("cabinet_search")])
+    store = store_at(tmp_path, threshold=4, autoload=("message_list", "serper__search"))
+    merge(store, "ours", "plugin", [tool("message_list"), tool("cabinet_search")])
     merge(store, "serper", "mcp", [tool("serper__search")])
     merge(
         store,
@@ -1237,7 +1246,7 @@ def test_the_budget_takes_the_least_recently_used_and_spares_the_list(tmp_path) 
 
     assert taken == ["cabinet_search", "arxiv__old"], "the oldest two, and only those"
     loaded = {row[0]: row[2] for row in rows_in(store)}
-    assert loaded["turn_list"] == LOADED, "on the list, so the budget cannot take it"
+    assert loaded["message_list"] == LOADED, "on the list, so the budget cannot take it"
     assert loaded["serper__search"] == LOADED, "somebody else's, but on the list too"
 
 
@@ -1928,7 +1937,7 @@ def test_a_listing_calls_every_row_a_tool_and_carries_no_score(tmp_path) -> None
     store = store_at(tmp_path)
     merge(store, "skills", "skill", [tool("skill:browser", "Drive a browser.")])
     merge(store, "cli", "cli", [tool("cli:yt-dlp", "Download a video.")])
-    merge(store, "context", "plugin", [tool("turn_read", "Read a turn.")])
+    merge(store, "context", "plugin", [tool("message_read", "Read a turn.")])
 
     found = store.page()
     assert found["total"] == 3, "every category, and every source"

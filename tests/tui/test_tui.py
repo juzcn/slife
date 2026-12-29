@@ -30,10 +30,10 @@ import slife.helpers.timeouts as _T
 from slife.clients.toolclient import ServerCounts, ToolCounts
 from slife.libs.host import configfile
 from slife.libs.host.config import load
-from slife.libs.live_context.kinds.dual_granularity.tools import CONTEXT_COMPACT
+from slife.libs.live_context.kinds.message_granularity.tools import CONTEXT_TRIM
 from slife.libs.plugin.vocabulary import NOTE, Handover
-from slife.libs.turn.context import turn_failed_note, turn_interrupted_note
-from slife.libs.turn.events import (
+from slife.libs.agent.context import run_failed_note, run_interrupted_note
+from slife.libs.agent.events import (
     PREVIEW_CHARS,
     ContextRebuilt,
     MessageCutIn,
@@ -43,19 +43,22 @@ from slife.libs.turn.events import (
     ToolCallFinished,
     ToolCallStarted,
     ToolsCounted,
-    TurnFinished,
+    RunFinished,
     UsageReported,
     ViewCompacted,
 )
-from slife.libs.turn.messages import Message, ToolCall, Usage
-from slife.libs.turn.tools import (
+from slife.libs.agent.messages import Message, ToolCall, Usage
+from slife.libs.agent.loop import harness_call
+from slife.libs.agent.tools import (
+    CHECK_NEW_ANSWER,
     CHECK_NEW_INPUT,
     FUNC_TOOL_UNLOAD,
     HARNESS_CALL_PREFIX,
 )
-from slife.libs.turn.watch import Closed, Snapshot, TaskBrief, TurnStarted
-from slife.tui.app import SlifeApp, TurnEventMessage
-from slife.tui.client import MCPAgentClient, TurnReply
+from slife.libs.store.db import message_kind
+from slife.libs.agent.watch import Closed, Snapshot, TaskBrief, RunStarted
+from slife.tui.app import SlifeApp, RunEventMessage
+from slife.tui.client import MCPAgentClient, RunReply
 from slife.tui.theme import GLYPHS, PALETTE
 from slife.tui.watch import WatchScreen
 from slife.tui.widgets import (
@@ -99,7 +102,7 @@ def answering(text: str, *, tokens: int = 0, context: int | None = None):
         for char in text:
             on_event(TextDelta(char))
         on_event(
-            TurnFinished(
+            RunFinished(
                 text=text,
                 usage=Usage(completion_tokens=tokens),
                 last_usage=Usage(
@@ -278,7 +281,7 @@ async def test_a_turn_with_nothing_to_say_leaves_nothing_behind() -> None:
     the widget's "still working" affordance: a turn that had finished, saying it
     was working, forever.
 
-    The bill is the other half of the same turn.  `TurnFinished` arrives before
+    The bill is the other half of the same turn.  `RunFinished` arrives before
     the answer does, so the count was aimed at a block that did not exist and
     fell back to `_last_assistant` — the *previous* turn's — printing the silent
     turn's tokens under somebody else's words.
@@ -288,7 +291,7 @@ async def test_a_turn_with_nothing_to_say_leaves_nothing_behind() -> None:
         if prompt == "first":
             on_event(TextDelta("hello"))
             on_event(
-                TurnFinished(
+                RunFinished(
                     text="hello",
                     usage=Usage(completion_tokens=3),
                     last_usage=Usage(completion_tokens=3),
@@ -299,7 +302,7 @@ async def test_a_turn_with_nothing_to_say_leaves_nothing_behind() -> None:
             return "hello"
         # A turn that ended having said nothing: no deltas, no text.
         on_event(
-            TurnFinished(
+            RunFinished(
                 text="",
                 usage=Usage(completion_tokens=99),
                 last_usage=Usage(completion_tokens=99),
@@ -333,7 +336,7 @@ def reasoning_turn():
         on_event(ThinkingDelta("let me think about this"))
         on_event(TextDelta("the answer"))
         on_event(
-            TurnFinished(
+            RunFinished(
                 text="the answer",
                 usage=Usage(),
                 last_usage=Usage(),
@@ -504,8 +507,8 @@ async def test_a_compaction_note_is_drawn_mid_turn() -> None:
     def respond(prompt: str, on_event):
         on_event(
             ToolCallFinished(
-                call_id=f"{HARNESS_CALL_PREFIX}context_compact_test",
-                name=CONTEXT_COMPACT,
+                call_id=f"{HARNESS_CALL_PREFIX}context_trim_test",
+                name=CONTEXT_TRIM,
                 ok=True,
                 result_preview=report,
                 result_chars=len(report),
@@ -525,7 +528,7 @@ async def test_a_compaction_note_is_drawn_mid_turn() -> None:
 
 
 async def test_a_model_called_compaction_is_a_panel_not_a_note() -> None:
-    """The model may call `_context_compact`; that call is the model's tool use.
+    """The model may call `_context_trim`; that call is the model's tool use.
 
     A panel is the ordinary shape for a call the model made; the machinery's
     own call is the note.  The transcript shows the panel and no note.
@@ -533,11 +536,11 @@ async def test_a_model_called_compaction_is_a_panel_not_a_note() -> None:
     report = "Dropped 2 message(s) from this turn's model context."
 
     def respond(prompt: str, on_event):
-        on_event(ToolCallStarted(call_id="c1", name=CONTEXT_COMPACT, arguments={}))
+        on_event(ToolCallStarted(call_id="c1", name=CONTEXT_TRIM, arguments={}))
         on_event(
             ToolCallFinished(
                 call_id="c1",
-                name=CONTEXT_COMPACT,
+                name=CONTEXT_TRIM,
                 ok=True,
                 result_preview=report,
                 result_chars=len(report),
@@ -554,7 +557,7 @@ async def test_a_model_called_compaction_is_a_panel_not_a_note() -> None:
         notes = [str(widget.render()) for widget in app.query(".system-message")]
         panels = [panel.tool_name for panel in app.query(ToolCallWidget)]
 
-    assert panels == [CONTEXT_COMPACT], "a model's own call is an ordinary panel"
+    assert panels == [CONTEXT_TRIM], "a model's own call is an ordinary panel"
     assert not any(report in text for text in notes)
 
 
@@ -1007,10 +1010,10 @@ async def test_a_running_tool_says_running() -> None:
         on_event(ToolCallStarted(call_id="c1", name="calc", arguments={"e": "1"}))
         started.set()
         await asyncio.sleep(30)
-        return TurnReply("")
+        return RunReply("")
 
     app = make_app(answering("unused"))
-    app._client_factory().run_turn = calls_then_hangs  # type: ignore[method-assign]
+    app._client_factory().run_message = calls_then_hangs  # type: ignore[method-assign]
 
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "go")
@@ -1156,12 +1159,13 @@ def watch_snapshot(*, turns: int = 12) -> Snapshot:
     """A watched conversation long enough for its transcript to scroll."""
     return Snapshot(
         [
-            stored(
+            row
+            for index in range(turns)
+            for row in stored(
                 Message(role="user", content=f"question {index}"),
                 Message(role="assistant", content="word " * 60),
-                turn_id=index + 1,
+                message_id=index * 4 + 1,
             )
-            for index in range(turns)
         ]
     )
 
@@ -1327,10 +1331,10 @@ async def test_a_streaming_turn_does_not_drag_a_reader_back_to_the_tail() -> Non
         arrived.set()
         await release.wait()
         on_event(TextDelta("\nand more"))
-        return TurnReply(SCROLLABLE + "\nand more")
+        return RunReply(SCROLLABLE + "\nand more")
 
     app = make_app(answering("unused"))
-    app._client_factory().run_turn = streams_in_two
+    app._client_factory().run_message = streams_in_two
 
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "hi")
@@ -1431,44 +1435,81 @@ async def test_space_on_a_message_unfolds_its_reasoning() -> None:
 
 def stored(
     *messages: Message,
-    turn_id: int = 1,
+    message_id: int = 1,
     asked: str = "",
     context: int = 0,
     channel: str = "tui",
-) -> dict:
-    """One stored turn, as the server hands it back.
+) -> list[dict]:
+    """One stored run, as message rows the server hands back.
 
-    Built from the real message model rather than by writing the dicts out by
-    hand: the tool-call half of the shape (`arguments` as a JSON *string*,
-    nested under `function`) is exactly the kind of thing a fixture that spells
-    it itself gets subtly wrong and then proves itself right about.
-
-    `context` is how large the conversation had become by the end of the turn —
-    `TurnRecord.context_tokens`, which `to_wire` always sends and the bar reads.
-
-    `channel` is where the turn came in on: this window's own (`tui`), or the key
-    a plugin runs under for a turn somebody else's message started.
+    A test writes a run the conversational way — the user message, the model's
+    tool calls and results, the final answer — and this turns it into the
+    protocol rows `messages.db` holds: the user message as a `_check_new_input`
+    pair, the final assistant message as a `_check_new_answer` pair, and the
+    middle messages as they are.  `context` rides the run's last row.
     """
-    return {
-        "turn_id": turn_id,
-        # `to_record`, because that is what the turn log is written with: the
-        # wire's message plus the display metadata it does not carry (a cut-in's
-        # channel).  A fixture built from `to_wire` would prove a rebuilt
-        # transcript works on a shape the server never stores.
-        "messages": [message.to_record() for message in messages],
-        "created_at": asked,
-        "completed_at": None,
-        "channel": channel,
-        "what_model": "fake",
-        "token_count": context,
-        "context_tokens": context,
-    }
+    rows: list[dict] = []
+    next_id = message_id
+
+    def add(message: Message, row_channel: str = "") -> None:
+        nonlocal next_id
+        record = message.to_record()
+        rows.append(
+            {
+                "message_id": next_id,
+                "message": record,
+                "kind": message_kind(record),
+                "unreadable": False,
+                "summary": "",
+                "tags": "",
+                "created_at": asked,
+                "channel": record.get("channel") or row_channel,
+                "who_helped": "",
+                "what_model": "",
+                "token_count": 0,
+                "context_tokens": 0,
+                "usage": None,
+            }
+        )
+        next_id += 1
+
+    def pair(name: str, text, result_channel: str = "") -> None:
+        call = harness_call(name)
+        add(Message(role="assistant", content=None, tool_calls=[call]))
+        add(
+            Message(
+                role="tool",
+                content=text,
+                tool_call_id=call.id,
+                channel=result_channel,
+            )
+        )
+
+    items = list(messages)
+    if items and items[0].role == "user":
+        first = items.pop(0)
+        pair(CHECK_NEW_INPUT, first.content, result_channel=channel)
+    if items and items[-1].role == "assistant" and not items[-1].tool_calls:
+        last = items.pop()
+        pair(CHECK_NEW_ANSWER, last.content)
+    for message in items:
+        add(message)
+    if rows:
+        rows[-1]["context_tokens"] = context
+        rows[-1]["token_count"] = context
+    return rows
 
 
-def answering_with(*turns: dict, text: str = "ok"):
+def answering_with(*turns, text: str = "ok"):
     """A client that has a previous conversation and answers plainly."""
     client = FakeAgentClient(answering(text))
-    client.turns = list(turns)
+    messages: list[dict] = []
+    for run in turns:
+        if isinstance(run, list):
+            messages.extend(run)
+        else:
+            messages.append(run)
+    client.messages = messages
     return client
 
 
@@ -1488,12 +1529,12 @@ CONVERSATION = [
         ),
         Message(role="tool", content="42", tool_call_id="c1"),
         Message(role="assistant", content="it is 42"),
-        turn_id=1,
+        message_id=1,
     ),
     stored(
         Message(role="user", content="and times two?"),
         Message(role="assistant", content="84"),
-        turn_id=2,
+        message_id=7,
     ),
 ]
 
@@ -1570,7 +1611,7 @@ async def test_classic_leaves_the_view_alone_when_a_compaction_hides_messages() 
     """The classic transcript is unchanged: a view-change event draws nothing."""
 
     def respond(prompt: str, on_event) -> str:
-        on_event(ViewCompacted(("1.1", "1.2")))
+        on_event(ViewCompacted(("3", "4")))
         on_event(TextDelta("answer"))
         return "answer"
 
@@ -1595,7 +1636,7 @@ async def test_live_mode_hides_what_a_compaction_hides_and_shows_it_on_a_rebuild
     again."""
 
     def respond(prompt: str, on_event) -> str:
-        on_event(ViewCompacted(("1.1", "1.2")))
+        on_event(ViewCompacted(("3", "4")))
         on_event(TextDelta("answer"))
         return "answer"
 
@@ -1617,13 +1658,13 @@ async def test_live_mode_hides_what_a_compaction_hides_and_shows_it_on_a_rebuild
     gate = asyncio.Event()
 
     async def related(prompt, on_event, **kwargs):
-        on_event(ViewCompacted(("1.1", "1.2")))
-        on_event(ContextRebuilt((1, 2)))
+        on_event(ViewCompacted(("3", "4")))
+        on_event(ContextRebuilt((1, 2, 3, 4, 5, 6)))
         on_event(TextDelta("answer"))
         await gate.wait()
-        return TurnReply("answer")
+        return RunReply("answer")
 
-    client.run_turn = related  # type: ignore[method-assign]
+    client.run_message = related  # type: ignore[method-assign]
     app = window(client, display_mode="live")
     async with app.run_test(size=SIZE) as pilot:
         await restored(pilot, app)
@@ -1645,7 +1686,7 @@ async def test_live_mode_hides_a_compacted_exchange_of_the_running_turn() -> Non
     gate = asyncio.Event()
     client = FakeAgentClient(answering("unused"))
 
-    async def run_turn(prompt, on_event, **kwargs):
+    async def run_message(prompt, on_event, **kwargs):
         on_event(TextDelta("checking"))
         on_event(
             ToolCallStarted(
@@ -1666,9 +1707,9 @@ async def test_live_mode_hides_a_compacted_exchange_of_the_running_turn() -> Non
         on_event(ViewCompacted(("cur.1", "cur.2")))
         on_event(TextDelta("answer"))
         await gate.wait()
-        return TurnReply("checkinganswer")
+        return RunReply("checkinganswer")
 
-    client.run_turn = run_turn  # type: ignore[method-assign]
+    client.run_message = run_message  # type: ignore[method-assign]
     app = window(client, display_mode="live")
     async with app.run_test(size=SIZE) as pilot:
         await restored(pilot, app)
@@ -1688,13 +1729,13 @@ async def test_switching_classic_to_live_applies_a_compaction_already_seen() -> 
     gate = asyncio.Event()
     client = answering_with(*CONVERSATION)
 
-    async def run_turn(prompt, on_event, **kwargs):
-        on_event(ViewCompacted(("1.1", "1.2")))
+    async def run_message(prompt, on_event, **kwargs):
+        on_event(ViewCompacted(("3", "4")))
         on_event(TextDelta("answer"))
         await gate.wait()
-        return TurnReply("answer")
+        return RunReply("answer")
 
-    client.run_turn = run_turn  # type: ignore[method-assign]
+    client.run_message = run_message  # type: ignore[method-assign]
     app = window(client)  # classic
     async with app.run_test(size=SIZE) as pilot:
         await restored(pilot, app)
@@ -1713,13 +1754,13 @@ async def test_switching_classic_to_live_applies_a_compaction_already_seen() -> 
 
 async def test_live_mode_hides_a_later_turns_compaction_of_an_earlier_turn() -> None:
     """**A turn that ran live is redrawn under its historical ids.**  A
-    compaction in the next turn names `{turn_id}.{index}`; the redraw on the
+    compaction in the next turn names `{message_id}.{index}`; the redraw on the
     view change gives the earlier turn's widgets those ids before hiding."""
     client = FakeAgentClient(answering("unused"))
     gate = asyncio.Event()
     turns_run = 0
 
-    async def run_turn(prompt, on_event, **kwargs):
+    async def run_message(prompt, on_event, **kwargs):
         nonlocal turns_run
         turns_run += 1
         if turns_run == 1:
@@ -1742,14 +1783,14 @@ async def test_live_mode_hides_a_later_turns_compaction_of_an_earlier_turn() -> 
             )
             on_event(TextDelta("it is 42"))
             # The server stores the turn before answering its caller.
-            client.turns = [CONVERSATION[0]]
-            return TurnReply("checkingit is 42")
-        on_event(ViewCompacted(("1.1", "1.2")))
+            client.messages = list(CONVERSATION[0])
+            return RunReply("checkingit is 42")
+        on_event(ViewCompacted(("3", "4")))
         on_event(TextDelta("second"))
         await gate.wait()
-        return TurnReply("second")
+        return RunReply("second")
 
-    client.run_turn = run_turn  # type: ignore[method-assign]
+    client.run_message = run_message  # type: ignore[method-assign]
     app = window(client, display_mode="live")
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "one")
@@ -1775,20 +1816,20 @@ async def test_switching_live_back_to_classic_restores_the_classic_transcript() 
     recalled = stored(
         Message(role="user", content="recalled question"),
         Message(role="assistant", content="recalled answer"),
-        turn_id=9,
+        message_id=11,
     )
     client = answering_with(*CONVERSATION)
     gate = asyncio.Event()
 
-    async def run_turn(prompt, on_event, **kwargs):
-        client.turns = [CONVERSATION[1], recalled]
-        on_event(ContextRebuilt((2, 9)))
-        on_event(ViewCompacted(("2.0",)))
+    async def run_message(prompt, on_event, **kwargs):
+        client.messages = [*CONVERSATION[1], *recalled]
+        on_event(ContextRebuilt((7, 8, 9, 10)))
+        on_event(ViewCompacted(("8",)))
         on_event(TextDelta("answer"))
         await gate.wait()
-        return TurnReply("answer")
+        return RunReply("answer")
 
-    client.run_turn = run_turn  # type: ignore[method-assign]
+    client.run_message = run_message  # type: ignore[method-assign]
     app = window(client, display_mode="live")
     async with app.run_test(size=SIZE) as pilot:
         await restored(pilot, app)
@@ -1838,22 +1879,22 @@ async def test_live_mode_redraws_the_history_after_a_rebuild_and_keeps_the_turn(
     recalled = stored(
         Message(role="user", content="recalled question"),
         Message(role="assistant", content="recalled answer"),
-        turn_id=9,
+        message_id=11,
     )
     client = answering_with(*CONVERSATION)
     gate = asyncio.Event()
     client.prompts = []
 
-    async def run_turn(prompt, on_event, **kwargs):
+    async def run_message(prompt, on_event, **kwargs):
         # The rebuild lands mid-turn: the history is replaced while the running
         # turn's own widgets must stay.
-        client.turns = [CONVERSATION[1], recalled]
-        on_event(ContextRebuilt((2, 9)))
+        client.messages = [*CONVERSATION[1], *recalled]
+        on_event(ContextRebuilt((7, 8, 9, 10)))
         on_event(TextDelta("answer"))
         await gate.wait()
-        return TurnReply("answer")
+        return RunReply("answer")
 
-    client.run_turn = run_turn  # type: ignore[method-assign]
+    client.run_message = run_message  # type: ignore[method-assign]
     app = window(client, display_mode="live")
     async with app.run_test(size=SIZE) as pilot:
         await restored(pilot, app)
@@ -1875,7 +1916,7 @@ async def test_live_mode_redraws_the_history_after_a_rebuild_and_keeps_the_turn(
         await settle(pilot, app)
 
 
-async def test_a_restored_failed_turn_reads_as_the_harness_line_not_an_answer() -> None:
+async def test_a_restored_failed_run_reads_as_the_harness_line_not_an_answer() -> None:
     """The ending the harness wrote is the harness's, and the screen says so.
 
     The record carries a turn's failure as an assistant message, because that is
@@ -1889,7 +1930,7 @@ async def test_a_restored_failed_turn_reads_as_the_harness_line_not_an_answer() 
             Message(role="user", content="one"),
             Message(
                 role="assistant",
-                content=turn_failed_note("RuntimeError: the provider answered 500"),
+                content=run_failed_note("RuntimeError: the provider answered 500"),
             ),
         )
     )
@@ -1899,24 +1940,24 @@ async def test_a_restored_failed_turn_reads_as_the_harness_line_not_an_answer() 
         text = shown(app)
 
     assert "You> one" in text
-    assert "turn failed: RuntimeError: the provider answered 500" in text
-    assert "jack> [TURN-FAILED" not in text, "the harness's line is not the model's"
+    assert "run failed: RuntimeError: the provider answered 500" in text
+    assert "jack> [RUN-FAILED" not in text, "the harness's line is not the model's"
 
 
-async def test_a_restored_interrupted_turn_reads_as_the_harness_line_not_an_answer() -> (
+async def test_a_restored_interrupted_run_reads_as_the_harness_line_not_an_answer() -> (
     None
 ):
     """A cancelled turn's marker is the harness's line, not the model's words.
 
     The record closes every turn with an assistant message; a turn cut short
-    closes with `[TURN-INTERRUPTED:…]` and its reason.  Drawing that as an
+    closes with `[RUN-INTERRUPTED:…]` and its reason.  Drawing that as an
     answer would show the model saying something it never said, so the restored
     transcript draws the same kind of line as `[interrupted]`.
     """
     client = answering_with(
         stored(
             Message(role="user", content="one"),
-            Message(role="assistant", content=turn_interrupted_note("cancelled")),
+            Message(role="assistant", content=run_interrupted_note("cancelled")),
         )
     )
     app = window(client)
@@ -1925,8 +1966,8 @@ async def test_a_restored_interrupted_turn_reads_as_the_harness_line_not_an_answ
         text = shown(app)
 
     assert "You> one" in text
-    assert "turn interrupted: cancelled" in text
-    assert "jack> [TURN-INTERRUPTED" not in text, (
+    assert "run interrupted: cancelled" in text
+    assert "jack> [RUN-INTERRUPTED" not in text, (
         "the harness's line is not the model's"
     )
 
@@ -1983,20 +2024,20 @@ async def test_a_restored_compaction_reads_as_the_tools_own_output() -> None:
                 content=None,
                 tool_calls=[
                     ToolCall(
-                        id=f"{HARNESS_CALL_PREFIX}context_compact_test",
-                        name=CONTEXT_COMPACT,
+                        id=f"{HARNESS_CALL_PREFIX}context_trim_test",
+                        name=CONTEXT_TRIM,
                     )
                 ],
             ),
             Message(
                 role="tool",
                 content=report,
-                tool_call_id=f"{HARNESS_CALL_PREFIX}context_compact_test",
+                tool_call_id=f"{HARNESS_CALL_PREFIX}context_trim_test",
             ),
             Message(
                 role="assistant",
                 content=None,
-                tool_calls=[ToolCall(id="c1", name=CONTEXT_COMPACT)],
+                tool_calls=[ToolCall(id="c1", name=CONTEXT_TRIM)],
             ),
             Message(role="tool", content=own, tool_call_id="c1"),
             Message(role="assistant", content="done"),
@@ -2010,7 +2051,7 @@ async def test_a_restored_compaction_reads_as_the_tools_own_output() -> None:
 
     assert f"[{report}]" in text
     assert f"[{own}]" not in text, "the model's own call is not a note"
-    assert [panel.tool_name for panel in panels] == [CONTEXT_COMPACT], (
+    assert [panel.tool_name for panel in panels] == [CONTEXT_TRIM], (
         "a model's own call is an ordinary panel"
     )
 
@@ -2071,7 +2112,7 @@ def plan_turn(items: list[dict[str, str]], *, ok: bool = True):
             )
         )
         on_event(
-            TurnFinished(
+            RunFinished(
                 text="planned",
                 usage=Usage(),
                 last_usage=Usage(),
@@ -2158,10 +2199,10 @@ async def test_a_cancelled_turn_leaves_no_parked_plan_write() -> None:
         )
         started.set()
         await asyncio.sleep(30)
-        return TurnReply("never")
+        return RunReply("never")
 
     app = make_app(answering("unused"))
-    app._client_factory().run_turn = writes_then_hangs  # type: ignore[method-assign]
+    app._client_factory().run_message = writes_then_hangs  # type: ignore[method-assign]
 
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "plan it")
@@ -2194,9 +2235,9 @@ async def test_a_cancelled_turn_leaves_no_parked_plan_write() -> None:
                     elapsed_ms=1,
                 )
             )
-            return TurnReply("done")
+            return RunReply("done")
 
-        app._client_factory().run_turn = finishes_only  # type: ignore[method-assign]
+        app._client_factory().run_message = finishes_only  # type: ignore[method-assign]
         await submit(pilot, "again")
         await settle(pilot, app)
         text = view.plain_text()
@@ -2214,7 +2255,7 @@ def rebuild_of(report: str):
         on_event(MessageCutIn(text=report))
         on_event(TextDelta("ok"))
         on_event(
-            TurnFinished(
+            RunFinished(
                 text="ok",
                 usage=Usage(),
                 last_usage=Usage(),
@@ -2262,7 +2303,7 @@ async def test_the_restored_history_says_how_much_came_back() -> None:
     app = window(answering_with(*CONVERSATION))
     async with app.run_test(size=SIZE) as pilot:
         await restored(pilot, app)
-        assert "[restored 2 turns]" in shown(app)
+        assert "[restored 5 messages]" in shown(app)
 
 
 async def test_a_restored_conversation_shows_how_full_the_window_is() -> None:
@@ -2280,8 +2321,8 @@ async def test_a_restored_conversation_shows_how_full_the_window_is() -> None:
     """
     app = window(
         answering_with(
-            stored(Message(role="user", content="a"), turn_id=1, context=1_000),
-            stored(Message(role="user", content="b"), turn_id=2, context=65_514),
+            stored(Message(role="user", content="a"), message_id=1, context=1_000),
+            stored(Message(role="user", content="b"), message_id=3, context=65_514),
         ),
         model="m",
         context_window=100_000,
@@ -2462,59 +2503,6 @@ async def test_a_row_with_no_channel_keeps_the_persons_words_whole() -> None:
         assert "peer-1" in shown(app), "their own words, marker and all"
 
 
-async def test_a_restored_message_says_which_turn_it_opened() -> None:
-    """The id the model addresses turns by, shown to the person watching.
-
-    It is the *same* footnote the model reads inside `[TURN:{…}]` — one function,
-    two readers — and showing it is what makes a keep-list legible from the
-    outside: a model that says it is keeping turn 12 is naming a number its
-    reader can point at, and a channel besides.  What a screen shows is the
-    payload; `[TURN:` is the machine's marker and stays behind.
-    """
-    client = answering_with(
-        stored(
-            Message(role="user", content="hello"),
-            Message(role="assistant", content="hi"),
-            turn_id=12,
-            asked="2026-08-10T14:03:00+08:00",
-        )
-    )
-    app = window(client)
-    async with app.run_test(size=SIZE) as pilot:
-        await restored(pilot, app)
-        text = shown(app)
-
-    assert '{"turn_id": 12, "channel": "tui", "begin": "2026-08-10 14:03"}' in text
-    assert "[TURN:" not in text, "the envelope is the model's, not the reader's"
-
-
-async def test_every_restored_turn_says_which_one_it_was() -> None:
-    """One footnote per turn, on the message that opened it."""
-    client = answering_with(*CONVERSATION)
-    app = window(client)
-    async with app.run_test(size=SIZE) as pilot:
-        await restored(pilot, app)
-        text = shown(app)
-
-    assert text.count('"turn_id": 1') == 1
-    assert text.count('"turn_id": 2') == 1
-
-
-async def test_a_live_message_carries_no_turn_footnote() -> None:
-    """A turn has no id until it is stored, and the bubble is drawn before that.
-
-    The footnote is metadata about a *stored* turn, so it appears in a rebuilt
-    transcript and never beside something being typed.
-    """
-    app = make_app(answering("hi"))
-    async with app.run_test(size=SIZE) as pilot:
-        await submit(pilot, "hello")
-        text = shown(app)
-
-    assert "You> hello" in text
-    assert "turn_id" not in text
-
-
 async def test_a_restored_tool_panel_opens_and_shows_what_it_returned() -> None:
     client = answering_with(*CONVERSATION)
     app = window(client)
@@ -2532,12 +2520,13 @@ async def test_a_restored_tool_panel_opens_and_shows_what_it_returned() -> None:
     assert "e = 6*7" in expanded
 
 
-async def test_a_restored_cut_in_is_a_note_not_a_tool_panel() -> None:
-    """A message that jumped the queue is a harness note, live and rebuilt.
+async def test_a_restored_cut_in_is_a_user_bubble_not_a_tool_panel() -> None:
+    """A message that jumped the queue is its sender's bubble, not a panel.
 
-    The pair is in the turn log because that is how a mid-turn message enters
-    the conversation, but what it carries is something somebody said; the
-    unified line is the note, and the harness call itself is not a tool panel.
+    The pair is in the message log because that is how any user message enters
+    the conversation — a mid-run cut-in included; what it carries is something
+    somebody said on some channel, so restore draws it as that channel's user
+    bubble and never as a tool panel.
     """
     client = answering_with(
         stored(
@@ -2568,11 +2557,11 @@ async def test_a_restored_cut_in_is_a_note_not_a_tool_panel() -> None:
         text = shown(app)
         panels = [panel.tool_name for panel in app.query(ToolCallWidget)]
 
-    assert "[and this]" in text
+    assert "Wechat> and this" in text
     assert "_check_new_input" not in text, "the harness call is not a tool panel"
     assert panels == []
-    assert text.index("You> start") < text.index("[and this]")
-    assert text.index("[and this]") < text.index("both answered")
+    assert text.index("You> start") < text.index("Wechat> and this")
+    assert text.index("Wechat> and this") < text.index("both answered")
 
 
 async def test_a_restored_cut_in_strips_the_channel_marker() -> None:
@@ -2611,7 +2600,7 @@ async def test_a_restored_cut_in_strips_the_channel_marker() -> None:
         await restored(pilot, app)
         text = shown(app)
 
-    assert "[hello]" in text
+    assert "Wechat> hello" in text
     assert "peer_wechat_id" not in text
 
 
@@ -2866,7 +2855,7 @@ async def test_a_live_harness_tool_call_is_a_note_not_a_panel() -> None:
         )
         on_event(TextDelta("done"))
         on_event(
-            TurnFinished(
+            RunFinished(
                 text="done",
                 usage=Usage(completion_tokens=1),
                 last_usage=Usage(completion_tokens=1),
@@ -2897,7 +2886,7 @@ async def test_a_restored_history_ends_at_its_tail() -> None:
         stored(
             Message(role="user", content=f"question {n}"),
             Message(role="assistant", content="a long answer\n" * 20),
-            turn_id=n,
+            message_id=n,
         )
         for n in range(1, 6)
     ]
@@ -2951,12 +2940,12 @@ async def test_a_stored_row_that_is_not_a_mapping_does_not_kill_the_drain() -> N
     app = window(client)
     async with app.run_test(size=SIZE) as pilot:
         await restored(pilot, app)
-        assert "[restored 1 turn]" in shown(app)
-        assert "a stored turn could not be drawn" in shown(app)
+        assert "[restored 2 messages]" in shown(app)
+        assert "a stored run could not be drawn" in shown(app)
         assert app._context_tokens == 42, "the readable row still sizes the bar"
 
     assert context_of([None]) == 0
-    assert context_of([good, 7, None]) == 42  # type: ignore[list-item]
+    assert context_of([*good, 7, None]) == 42  # type: ignore[list-item]
 
 
 async def test_one_unreadable_stored_row_does_not_kill_the_drain() -> None:
@@ -2968,28 +2957,24 @@ async def test_one_unreadable_stored_row_does_not_kill_the_drain() -> None:
     message the person is waiting on is never run and never shown: the window
     sits there saying "working" with `1 queued` in the bar.  A record a failed
     write left half-finished can carry a shape a field-by-field read does not
-    expect — a `turn_id` that is not a number is one, and a tool call that is
+    expect — a `message_id` that is not a number is one, and a tool call that is
     not a mapping is another — and neither is this module's to trust.
     """
-    bad = stored(
-        Message(role="user", content="a question nobody can read"),
-        Message(role="assistant", content="an answer"),
-    )
-    bad["turn_id"] = "not-a-number"
+    bad = ["not-a-mapping"]
     client = answering_with(bad)
     app = window(client)
     async with app.run_test(size=SIZE) as pilot:
         await restored(pilot, app)
         # The count is what was *drawn* — the row was dropped, so it is 0 — and
         # the drop is named on the terminal, not only in the log.
-        assert "[restored 0 turns]" in shown(app)
-        assert "a stored turn could not be drawn" in shown(app)
+        assert "[restored 0 messages]" in shown(app)
+        assert "a stored run could not be drawn" in shown(app)
         await submit(pilot, "hi")
         await settle(pilot, app)
         text = shown(app)
 
     assert "You> hi" in text, "the queued message never ran"
-    assert "not-a-number" not in text
+    assert "not-a-mapping" not in text
 
 
 async def test_a_turn_whose_body_is_unreadable_is_drawn_as_damage() -> None:
@@ -2998,13 +2983,14 @@ async def test_a_turn_whose_body_is_unreadable_is_drawn_as_damage() -> None:
     The store reports a row whose body it could not read (`unreadable`), and the
     window draws the error rather than an empty exchange; the count is what was
     actually drawn, so the damaged row is not counted as restored.  The live
-    context refuses the row separately (`TurnRuntime.restore`).
+    context refuses the row separately (`RunRuntime.restore`).
     """
     damaged = stored(
         Message(role="user", content="the question nobody can read"),
         Message(role="assistant", content="an answer"),
     )
-    damaged["unreadable"] = True
+    for row in damaged:
+        row["unreadable"] = True
     intact = stored(
         Message(role="user", content="a question"),
         Message(role="assistant", content="an answer"),
@@ -3015,9 +3001,9 @@ async def test_a_turn_whose_body_is_unreadable_is_drawn_as_damage() -> None:
         await restored(pilot, app)
         text = shown(app)
 
-    assert "a stored turn could not be drawn" in text
+    assert "a stored run could not be drawn" in text
     assert "the question nobody can read" not in text
-    assert "[restored 1 turn]" in text, "the damaged row is not counted"
+    assert "[restored 2 messages]" in text, "the damaged row is not counted"
 
 
 async def test_the_history_is_read_once() -> None:
@@ -3074,7 +3060,7 @@ async def test_a_turn_that_begins_during_the_rebuild_waits_for_it() -> None:
     assert text.index("You> what is 6*7?") < text.index("You> hi"), (
         "the restored history landed under a turn that started during the read"
     )
-    assert text.index("[restored 2 turns]") < text.index("You> hi")
+    assert text.index("[restored 5 messages]") < text.index("You> hi")
     assert "jack> new answer" in text
 
 
@@ -3154,7 +3140,7 @@ class DroppingTurn(FakeAgentClient):
         super().__init__(answering("never"))
         self.drop = asyncio.Event()
 
-    async def run_turn(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+    async def run_message(self, *args, **kwargs):  # type: ignore[no-untyped-def]
         await self.drop.wait()
         self.connected = False
         raise ConnectionError("the agent server went away")
@@ -3175,7 +3161,7 @@ async def test_a_turn_that_loses_the_transport_disconnects_the_bar() -> None:
         await restored(pilot, app)
         await submit(pilot, "hi")
         # The drain is now parked on the turn; the drop lands under it.
-        assert await settled(pilot, lambda: app._turn is not None)
+        assert await settled(pilot, lambda: app._run is not None)
         client.drop.set()
         assert await settled(pilot, lambda: "disconnected" in status(app))
         assert "the agent server went away" in shown(app), "the turn said why"
@@ -3478,7 +3464,7 @@ async def test_a_catalogue_count_from_a_turn_moves_the_bar() -> None:
         on_event(ToolsCounted(loaded=24, total=253))
         on_event(TextDelta("ok"))
         on_event(
-            TurnFinished(
+            RunFinished(
                 text="ok",
                 usage=Usage(),
                 last_usage=Usage(),
@@ -3500,9 +3486,9 @@ async def test_a_usage_report_moves_the_bar_per_model_call() -> None:
     """**The context figure follows a turn's calls**, not only its ending.
 
     A turn that calls tools makes several model calls, so waiting for
-    `TurnFinished` held the previous turn's number for the whole run — exactly
+    `RunFinished` held the previous turn's number for the whole run — exactly
     when a long loop makes the figure worth watching.  This turn scripts the
-    per-call report and no `TurnFinished` at all (a stream whose last line was
+    per-call report and no `RunFinished` at all (a stream whose last line was
     dropped), so only the report can have moved the bar.
     """
 
@@ -3697,7 +3683,7 @@ async def test_ctrl_c_cancels_a_running_turn() -> None:
         return "never"
 
     app = make_app(answering("unused"))
-    app._client_factory().run_turn = never_finishes  # type: ignore[method-assign]
+    app._client_factory().run_message = never_finishes  # type: ignore[method-assign]
 
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "hi")
@@ -3705,7 +3691,7 @@ async def test_ctrl_c_cancels_a_running_turn() -> None:
             started.wait(),
             timeout=2,  # timeouts: the value this test is built around, not a budget
         )  # timeouts: the value this test is built around, not a budget
-        assert app._turn is not None and not app._turn.done()
+        assert app._run is not None and not app._run.done()
 
         await pilot.press("ctrl+c")
         await pilot.pause()
@@ -3718,7 +3704,7 @@ async def test_ctrl_c_quits_when_no_turn_is_running() -> None:
     app = make_app(answering("ok"))
     async with app.run_test(size=SIZE) as pilot:
         await pilot.pause()
-        assert app._turn is None
+        assert app._run is None
         await pilot.press("ctrl+c")
         await pilot.pause()
         assert not app.is_running
@@ -3746,7 +3732,7 @@ async def test_ctrl_c_interrupts_a_turn_that_is_still_connecting() -> None:
 
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "hi")
-        assert app._turn is None and app._order, "the drain is still connecting"
+        assert app._run is None and app._order, "the drain is still connecting"
 
         await pilot.press("ctrl+c")
         await pilot.pause()
@@ -3758,7 +3744,7 @@ async def test_ctrl_c_interrupts_a_turn_that_is_still_connecting() -> None:
         assert "[interrupted]" in shown(app)
         assert app.is_running
 
-    assert client.prompts == [], "the cancelled send never reached run_turn"
+    assert client.prompts == [], "the cancelled send never reached run_message"
 
 
 async def test_ctrl_c_does_not_quit_while_a_replys_tail_is_flushed() -> None:
@@ -3783,7 +3769,7 @@ async def test_ctrl_c_does_not_quit_while_a_replys_tail_is_flushed() -> None:
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "hi")
         assert await settled(
-            pilot, lambda: app._turn is not None and app._turn.done()
+            pilot, lambda: app._run is not None and app._run.done()
         ), "the reply never came back"
         assert app._order, "the entry was finalised before the flush"
 
@@ -3817,10 +3803,10 @@ async def test_a_cancelled_turn_accepts_nothing_more() -> None:
         on_event(TextDelta("partial"))
         started.set()
         await asyncio.sleep(30)
-        return TurnReply("never")
+        return RunReply("never")
 
     app = make_app(answering("unused"))
-    app._client_factory().run_turn = streams_then_hangs  # type: ignore[method-assign]
+    app._client_factory().run_message = streams_then_hangs  # type: ignore[method-assign]
 
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "hi")
@@ -3835,11 +3821,11 @@ async def test_a_cancelled_turn_accepts_nothing_more() -> None:
         await pilot.press("escape")
         await pilot.pause()
         assert "[interrupted]" in shown(app)
-        assert app.query_one(ChatView)._turn_open is False
+        assert app.query_one(ChatView)._run_open is False
 
         # Both halves of the seam, on the ticket the turn really used.
-        app.post_message(TurnEventMessage(ticket, TextDelta("LATE-FRAGMENT")))
-        app.post_message(TurnEventMessage(ticket, ToolCallStarted("late", "sneak", {})))
+        app.post_message(RunEventMessage(ticket, TextDelta("LATE-FRAGMENT")))
+        app.post_message(RunEventMessage(ticket, ToolCallStarted("late", "sneak", {})))
         await pilot.pause()
         text = shown(app)
         names = [panel.tool_name for panel in app.query(ToolCallWidget)]
@@ -3876,10 +3862,10 @@ async def test_a_tool_panel_still_running_is_settled_by_the_cancel() -> None:
         on_event(ToolCallStarted("c1", "slow_tool", {"path": "x"}))
         started.set()
         await asyncio.sleep(30)
-        return TurnReply("never")
+        return RunReply("never")
 
     app = make_app(answering("unused"))
-    app._client_factory().run_turn = calls_then_hangs  # type: ignore[method-assign]
+    app._client_factory().run_message = calls_then_hangs  # type: ignore[method-assign]
 
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "hi")
@@ -3911,7 +3897,7 @@ async def test_a_tool_panel_still_running_is_settled_by_the_cancel() -> None:
 
         # A call arriving after the cancel mounts nothing: the ticket is retired
         # by the cancel itself, so this is dropped rather than settled later.
-        app.post_message(TurnEventMessage(ticket, ToolCallStarted("late", "sneak", {})))
+        app.post_message(RunEventMessage(ticket, ToolCallStarted("late", "sneak", {})))
         await pilot.pause()
         names = [widget.tool_name for widget in app.query(ToolCallWidget)]
 
@@ -3943,7 +3929,7 @@ async def test_a_tool_panel_still_running_is_settled_by_the_failure() -> None:
         raise RuntimeError("the provider said no")
 
     app = make_app(answering("unused"))
-    app._client_factory().run_turn = calls_then_fails  # type: ignore[method-assign]
+    app._client_factory().run_message = calls_then_fails  # type: ignore[method-assign]
 
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "hi")
@@ -3958,7 +3944,7 @@ async def test_a_tool_panel_still_running_is_settled_by_the_failure() -> None:
         fail.set()
         await pilot.pause()
 
-        app.post_message(TurnEventMessage(ticket, ToolCallStarted("late", "sneak", {})))
+        app.post_message(RunEventMessage(ticket, ToolCallStarted("late", "sneak", {})))
         await pilot.pause()
         text = shown(app)
         names = [widget.tool_name for widget in app.query(ToolCallWidget)]
@@ -3979,7 +3965,7 @@ async def test_escape_cancels_and_stops_there() -> None:
     app = make_app(answering("ok"))
     async with app.run_test(size=SIZE) as pilot:
         await pilot.pause()
-        assert app._turn is None
+        assert app._run is None
         await pilot.press("escape")
         await pilot.pause()
         assert app.is_running
@@ -4043,17 +4029,17 @@ async def test_ctrl_n_stops_the_running_turn_and_drops_what_waited() -> None:
     started = asyncio.Event()
     calls: list[str] = []
 
-    async def run_turn(prompt, on_event, *, channel="tui", images=None, receipt=""):
+    async def run_message(prompt, on_event, *, channel="tui", images=None, receipt=""):
         calls.append(prompt)
         if prompt != "after":
             if prompt == "one":
                 started.set()
             await asyncio.sleep(30)
         on_event(TextDelta(f"reply {prompt}"))
-        return TurnReply(f"reply {prompt}")
+        return RunReply(f"reply {prompt}")
 
     client = FakeAgentClient(answering("unused"))
-    client.run_turn = run_turn  # type: ignore[method-assign]
+    client.run_message = run_message  # type: ignore[method-assign]
     app = window(client)
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "one")
@@ -4257,9 +4243,9 @@ async def test_a_turn_that_fails_under_an_approval_settles_the_question() -> Non
 
     The server refuses an unanswered request after its own bound, but a
     transport that drops while the turn is parked reaches the window as a
-    failed turn and never as a `TurnFinished`.  The row otherwise stays
+    failed turn and never as a `RunFinished`.  The row otherwise stays
     `pending`: `y`/`n` answer a dead turn and `Ctrl+O` refuses to open while it
-    is up — the state both `TurnFinished` and the cancel path settle, and the
+    is up — the state both `RunFinished` and the cancel path settle, and the
     third ending was missing it.
     """
     client = FakeAgentClient(answering("unused"))
@@ -4271,7 +4257,7 @@ async def test_a_turn_that_fails_under_an_approval_settles_the_question() -> Non
         on_event(
             ToolApprovalRequested("call-1", "sensitive", {"path": "/tmp/x"}, "req-1")
         )
-        # The row has to be mounted before the failure, or `_turn_over` drops
+        # The row has to be mounted before the failure, or `_run_over` drops
         # the request and there is no pending question to settle.  The pump
         # runs while this task yields, so this is a matter of turns rather than
         # of wall time; the bound only keeps a broken app from hanging.
@@ -4281,7 +4267,7 @@ async def test_a_turn_that_fails_under_an_approval_settles_the_question() -> Non
             await asyncio.sleep(0.01)
         raise ConnectionError("the stream went away while the turn was parked")
 
-    client.run_turn = dies_parked  # type: ignore[method-assign]
+    client.run_message = dies_parked  # type: ignore[method-assign]
 
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "do it")
@@ -4829,7 +4815,7 @@ async def test_copying_from_the_padding_of_a_wrapped_row_carries_its_tail() -> N
     and the wrapped tail is copied instead of dropped.
     """
     footnote = (
-        '{"turn_id": 9, "channel": "peer_agent:slife", '
+        '{"message_id": 9, "channel": "peer_agent:slife", '
         '"begin": "2026-11-27 11:11", "end": "11:11"}'
     )
     app = make_app(answering("ok"))
@@ -4878,7 +4864,7 @@ async def test_a_selection_keeps_ctrl_c_off_a_running_turn() -> None:
         return "never"
 
     app = make_app(answering("unused"))
-    app._client_factory().run_turn = never_finishes  # type: ignore[method-assign]
+    app._client_factory().run_message = never_finishes  # type: ignore[method-assign]
 
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "hi")
@@ -4893,7 +4879,7 @@ async def test_a_selection_keeps_ctrl_c_off_a_running_turn() -> None:
         await pilot.press("ctrl+c")
         await pilot.pause()
         assert app.clipboard == "still typing"
-        assert app._turn is not None and not app._turn.done()
+        assert app._run is not None and not app._run.done()
 
         await pilot.press("escape")
         await pilot.pause()
@@ -4920,10 +4906,10 @@ async def test_a_second_prompt_waits_and_both_are_answered() -> None:
             await release.wait()
         answer = f"answer to {prompt}"
         on_event(TextDelta(answer))
-        return TurnReply(answer)
+        return RunReply(answer)
 
     app = make_app(answering("unused"))
-    app._client_factory().run_turn = slow_then_fast  # type: ignore[method-assign]
+    app._client_factory().run_message = slow_then_fast  # type: ignore[method-assign]
 
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "alpha")
@@ -4975,10 +4961,10 @@ async def test_a_second_prompt_is_sent_while_the_first_turn_runs() -> None:
             await release.wait()
         answer = f"answer to {prompt}"
         on_event(TextDelta(answer))
-        return TurnReply(answer)
+        return RunReply(answer)
 
     client = FakeAgentClient(answering("unused"))
-    client.run_turn = slow_then_fast  # type: ignore[method-assign]
+    client.run_message = slow_then_fast  # type: ignore[method-assign]
     app = SlifeApp("http://test/mcp", client_factory=lambda: client, agent="jack")
 
     async with app.run_test(size=SIZE) as pilot:
@@ -5018,14 +5004,14 @@ async def test_a_cut_in_is_drawn_inside_the_running_turn_and_answered_once() -> 
             # the receipt of the submission it answered.
             on_event(MessageCutIn(text="beta", channel="tui", receipt="2"))
             on_event(TextDelta("answer to both"))
-            return TurnReply("answer to both")
+            return RunReply("answer to both")
         # The folded caller: no events, the absorbing turn's answer, and the
         # flag that says it ran no turn of its own.
         cut_in.set()
-        return TurnReply("answer to both", injected=True)
+        return RunReply("answer to both", injected=True)
 
     client = FakeAgentClient(answering("unused"))
-    client.run_turn = fold_beta_in  # type: ignore[method-assign]
+    client.run_message = fold_beta_in  # type: ignore[method-assign]
     app = SlifeApp("http://test/mcp", client_factory=lambda: client, agent="jack")
 
     async with app.run_test(size=SIZE) as pilot:
@@ -5064,12 +5050,12 @@ async def test_a_handed_over_cut_in_is_drawn_and_answered_once() -> None:
             await cut_in.wait()
             on_event(MessageCutIn(text="beta", channel="subagent:gamma", receipt="2"))
             on_event(TextDelta("answer to both"))
-            return TurnReply("answer to both")
+            return RunReply("answer to both")
         cut_in.set()
-        return TurnReply("answer to both", injected=True)
+        return RunReply("answer to both", injected=True)
 
     client = FakeAgentClient(answering("unused"))
-    client.run_turn = fold_handover  # type: ignore[method-assign]
+    client.run_message = fold_handover  # type: ignore[method-assign]
     app = SlifeApp("http://test/mcp", client_factory=lambda: client, agent="jack")
 
     async with app.run_test(size=SIZE) as pilot:
@@ -5099,10 +5085,10 @@ async def test_a_cancelled_turn_does_not_take_the_queue_with_it() -> None:
             await asyncio.sleep(30)
         answer = f"answer to {prompt}"
         on_event(TextDelta(answer))
-        return TurnReply(answer)
+        return RunReply(answer)
 
     app = make_app(answering("unused"))
-    app._client_factory().run_turn = first_hangs  # type: ignore[method-assign]
+    app._client_factory().run_message = first_hangs  # type: ignore[method-assign]
 
     async with app.run_test(size=SIZE) as pilot:
         await submit(pilot, "alpha")
@@ -5199,7 +5185,7 @@ async def test_a_message_handed_over_by_another_channel_runs_as_if_typed() -> No
 
 
 async def test_images_handed_over_by_a_channel_travel_with_the_turn() -> None:
-    """A channel's image data URL rides `deliver` into `run_turn(images=…)`."""
+    """A channel's image data URL rides `deliver` into `run_message(images=…)`."""
     client = FakeAgentClient(answering("看到了"))
     app = SlifeApp("http://test/mcp", client_factory=lambda: client, agent="jack")
     image = "data:image/png;base64,AAAA"
@@ -5438,9 +5424,9 @@ async def test_choosing_a_subagent_watches_it_and_escape_returns_to_the_window()
     watch = FakeWatchClient(
         (
             Snapshot([]),
-            TurnStarted("what is 6*7?", "subagent:jack"),
+            RunStarted("what is 6*7?", "subagent:jack"),
             TextDelta("It is 42."),
-            TurnFinished(
+            RunFinished(
                 text="It is 42.",
                 usage=Usage(),
                 last_usage=Usage(),
@@ -5545,7 +5531,7 @@ async def test_choosing_a_task_watches_its_brief_and_its_turn() -> None:
                 "running",
             ),
             TextDelta("The policy is in retry.py."),
-            TurnFinished(
+            RunFinished(
                 text="The policy is in retry.py.",
                 usage=Usage(),
                 last_usage=Usage(),
@@ -5610,13 +5596,13 @@ async def test_a_late_cut_in_callback_does_not_swallow_the_folded_message() -> N
             alpha_started.set()
             await alpha_release.wait()
             on_event(TextDelta("answer to both"))
-            return TurnReply("answer to both")
+            return RunReply("answer to both")
         beta_started.set()
         await beta_release.wait()
-        return TurnReply("answer to both", injected=True)
+        return RunReply("answer to both", injected=True)
 
     client = FakeAgentClient(answering("unused"))
-    client.run_turn = late_cut_in  # type: ignore[method-assign]
+    client.run_message = late_cut_in  # type: ignore[method-assign]
     app = SlifeApp("http://test/mcp", client_factory=lambda: client, agent="jack")
 
     async with app.run_test(size=SIZE) as pilot:

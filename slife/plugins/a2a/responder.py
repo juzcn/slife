@@ -120,7 +120,7 @@ _PROTO_STATE = {
 
 
 @dataclass(frozen=True)
-class RoundOutcome:
+class RunOutcome:
     """What one round of a task ended as.
 
     ``state`` is one of the module's outcome words; ``text`` is the artifact
@@ -249,7 +249,7 @@ class Responder:
         self._semaphore = asyncio.Semaphore(max_concurrent)
         #: One in-flight round per task.  An interrupted task has no entry:
         #: its state lives in the store, not in a coroutine.
-        self._rounds: dict[str, asyncio.Task] = {}
+        self._runs: dict[str, asyncio.Task] = {}
         self._stopping = False
 
     async def on_request(
@@ -259,7 +259,7 @@ class Responder:
         *,
         continuation: bool = False,
         content: str = "",
-    ) -> RoundOutcome:
+    ) -> RunOutcome:
         """Handle one round.  ``continuation`` is true for a resumed task.
 
         ``content`` is the message as its conversation reads it: the text parts
@@ -317,9 +317,9 @@ class Responder:
         if record.kind != "task":
             return False
         self._inbound.terminal(task_id, CANCELLED, "")
-        round_task = self._rounds.get(task_id)
-        if round_task is not None:
-            round_task.cancel()
+        run_task = self._runs.get(task_id)
+        if run_task is not None:
+            run_task.cancel()
         else:
             await self.on_cancel(task_id, record.peer)
         return True
@@ -379,12 +379,12 @@ class Responder:
                         log.exception("A2A responder dispatch failed")
             finally:
                 self._stopping = True
-                rounds = list(self._rounds.values())
+                rounds = list(self._runs.values())
                 for task in rounds:
                     task.cancel()
                 if rounds:
                     await asyncio.gather(*rounds, return_exceptions=True)
-                self._rounds.clear()
+                self._runs.clear()
                 # A working round's bridge died with the connection.  An
                 # interrupted or terminal task keeps its state: the peer can
                 # still continue it, and a retry replays the last answer.
@@ -569,7 +569,7 @@ class Responder:
                 message_id=message_id,
             )
             content = await self._accept(record, text, file_parts)
-            self._start_round(
+            self._start_run(
                 client,
                 req,
                 response_topic,
@@ -668,11 +668,11 @@ class Responder:
             )
             return
 
-        self._inbound.begin_round(task_id, message_id)
+        self._inbound.begin_run(task_id, message_id)
         record = self._inbound.get(task_id)
         if record is not None:
             content = await self._accept(record, text, file_parts)
-            self._start_round(
+            self._start_run(
                 client,
                 req,
                 response_topic,
@@ -703,7 +703,7 @@ class Responder:
         record.files = [one.record() for one in received]
         return wire.with_files(text, received)
 
-    def _start_round(
+    def _start_run(
         self,
         client,
         req: A2ARequest,
@@ -715,11 +715,11 @@ class Responder:
         content: str = "",
     ) -> None:
         task_id = record.task_id
-        old = self._rounds.pop(task_id, None)
+        old = self._runs.pop(task_id, None)
         if old is not None:
             old.cancel()
         task = asyncio.create_task(
-            self._round(
+            self._run(
                 client,
                 req,
                 response_topic,
@@ -729,15 +729,15 @@ class Responder:
                 content,
             )
         )
-        self._rounds[task_id] = task
+        self._runs[task_id] = task
 
         def _done(t: asyncio.Task, tid: str = task_id) -> None:
-            if self._rounds.get(tid) is t:
-                self._rounds.pop(tid, None)
+            if self._runs.get(tid) is t:
+                self._runs.pop(tid, None)
 
         task.add_done_callback(_done)
 
-    async def _round(
+    async def _run(
         self,
         client,
         req: A2ARequest,
@@ -796,14 +796,14 @@ class Responder:
                 )
         except asyncio.CancelledError:
             # **A cancellation by a replacement round is not a withdrawal.**
-            # `_start_round` pops the old round and registers the new one before
+            # `_start_run` pops the old round and registers the new one before
             # cancelling the old, so a round that is no longer the registered
             # one was cancelled by its successor — not by the peer.  Recording
             # `cancelled` here would end the task the successor is working on:
             # its answer is then dropped as terminal, and the requester gets a
             # spurious cancel instead of its continuation's result.
             me = asyncio.current_task()
-            if self._rounds.get(task_id) is not me:
+            if self._runs.get(task_id) is not me:
                 raise
             current = ours()
             if (
@@ -972,9 +972,9 @@ class Responder:
         # here made the peer path answer "no" about itself, so a working task's
         # withdrawal was never handed to the agent.  The done callback is what
         # removes the entry, once the round has actually finished.
-        round_task = self._rounds.get(task_id)
-        if round_task is not None:
-            round_task.cancel()
+        run_task = self._runs.get(task_id)
+        if run_task is not None:
+            run_task.cancel()
         else:
             await self.on_cancel(task_id, record.peer)
         await self._publish_status(

@@ -6,25 +6,25 @@ Four things here are worth knowing before changing them:
    task group has to live in the app's event loop, and `__init__` runs before
    there is one.
 2. **Every submission is sent at once; the server's inbox is the only queue.**
-   Two turns' event streams cannot be ordered into one transcript, so holding
-   a message until the running turn ended would make the window the one caller
+   Two runs' event streams cannot be ordered into one transcript, so holding
+   a message until the running run ended would make the window the one caller
    excluded from the agent server's cut-in mechanism: a message typed here
-   could not reach the running turn, while a peer's could. Every message —
+   could not reach the running run, while a peer's could. Every message —
    typed, handed over by a channel, from a headless window — is submitted
-   immediately, and the server's lock orders the turns while its inbox holds a
-   message for the running turn's next iteration boundary. What the window
+   immediately, and the server's lock orders the runs while its inbox holds a
+   message for the running run's next iteration boundary. What the window
    keeps is only the *display's* order: one block at a time, in submission
-   order, and a message the running turn folded in is drawn by the cut-in
-   event inside that turn rather than as a block of its own.
+   order, and a message the running run folded in is drawn by the cut-in
+   event inside that run rather than as a block of its own.
 3. **Every event is stamped with the submission it belongs to.**  Textual
-   delivers events as queued messages, so a delta from the turn that just
-   finished can be handled after the *next* turn's block is already open — and
+   delivers events as queued messages, so a delta from the run that just
+   finished can be handled after the *next* run's block is already open — and
    land in it.  The ticket is what makes that a held event or a dropped fragment
-   instead of a wrong transcript; the flush before a turn is declared over is
+   instead of a wrong transcript; the flush before a run is declared over is
    what makes "finished" mean its events have been applied.
-4. **`ctrl+c` interrupts the running turn, never the queue.**  The message the
+4. **`ctrl+c` interrupts the running run, never the queue.**  The message the
    user is still waiting on must not go with the one they gave up on.  With no
-   turn running it quits, because a user cannot stop a runaway turn otherwise.
+   run running it quits, because a user cannot stop a runaway run otherwise.
    It is also the copy key — a selection in the prompt or in the transcript is
    copied and nothing is interrupted — and that first refusal is why `escape` is
    bound to the interrupt alone: the one that always fires, and the one that
@@ -32,19 +32,19 @@ Four things here are worth knowing before changing them:
 
 **And another process can hand this window a message**, which is how a channel
 like WeChat reaches the screen: the message goes into the same queue the person's
-own typing goes into and is run as the same kind of turn, so there is one path and
+own typing goes into and is run as the same kind of run, so there is one path and
 one display for both.  It arrives on a call this window *holds open* to
 `slife-tui` — the plugin that owns a session per agent — and the channel rides
-along, so the line wears the right bubble and the turn is recorded with where it
+along, so the line wears the right bubble and the run is recorded with where it
 came from.
 
 **And the window can be run with no terminal** (`slife --headless`), which is
 the same window: there is no `headless` field here and no branch, because a run
 with nobody in front of it is not a different kind of window.  It is the same
-three connections, the same queue, the same turns, the same prompts; the driver
+three connections, the same queue, the same runs, the same prompts; the driver
 writes nothing and reads nothing.  What it is told is the one fact a prompt
 cannot answer for the server: nobody can press an approval row or fill a surface
-here, so its turns are constructed with `watched=False` (`slife.tui.client`)
+here, so its runs are constructed with `watched=False` (`slife.tui.client`)
 and follow the no-person rule of SDD §7.7 — `_approve` runs unasked and a
 blocking surface is refused at once.  What tells a *model* that nobody is there
 is its system prompt (`AgentClaim.headless`, rendered into the template by
@@ -74,24 +74,24 @@ from textual.worker import Worker
 import slife.helpers.timeouts as _T
 from slife.clients.toolclient import ServerCounts, ToolCounts
 from slife.libs.a2ui.envelope import SurfaceEnvelope
+from slife.libs.agent.events import (
+    ApprovalDelegated,
+    ContextRebuilt,
+    MessageCutIn,
+    RunEvent,
+    RunFinished,
+    SurfaceRequested,
+    ToolApprovalRequested,
+    ToolsCounted,
+    UsageReported,
+    ViewCompacted,
+)
 from slife.libs.harness import notes
 from slife.libs.harness.i18n import t
 from slife.libs.harness.signature import SignatureRequest
 from slife.libs.host.config import DEFAULT_AGENT, prompt_budget
 from slife.libs.host.runtime import DamagedRecord, read_claim
 from slife.libs.plugin.vocabulary import NOTE, RUNNING, SIGN, Handover
-from slife.libs.turn.events import (
-    ApprovalDelegated,
-    ContextRebuilt,
-    MessageCutIn,
-    SurfaceRequested,
-    ToolApprovalRequested,
-    ToolsCounted,
-    TurnEvent,
-    TurnFinished,
-    UsageReported,
-    ViewCompacted,
-)
 from slife.tui.client import (
     AgentClient,
     AgentTaskClient,
@@ -101,8 +101,8 @@ from slife.tui.client import (
     MCPServersClient,
     MCPWindowClient,
     MeshClient,
+    RunReply,
     ServersClient,
-    TurnReply,
     WatchClient,
     WindowClient,
 )
@@ -130,19 +130,19 @@ from slife.tui.widgets import (
 logger = logging.getLogger(__name__)
 
 
-class TurnEventMessage(TextualMessage):
-    """A turn event, carried from the client callback into Textual's handling."""
+class RunEventMessage(TextualMessage):
+    """A run event, carried from the client callback into Textual's handling."""
 
-    def __init__(self, ticket: int, event: TurnEvent) -> None:
+    def __init__(self, ticket: int, event: RunEvent) -> None:
         self.ticket = ticket
         self.event = event
         super().__init__()
 
 
 class EventsFlushed(TextualMessage):
-    """A marker posted after a turn's events, so the renderer can wait for them.
+    """A marker posted after a run's events, so the renderer can wait for them.
 
-    Textual's queue is FIFO, so a message posted after every event of a turn is
+    Textual's queue is FIFO, so a message posted after every event of a run is
     handled after them.  That is the one ordering the display needs and the one
     it cannot get from the response's own task wakeup: the response and the
     progress notifications are separate deliveries on one connection.
@@ -156,17 +156,17 @@ class EventsFlushed(TextualMessage):
 class HistorySnapshot(TextualMessage):
     """The history read for a live-mode redraw, carried into the pump.
 
-    `generation` supersedes an older read; `epoch` names the live turn it was
-    requested under, so a read that crossed a turn boundary is fetched again
-    rather than drawn over a turn it did not include.
+    `generation` supersedes an older read; `epoch` names the live run it was
+    requested under, so a read that crossed a run boundary is fetched again
+    rather than drawn over a run it did not include.
     """
 
     def __init__(
-        self, generation: int, epoch: int, turns: list[dict[str, Any]]
+        self, generation: int, epoch: int, messages: list[dict[str, Any]]
     ) -> None:
         self.generation = generation
         self.epoch = epoch
-        self.turns = turns
+        self.messages = messages
         super().__init__()
 
 
@@ -177,7 +177,7 @@ class InboxMessage(TextualMessage):
     order.**  The push arrives on the MCP client's task; drawn from there, a note
     about a peer arriving could land above a `TextDelta` already queued, so the
     transcript showed text streamed before the line it preceded.  Carrying it in
-    a message is the same road `_on_event` takes for every turn event.
+    a message is the same road `_on_event` takes for every run event.
     """
 
     def __init__(self, handover: Handover) -> None:
@@ -190,10 +190,10 @@ class _Submission:
     """One message on its way into the conversation, and the window's account of it.
 
     **The send is the submission.**  The task starts the moment the words arrive,
-    whether or not a turn is running: the agent server's inbox is the one queue,
-    and a message that reaches it while a turn runs is folded in at that turn's
+    whether or not a run is running: the agent server's inbox is the one queue,
+    and a message that reaches it while a run runs is folded in at that run's
     next iteration boundary.  What is left here is only the *display's* state —
-    which submission's turn is on screen, and whether the running turn has
+    which submission's run is on screen, and whether the running run has
     already drawn this one as a cut-in.
     """
 
@@ -201,45 +201,39 @@ class _Submission:
     prompt: str
     channel: str
     images: tuple[str, ...] = ()
-    task: asyncio.Task[TurnReply] | None = None
-    #: This submission's line is on screen — either its own turn opened it, or a
-    #: `MessageCutIn` carrying its receipt did while another turn was running.
+    task: asyncio.Task[RunReply] | None = None
+    #: This submission's line is on screen — either its own run opened it, or a
+    #: `MessageCutIn` carrying its receipt did while another run was running.
     #: The second case means its call produces no events and must not open a
-    #: second block; `TurnReply.injected` is what says whether an answer is still
+    #: second block; `RunReply.injected` is what says whether an answer is still
     #: owed.
     drawn: bool = False
 
 
-def context_of(turns: Sequence[Mapping[str, Any]]) -> int:
-    """How large the conversation was, from the turns a window has just drawn.
+def context_of(messages: Sequence[Mapping[str, Any]]) -> int:
+    """How large the conversation was, from the runs a window has just drawn.
 
-    **The same quantity a live turn reports, and the only place it can come from
-    on a window that has run no turn.**  `_context_tokens` is set from the
-    stream's `UsageReported` (and settled by `TurnFinished`), so a window that
+    **The same quantity a live run reports, and the only place it can come from
+    on a window that has run no run.**  `_context_tokens` is set from the
+    stream's `UsageReported` (and settled by `RunFinished`), so a window that
     has only restored keeps its initial zero — a rebuilt conversation would show
-    `0 (0.0%)` directly under a note saying its turns had come back.
+    `0 (0.0%)` directly under a note saying its runs had come back.
 
-    `TurnRecord.context_tokens` is documented as exactly this question ("how
+    `MessageRecord.context_tokens` is documented as exactly this question ("how
     large the conversation had become by the end of it — the number the *next*
-    request would resend"), so the bar reads one quantity either way.  A turn
+    request would resend"), so the bar reads one quantity either way.  A run
     stored before that column meant anything answers 0, which is what the bar
-    says for a size nobody has measured rather than a guess from an older turn.
+    says for a size nobody has measured rather than a guess from an older run.
     """
-    if not turns:
+    if not messages:
         return 0
-    # **The last row may be one `restore` could not draw**, and its size is not
-    # a fact either.  `transcript` validates the *list*, not its elements, so a
-    # damaged row is this function's to skip the way `restore` skips it; asking
-    # a non-mapping for a key killed the drain the row was supposed to cost.
-    last = turns[-1]
-    if not isinstance(last, Mapping):
-        last = next(
-            (turn for turn in reversed(turns) if isinstance(turn, Mapping)), None
-        )
-        if last is None:
-            return 0
-    value = last.get("context_tokens")
-    return value if isinstance(value, int) and value > 0 else 0
+    for row in reversed(messages):
+        if not isinstance(row, Mapping):
+            continue
+        value = row.get("context_tokens")
+        if isinstance(value, int) and value > 0:
+            return value
+    return 0
 
 
 def model_choices(rows: Sequence[Mapping[str, Any]]) -> list[ModelChoice]:
@@ -353,7 +347,7 @@ class SlifeApp(App[None]):
         # Clear the conversation's context: a new conversation under the same
         # agent and subagent.  The way out of a conversation whose context has
         # outgrown the model's window — a provider answers 400, and every later
-        # turn resends the same overflowing list.  The turns stay in the log;
+        # run resends the same overflowing list.  The runs stay in the log;
         # the stored live context and the window's display do not.
         Binding("ctrl+n", "new_conversation", "New conversation", show=False),
         # The switch, and the key is `s` for switch.  Not ctrl+m, which
@@ -442,8 +436,8 @@ class SlifeApp(App[None]):
         #: Bumped for every live-mode history read; a snapshot with an older
         #: generation is dropped.
         self._history_generation = 0
-        #: Bumped when a live turn opens or ends, so a history read that
-        #: crossed a turn boundary is re-read instead of drawn stale.
+        #: Bumped when a live run opens or ends, so a history read that
+        #: crossed a run boundary is re-read instead of drawn stale.
         self._live_epoch = 0
         # **The stock widgets wear the window's palette.**  A surface's Inputs,
         # Selects and Buttons are Textual's own widgets, and their default CSS
@@ -471,8 +465,8 @@ class SlifeApp(App[None]):
         self._context_window = context_window
         #: The model's own two capabilities, also from its config: it reasons
         #: natively, and it can be shown a picture.  Both are facts about the
-        #: model rather than about a turn, which is why they are read once here
-        #: instead of being reported by the server per turn — the TUI is what
+        #: model rather than about a run, which is why they are read once here
+        #: instead of being reported by the server per run — the TUI is what
         #: decides `@image` is worth offering, and the server is what refuses one
         #: a model cannot read.
         self._thinking = thinking
@@ -482,7 +476,7 @@ class SlifeApp(App[None]):
         #: (`slife._open_catalogue`).  **`None` is "nobody has said yet"**, not
         #: an empty catalogue: the hub always holds at least its own tools, so
         #: the bar shows nothing until the first ask answers — and the start-up
-        #: ask is that answer for a window launched the ordinary way.  A turn's
+        #: ask is that answer for a window launched the ordinary way.  A run's
         #: own refreshes replace it live (`ToolsCounted`).
         self._tool_counts = tool_counts
         #: Whether a `Ctrl+N` reset is in flight.  A second press while one is
@@ -507,9 +501,9 @@ class SlifeApp(App[None]):
         #: while the first is still reading the list would stack a second
         #: picker, and the first's future would never resolve.
         self._choosing = False
-        #: The approval row on screen, if one is.  Held so a cancelled turn can
+        #: The approval row on screen, if one is.  Held so a cancelled run can
         #: refuse the call it was holding: the loop is parked on that future, and
-        #: a prompt nothing ever answers would keep the turn from ending.
+        #: a prompt nothing ever answers would keep the run from ending.
         self._approval: ApprovalPrompt | None = None
         #: What the row is asking, kept beside it: `(name, arguments, future)`,
         #: so a prompt whose screen goes away can be mounted again on the one
@@ -533,17 +527,17 @@ class SlifeApp(App[None]):
         #: next when the current row is answered.
         self._signature_queue: list[Handover] = []
         #: The blocking surface on screen, if one is.  Like `_approval`, the
-        #: turn is parked on its answer; unlike it, the surface is a panel above
+        #: run is parked on its answer; unlike it, the surface is a panel above
         #: the plan strip rather than a row in the transcript, and its submit
         #: ends the question with an action.
         self._surface: SurfacePanel | None = None
         #: The request token the surface panel is answering, kept beside it so
         #: the submit or cancellation knows which future to resolve.
         self._surface_request_id: str | None = None
-        #: Set while a cancelled or failed turn's queued events are being
-        #: flushed.  The turn is gone, so an approval among them has nobody left
+        #: Set while a cancelled or failed run's queued events are being
+        #: flushed.  The run is gone, so an approval among them has nobody left
         #: to answer it — `_apply` drops it rather than mounting the row.
-        self._turn_over = False
+        self._run_over = False
         #: Where this window *attaches* so a message arriving on another channel
         #: can be handed to it (`slife.plugins.tui.server`) — the plugin's address, and
         #: the window is its client.  Empty means no inbox, which is what a test
@@ -559,7 +553,7 @@ class SlifeApp(App[None]):
         #: Injectable so the TUI can be driven by a scripted client, with no
         #: server and no network.  `watched` is the window's own answer to "can
         #: a person answer a question here": True on a terminal, False for
-        #: `--headless`, whose turns then run unattended (§7.7) instead of
+        #: `--headless`, whose runs then run unattended (§7.7) instead of
         #: parking on an approval row nobody can press.
         self._client_factory = client_factory or (
             lambda: MCPAgentClient(url, agent=agent, model=model, watched=watched)
@@ -575,7 +569,7 @@ class SlifeApp(App[None]):
         )
         #: The fourth, and it points the other way again: a screen that watches
         #: one of this agent's subagents gets a connection of its own, so a
-        #: watch that drops cannot take the window's turn with it.  Injectable
+        #: watch that drops cannot take the window's run with it.  Injectable
         #: for the scripts, like the other three.
         self._watch_client_factory = watch_client_factory or (
             lambda name: MCPAgentClient(url, agent=agent, subagent=name)
@@ -609,10 +603,10 @@ class SlifeApp(App[None]):
         #: The last answer the hub gave, or `None` before the first read and
         #: after one that failed.  **`None` draws nothing**: a bar showing
         #: `0/0` would be a count this window does not have, and the hub always
-        #: has at least its own tools (`slife.libs.turn.events.ToolsCounted`
+        #: has at least its own tools (`slife.libs.agent.events.ToolsCounted`
         #: states the same rule for the tool pair).
         self._server_counts: ServerCounts | None = None
-        #: One read at a time.  A turn that ends while the previous read is
+        #: One read at a time.  A run that ends while the previous read is
         #: still on its way does not need a second one queued behind it.
         self._reading_servers = False
         self._client: AgentClient | None = None
@@ -640,14 +634,14 @@ class SlifeApp(App[None]):
         #: Serialises the read that `_restored` reports on.  The flag alone is
         #: not enough: it is set at the *end* of `_restore`, so two callers
         #: arriving while a read is in flight both see it unset, and one of them
-        #: going on to mount a turn is the interleaving this lock prevents.  The
+        #: going on to mount a run is the interleaving this lock prevents.  The
         #: second caller waits for the first and then finds the flag set, which
         #: is the ordering `_ensure_connected` promises — see `_restore`.
         self._restoring = asyncio.Lock()
         #: Every submission still owed a place in the transcript, oldest first.
         #:
         #: **This is a *display* order, not a send queue.**  Each entry's call is
-        #: already in flight — the agent server's lock and inbox order the turns,
+        #: already in flight — the agent server's lock and inbox order the runs,
         #: and a message that arrives while one runs is folded into it — so what
         #: this list decides is only which block the window draws next.  The
         #: dict holds the same entries by ticket; `_order` is the order they
@@ -655,8 +649,8 @@ class SlifeApp(App[None]):
         self._submissions: dict[int, _Submission] = {}
         self._order: deque[int] = deque()
         #: The id the next submission is given.  **It is the server's receipt
-        #: too** (`slife.tui.client.TurnReply`): a `MessageCutIn` echoes it back
-        #: so the window can tell which submission the running turn took.
+        #: too** (`slife.tui.client.RunReply`): a `MessageCutIn` echoes it back
+        #: so the window can tell which submission the running run took.
         self._next_ticket = 0
         self._worker: Worker[None] | None = None
         self._draining = False
@@ -665,27 +659,27 @@ class SlifeApp(App[None]):
         #: The worker holding this agent's place on the mesh, held for the same
         #: reason and with the same consequence: cancelling it is the departure.
         self._held_mesh: Worker[None] | None = None
-        #: The submission whose turn the window is drawing, as its own task so
+        #: The submission whose run the window is drawing, as its own task so
         #: that cancelling it leaves the queue alone.  Cancelling the worker
         #: would take the queue with it.  It resolves to the server's reply,
-        #: which is what says whether this message ran a turn of its own.
-        self._turn: asyncio.Task[TurnReply] | None = None
+        #: which is what says whether this message ran a run of its own.
+        self._run: asyncio.Task[RunReply] | None = None
         #: Whether the cancellation in flight was ours.  Without it there is no
-        #: way to tell "the user stopped this turn" from "the app is closing",
+        #: way to tell "the user stopped this run" from "the app is closing",
         #: and they want opposite handling.
         self._interrupting = False
         #: Which submission's events the transcript is currently accepting.  A
         #: later ticket's event is held until the display reaches it; an earlier
-        #: one's is a tail of a turn that is over and is dropped.
+        #: one's is a tail of a run that is over and is dropped.
         self._render_ticket: int | None = None
         #: Events that arrived before their submission's block was open.  A
-        #: turn of its own can only start after the previous one ends, so the
-        #: tail of a turn is ordinary — but the *delivery* of those events and
-        #: the response that ends the previous turn travel on different halves
+        #: run of its own can only start after the previous one ends, so the
+        #: tail of a run is ordinary — but the *delivery* of those events and
+        #: the response that ends the previous run travel on different halves
         #: of one connection, and nothing orders them.
-        self._held: dict[int, list[TurnEvent]] = {}
-        #: The highest ticket whose turn is over.  A late event at or below it
-        #: is a tail of a finished turn and is dropped; the flush before every
+        self._held: dict[int, list[RunEvent]] = {}
+        #: The highest ticket whose run is over.  A late event at or below it
+        #: is a tail of a finished run and is dropped; the flush before every
         #: finalisation is what makes that a statement about events already
         #: applied rather than about a race.
         self._last_finished = 0
@@ -897,15 +891,15 @@ class SlifeApp(App[None]):
 
         **The whole of the pass-through**: it is submitted exactly where a
         person's own typing is, so the agent server's inbox is its queue too —
-        and a message that arrives while a turn runs is folded into that turn
+        and a message that arrives while a run runs is folded into that run
         like any other.  The channel travels with it, and that is what the
-        bubble and the turn's own record are made of.
+        bubble and the run's own record are made of.
 
         `images` are the `data:` URLs a channel received with the message and
-        ride the same `run_turn(images=…)` the agent server takes.
+        ride the same `run_message(images=…)` the agent server takes.
 
         **Nothing is held back for the transcript.**  Hand-overs are not queued
-        until the running turn ends: the server's lock orders the turns, and its
+        until the running run ends: the server's lock orders the runs, and its
         inbox is the cut-in path, so holding a message here would hold it out of
         the conversation it was addressed to.
         """
@@ -914,10 +908,10 @@ class SlifeApp(App[None]):
     def _submit(self, text: str, channel: str, images: tuple[str, ...] = ()) -> None:
         """Put one message on its way, and put it in the display's order.
 
-        **The call starts here, not when its turn comes up.**  That is what
+        **The call starts here, not when its run comes up.**  That is what
         makes cut-in uniform: the server appends to its inbox before it takes
-        the lock, so a message submitted while a turn is running is available to
-        that turn's next iteration boundary.  A window that waited to send would
+        the lock, so a message submitted while a run is running is available to
+        that run's next iteration boundary.  A window that waited to send would
         decide, on everyone else's behalf, that the message could not cut in.
 
         The task runs immediately and the window awaits it in arrival order
@@ -934,7 +928,7 @@ class SlifeApp(App[None]):
         # the life of this window, which is all the match has to be.
         entry.task = asyncio.create_task(
             self._send(text, ticket, channel, receipt=str(ticket), images=images),
-            name=f"turn-{ticket}",
+            name=f"run-{ticket}",
         )
         self._start_draining()
         self._refresh_status()
@@ -982,8 +976,8 @@ class SlifeApp(App[None]):
     def _start_servers_read(self) -> None:
         """Ask the hub what the tool servers are doing, unless one read is running.
 
-        **A read, not a subscription.**  It starts at mount and after every turn;
-        a read already in flight is the one this call wants, so a turn ending
+        **A read, not a subscription.**  It starts at mount and after every run;
+        a read already in flight is the one this call wants, so a run ending
         while it runs does not queue a second behind it.  The only repetition
         is `_read_servers`'s own: it settles while a server is still connecting
         and stops when none is.
@@ -999,15 +993,15 @@ class SlifeApp(App[None]):
         **A failure is an absent segment, not a bar full of red.**  The count is
         a courtesy; a hub too slow to answer, or a window with no hub to ask,
         leaves the bar saying nothing rather than claiming every server is down.
-        The next turn asks again, and a transport failure has already dropped
+        The next run asks again, and a transport failure has already dropped
         the client this read would otherwise reuse (`_MCPClient._call`).
 
         **The first read is often taken while nineteen servers are still
         starting**, so the bar would freeze on a true-at-the-time `2/23` until
-        the next turn ended.  While anything is still connecting the read
+        the next run ended.  While anything is still connecting the read
         repeats on `pacing.status_poll`; the moment nothing is, it stops.  That
         is a settle loop rather than a heartbeat: it exists because a cold start
-        is a period, and a bar that only updates on a turn is not a status.
+        is a period, and a bar that only updates on a run is not a status.
         """
         try:
             assert self._servers_factory is not None
@@ -1025,7 +1019,7 @@ class SlifeApp(App[None]):
         except asyncio.CancelledError:
             self._reading_servers = False
             raise
-        except Exception as exc:  # noqa: BLE001 - a display is not worth a turn
+        except Exception as exc:  # noqa: BLE001 - a display is not worth a run
             logger.debug("the tool servers' status could not be read: %s", exc)
             self._server_counts = None
         self._reading_servers = False
@@ -1035,7 +1029,7 @@ class SlifeApp(App[None]):
     async def _ensure_connected(self) -> None:
         """Connect if this window is not, and restore before returning either way.
 
-        **Called before a turn mounts anything, and that is the whole point.**
+        **Called before a run mounts anything, and that is the whole point.**
         `_restore` draws the conversation this name already had; a window that
         had already mounted the prompt would draw that history *underneath* it,
         so the transcript would read as though the old conversation had been
@@ -1044,7 +1038,7 @@ class SlifeApp(App[None]):
         **Connected is not the same as restored, and this is where the difference
         bites.**  `_connect` sets the connected flag *before* it reads the
         history, so a caller that stops at "connected" sails past a read that is
-        still in flight and mounts its turn under history that lands afterwards.
+        still in flight and mounts its run under history that lands afterwards.
         The gap is not exotic: a large conversation takes a moment to read, and
         a prompt typed (or a `deliver` from another channel) in that moment is an
         ordinary thing to happen.  So the restored half is awaited here too;
@@ -1054,8 +1048,8 @@ class SlifeApp(App[None]):
         The lazy retry, for the case the window opened before the servers were
         up.  Both halves of the condition matter: the window's own flag says
         whether the last attempt worked, and the client's says whether the
-        transport is still there — a turn that failed at the transport closes
-        the connection inside `run_turn`, so a window consulting only its own
+        transport is still there — a run that failed at the transport closes
+        the connection inside `run`, so a window consulting only its own
         flag would stay "connected" to a server nothing is talking to.
         """
         if self._connected and self._client is not None and self._client.connected:
@@ -1070,7 +1064,7 @@ class SlifeApp(App[None]):
         `_send`, `_switch_model`, `_finish_approval` and `_choose_watch` all
         need the same two statements, and the sentence the raise carries is a
         fact about this window rather than about any one of them — so it is
-        stated here once, with the reason the caller wants it: a turn, a switch,
+        stated here once, with the reason the caller wants it: a run, a switch,
         an answer and a subagent choice all need a transport, and the failure
         reads the same to a person watching.
         """
@@ -1091,7 +1085,7 @@ class SlifeApp(App[None]):
         returning.**  The flag is claimed at the *end*, under a lock, so it means
         "the history is on the screen" — and a caller that arrives while the read
         is in flight blocks until it is, then finds the flag set and returns.  A
-        claim made before the await would let that caller go on to mount a turn
+        claim made before the await would let that caller go on to mount a run
         the history then landed under; that is the ordering `_ensure_connected`
         promises, and keeping it is the reason the lock is here and not a plain
         check.  `connect` is guarded the same way and for the same reason — it is
@@ -1117,9 +1111,9 @@ class SlifeApp(App[None]):
                 self._connection_text = t("connection_disconnected", err=exc)
                 self._refresh_status()
                 return
-            restore(self._transcript, conversation.turns)
+            restore(self._transcript, conversation.messages)
             # **The plan comes with the history, once.**  A live write reaches
-            # the strip through the turn events (`_apply`); this is the other
+            # the strip through the run events (`_apply`); this is the other
             # half, the state a window that has just opened was not there to
             # see.  It is set from the same opening read for the watcher's
             # reason: a window and a watcher opened together draw one plan.
@@ -1130,10 +1124,10 @@ class SlifeApp(App[None]):
             self._restored = True
         # The bar is the one part of the window that would not otherwise know
         # the conversation had come back — see `context_of`.
-        self._context_tokens = context_of(conversation.turns)
+        self._context_tokens = context_of(conversation.messages)
         self._refresh_status()
 
-    # --- the queue of turns --------------------------------------------------
+    # --- the queue of runs --------------------------------------------------
 
     @property
     def _transcript(self) -> ChatView:
@@ -1155,7 +1149,7 @@ class SlifeApp(App[None]):
         self._submit(message.text, WINDOW_CHANNEL)
 
     def _start_draining(self) -> None:
-        """Be the one worker that draws submitted turns, if there is not one already.
+        """Be the one worker that draws submitted runs, if there is not one already.
 
         The flag rather than the worker's state: `run_worker` returns before the
         worker has started, so a second submission in the same tick would see a
@@ -1164,16 +1158,16 @@ class SlifeApp(App[None]):
         if self._draining:
             return
         self._draining = True
-        self._worker = self.run_worker(self._drain(), group="turn", exit_on_error=False)
+        self._worker = self.run_worker(self._drain(), group="run", exit_on_error=False)
 
     async def _drain(self) -> None:
-        """Draw submissions in the order they were sent, one turn at a time.
+        """Draw submissions in the order they were sent, one run at a time.
 
         **The sends are already in flight; this only applies them.**  The agent
-        server owns the only turn queue — a lock and an inbox — so what is left
+        server owns the only run queue — a lock and an inbox — so what is left
         here is the transcript's order.  A block opens when the display reaches
-        a submission, and a submission the running turn folded in has no block
-        of its own: its line was drawn by the cut-in event, inside the turn that
+        a submission, and a submission the running run folded in has no block
+        of its own: its line was drawn by the cut-in event, inside the run that
         took it, and its reply says `injected` so no answer is drawn twice.
 
         A submission whose call is still waiting on the server's lock therefore
@@ -1199,21 +1193,21 @@ class SlifeApp(App[None]):
                 entry = self._submissions[ticket]
                 assert entry.task is not None
                 self._render_ticket = ticket
-                self._turn = entry.task
-                opened_turn = not entry.drawn
-                if opened_turn:
-                    # **A turn's projection is the previous turn's no longer.**
-                    # `hidden` is per-turn in the loop, so the live view is whole
-                    # again as this turn opens.
+                self._run = entry.task
+                opened_run = not entry.drawn
+                if opened_run:
+                    # **A run's projection is the previous run's no longer.**
+                    # `hidden` is per-run in the loop, so the live view is whole
+                    # again as this run opens.
                     if self._live_hidden:
                         self._live_hidden = set()
                         if self._display_mode == "live":
                             self._transcript.set_hidden(set())
                     # Its own line.  The channel is the caller's, and `add_user`
-                    # is what turns it into a bubble and unwraps a marker for a
+                    # is what runs it into a bubble and unwraps a marker for a
                     # line that came in on somebody else's
                     # (`slife.tui.widgets`).
-                    self._transcript.begin_live_turn()
+                    self._transcript.begin_live_run()
                     self._live_epoch += 1
                     self._transcript.add_user(entry.prompt, channel=entry.channel)
                     # The reader's own message owns the view: sending it goes to
@@ -1228,22 +1222,22 @@ class SlifeApp(App[None]):
                 # by way of `attach_image`, which the model calls for itself
                 # when the words name a path or a URL — so every caller can
                 # attach one, not only this terminal
-                # (`slife.libs.turn.attachments`).  The prompt goes as it was
+                # (`slife.libs.agent.attachments`).  The prompt goes as it was
                 # written, and the tool's answer names the source.
                 #
                 # Opened even when the line came from a cut-in: a message that
-                # was folded into a turn which then failed runs a turn of its
+                # was folded into a run which then failed runs a run of its
                 # own, and its answer has to land in a block.  A block is created
                 # by the first thing that has something to put in it, so an
                 # injected reply leaves nothing behind.
                 self._transcript.begin_assistant()
                 # Events that arrived before this block was the display's are
-                # applied now, in the order the turn produced them.
+                # applied now, in the order the run produced them.
                 self._replay(ticket)
                 # **The task before the refresh, so the bar can see it.**  The
-                # bar's "working" comes from `_turn` being set, and a refresh
+                # bar's "working" comes from `_run` being set, and a refresh
                 # that ran first would find it `None` and draw an idle bar — for
-                # the whole turn, since nothing else refreshes until it ends.
+                # the whole run, since nothing else refreshes until it ends.
                 self._refresh_status()
                 try:
                     reply = await entry.task
@@ -1251,37 +1245,37 @@ class SlifeApp(App[None]):
                     if not self._interrupting:
                         raise
                     # **Everything posted before this point is applied before
-                    # the turn is declared over.**  A cancelled turn's ticket is
+                    # the run is declared over.**  A cancelled run's ticket is
                     # retired below, so an event still in the pump would be
                     # dropped — and `[interrupted]` is the last thing it is owed.
-                    # The turn is gone, though, so an approval waiting in that
-                    # queue is a question nobody can answer (`_turn_over`).
-                    self._turn_over = True
+                    # The run is gone, though, so an approval waiting in that
+                    # queue is a question nobody can answer (`_run_over`).
+                    self._run_over = True
                     await self._flush_events()
-                    # `append_text` is guarded by `_turn_open`, which the
-                    # `ends_turn` below clears, but `add_tool_start` is guarded
+                    # `append_text` is guarded by `_run_open`, which the
+                    # `ends_run` below clears, but `add_tool_start` is guarded
                     # by neither: a late `ToolCallStarted` would mount a panel
-                    # under `[interrupted]`, as though the turn had gone on.
+                    # under `[interrupted]`, as though the run had gone on.
                     # Retiring the ticket before the next entry does the same
-                    # for the turn's tail — the cancel just does it early.
+                    # for the run's tail — the cancel just does it early.
                     self._finish_entry(ticket)
-                    self._transcript.add_note(notes.interrupted(), ends_turn=True)
+                    self._transcript.add_note(notes.interrupted(), ends_run=True)
                 except Exception as exc:
-                    logger.exception("turn failed")
+                    logger.exception("run failed")
                     # The same flush and retirement the cancel branch makes, for
-                    # the same reason: a turn that is over must not mount
+                    # the same reason: a run that is over must not mount
                     # anything later, and the ticket is retired before the line
                     # below so no event can arrive under it.
                     #
-                    # **A prompt whose turn died is settled first.**  This is
+                    # **A prompt whose run died is settled first.**  This is
                     # the third ending that owes an approval an answer, beside
-                    # `TurnFinished` and the cancel path: a transport that
-                    # drops while the turn is parked arrives here and never as
+                    # `RunFinished` and the cancel path: a transport that
+                    # drops while the run is parked arrives here and never as
                     # a finish, and a row left `pending` keeps y/n writing to a
-                    # turn that is gone and keeps Ctrl+O refused.  `_turn_over`
+                    # run that is gone and keeps Ctrl+O refused.  `_run_over`
                     # is set before the deny so a request still in the flush
                     # below cannot mount a replacement.
-                    self._turn_over = True
+                    self._run_over = True
                     if self._approval is not None and self._approval.pending:
                         self._approval.action_deny()
                     self._dismiss_surface(answer=False)
@@ -1289,7 +1283,7 @@ class SlifeApp(App[None]):
                     self._finish_entry(ticket)
                     self._transcript.add_error(str(exc))
                     # **A transport that died is the bar's news too.**  The
-                    # turn's failure is in the transcript, but the bar is the
+                    # run's failure is in the transcript, but the bar is the
                     # part that says whether the window still has a server —
                     # and the client's own flag, not the exception, is what
                     # tells a dropped link from a server that answered with a
@@ -1301,31 +1295,31 @@ class SlifeApp(App[None]):
                         self._connection_text = t("connection_disconnected", err=exc)
                 else:
                     # **The reply is the authority on whether this message ran a
-                    # turn of its own.**  A folded message produces no events at
-                    # all — the absorbing turn's stream carried them — so the
+                    # run of its own.**  A folded message produces no events at
+                    # all — the absorbing run's stream carried them — so the
                     # display cannot infer it from the event channel, which may
                     # also be dropped.  `injected` is the server's own answer to
                     # exactly this question.
                     await self._flush_events()
                     # Opened above for the possibility that this message owned a
-                    # turn; an injected reply has nothing to put in it, and
+                    # run; an injected reply has nothing to put in it, and
                     # `finish_assistant("")` leaves no block — it only closes
-                    # the turn state the entry opened.
+                    # the run state the entry opened.
                     self._transcript.finish_assistant(
                         "" if reply.injected else reply.text
                     )
                 finally:
                     self._interrupting = False
-                    self._turn_over = False
-                    self._turn = None
-                    if opened_turn:
-                        # The anchor goes with the turn, letting a later history
-                        # redraw replace the completed turn from the store; the
-                        # hidden set stays until the next turn opens, so the
+                    self._run_over = False
+                    self._run = None
+                    if opened_run:
+                        # The anchor goes with the run, letting a later history
+                        # redraw replace the completed run from the store; the
+                        # hidden set stays until the next run opens, so the
                         # model's last view is readable in the meantime.
-                        self._transcript.end_live_turn()
+                        self._transcript.end_live_run()
                         self._live_epoch += 1
-                    # **Whatever the turn was still waiting on has no ending
+                    # **Whatever the run was still waiting on has no ending
                     # coming.**  A tool call ends through `ToolCallFinished`, and
                     # the three ways out of here that skip it — cancelled, failed,
                     # and a transport that died mid-call — all leave the panel
@@ -1339,7 +1333,7 @@ class SlifeApp(App[None]):
                     if ticket in self._submissions:
                         self._finish_entry(ticket)
                     self._refresh_status()
-                    # The turn is the moment the tool set was last asked
+                    # The run is the moment the tool set was last asked
                     # about, so it is the moment the servers behind it may
                     # have changed.  A read in flight is reused; nothing is
                     # queued behind it.
@@ -1349,13 +1343,13 @@ class SlifeApp(App[None]):
             self._render_ticket = None
 
     def _finish_entry(self, ticket: int) -> None:
-        """Retire one submission: its turn is over and its events are no longer wanted.
+        """Retire one submission: its run is over and its events are no longer wanted.
 
-        `_last_finished` is what `on_turn_event_message` compares against, and
+        `_last_finished` is what `on_run_event_message` compares against, and
         it is a high-water mark rather than a set: submissions are drawn in
         order, so everything at or below it is over.  That is what keeps a late
-        fragment of a turn (`TextDelta` after the result, a tool call that was
-        already answered) out of the next turn's block — the module docstring's
+        fragment of a run (`TextDelta` after the result, a tool call that was
+        already answered) out of the next run's block — the module docstring's
         ticket rule, with the submission's own id as the ticket.
         """
         self._last_finished = ticket
@@ -1372,13 +1366,13 @@ class SlifeApp(App[None]):
     async def _flush_events(self) -> None:
         """Wait until every event posted before this call has been applied.
 
-        **A notification and the response that ends its turn travel on one
+        **A notification and the response that ends its run travel on one
         connection but arrive as two things**: the event is posted to Textual's
         pump and the response resolves the awaited call, and nothing orders the
-        two task wakeups.  The turn's line, its answer and `[interrupted]` are all
+        two task wakeups.  The run's line, its answer and `[interrupted]` are all
         written from the pump, so a renderer that finalised an entry on the
         response alone could retire the ticket while the event was still queued
-        — and then drop it as a late fragment of a finished turn.  Posting a
+        — and then drop it as a late fragment of a finished run.  Posting a
         marker after them and waiting for it is the ordering Textual already
         promises (its queue is FIFO), asked for once.
         """
@@ -1394,11 +1388,11 @@ class SlifeApp(App[None]):
         *,
         receipt: str,
         images: tuple[str, ...] = (),
-    ) -> TurnReply:
-        """Run one turn and return the server's reply.
+    ) -> RunReply:
+        """Run one run and return the server's reply.
 
         The reply is returned rather than posted so the queue can apply it
-        before the next turn opens a block.  Ordering against the deltas is the
+        before the next run opens a block.  Ordering against the deltas is the
         ticket's job, not the message queue's.
 
         The prompt is sent as the person wrote it: nothing here reads a path out
@@ -1417,10 +1411,10 @@ class SlifeApp(App[None]):
         # anything — asking the client is what keeps one drop from costing a
         # restart, rather than a window that has to be closed and opened again.
         # Restoring is part of it here too: this is the retry path a cold start
-        # takes, and the history has to be up before this turn's block opens.
+        # takes, and the history has to be up before this run's block opens.
         await self._require_connected()
 
-        return await self._client.run_turn(
+        return await self._client.run_message(
             prompt,
             lambda event: self._on_event(ticket, event),
             channel=channel,
@@ -1428,18 +1422,18 @@ class SlifeApp(App[None]):
             receipt=receipt,
         )
 
-    def _on_event(self, ticket: int, event: TurnEvent) -> None:
+    def _on_event(self, ticket: int, event: RunEvent) -> None:
         """Called by the client for every progress event.  Does not touch widgets.
 
         **The pump is the only place the display learns anything.**  This used
         to mark a folded submission "drawn" here, in the progress callback — so
-        a callback that landed after the absorbing turn's ticket was retired
+        a callback that landed after the absorbing run's ticket was retired
         marked a line drawn whose event the pump then dropped by the
         `_last_finished` rule: the person's message vanished with neither its
         own line nor the cut-in note.  The mark belongs where the event is
         actually applied (`_apply`), where the dropped event cannot set it.
         """
-        self.post_message(TurnEventMessage(ticket, event))
+        self.post_message(RunEventMessage(ticket, event))
 
     # --- message handlers (the only places widgets are mutated) --------------
 
@@ -1450,11 +1444,11 @@ class SlifeApp(App[None]):
     def on_inbox_message(self, message: InboxMessage) -> None:
         """One hand-over, applied inside the pump — the display's ordering seam.
 
-        **The two kinds part here.**  A message becomes a turn and joins the
-        queue, so it is drawn when its turn starts like anything the person
+        **The two kinds part here.**  A message becomes a run and joins the
+        queue, so it is drawn when its run starts like anything the person
         typed.  A note is drawn now, because that is what it is: a line about
         the moment it describes — a peer arriving, most of them — and one that
-        waited behind a running turn would be telling the person about a peer
+        waited behind a running run would be telling the person about a peer
         who has since left.  Being drawn *now* is a position in the pump's FIFO
         queue, not a position on the wire: text streamed before the note was
         posted is above it.
@@ -1468,52 +1462,52 @@ class SlifeApp(App[None]):
             return
         self.deliver(handover.text, handover.channel, handover.images)
 
-    def on_turn_event_message(self, message: TurnEventMessage) -> None:
-        # Late fragments of a turn that is over.  Dropping them is what keeps
-        # one turn's tail out of the next turn's block — see the module
+    def on_run_event_message(self, message: RunEventMessage) -> None:
+        # Late fragments of a run that is over.  Dropping them is what keeps
+        # one run's tail out of the next run's block — see the module
         # docstring.  The flush before every finalisation is what makes "over"
         # mean everything it posted has already been applied.
         if message.ticket <= self._last_finished:
             return
         if message.ticket != self._render_ticket:
-            # A turn of its own can only start after the previous one ends, but
-            # its notifications and that previous turn's response are separate
+            # A run of its own can only start after the previous one ends, but
+            # its notifications and that previous run's response are separate
             # wakeups.  Held, not dropped, and replayed when its block opens.
             self._held.setdefault(message.ticket, []).append(message.event)
             return
         self._apply(message.event)
 
-    def _apply(self, event: TurnEvent) -> None:
+    def _apply(self, event: RunEvent) -> None:
         """One event, applied to the transcript.
 
         **The display half is `slife.tui.draw.draw`'s**, shared with the screen
-        that watches a conversation the window is not running, so a watched turn
+        that watches a conversation the window is not running, so a watched run
         and a typed one cannot render differently.  The events that are the
         *window's* — the approval prompt, the bill in the status bar, the
         catalogue's size and the plan strip — are handled here, because they are
         facts about this view rather than about the conversation.
         """
         # **The plan's live half.**  The opening read sets the plan the window
-        # was not there to see; every turn after it reaches the strip through
+        # was not there to see; every run after it reaches the strip through
         # this call, and a successful `plan_write` is what changes it.
         self.query_one(PlanView).observe(event)
         if isinstance(event, ContextRebuilt):
             # **The durable context moved (or a compaction's projection was
             # reset).**  The hidden set is cleared first; live mode redraws the
             # history from the conversation's stored rows, keeping the running
-            # turn's widgets below its anchor.
+            # run's widgets below its anchor.
             self._live_hidden = set()
             if self._display_mode == "live":
                 self._transcript.set_hidden(set())
                 self._request_history_refresh()
             return
         if isinstance(event, ViewCompacted):
-            # **The turn's view shrank.**  The server sends the whole hidden set,
+            # **The run's view shrank.**  The server sends the whole hidden set,
             # so this display converges whichever events it saw; classic mode
             # only remembers it for a later toggle to live.  Live mode hides
             # the tagged widgets at once and redraws the history from the store,
-            # which is also what gives turns that ran live their historical ids
-            # (`{turn_id}.{index}`) for a later compaction to address.
+            # which is also what gives runs that ran live their historical ids
+            # (`{message_id}.{index}`) for a later compaction to address.
             self._live_hidden = set(event.hidden)
             if self._display_mode == "live":
                 self._transcript.set_hidden(self._live_hidden)
@@ -1522,14 +1516,14 @@ class SlifeApp(App[None]):
         if isinstance(event, ToolsCounted):
             # The hub's answer to the ask this model call was built from: the
             # pair the bar shows, both halves from the same ask
-            # (`slife.libs.turn.events.ToolsCounted`).
+            # (`slife.libs.agent.events.ToolsCounted`).
             self._tool_counts = ToolCounts(loaded=event.loaded, total=event.total)
             self._refresh_status()
             return
         # A per-call report of the conversation's size.  **This is what makes
-        # the bar move during a turn**: a turn that calls tools makes several
-        # model calls, and waiting for `TurnFinished` showed the previous turn's
-        # figure until the whole turn was over.  `TurnFinished` reports the last
+        # the bar move during a run**: a run that calls tools makes several
+        # model calls, and waiting for `RunFinished` showed the previous run's
+        # figure until the whole run was over.  `RunFinished` reports the last
         # call's size again, which is what repairs a report the stream dropped.
         if isinstance(event, UsageReported):
             self._context_tokens = event.last_usage.total_tokens
@@ -1537,21 +1531,21 @@ class SlifeApp(App[None]):
             return
         if isinstance(event, ToolApprovalRequested):
             # **A late prompt is not a prompt.**  The cancel/failure flush waits
-            # for everything posted before it, and a request the turn made
+            # for everything posted before it, and a request the run made
             # before it died can be in that queue: its future was dropped with
-            # the turn, so mounting the row would put up a question nobody will
-            # ever answer.  A live turn is what gives the question a meaning.
-            if self._turn is None or self._turn_over:
+            # the run, so mounting the row would put up a question nobody will
+            # ever answer.  A live run is what gives the question a meaning.
+            if self._run is None or self._run_over:
                 return
-            # **The turn is parked on this**, so it is answered off the message
+            # **The run is parked on this**, so it is answered off the message
             # pump rather than in it — see `_ask_approval`.
             self._ask_approval(event.request_id, event.name, event.arguments)
             return
         if isinstance(event, ApprovalDelegated):
             # **A wait with no answer here.**  The post decides; the call's
-            # result is the verdict.  A late line for a turn that is over is
+            # result is the verdict.  A late line for a run that is over is
             # not news.
-            if self._turn is None or self._turn_over:
+            if self._run is None or self._run_over:
                 return
             line = t("approval_delegated", post=event.post, name=event.name)
             if event.action_class:
@@ -1560,32 +1554,32 @@ class SlifeApp(App[None]):
             return
         if isinstance(event, SurfaceRequested):
             # A late surface is the same non-question a late approval is: the
-            # turn that would answer it is gone, so mounting the screen would
+            # run that would answer it is gone, so mounting the screen would
             # leave an unanswered modal over the window.
-            if self._turn is None or self._turn_over:
+            if self._run is None or self._run_over:
                 return
             self._ask_surface(event)
             return
-        if isinstance(event, TurnFinished):
-            # **A turn's end settles its pending approval.**  The server refuses
+        if isinstance(event, RunFinished):
+            # **A run's end settles its pending approval.**  The server refuses
             # an unanswered request after its own bound and continues without a
             # tool event, so the window could keep a row "requests approval"
-            # after the turn was over — leaving y/n live and Ctrl+O refused for
+            # after the run was over — leaving y/n live and Ctrl+O refused for
             # a question nobody was waiting on.  Denying it is the same answer
             # the cancel path gives, and the worker's `answer_approval` reports
-            # that the turn had already moved on.
+            # that the run had already moved on.
             if self._approval is not None and self._approval.pending:
                 self._approval.action_deny()
-            # A surface whose turn ended is settled the same way: the panel is
-            # closed without a new answer, because the turn it would answer has
+            # A surface whose run ended is settled the same way: the panel is
+            # closed without a new answer, because the run it would answer has
             # already moved on (or is gone).
             self._dismiss_surface(answer=False)
             # Two numbers, two questions.  `last_usage` is how large the
             # conversation had become by the end — the only thing a context
-            # percentage can be a percentage of.  `usage` is the turn's bill
+            # percentage can be a percentage of.  `usage` is the run's bill
             # across every model call it took, which is what the line under the
             # answer reports.  Taking the bill for the size reads as a context
-            # two or three times fuller than it is on any turn that called a
+            # two or three times fuller than it is on any run that called a
             # tool.
             self._context_tokens = event.last_usage.total_tokens
             self._transcript.set_usage(event.usage.total_tokens)
@@ -1593,10 +1587,10 @@ class SlifeApp(App[None]):
             return
         if isinstance(event, MessageCutIn) and event.receipt.isdigit():
             # **The cut-in note is the folded submission's line**, so the line
-            # is not drawn twice when its own turn opens (`_drain`).  The mark
+            # is not drawn twice when its own run opens (`_drain`).  The mark
             # is set here — where the event is actually applied — rather than
             # in the progress callback: a callback that lands after the
-            # absorbing turn's ticket is retired posts an event the pump drops,
+            # absorbing run's ticket is retired posts an event the pump drops,
             # and marking it in the callback would suppress the submission's
             # own line with nothing drawn in its place.  A submission whose
             # line is already on screen (or is gone) gets no second note.
@@ -1608,33 +1602,33 @@ class SlifeApp(App[None]):
 
     # --- keyboard ------------------------------------------------------------
 
-    def _cancel_turn(self) -> bool:
-        """Interrupt the turn in flight, reporting whether there was one.
+    def _cancel_run(self) -> bool:
+        """Interrupt the run in flight, reporting whether there was one.
 
         The flag is set before the cancel so the drain can tell this
         interruption from the one an exit or a reset causes; see
         `_interrupting`.
 
-        **A turn is in flight even where the drain holds no live task.**
-        `_turn` is None while the drain connects and restores before it mounts
+        **A run is in flight even where the drain holds no live task.**
+        `_run` is None while the drain connects and restores before it mounts
         the first block, and done while a reply's tail events are flushed after
         the answer arrived — windows where the submission's call is still the
         work in flight and `_order` still holds it.  The head of the display
         order is that submission, so the interrupt lands on its task; reporting
-        "no turn" here would quit the app over work that is still running,
+        "no run" here would quit the app over work that is still running,
         which is the one thing the module docstring's ctrl+c promise refuses.
         """
         # **The prompt is refused first.**  The loop is parked on that future,
-        # and a row left undecided on a turn that is going away is an answer
-        # nobody will ever give — so the prompt is denied *because* the turn
+        # and a row left undecided on a run that is going away is an answer
+        # nobody will ever give — so the prompt is denied *because* the run
         # is being cancelled rather than left for the cancellation to sweep
-        # up.  Before the early return, so a row whose turn has already ended
+        # up.  Before the early return, so a row whose run has already ended
         # is still answered rather than left hanging.
         if self._approval is not None:
             self._approval.action_deny()
         self._dismiss_surface(answer=False)
-        turn = self._turn
-        if turn is None or turn.done():
+        run = self._run
+        if run is None or run.done():
             if not self._order:
                 return False
             # The drain is between holds — connecting, restoring, or flushing
@@ -1642,24 +1636,24 @@ class SlifeApp(App[None]):
             # flight; where the reply already arrived the cancel is a no-op,
             # and the report is the point: there is something to stop, so the
             # interrupt does not quit.
-            turn = self._submissions[self._order[0]].task
-            assert turn is not None
+            run = self._submissions[self._order[0]].task
+            assert run is not None
         self._interrupting = True
-        turn.cancel()
+        run.cancel()
         return True
 
     def action_cancel(self) -> None:
-        """Refuse the call that is being asked about, or stop the running turn.
+        """Refuse the call that is being asked about, or stop the running run.
 
         **A pending question owns escape, wherever the focus is.**  The row and
         the surface panel have their own `escape` bindings while focused, but
         every printable key moves focus to the prompt, and there the key used to
-        fall through to this action and cancel the whole turn — a person
+        fall through to this action and cancel the whole run — a person
         answering the one call the model asked about, and losing the work around
         it.  Refusing the call is the smaller answer, and it is the one Esc
         means beside a question.
 
-        With nothing being asked, this is the turn interrupt and nothing else,
+        With nothing being asked, this is the run interrupt and nothing else,
         which is the point: escape is never a way out of the app.  That is what
         makes it the interrupt to offer while something is selected, where
         ctrl+c is busy deciding whether to copy.
@@ -1673,7 +1667,7 @@ class SlifeApp(App[None]):
         if self._signature is not None and self._signature.pending:
             self._signature.action_deny()
             return
-        self._cancel_turn()
+        self._cancel_run()
 
     # --- clearing the conversation -------------------------------------------
 
@@ -1682,22 +1676,22 @@ class SlifeApp(App[None]):
 
         **`Ctrl+N`, and the way out of a conversation whose context has
         outgrown the model's window** — the provider answers 400, and every
-        later turn would resend the same overflowing list.  What is cleared is
-        the context, not the log: the turns stay in the store and `turn_list`
+        later run would resend the same overflowing list.  What is cleared is
+        the context, not the log: the runs stay in the store and `message_list`
         still reads them.
 
         Sync, and the work in a worker, for the pickers' reason: a reset may
-        wait out the turn the server is unwinding, and the pump has to stay
+        wait out the run the server is unwinding, and the pump has to stay
         free to deliver the cancellation and repaint.  Everything that stops
         the old conversation happens here, before the first await, so nothing
         already in flight can land in the conversation that follows; the
         server's answer and emptying the window are the worker's.
 
         **A refused reset keeps the transcript.**  `ToolError` is the server
-        answering that a turn still holds the conversation: the link is up and
+        answering that a run still holds the conversation: the link is up and
         the conversation is still there, so the window says why and stays as
         it is.  A transport failure is the bar's news — it goes offline like a
-        turn's — and the window is emptied anyway, because that conversation
+        run's — and the window is emptied anyway, because that conversation
         was being ended.
         """
         if (
@@ -1711,16 +1705,16 @@ class SlifeApp(App[None]):
         self._reset_done.clear()
         self._conversation_epoch += 1
         # Questions of the conversation that is ending: the approval belongs to
-        # the turn being stopped (denied, and the epoch makes its worker drop
+        # the run being stopped (denied, and the epoch makes its worker drop
         # the answer and any note); a surface is closed without an answer,
-        # like a cancelled turn's.  A pending signature is an a2a post's
+        # like a cancelled run's.  A pending signature is an a2a post's
         # question, not the conversation's, and survives the clear.
         if self._approval is not None and self._approval.pending:
             self._approval.action_deny()
         self._approval = None
         self._approval_question = None
         self._dismiss_surface(answer=False)
-        # The drain and every call it is awaiting: the running turn and every
+        # The drain and every call it is awaiting: the running run and every
         # message queued behind it.  Cancelled before the reset reaches the
         # server, so the server's lock is what the reset waits for.
         old = list(self._submissions.values())
@@ -1733,9 +1727,9 @@ class SlifeApp(App[None]):
         high_water = self._next_ticket
         self._last_finished = max(self._last_finished, high_water)
         self._render_ticket = None
-        self._turn = None
+        self._run = None
         self._interrupting = False
-        self._turn_over = False
+        self._run_over = False
         self.run_worker(
             self._new_conversation(old, high_water),
             group="reset",
@@ -1743,7 +1737,7 @@ class SlifeApp(App[None]):
         )
 
     async def _new_conversation(self, old: list[_Submission], high_water: int) -> None:
-        """Finish a `Ctrl+N`: stop the old turns, ask the server, empty the window."""
+        """Finish a `Ctrl+N`: stop the old runs, ask the server, empty the window."""
         try:
             # Let the cancelled drain finish its own teardown first: it retires
             # the entry it was drawing and clears `_draining`, so the display
@@ -1793,7 +1787,7 @@ class SlifeApp(App[None]):
             if cleared:
                 await self._empty_window()
             if error_line:
-                self._transcript.add_error(error_line, ends_turn=False)
+                self._transcript.add_error(error_line, ends_run=False)
             self.query_one(HistoryInput).focus()
         finally:
             self._resetting = False
@@ -1814,7 +1808,7 @@ class SlifeApp(App[None]):
         self._live_epoch += 1
         self._history_generation += 1
         # A signature request is an a2a post's question, not the conversation's
-        # turn: its row was removed with the transcript, so a pending one is put
+        # run: its row was removed with the transcript, so a pending one is put
         # back on the emptied screen.
         if self._signature is not None and self._signature.pending:
             self._signature = None
@@ -1866,14 +1860,14 @@ class SlifeApp(App[None]):
             self._signature.action_deny()
 
     def action_interrupt(self) -> None:
-        """Stop the running turn, or quit when there is nothing to stop.
+        """Stop the running run, or quit when there is nothing to stop.
 
         Bound to ctrl+c, where the copy actions get first refusal: this runs
         only when there was no selection to copy.  Quitting is what is left
-        here rather than in `action_cancel` because a user with no turn running
+        here rather than in `action_cancel` because a user with no run running
         and nothing selected is trying to leave.
         """
-        if not self._cancel_turn():
+        if not self._cancel_run():
             self.exit()
 
     def action_scroll_home(self) -> None:
@@ -1926,7 +1920,7 @@ class SlifeApp(App[None]):
         except Exception as exc:  # noqa: BLE001 - a key that raises takes the window down
             logger.warning("the display mode was not written to config: %s", exc)
             self._transcript.add_error(
-                t("display_mode_unsaved", err=exc), ends_turn=False
+                t("display_mode_unsaved", err=exc), ends_run=False
             )
 
     def _request_history_refresh(self) -> None:
@@ -1955,7 +1949,9 @@ class SlifeApp(App[None]):
         except Exception as exc:  # noqa: BLE001 - a display read is not fatal
             logger.warning("the live history could not be read: %s", exc)
             return
-        self.post_message(HistorySnapshot(generation, epoch, conversation.turns))
+        self.post_message(
+            HistorySnapshot(generation, epoch, conversation.messages)
+        )
 
     async def on_history_snapshot(self, message: HistorySnapshot) -> None:
         if (
@@ -1964,12 +1960,12 @@ class SlifeApp(App[None]):
         ):
             return
         if message.epoch != self._live_epoch:
-            # The turn boundary moved while the read was in flight: the rows may
-            # be from before the turn was stored.  Ask again against the new
+            # The run boundary moved while the read was in flight: the rows may
+            # be from before the run was stored.  Ask again against the new
             # epoch rather than drawing a stale history.
             self._request_history_refresh()
             return
-        await redraw(self._transcript, message.turns, self._live_hidden)
+        await redraw(self._transcript, message.messages, self._live_hidden)
 
     def action_switch_model(self) -> None:
         """Open the model picker: the list, a cursor, and a future for the choice.
@@ -2078,7 +2074,7 @@ class SlifeApp(App[None]):
                 rows = await self._client.models()
             except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
                 self._transcript.add_error(
-                    t("model_list_failed", err=exc), ends_turn=False
+                    t("model_list_failed", err=exc), ends_run=False
                 )
                 return
             choices = model_choices(rows)
@@ -2086,7 +2082,7 @@ class SlifeApp(App[None]):
                 # Said rather than shown as an empty picker: a list with no
                 # rows is a key that looks broken, and the tool that would fix
                 # it is the thing to name.
-                self._transcript.add_error(t("no_models"), ends_turn=False)
+                self._transcript.add_error(t("no_models"), ends_run=False)
                 return
             future: asyncio.Future[ModelChoice | None] = asyncio.Future()
             choice = await self._ask_picker(
@@ -2099,7 +2095,7 @@ class SlifeApp(App[None]):
                 answer = await self._client.switch_model(choice.ref)
             except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
                 self._transcript.add_error(
-                    t("model_switch_failed", err=exc), ends_turn=False
+                    t("model_switch_failed", err=exc), ends_run=False
                 )
                 return
             # **A note, and it is this window's sentence.**  What the server said
@@ -2124,7 +2120,7 @@ class SlifeApp(App[None]):
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
-            self._transcript.add_error(t("model_list_failed", err=exc), ends_turn=False)
+            self._transcript.add_error(t("model_list_failed", err=exc), ends_run=False)
         finally:
             self._switching = False
 
@@ -2169,7 +2165,7 @@ class SlifeApp(App[None]):
         agent server's (`subagents`) and not the mesh's: a subagent is a
         directory, and the roster that connects the network and wakes members is
         a different question (`slife.tui.client.AgentClient`).  Tasks are the
-        agent-task server's, because that process holds the running turns; a
+        agent-task server's, because that process holds the running runs; a
         window asking the agent server about them would be reading a table that
         does not hold them.  Only running tasks are offered — a stopped task has
         no events left to watch.
@@ -2197,7 +2193,7 @@ class SlifeApp(App[None]):
                     raise
                 except Exception as exc:  # noqa: BLE001 - the other half of the picker still works
                     self._transcript.add_error(
-                        t("tasks_failed", err=exc), ends_turn=False
+                        t("tasks_failed", err=exc), ends_run=False
                     )
                 finally:
                     await tasks.close()
@@ -2230,7 +2226,7 @@ class SlifeApp(App[None]):
                 if task_watch is None:
                     self._transcript.add_error(
                         t("tasks_failed", err="no task watch client is configured"),
-                        ends_turn=False,
+                        ends_run=False,
                     )
                     return
                 screen = WatchScreen(
@@ -2244,7 +2240,7 @@ class SlifeApp(App[None]):
                 screen,
                 # **A question the watch was covering comes back with the
                 # window.**  The row was mounted on the watch screen (it is the
-                # one in front), so dismissing that screen takes it; the turn is
+                # one in front), so dismissing that screen takes it; the run is
                 # still parked on the same future and the row is mounted again
                 # on the window's transcript (`_rehome_approval`).
                 show_window,
@@ -2256,7 +2252,7 @@ class SlifeApp(App[None]):
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
-            self._transcript.add_error(t("subagents_failed", err=exc), ends_turn=False)
+            self._transcript.add_error(t("subagents_failed", err=exc), ends_run=False)
         finally:
             self._choosing = False
 
@@ -2272,7 +2268,7 @@ class SlifeApp(App[None]):
 
         **The row goes on the screen in front, not the window's own.**  With a
         watch screen up the default transcript is hidden, so a row mounted there
-        asks a question nobody can see and parks the turn until the watch closes
+        asks a question nobody can see and parks the run until the watch closes
         — `_active_transcript` is the same answer the scroll keys use.  The
         answer is the app's (`action_approve_request`), so it works wherever the
         row was drawn; what the row adds is that there *is* something to answer.
@@ -2314,7 +2310,7 @@ class SlifeApp(App[None]):
     def _rehome_approval(self) -> None:
         """Put a still-pending question back on the screen that is showing.
 
-        **A watch screen closing takes the row with it.**  The turn is parked on
+        **A watch screen closing takes the row with it.**  The run is parked on
         the same future, so the question is not lost — but a row that vanished
         with the screen it was drawn on leaves the person with nothing to
         answer, which is the state this re-mount is here to end.  A decided
@@ -2338,7 +2334,7 @@ class SlifeApp(App[None]):
     async def _finish_approval(
         self, request_id: str, future: asyncio.Future[bool]
     ) -> None:
-        """Send the answer back to the turn that is waiting.
+        """Send the answer back to the run that is waiting.
 
         A worker rather than a plain task so the window unmounting cancels it:
         the thing it is waiting on is a key, and nothing is going to press one in
@@ -2347,7 +2343,7 @@ class SlifeApp(App[None]):
         epoch = self._conversation_epoch
         approved = await future
         if epoch != self._conversation_epoch:
-            # The conversation was cleared while the question was up: its turn
+            # The conversation was cleared while the question was up: its run
             # is gone, and answering or noting it would land in the conversation
             # that replaced it.
             return
@@ -2367,10 +2363,10 @@ class SlifeApp(App[None]):
             answer = await self._client.answer_approval(request_id, approved)
         except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
             self._transcript.add_error(
-                t("approval_undelivered", err=exc), ends_turn=False
+                t("approval_undelivered", err=exc), ends_run=False
             )
             return
-        # **A sentence means nobody was waiting for it**: the turn ended while
+        # **A sentence means nobody was waiting for it**: the run ended while
         # the prompt was up — a cancel, or another window answering the same
         # call.  Said rather than dropped, because a prompt that silently did
         # nothing looks exactly like one that failed.
@@ -2468,7 +2464,7 @@ class SlifeApp(App[None]):
                 answer = await self._window.answer_sign(ticket, approved)
             except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
                 self._transcript.add_error(
-                    t("approval_undelivered", err=exc), ends_turn=False
+                    t("approval_undelivered", err=exc), ends_run=False
                 )
                 return
             if answer:
@@ -2490,7 +2486,7 @@ class SlifeApp(App[None]):
             await self._window.answer_sign(ticket, approved, reason)
         except Exception as exc:  # noqa: BLE001 - reported where the row was
             self._transcript.add_error(
-                t("approval_undelivered", err=exc), ends_turn=False
+                t("approval_undelivered", err=exc), ends_run=False
             )
 
     # --- surfaces ------------------------------------------------------------
@@ -2563,7 +2559,7 @@ class SlifeApp(App[None]):
         self._finish_surface(None)
 
     def _finish_surface(self, action: dict[str, Any] | None) -> None:
-        """Close the panel and send its action (or cancellation) to the turn."""
+        """Close the panel and send its action (or cancellation) to the run."""
         panel, self._surface = self._surface, None
         request_id = self._surface_request_id
         self._surface_request_id = None
@@ -2580,7 +2576,7 @@ class SlifeApp(App[None]):
     async def _answer_surface(
         self, request_id: str, action: dict[str, Any] | None
     ) -> None:
-        """Deliver the surface's answer to the waiting turn."""
+        """Deliver the surface's answer to the waiting run."""
         assert self._client is not None
         try:
             await self._require_connected()
@@ -2589,10 +2585,10 @@ class SlifeApp(App[None]):
             )
         except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
             self._transcript.add_error(
-                f"surface answer was not delivered: {exc}", ends_turn=False
+                f"surface answer was not delivered: {exc}", ends_run=False
             )
             return
-        # A sentence means nobody was waiting: the turn ended while the panel
+        # A sentence means nobody was waiting: the run ended while the panel
         # was up.  Said rather than dropped, for `_finish_approval`'s reason.
         if answer:
             self._transcript.add_note(answer)
@@ -2600,7 +2596,7 @@ class SlifeApp(App[None]):
     def _dismiss_surface(self, *, answer: bool) -> None:
         """Close an open surface panel.
 
-        `answer=False` is a turn that ended, failed, or was cancelled: it owns
+        `answer=False` is a run that ended, failed, or was cancelled: it owns
         no waiting surface any more, so the panel is closed without calling
         `answer_surface` — a race that would only write a note about a call
         nobody is waiting on.  The panel's own close still disposes its
@@ -2659,9 +2655,9 @@ class SlifeApp(App[None]):
 
         Asking the worker whether it is running is wrong at exactly the moment
         the last refresh happens: it is the final statement of the worker's own
-        body, so it sees `RUNNING` for a turn that has already finished, and
+        body, so it sees `RUNNING` for a run that has already finished, and
         nothing afterwards corrects it — the bar says working until the next
-        turn, and then until the one after that.  A queue and a task are the two
+        run, and then until the one after that.  A queue and a task are the two
         things that actually describe the situation.
         """
         self.query_one(StatusBar).update_status(
@@ -2670,8 +2666,8 @@ class SlifeApp(App[None]):
             connecting=self._connecting,
             agent=self._agent_label(),
             model=self._model_label,
-            busy=self._turn is not None or bool(self._submissions),
-            # What is still waiting rather than including the turn being
+            busy=self._run is not None or bool(self._submissions),
+            # What is still waiting rather than including the run being
             # watched: a submission whose line is already on screen — its own or
             # a cut-in's — is not queued any more.
             queued=sum(1 for entry in self._submissions.values() if not entry.drawn),

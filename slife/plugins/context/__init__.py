@@ -1,1 +1,1 @@
-"""slife-context — a conversation's turns, and the decision about them."""
+"""slife-context — a conversation's runs, and the decision about them."""

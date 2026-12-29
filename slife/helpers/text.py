@@ -22,7 +22,7 @@ def encodable(text: str) -> str:
     The UTF-16 round trip does exactly that and nothing else: `surrogatepass`
     gets the surrogates out as bytes, and UTF-16's decoder recombines a valid
     pair and reports an unpaired one as a replacement.  Encoding to UTF-8 with
-    `errors="replace"` is the tempting one-liner and is wrong — it turns the
+    `errors="replace"` is the tempting one-liner and is wrong — it runs the
     emoji into `??` and a lone surrogate into a question mark nobody can tell
     from a typed one.
 

@@ -1,7 +1,7 @@
 """One harness line for a degrade that has no tool answer to ride.
 
 **A fallback that continues is a fact somebody is owed.**  The tool paths put
-their damage in the answer the model reads; the ones that happen between turns
+their damage in the answer the model reads; the ones that happen between runs
 — a skipped trim, a ledger that will not open, a tokenizer that is a damaged
 install — have no such answer.  This is their route to the person watching: one
 line in the agent's window, written through `note_to_window`, the same road
@@ -62,7 +62,7 @@ async def report(
     window took the note, so `slife logs` keeps the trace.
 
     A failure in the note itself does not propagate: this is bookkeeping after
-    the fact, and a window that is gone must not turn a degrade report into
+    the fact, and a window that is gone must not run a degrade report into
     another failure.
     """
     key = (agent, code)

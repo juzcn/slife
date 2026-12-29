@@ -39,7 +39,7 @@ address is refused by name, and a broker on another machine is the operator's
 to run.
 
 **`identity.py`, the *inbox* vocabulary, is deliberately absent.**  This build
-carries a channel as the string a turn records (`peer_agent:<peer>` on this
+carries a channel as the string a run records (`peer_agent:<peer>` on this
 network, `agent:`/`subagent:` on the local one), drawn by
 `slife.tui.widgets.channel_prefix`, so there is no `AgentName`/`Channel`/
 `AgentMessage` module for a message to wear.

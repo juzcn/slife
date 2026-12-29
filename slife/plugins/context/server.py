@@ -1,88 +1,44 @@
 """slife-context — a conversation's memory, and the context it runs on.
 
-**The turn log and the decision about it are one plugin, because they are one
-subject.**  It records every turn, it answers what was said before, it decides
-which turns the next turn runs on, and it is the thing that puts a conversation
-back on its feet after a restart.  The turns themselves come from the library
-(`slife.libs.store.db`): the plugin imports the store directly for the restore
-path rather than reaching it over MCP, so the whole plugin is that import with a
-serve face on it.
+**The message log and the decision about it are one plugin, because they are
+one subject.**  It records every context message, it answers what was said
+before, it decides which messages the live context is made of, and it is the
+thing that puts a conversation back on its feet after a restart.  The messages
+themselves come from the library (`slife.libs.store.db`): the plugin imports
+the store directly for the restore path rather than reaching it over MCP.
 
-Turns are a library, not a plugin
----------------------------------
-The turns have exactly one writer — this plugin — and the catalogue has exactly
-one writer — the hub; "one writer" is a property of a SQLite file rather than of
-a server.  `TurnStore` is therefore imported by the process that writes it, and
-this plugin is a serve face over that import: one holder of the schema, one
+Messages are a library, not a plugin
+------------------------------------
+There is exactly one writer — this plugin — and the catalogue has exactly one
+writer — the hub; "one writer" is a property of a SQLite file rather than of a
+server.  `MessageStore` is therefore imported by the process that writes it,
+and this plugin is a serve face over that import: one holder of the schema, one
 embedder hop, one startup pass over every file, for the half it owns.
 
-The two decision models, and where they sit in a turn
------------------------------------------------------
+The decision model, and where it sits in a run
+-----------------------------------------------
 **This plugin owns the store and the model transport; the selected kind owns
 its flow.**  A home's `context.yaml` selects a `messages.live_context` kind
-(`slife.libs.live_context`), and each kind's package carries its decision
-shaping and its own pipeline (`store_restore`, `store_rebuild`, `store_helper`,
-`store_trim`).  This module resolves the runtime from the policy the call's
-home selects (`registry.kind_runtime`) and dispatches to it — nothing here
-imports a kind package, so a different kind changes no line of this server.
-The `restore`, `rebuild`, `trim` and `__<tool>_helper` endpoints are the
-plugin's RPC faces of that contract; the agent servers reach the same runtime
-for the turn-side half.  `forget` is the reset's write half: it replaces the
-stored live state with the selected kind's fresh state and keeps every turn.
+(`slife.libs.live_context`), and the kind's package carries its decision
+shaping and its pipeline (`store_restore`, `store_rebuild`, `store_trim`).
+This module resolves the runtime from the policy the call's home selects
+(`registry.kind_runtime`) and dispatches to it — nothing here imports a kind
+package.
 
 ```
 send_message
   └─ the first message for a key → restore      ← the exit-time context, replayed
-  └─ per turn, inside the lock:
-       run the turn (the loop appends the message)
-       first boundary → __<select tool>_helper → _context_rebuild   (dual)
-                                                     ← keep ∪ recall, one decision call
-                                                       (a second keep when recall finds candidates)
-       each compact_at crossing → __<trim tool>_helper → _context_compact  (dual)
-                                                     ← what the turn still needs,
-                                                       one decision call
-       save                                           the new turn joins the live state
+  └─ per run:
+       _check_new_input                          ← the user's message enters as a pair
+       first boundary → _context_select             ← keep ∪ recall (select/screen)
+       each compact_at crossing → _context_trim      ← transient view shrink
+       _check_new_answer                         ← the answer enters as a pair
+       remember                                     ← one row per message
 ```
 
-**The helpers are agent-invisible.**  Each is a `__`-prefixed tool on this
-plugin with no model audience; the agent never sees it, no pair is written
-under its name, and the forced tool call advertises the real harness tool with
-its own schema.  Its only failure is its own model call failing: it returns
-`{"arguments": …, "failure": …}`, and the harness writes the tool's pair with
-`argument assembly failed: <reason>` as its result — the failure counts against
-the tool the agent knows — and runs nothing.  A kind whose tools are
-parameterless (the decision asked inside the tool body) declares no helper and
-this plugin registers none for it.
-
-**The decisions are one contract.**  `_ask_model`, `_ask_selector` and
-`_ask_screen` are the plugin's decision seams: tests inject them, and the
-production ones shape the call through the kind's `decision_call` and send it
-with `_stream_chat`.  **The answer is raw arguments and is not parsed here**
-for the parameterized dual tools: the harness calls `_context_rebuild` /
-`_context_compact` with them, and those tools check legality and answer with a
-tool error when the arguments are wrong.  The agent reads that error and can
-correct the call itself.  There is no repair round and no second check.
-
-**`restore` is the harness's API and not the model's.**  `rebuild` is this
-plugin's API and not the model's either — it is reached through the kind's
-*harness tool*: LLM-visible, auto-invoked at the first boundary, and written
-into the conversation as a pair whose answer reports what was kept and recalled
-(`slife.libs.turn.tools` tells the two words apart).  The model has
-`turn_list`, `turn_read` and the selected kind's harness tools; the helpers
-assemble a parameterized tool's arguments for the harness and are never shown
-to the model; the decision model still decides the selection, and the footnote
-it reads on each turn is how it says what it wants kept without calling
-anything (`slife.libs.turn.context`).
-
-What is deliberately absent
----------------------------
-**The trim.**  The ceiling is held by the per-turn rebuild selecting against the
-window; a trim after each save would additionally bound what the selection
-missed.  With the rebuild on, the *selection* is the bound, and the trim would
-stand behind it as a guard for what no selection can see in advance — a turn
-whose tool results ballooned while it ran.  That guard is a separate change and
-it is named in SDD §14.2 rather than half-built here; what this plugin owes it is
-the persisted list and the write that maintains it, which both are.
+**The model's tools** are `message_list`, `message_read`, `message_search` and
+`message_summarize`; `restore`, `rebuild`, `trim` and `remember` are the
+harness's, and no model calls them.
 """
 
 from __future__ import annotations
@@ -105,6 +61,8 @@ from slife.clients.model import StreamStallError
 from slife.helpers.threads import off_loop
 from slife.helpers.timeutil import InvalidTimeBound
 from slife.lab.trace import write_event
+from slife.libs.agent.context import failure_text
+from slife.libs.agent.messages import StreamChatResult, Usage
 from slife.libs.host.config import (
     API_SERVER_NAMES,
     CONTEXT_SERVER_NAME,
@@ -118,7 +76,6 @@ from slife.libs.live_context.contract import (
     DecisionMaterial,
     StoreServices,
     Unanswered,
-    tool_for,
 )
 from slife.libs.live_context.registry import kind_runtime
 from slife.libs.paging import page_window
@@ -132,20 +89,18 @@ from slife.libs.plugin.protocol import (
     serve_plugin,
     unreadable,
 )
-from slife.libs.plugin.vocabulary import TURN_SUMMARIZE
+from slife.libs.plugin.vocabulary import MESSAGE_SUMMARIZE
 from slife.libs.store.answer import search_answer
 from slife.libs.store.db import (
     LiveAppend,
-    MissingTurns,
-    TurnStore,
-    UnreadableTurns,
+    MessageStore,
+    MissingMessages,
+    UnreadableMessages,
     read_store_for,
     store_for,
 )
 from slife.libs.store.index import MAX_PAGE, Embedder, page_limit, time_window
 from slife.libs.store.textindex import terms
-from slife.libs.turn.context import failure_text
-from slife.libs.turn.messages import StreamChatResult, Usage
 
 logger = logging.getLogger(__name__)
 
@@ -155,10 +110,10 @@ SERVER_NAME = CONTEXT_SERVER_NAME
 #: server connects to it by.
 CONFIG_KEY = "context"
 
-#: The page a `turn_list` that names no size gets — the same convention every
+#: The page a `message_list` that names no size gets — the same convention every
 #: listing in this system uses (`slife.libs.paging.page_window`): a caller
 #: that names no size must not get the smallest legal page.
-DEFAULT_TURN_PAGE = 20
+DEFAULT_MESSAGE_PAGE = 20
 
 
 def _checked_window(since: str | None, until: str | None) -> None:
@@ -176,15 +131,15 @@ def _checked_window(since: str | None, until: str | None) -> None:
 
 INSTRUCTIONS = (
     "One conversation's memory, addressed by `(agent, subagent)`. Call "
-    "`remember` after a turn: it is a record, not an interpretation, and it "
-    "writes what it is given. `turn_list` browses, `turn_search` finds a turn by "
-    "what it was about or by an exact string from its record (a path, a command, "
-    "an error, a tool name), `turn_summarize` annotates one for the words leg, "
-    "and "
-    "`turn_read` returns one turn whole — all four are the model's, and none "
-    "names an agent, because they answer about the conversation the call came "
-    "from. `restore` and `rebuild` are the harness's: they decide which turns a "
-    "conversation is made of, and no model calls them."
+    "`remember` after a run: it is a record, not an interpretation, and it "
+    "writes what it is given. `message_list` browses, `message_search` finds a "
+    "message by what it was about or by an exact string from its record (a "
+    "path, a command, an error, a tool name), `message_summarize` annotates one "
+    "for the words leg, and `message_read` returns one message whole — all four "
+    "are the model's, and none names an agent, because they answer about the "
+    "conversation the call came from. `restore`, `rebuild` and `trim` are the "
+    "harness's: they decide which messages a conversation is made of, and no "
+    "model calls them."
 )
 
 
@@ -208,11 +163,11 @@ class DecisionModel(Protocol):
 
 
 class Selector(Protocol):
-    """The live compaction selector, as a seam: the view and its candidates in,
-    the selection tool's raw argument text out.
+    """The compaction selector, as a seam: the visible document in, the model's
+    JSON reply text out.
 
-    One call and no parse, for `DecisionModel`'s reason: `_context_compact` checks
-    the arguments it receives.
+    One call and no parse here: the trim body parses the reply and treats an
+    unreadable one as a failed trim.
     """
 
     def __call__(
@@ -228,12 +183,12 @@ class Selector(Protocol):
 
 
 class Screener(Protocol):
-    """The recall screen, as a seam: the complete context in — the turns kept
-    in hand and the recalled turns together, in the kind's order — the screen
-    tool's raw argument text out.
+    """The recall screen, as a seam: the merged document in — the kept
+    messages and the recalled ones together, in the kind's order — the model's
+    JSON reply text out.
 
-    One call and no parse here, for `DecisionModel`'s reason: `_screen_into`
-    reads the reply and treats an unreadable one as a failed screen.
+    One call and no parse here: `_screen_into` reads the reply and treats an
+    unreadable one as a failed screen.
     """
 
     def __call__(
@@ -306,14 +261,12 @@ async def _ask_model(
     *,
     usage: str = "",
 ) -> str:
-    """The historical-turn decision, as the selected kind's raw arguments.
+    """The select decision, as the model's raw JSON reply text.
 
-    The forced tool is the one the model already knows — the same name, the
-    same description and the same schema it calls in a turn for the
-    `dual_granularity` kind.  `usage` is the context figure the instruction
-    prints — the same one the status bar and the selector read.  The call rules
-    are `_ask_material`'s, and the answer is unchecked: the kind's pipeline
-    checks it.
+    One decision call over the conversation's document; `usage` is the context
+    figure the instruction prints — the same one the status bar and the
+    selector read.  The call rules are `_ask_material`'s, and the answer is
+    unchecked: the kind's pipeline checks it.
     """
     return await _ask_material(
         config,
@@ -340,14 +293,11 @@ async def _ask_selector(
     *,
     usage: str = "",
 ) -> str:
-    """The live selector's forced tool call, over the view the caller annotated.
+    """The trim decision, as the model's raw JSON reply text.
 
-    **The ids are already on the messages.**  The live view writes each
-    addressable message's `[MESSAGE:{"id": …}]` annotation before the request —
-    the same view the turn's own model reads — so this call adds nothing.  The
-    kind shapes the forced tool and the instruction; `selectable` is the seam's
-    candidate set, handed to an injected selector so a test can script an answer
-    against it.
+    The kind shapes the document from the messages; `selectable` is the seam's
+    candidate set, handed to an injected selector so a test can script an
+    answer against it.
     """
     return await _ask_material(
         config,
@@ -371,14 +321,12 @@ async def _ask_screen(
     model: str,
     messages: list[dict[str, Any]],
 ) -> str:
-    """The recall screen's forced tool call, over the complete context.
+    """The recall screen decision, as the model's raw JSON reply text.
 
-    **The keep question over the assembled context**: the conversation sent is
-    the turns kept in hand and the recalled turns together, in the kind's
-    order, with their `[TURN:…]` footnotes, plus the current message — as the
-    kind shapes it (`_ask_material`).  The forced tool is the screen's own; its
-    call is consumed inside the rebuild and is never written into a
-    conversation.
+    **The keep question over the assembled context**: the document sent is the
+    kept messages and the recalled ones together, in the kind's order, as the
+    kind shapes it.  The call is consumed inside the rebuild and is never
+    written into a conversation.
     """
     return await _ask_material(
         config,
@@ -397,7 +345,7 @@ async def _watched_stream_call(client: Client, arguments: dict[str, Any]) -> Any
 
     **A stall, not a total clock.**  The deadline sits on the wait for the next
     progress chunk and every chunk restarts it — the rule
-    `slife.clients.model.MCPBackend._drain` states for a turn's own model call:
+    `slife.clients.model.MCPBackend._drain` states for a run's own model call:
     a slow-but-live answer is never cut, and a provider that has gone quiet for
     `work.stall` seconds is indistinguishable from one that has hung.  The
     progress handler exists only to feed that clock; its notifications stay on
@@ -457,10 +405,10 @@ async def _stream_chat(
     format for every provider that uses it.
 
     **No total timeout, but a stall watchdog.**  A slow-but-live answer is the
-    model service's business and only makes the turn late; a provider that sends
+    model service's business and only makes the run late; a provider that sends
     no chunk for `work.stall` is declared stalled (`StreamStallError`), the same
     rule the loop's own model call applies, so the caller's fail-open path
-    reports the reason instead of the turn hanging on the context RPC's clock.
+    reports the reason instead of the run hanging on the context RPC's clock.
 
     **An answer this build cannot read is refused, not read as a silent one.**
     FastMCP leaves `CallToolResult.data` as `None` whenever the far end sent no
@@ -489,7 +437,7 @@ async def _stream_chat(
             "agent": agent,
             "subagent": subagent,
             # The model server's usage line says whose call it served and what
-            # kind: reading the decision apart from the turn's own calls is the
+            # kind: reading the decision apart from the run's own calls is the
             # whole reason the word travels.
             "kind": kind,
             "tools": [],
@@ -537,7 +485,7 @@ def build_server(
     `embedder` and `ask` are injectable so the whole plugin — save, read, recall,
     restore, rebuild — can be exercised over the in-memory transport with no
     network at all.  In production the embedder is opened once against the
-    embeddings server, because a turn is written with its vector in one
+    embeddings server, because a run is written with its vector in one
     transaction and a store that cannot embed stores nothing; and `ask` is the
     real model call, opened once per model server.  `screen` is the recall
     screen's seam, injectable for the same reason.
@@ -608,32 +556,32 @@ def build_server(
 
     #: Files whose indexes have been brought up to date, once per process.  A
     #: file created after the startup pass is not re-synced: its own save writes
-    #: the vector for the turn it is saving, and the only thing a sync would add
-    #: is re-embedding turns that do not exist yet.
+    #: the vector for the run it is saving, and the only thing a sync would add
+    #: is re-embedding runs that do not exist yet.
     synced: set[Path] = set()
 
     #: **The check and the sync are one step per file.**  Two callers reaching
     #: a file created after the startup pass together would both run `indexed`
     #: — the membership check sits before a network-length await — and both
-    #: place vectors for the same turns: `turn_chunk` has no uniqueness on
-    #: `(turn_id, chunk_index)`, so the duplicates persist, consume KNN places
+    #: place vectors for the same runs: `message_chunk` has no uniqueness on
+    #: `(message_id, chunk_index)`, so the duplicates persist, consume KNN places
     #: and inflate the index's vector count.  A lock per path makes the second
     #: caller wait and then see the mark.
     syncing: dict[Path, asyncio.Lock] = {}
 
-    async def indexed(store: TurnStore, model: Embedder) -> None:
+    async def indexed(store: MessageStore, model: Embedder) -> None:
         """Bring one file up to date with `model`, or say why it cannot be."""
         await store.sync_indexes(model)
         status = store.index_status(model)
         if not status["ready"]:
             raise RuntimeError(
-                f"the turns at {store.path} cannot be searched semantically: "
+                f"the messages at {store.path} cannot be searched semantically: "
                 + "; ".join(status["problems"])
             )
         synced.add(store.path)
         logger.info("indexed %s (%s)", store.path, status)
 
-    async def sync_once(store: TurnStore) -> None:
+    async def sync_once(store: MessageStore) -> None:
         """Bring one file up to date once, whoever asks first (`syncing`)."""
         if store.path in synced:
             return
@@ -642,13 +590,13 @@ def build_server(
             if store.path not in synced:
                 await indexed(store, await embedding_of_call())
 
-    async def store_of(agent: str, subagent: str) -> TurnStore:
+    async def store_of(agent: str, subagent: str) -> MessageStore:
         """One conversation's store, with its indexes brought up to date."""
         store = await off_loop(store_for, agent, subagent)
         await sync_once(store)
         return store
 
-    async def read_store_of(agent: str, subagent: str) -> TurnStore | None:
+    async def read_store_of(agent: str, subagent: str) -> MessageStore | None:
         """As `store_of`, for a read: `None` when the conversation was never written.
 
         **A read must not create the conversation it is reading.**  See
@@ -820,11 +768,11 @@ def build_server(
             logger=logger,
         )
 
-    def _strict_records(store: Any, turn_ids: list[int]) -> list[Any]:
+    def _strict_records(store: Any, message_ids: list[int]) -> list[Any]:
         """Those rows, with a missing or damaged one as the tool's error."""
         try:
-            return store.turns_by_ids(turn_ids)
-        except (MissingTurns, UnreadableTurns) as exc:
+            return store.messages_by_ids(message_ids)
+        except (MissingMessages, UnreadableMessages) as exc:
             raise ToolError(str(exc)) from None
 
     @mcp.tool
@@ -843,67 +791,56 @@ def build_server(
         created_at: str | None = None,
         completed_at: str | None = None,
     ) -> dict[str, Any]:
-        """Persist one turn.
+        """Persist one run's context messages, one row per message.
 
-        A turn is one exchange: what the user said, and everything the agent did
-        about it — assistant messages, tool calls and their results — in the
-        order they happened.  Store it as it is; this is a record, not an
-        interpretation.
-
-        **The new turn joins the live context in the same transaction**, which is
-        why this answers with its id: the caller appends that id to the list it
-        is holding, and a caller that did not get one back would have to guess
-        what the store had just written.
+        Store the messages as they are; this is a record, not an interpretation.
+        **The new messages join the live context in the same transaction**,
+        which is why this answers with their ids: the caller appends those ids
+        and a caller that did not get them back would have to guess what the
+        store had just written.
 
         Args:
             agent: Whose memory.  With `subagent` it names the database file, so
                 conversations are isolated from each other by construction.
-            messages: The whole turn, as the agent loop returned it: the user's
-                message first, then every assistant message, tool call and
-                result.  Store it as it is.  What the user said is in there as
-                the first entry, and so is an attached image — which is the one
-                thing this does not keep: the bytes become a note saying they
-                were there, and the file is still named in the prompt.
+            messages: The messages the run appended, in order: the user input
+                delivered as the `_check_new_input` pair, every assistant
+                message, tool call and result, and the `_check_new_answer` pair
+                that ends it.
             subagent: Which of that agent's conversations; empty for its own.
-            token_count: What the turn cost, summed over every model call in it.
+            token_count: What the run cost, summed over every model call in it.
             context_tokens: The last model call's prompt plus completion — how
-                large the conversation had become, which is what the next
-                request resends.  A different question from `token_count`: one
-                is a bill, the other is what the context window has to hold.
+                large the conversation had become.  A different question from
+                `token_count`: one is a bill, the other is what the context
+                window has to hold.
             usage: The bill's breakdown — `prompt_tokens`, `completion_tokens`,
                 `cache_read`, `cache_creation` — as `Usage.to_wire()` spells it.
-                `token_count` is its total; this is what a cache-hit ratio is
-                computed from.  Omitted when the caller measured none.
             who_helped: The agent that answered.
             what_model: Which model answered, as `provider/model`.
-            channel: Where the turn came in from — `tui`, or a conversation id.
-                Empty when the caller has nothing to say about it.
-            summary: The summary a `turn_summarize` call wrote for this turn in
-                flight; the agent server captures it at the save point.
+            channel: Where the run's input came in from — `tui`, or a
+                channel's key.
+            summary: The summary a `message_summarize` call wrote for this run
+                in flight; the agent server captures it at the save point.
             tags: The tags from that call, comma-separated.
-            created_at: When the user pressed enter.  Defaults to now, which is
-                the same moment to within a hop for a caller on loopback.
-            completed_at: When the assistant finished.  Defaults to now.
+            created_at: When the run's input arrived.  Defaults to now.
+            completed_at: When the run ended.  Defaults to now.
 
         Returns:
-            `turn_id` of the stored turn, and the file it went into.
+            `message_ids` of the stored messages, in order, and the file they
+            went into.
         """
         store = await store_of(agent, subagent)
-        # **The new turn joins the live state in the save's transaction.**  The
-        # state belongs to the selected kind; the kind's runtime decodes the
-        # stored payload, appends the turn and encodes the next state.
         policy = current().messages_policy
         runtime = kind_runtime(policy)
 
-        def extend(payload: Any, turn_id: int, saved: list[dict[str, Any]]) -> Any:
+        def extend(payload: Any, message_ids: list[int], saved: list[dict[str, Any]]) -> Any:
             try:
                 state = runtime.decode_state(payload)
             except ValueError as exc:
                 raise ToolError(str(exc)) from None
-            runtime.on_turn_saved(state, turn_id, saved)
+            runtime.on_run_saved(state, message_ids)
             return runtime.encode_state(state)
 
-        turn_id = await store.save_turn(
+        message_ids = await store.save_messages(
             messages=messages,
             embedder=await embedding_of_call(),
             token_count=token_count,
@@ -918,8 +855,13 @@ def build_server(
             completed_at=completed_at,
             live=LiveAppend(extend=extend),
         )
-        logger.info("stored turn %s for %s", turn_id, describe((agent, subagent)))
-        return {"turn_id": turn_id, "database": str(store.path)}
+        logger.info(
+            "stored %d message(s) %s for %s",
+            len(message_ids),
+            message_ids[:3],
+            describe((agent, subagent)),
+        )
+        return {"message_ids": message_ids, "database": str(store.path)}
 
     def _caller(ctx: Context) -> tuple[str, str]:
         """Whose memory a model's call is about — read from the request.
@@ -956,27 +898,27 @@ def build_server(
     # This docstring is the model's description, so it says what the tool
     # answers and nothing about why it is shaped this way.  The two arguments
     # that reasoning belongs to, kept here instead: **a bound narrows what you
-    # see and never decides it** — a default window would hide turns with
+    # see and never decides it** — a default window would hide runs with
     # nothing saying they were hidden, which is the one thing a browse must not
     # do — and **there is no argument naming whose memory to read**, because a
     # model that could name one could read somebody else's.
     @mcp.tool(meta=FOR_THE_MODEL)
-    async def turn_list(
+    async def message_list(
         ctx: Context,
         since: str | None = None,
         until: str | None = None,
-        limit: int = DEFAULT_TURN_PAGE,
+        limit: int = DEFAULT_MESSAGE_PAGE,
         offset: int = 0,
     ) -> dict[str, Any]:
-        """Browse what was said before, newest first, one line per turn.
+        """Browse the conversation's messages before now, newest first, one line each.
 
-        Each line carries `turn_id`, when the turn was, and what was asked and
-        answered, both cut short; a damaged row says `unreadable: true` with
-        both halves empty. Read one whole with `turn_read`. Your own history:
-        no argument names whose memory to read.
+        Each line carries `message_id`, when the message was written, its `role`
+        and `kind`, and a short `preview`; a damaged row says `unreadable: true`
+        with an empty preview. Read one whole with `message_read`. Your own
+        history: no argument names whose memory to read.
 
         Args:
-            since: Lower bound on when the turn was written — an ISO date or
+            since: Lower bound on when the message was written — an ISO date or
                 datetime, or one of: today, yesterday, tomorrow, now,
                 last|this week|month|quarter|year, or '<N> day(s)|week(s)|month(s)|year(s) ago'.
                 Omit for no lower bound.
@@ -984,15 +926,15 @@ def build_server(
                 yesterday, tomorrow, now,
                 last|this week|month|quarter|year, or '<N> day(s)|week(s)|month(s)|year(s) ago'.
                 A date means the whole day. Omit for no upper bound.
-            limit: How many turns this page may hold. Omit for the default
+            limit: How many messages this page may hold. Omit for the default
                 page; zero or less means the same.
-            offset: How many turns to skip — that is how you page back.
+            offset: How many messages to skip — that is how you page back.
 
         Returns:
-            `entries` (`turn_id`, `created_at`, `user_message`, `assistant_message`,
-            `unreadable` per turn), `total`, `limit` and `offset`.
+            `entries` (`message_id`, `created_at`, `role`, `kind`, `channel`,
+            `preview`, `unreadable` per message), `total`, `limit` and `offset`.
         """
-        # `read_store_for` and not `store_of`: reading history needs the turn
+        # `read_store_for` and not `store_of`: reading history needs the run
         # table and nothing else, so it must not need an embedding model.  A
         # browse that failed because the embeddings endpoint was down would be
         # a read coupled to a write's dependency.  Nor may it create the file:
@@ -1008,12 +950,12 @@ def build_server(
         _checked_window(since, until)
         # The applied numbers are the answer's, so a caller pages by the size
         # this call actually used (`page_window`'s convention).
-        size, start = page_window(limit, offset, unset=DEFAULT_TURN_PAGE, cap=MAX_PAGE)
+        size, start = page_window(limit, offset, unset=DEFAULT_MESSAGE_PAGE, cap=MAX_PAGE)
         store = await off_loop(read_store_for, agent, subagent)
         if store is None:
             return {"entries": [], "total": 0, "limit": size, "offset": start}
         records, total = await off_loop(
-            store.turns, since=since, until=until, limit=size, offset=start
+            store.messages, since=since, until=until, limit=size, offset=start
         )
         return {
             "entries": [record.to_listing() for record in records],
@@ -1023,41 +965,33 @@ def build_server(
         }
 
     @mcp.tool(meta=FOR_THE_MODEL)
-    async def turn_read(ctx: Context, turn_id: int) -> dict[str, Any]:
-        """One turn in full, by the id `turn_list` gave you.
+    async def message_read(ctx: Context, message_id: int) -> dict[str, Any]:
+        """One message in full, by the id `message_list` gave you.
 
-        Everything it holds, in the order it happened: what was said, every
-        assistant message, the tool calls and their answers. Your own history,
-        like `turn_list` — an id resolves inside it and nowhere else.
+        The stored message — role, content, tool calls, tool call id — with its
+        `kind`, `summary`, `tags`, `created_at` and `channel`. Your own history,
+        like `message_list` — an id resolves inside it and nowhere else.
 
         Args:
-            turn_id: The turn to read, as `turn_list` reported it.
+            message_id: The message to read, as `message_list` reported it.
         """
         agent, subagent = _caller(ctx)
-        # `read_store_for`, for the reason `turn_list` gives: a read of one turn
-        # does not need the embedding model, only the table the turn is in — and
-        # a conversation that was never written has no turn to find.
         store = await off_loop(read_store_for, agent, subagent)
-        record = await off_loop(store.turn, turn_id) if store is not None else None
+        record = (
+            await off_loop(store.message, message_id) if store is not None else None
+        )
         if record is None:
-            raise ToolError(f"no turn {turn_id} in {describe((agent, subagent))}")
+            raise ToolError(f"no message {message_id} in {describe((agent, subagent))}")
         if record.body_unreadable:
-            # **Damage is not an empty turn.**  The row exists and its body does
-            # not; returning an empty message list would read as a turn that
-            # said nothing.  The id and the repair are the answer.
             raise ToolError(
-                f"the stored body of turn {turn_id} in "
-                f"{describe((agent, subagent))} cannot be read; repair the turn "
+                f"the stored body of message {message_id} in "
+                f"{describe((agent, subagent))} cannot be read; repair the message "
                 f"store (restore a backup, or delete it and start afresh)"
             )
         wire = record.to_wire()
         # **The bill fields answer the operator's question, not this reader's.**
-        # `token_count` was the sum of every model call the turn made, each
-        # carrying the conversation of its moment; `context_tokens` was that
-        # conversation's final size; `usage` is the price.  A reader of this
-        # turn acts on its content, and the result is bounded before it enters
-        # the conversation.  `who_helped` is the same name on every row of this
-        # file, so a read of that conversation gains nothing from it.
+        # A reader of this message acts on its content, and the result is
+        # bounded before it enters the conversation.
         wire.pop("token_count", None)
         wire.pop("context_tokens", None)
         wire.pop("who_helped", None)
@@ -1065,7 +999,7 @@ def build_server(
         return wire
 
     @mcp.tool(meta=FOR_THE_MODEL)
-    async def turn_search(
+    async def message_search(
         ctx: Context,
         keywords: list[str] | None = None,
         sentences: list[str] | None = None,
@@ -1074,29 +1008,30 @@ def build_server(
         limit: int = 10,
         exclude_context: bool = False,
     ) -> dict[str, Any]:
-        """Search your own history by what a turn was about, or by what it did.
+        """Search the conversation's messages by what one was about, or by what it did.
 
-        `keywords` are words and exact strings from what was asked, answered,
-        tools called and their results; `sentences` are what it was about.
-        Words and meaning combine; a turn found by both ranks first. Each hit is
-        the one line `turn_list` gives, plus `similarity` (the meaning score, or
-        `null` when only its words matched). Read one whole with `turn_read`.
+        `keywords` are words and exact strings from a message's content, tool
+        calls and results; `sentences` are what it was about. Words and meaning
+        combine; a message found by both ranks first. Each hit is the one line
+        `message_list` gives, plus `similarity` (the meaning score, or `null`
+        when only its words matched). Read one whole with `message_read`.
 
         **A hit need not contain the keywords.**  Meaning ranks the nearest
-        turns whether or not they carry them; there is no exact-only mode.
+        messages whether or not they carry them; there is no exact-only mode.
 
-        The whole log is searched by default, including turns the conversation
-        already runs on; `exclude_context` leaves those out. Give at least one
-        keyword or sentence; both empty is refused — `turn_list` is the browse.
+        The whole log is searched by default, including messages the live
+        context already holds; `exclude_context` leaves those out. Give at
+        least one keyword or sentence; both empty is refused — `message_list`
+        is the browse.
 
         Args:
             keywords: Words to look for — names, paths, an exact string. They
-                rank turns that carry them first, but they are not a filter:
+                rank messages that carry them first, but they are not a filter:
                 when `sentences` is empty the same words are also read by
-                meaning, so a hit may be a turn that does not contain them.
+                meaning, so a hit may be a message that does not contain them.
             sentences: What to recall, in your own words, one sentence per idea.
                 Read by meaning; another sentence is another chance to be found.
-            since: Lower bound on when the turn was written — an ISO date or
+            since: Lower bound on when the message was written — an ISO date or
                 datetime, or one of: today, yesterday, tomorrow, now,
                 last|this week|month|quarter|year, or '<N> day(s)|week(s)|month(s)|year(s) ago'.
                 Omit for no lower bound.
@@ -1105,26 +1040,26 @@ def build_server(
                 last|this week|month|quarter|year, or '<N> day(s)|week(s)|month(s)|year(s) ago'.
                 A date means the whole day. Omit for no upper bound.
             limit: How many hits this page may hold.
-            exclude_context: Leave the turns the conversation is already
-                running on out of the answer. False by default: a turn in the
-                context is still one you may want to read or name.
+            exclude_context: Leave the messages the live context already holds
+                out of the answer. False by default: a message in the context
+                is still one you may want to read or name.
 
         Returns:
-            The one search answer: `results` (`turn_id`, `created_at`, `user_message`,
-            `assistant_message`, `unreadable`, `similarity`), `best`, `confidence`
-            (`sure`, `weak`, `none`), `browsed` (always false here; `turn_list` is
-            the browse) and `limit`.
+            The one search answer: `results` (`message_id`, `created_at`, `role`,
+            `kind`, `channel`, `preview`, `unreadable`, `similarity`), `best`,
+            `confidence` (`sure`, `weak`, `none`), `browsed` (always false here;
+            `message_list` is the browse) and `limit`.
         """
         agent, subagent = _caller(ctx)
         words = [word for word in (keywords or []) if terms(word)]
         asked = [sentence.strip() for sentence in (sentences or []) if sentence.strip()]
         if not words and not asked:
             raise ToolError(
-                "turn_search needs something to look for — `keywords`, "
-                "`sentences`, or `turn_list` to browse the history without one."
+                "message_search needs something to look for — `keywords`, "
+                "`sentences`, or `message_list` to browse the history without one."
             )
         # **The window is the caller's input, so it is judged before the
-        # history is** — `turn_list`'s rule.  Reaching the store first would
+        # history is** — `message_list`'s rule.  Reaching the store first would
         # make a bad `since` wait behind an index sync and report that failure
         # instead of this refusal.
         _checked_window(since, until)
@@ -1140,7 +1075,7 @@ def build_server(
         query = " ".join(words)
         # The search runs on the caller's `keyword_weight`, the same vote the
         # rebuild's recall reads: one home, one weight between the legs.
-        # **The live list is the caller's choice, not the tool's rule.**  A turn
+        # **The live list is the caller's choice, not the tool's rule.**  A run
         # in the context is still history the model may want to read or name,
         # so it is included unless `exclude_context` asks otherwise; only the
         # rebuild's recall treats "in hand" as "not missing" (`_recall_into`).
@@ -1151,7 +1086,7 @@ def build_server(
             if stored is not None:
                 runtime = kind_runtime(policy_now)
                 try:
-                    live = runtime.state_turns(runtime.decode_state(stored))
+                    live = runtime.state_messages(runtime.decode_state(stored))
                 except ValueError as exc:
                     raise ToolError(str(exc)) from None
         ranked = (
@@ -1167,14 +1102,14 @@ def build_server(
             )
         )[: page_limit(limit)]
         records = {
-            record.turn_id: record
+            record.message_id: record
             for record in await off_loop(
-                _strict_records, store, [turn_id for turn_id, _ in ranked]
+                _strict_records, store, [message_id for message_id, _ in ranked]
             )
         }
         entries: list[dict[str, Any]] = []
-        for turn_id, similarity in ranked:
-            record = records.get(turn_id)
+        for message_id, similarity in ranked:
+            record = records.get(message_id)
             if record is None:
                 continue
             entry = record.to_listing()
@@ -1191,7 +1126,7 @@ def build_server(
             and await off_loop(
                 store.matched_words,
                 query,
-                [entry["turn_id"] for entry in entries],
+                [entry["message_id"] for entry in entries],
             )
         )
         return search_answer(
@@ -1201,60 +1136,59 @@ def build_server(
             limit=page_limit(limit),
         )
 
-    @mcp.tool(name=TURN_SUMMARIZE, meta=FOR_THE_MODEL)
-    async def turn_summarize(
+    @mcp.tool(name=MESSAGE_SUMMARIZE, meta=FOR_THE_MODEL)
+    async def message_summarize(
         ctx: Context,
-        turn_id: int | None = None,
+        message_id: int | None = None,
         summary: str | None = None,
         tags: str | None = None,
     ) -> dict[str, Any]:
-        """Write a summary and tags for a turn, so a keyword search can find it.
+        """Write a summary and tags for a message, so a keyword search can find it.
 
-        A summary is one or two sentences about what the turn was about; tags
+        A summary is one or two sentences about what the message was about; tags
         are comma-separated words. Either or both. They join what a search by
-        words reads, so the turn can be found by words it never said.
+        words reads, so the message can be found by words it never said.
 
-        Omit `turn_id` to annotate the turn being run: the annotation is
-        captured now and written when this turn is saved. With a `turn_id`, an
-        earlier turn is annotated at once.
+        Omit `message_id` to annotate the run being executed: the annotation is
+        captured now and written when this run is saved, on its answer message.
+        With a `message_id`, an earlier message is annotated at once.
 
         Args:
-            turn_id: The turn to annotate; omit for the turn being run.
-            summary: What the turn was about, in a sentence or two. Empty
+            message_id: The message to annotate; omit for the run being executed.
+            summary: What the message was about, in a sentence or two. Empty
                 clears the summary; omit to keep it.
             tags: Comma-separated words to file it under. Empty clears the
                 tags; omit to keep them.
 
         Returns:
-            `status` (`captured` for the running turn, `updated` for a written one)
-            and `turn_id` (`null` for a captured one).
+            `status` (`captured` for the running run, `updated` for a written
+            message) and `message_id` (`null` for a captured one).
         """
         agent, subagent = _caller(ctx)
-        # **`None` means "not named", `""` means "clear this field".**  The
-        # coercion to `""` made a tags-only call an explicit clear of the
-        # summary (and the reverse), because the store reads `None` as "keep
-        # what is there" — the documented rule the tool was erasing.
+        # **`None` means "not named", `""` means "clear this field".**
         summary = None if summary is None else summary.strip()
         tags = None if tags is None else tags.strip()
         if not summary and not tags:
-            raise ToolError(f"{TURN_SUMMARIZE} needs a summary and/or tags")
-        if turn_id is None:
+            raise ToolError(f"{MESSAGE_SUMMARIZE} needs a summary and/or tags")
+        if message_id is None:
             return {
                 "status": "captured",
-                "turn_id": None,
+                "message_id": None,
                 "message": (
-                    "annotation captured for the current turn — written when "
-                    "this turn is saved"
+                    "annotation captured for the current run — written when "
+                    "this run is saved"
                 ),
             }
         store = await off_loop(store_for, agent, subagent)
         changed = await off_loop(
-            store.update_summary, turn_id, summary=summary, tags=tags
+            store.update_summary, message_id, summary=summary, tags=tags
         )
         if not changed:
-            raise ToolError(f"no turn {turn_id} in {describe((agent, subagent))}")
-        logger.info("summarized turn %s for %s", turn_id, describe((agent, subagent)))
-        return {"status": "updated", "turn_id": turn_id}
+            raise ToolError(f"no message {message_id} in {describe((agent, subagent))}")
+        logger.info(
+            "summarized message %s for %s", message_id, describe((agent, subagent))
+        )
+        return {"status": "updated", "message_id": message_id}
 
     # --- the two decisions ---------------------------------------------------
     #
@@ -1268,17 +1202,17 @@ def build_server(
     def _configured_prompt_window(model: str) -> int:
         """The prompt budget the config gives *model*: window minus `max_tokens`.
 
-        **The fallback for a caller that names none.**  The turn-running
+        **The fallback for a caller that names none.**  The run-running
         callers pass the conversation's own budget (`prompt_window`), because
         that is the number the conversation was started on and an edit must not
-        reach a turn already running.  A direct RPC caller — a test, a tool —
+        reach a run already running.  A direct RPC caller — a test, a tool —
         has no conversation, and `0` asks this plugin to resolve the model's
         from the caller's home config.  The model entry states the window and
         the loader refuses an entry that does not, so this is a real number.
 
         **A model the config cannot resolve is a failure, not a zero.**  A
         window that cannot be *asked for* fails the rebuild — its tool result
-        is the sentence the model reads, and the turn keeps the context it had
+        is the sentence the model reads, and the run keeps the context it had
         — rather than leaving a recall to spend by retrieval width with no
         token cap (SDD Appendix C: a weaker path is not a substitute for a
         missing capability).
@@ -1287,16 +1221,16 @@ def build_server(
 
     @mcp.tool
     async def forget(agent: str, subagent: str = "") -> dict[str, Any]:
-        """Clear a conversation's live context, and keep every turn of it.
+        """Clear a conversation's live context, and keep every message of it.
 
         Called by the agent server's `reset`: dropping the in-memory loop alone
         is not clearing the conversation, because the next message under that
         key restores — so the stored state is replaced with the selected kind's
-        fresh state (no turns, no kept messages; the kind's codec stamps it).
+        fresh state (no kept messages).
 
-        **The turns are not deleted.**  They are the log, and the log is storage
-        rather than state: `turn_list` goes on finding all of them, and what
-        changed is only which of them this conversation is made of.
+        **The messages are not deleted.**  They are the log, and the log is
+        storage rather than state: `message_list` goes on finding all of them,
+        and what changed is only which of them this conversation is made of.
 
         **A conversation that was never written is answered, not created.**
         Opening a store makes its directory and file; a reset of a name that
@@ -1330,27 +1264,26 @@ def build_server(
         key — which is the moment a process that restarted, or a loop that was
         reaped for being idle, finds out it is continuing something.
 
-        The selected kind's runtime renders the stored value (`store_restore`);
-        the kind's codec decodes the opaque stored value, reading the other
-        shipped kind's state as its equivalent selection — so switching
-        `live_context.policy` (on restart) keeps the conversation.  A
-        conversation whose context has never been recorded gets its own
-        messages back unchanged, which is the honest answer for a key that is
-        genuinely new.
+        The selected kind's runtime renders the stored value (`store_restore`):
+        its codec decodes the opaque stored state and the kept message rows are
+        replayed from `messages.db`.  A conversation whose context has never
+        been recorded gets its own messages back unchanged, which is the honest
+        answer for a key that is genuinely new.
 
         Args:
             agent: Whose conversation.
-            messages: What the caller holds now — normally the system prompt
-                alone.  Its head is preserved as the first message of the answer.
+            messages: What the caller holds now — the fixed head (the system
+                prompt and the opening user message).  It is preserved in front
+                of the restored rows.
             subagent: Which of that agent's conversations; empty for its own.
 
         Returns:
             The kind's restore answer: `messages` (the rebuilt list), the
-            stored selection, `turns` (the stored rows themselves), and the
-            damage lists `missing` / `unreadable`.  **The damage is reported,
-            not dropped**: the live-context caller refuses a restore with either
-            list non-empty (`slife.libs.turn.runtime`), while the window's
-            transcript reader draws the rows it has and names the damage.
+            stored selection, `rows` (the stored record rows themselves), and
+            the damage lists `missing` / `unreadable`.  **The damage is
+            reported, not dropped**: the live-context caller refuses a restore
+            with either list non-empty, while the window's transcript reader
+            draws the rows it has and names the damage.
         """
         policy = current().messages_policy
         store = await read_store_of(agent, subagent)
@@ -1358,112 +1291,40 @@ def build_server(
         services = await services_for(agent=agent, subagent=subagent, store=store)
         return await kind_runtime(policy).store_restore(services, stored, messages)
 
-    async def helper_select_endpoint(
+    @mcp.tool
+    async def trim(
         agent: str,
         messages: list[dict[str, Any]],
+        state: dict[str, Any] | None = None,
+        hidden: list[str] | None = None,
+        carried: int = 0,
         subagent: str = "",
         model: str = "",
-        context_tokens: int = 0,
         prompt_window: int = 0,
+        context_tokens: int = 0,
     ) -> dict[str, Any]:
-        """Assemble the select tool's arguments for the harness's call.
+        """Run the selected kind's transient selection over the live view.
 
-        **Agent-invisible**: a `__`-prefixed helper the harness calls before its
-        automatic call, never a model tool.  One forced call to the kind's
-        select tool over the conversation; the answer is not parsed or checked
-        here.  `arguments` is the forced call's raw argument text (`""` when
-        `failure` is set) and `failure` is `""` for an answer, otherwise why the
-        LLM call did not produce one — the only failure a helper has.
+        The kind asks its decision inside the tool body, and this is the RPC
+        face of that decision: the live list, the live state and the run's
+        hidden set go in; the selection and the kind's report come back.
+        Nothing is persisted.
         """
         policy = current().messages_policy
+        store = await store_of(agent, subagent)
         if prompt_window <= 0:
             prompt_window = _configured_prompt_window(model)
         services = await services_for(
             agent=agent,
             subagent=subagent,
+            store=store,
             model=model,
             prompt_window=prompt_window,
             context_tokens=context_tokens,
         )
-        return await kind_runtime(policy).store_helper(
-            services, "select", messages, None
+        return await kind_runtime(policy).store_trim(
+            services, messages, state, list(hidden or []), carried
         )
-
-    async def helper_trim_endpoint(
-        agent: str,
-        messages: list[dict[str, Any]],
-        selectable: list[str],
-        prompt_window: int,
-        model: str = "",
-        subagent: str = "",
-        context_tokens: int = 0,
-    ) -> dict[str, Any]:
-        """Assemble the trim tool's arguments for the harness's call.
-
-        **Agent-invisible**, for the select helper's reason.  The ids are the
-        live view's, each message already carries its `[MESSAGE:{"id": …}]`,
-        and nothing is stored with them.  `messages` is the view — the list the
-        model will run on, not the turn's record — and `selectable` names the
-        ids that are candidates.
-        """
-        policy = current().messages_policy
-        services = await services_for(
-            agent=agent,
-            subagent=subagent,
-            model=model,
-            prompt_window=prompt_window,
-            context_tokens=context_tokens,
-        )
-        return await kind_runtime(policy).store_helper(
-            services, "trim", messages, list(selectable)
-        )
-
-    # The selected policy's endpoints are registered once, when the server is
-    # built, so switching `live_context.policy` takes a restart.
-    for _descriptor in config.messages_policy.tools():
-        if not _descriptor.helper:
-            continue
-        if _descriptor.role == "select":
-            mcp.tool(name=_descriptor.helper)(helper_select_endpoint)
-        elif _descriptor.role == "trim":
-            mcp.tool(name=_descriptor.helper)(helper_trim_endpoint)
-
-    if not tool_for(config.messages_policy, "trim").helper:
-
-        @mcp.tool
-        async def trim(
-            agent: str,
-            messages: list[dict[str, Any]],
-            state: dict[str, Any] | None = None,
-            hidden: list[str] | None = None,
-            carried: int = 0,
-            subagent: str = "",
-            model: str = "",
-            prompt_window: int = 0,
-            context_tokens: int = 0,
-        ) -> dict[str, Any]:
-            """Run the selected kind's transient selection over the live view.
-
-            The kind whose trim tool is parameterless asks its decision inside
-            the tool body, and this is the RPC face of that decision: the live
-            list, the live state and the turn's hidden set go in; the selection
-            and the kind's report come back.  Nothing is persisted.
-            """
-            policy = current().messages_policy
-            store = await store_of(agent, subagent)
-            if prompt_window <= 0:
-                prompt_window = _configured_prompt_window(model)
-            services = await services_for(
-                agent=agent,
-                subagent=subagent,
-                store=store,
-                model=model,
-                prompt_window=prompt_window,
-                context_tokens=context_tokens,
-            )
-            return await kind_runtime(policy).store_trim(
-                services, messages, state, list(hidden or []), carried
-            )
 
     @mcp.tool
     async def rebuild(
@@ -1476,14 +1337,13 @@ def build_server(
         publish: bool = True,
         context_tokens: int = 0,
         prompt_window: int = 0,
-        selection: Any = None,
     ) -> dict[str, Any]:
-        """Decide what this turn runs on: the selected kind's rebuild pipeline.
+        """Decide what this run's context is: the selected kind's rebuild pipeline.
 
-        Called from the harness tool, **after** the turn's message was
-        appended — at the first boundary, or mid-turn after a cut-in.  The
-        current turn has no id and is not in the live state; `carried` carries
-        it back verbatim, so the selection is the historical context only.
+        Called from the harness tool after the run's input was delivered — at
+        the first boundary, or mid-run after a cut-in.  The running run's
+        messages have no saved id yet; `carried` carries them back verbatim, so
+        the selection is the saved context only.
 
         **The pipeline is the kind's** (`store_rebuild`): the decision call,
         the recall funnel, the screen, the new live state and the answer's
@@ -1494,20 +1354,18 @@ def build_server(
         Args:
             agent: Whose conversation.
             messages: The conversation as the caller holds it.  This is what
-                the decision model reads — not a re-render of the stored turns,
-                which would be a second opinion about what is in hand.
+                the decision model reads — not a re-render of the stored
+                messages, which would be a second opinion about what is in hand.
             state: The caller's live state payload (the kind's encoded state);
                 None for a caller with no state yet.
             subagent: Which of that agent's conversations; empty for its own.
             model: Which model this conversation runs on, as `provider/model`.
-            carried: How many messages at the **end** of `messages` no turn in
-                the state accounts for; they are re-appended verbatim.
+            carried: How many messages at the **end** of `messages` are the
+                running run's unsaved messages; they are re-appended verbatim.
             publish: Whether the decision is written back to the conversation's
                 live state (`False` for an agent task's private clone).
             context_tokens: The last LLM call's size, for the decision's figure.
             prompt_window: The space a request's prompt has, in tokens.
-            selection: The selection to apply as it came, or None to let the
-                decision model choose (a direct RPC path).
         """
         policy = current().messages_policy
         store = await store_of(agent, subagent)
@@ -1524,7 +1382,7 @@ def build_server(
             context_tokens=context_tokens,
         )
         return await kind_runtime(policy).store_rebuild(
-            services, messages, state, carried, publish, selection
+            services, messages, state, carried, publish
         )
 
     return mcp
@@ -1537,7 +1395,7 @@ def main(argv: list[str] | None = None) -> int:
         config_key=CONFIG_KEY,
         build=lambda config: build_server(config, source=load_cached),
         logger=logger,
-        note=lambda _config: f"turns in {agents_dir()}",
+        note=lambda _config: f"messages in {agents_dir()}",
     )
 
 

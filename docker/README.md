@@ -83,13 +83,13 @@ The one-shot mode starts the whole stack, then acts as an A2A peer: it sends
 the prompt to the headless window as a `task_request`, waits for the model's
 own `task_response`, prints that terminal reply, and stops the stack. The probe
 is `slife.clients.a2a`; the entrypoint's one-shot calls `slife probe --prompt
-'…'`, and so can a shell in the image. Nothing reads the turn store: the answer
+'…'`, and so can a shell in the image. Nothing reads the run store: the answer
 is the task's terminal frame, and the window's progress frames are its own
 business. The answer is on stdout; the agent and task id are on stderr.
 
 `slife probe --channel agent-task` asks through an agent task, whose delivered
 `agent-task:<name>` message is the answer; `--channel tui` submits directly to
-the window as a person's typing, and the next turn that ends after it is the
+the window as a person's typing, and the next run that ends after it is the
 answer. The one-shot above runs the default A2A road.
 
 **The retry ladder is the readiness wait.** A window joins the mesh a moment
@@ -138,9 +138,9 @@ the container.
 - The full configuration names many external services (Serper, Tavily, AMap,
   Baidu, SiliconFlow, media providers, ...). Missing credentials are resolved
   lazily: the stack starts, and a tool that needs a key fails at the call. A
-  basic turn needs `DEEPSEEK_API_KEY` (the default chat provider) and
-  `SILICONFLOW_API_KEY` (the default embedding provider): every turn is
-  embedded before it is saved, so a missing embedding key fails the turn.
+  basic run needs `DEEPSEEK_API_KEY` (the default chat provider) and
+  `SILICONFLOW_API_KEY` (the default embedding provider): every run is
+  embedded before it is saved, so a missing embedding key fails the run.
 - The `slife` command in the image is the checkout's `.venv/bin/slife`; the
   installer's `uv run slife` is equivalent.
 - Every enabled `mcp:`/`rest-api:` source is **installed** at build time by
@@ -167,4 +167,4 @@ the container.
   behavior; pass real values through the environment.
 - This is the image the benchmark should run **inside** the task container
   (or build its task image from). The host-side bare adapter in
-  `slife2-bench` is not this path.
+  `slife-bench` is not this path.

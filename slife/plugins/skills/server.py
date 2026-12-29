@@ -94,7 +94,7 @@ SECTION = "skills"
 INSTRUCTIONS = (
     "The playbooks kept in this machine's skills folder, and the `skill_*` tools "
     "that author, install, change, remove and switch one. `skill_use` reads one; "
-    "`skill_draft` turns a workflow into a `SKILL.md` for `skill_set` or "
+    "`skill_draft` runs a workflow into a `SKILL.md` for `skill_set` or "
     "`skill_edit` to write; the catalogue rows a search finds are the same "
     "documents, so a skill can be found by what it is for without knowing its "
     "name."
@@ -173,7 +173,7 @@ def catalogue(entries: Mapping[str, SkillSettings]) -> list[dict[str, object]]:
         # file (see `skill_list`), so an `OSError` can only come from `document`
         # — the one call here that touches one, and the only failure a row is
         # expected to report.  A `try` wide enough to cover `readiness` would
-        # turn a failure nobody anticipated into a row that reads as unreadable.
+        # run a failure nobody anticipated into a row that reads as unreadable.
         try:
             text, status = skills.document(skill, note), "enabled"
         except OSError:
@@ -332,7 +332,7 @@ def register_tools(mcp: FastMCP, homes: Homes[Documents]) -> None:
         notes: list[str] | None = None,
         requires: SkillRequiresInput | None = None,
     ) -> dict[str, Any]:
-        """Draft a skill from a workflow: turn a procedure you just followed into a playbook.
+        """Draft a skill from a workflow: run a procedure you just followed into a playbook.
 
         Nothing is written. The answer is the `files` argument `skill_set` or
         `skill_edit` takes, so saving a workflow is: `skill_draft`, read the

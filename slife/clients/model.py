@@ -21,10 +21,10 @@ from typing import Any
 from fastmcp import Client
 
 import slife.helpers.timeouts as _T
+from slife.libs.agent.messages import Message, StreamChatResult, ToolSpec
 from slife.libs.model.base import Chunk, Stream
 from slife.libs.model.wire import decode_chunk
 from slife.libs.plugin.protocol import open_server, unreadable
-from slife.libs.turn.messages import Message, StreamChatResult, ToolSpec
 
 logger = logging.getLogger(__name__)
 
@@ -126,11 +126,11 @@ class MCPBackend:
                     "model": self._model,
                     "agent": self._key[0],
                     "subagent": self._key[1],
-                    # `turn` is this backend's one caller — the loop's own work,
+                    # `run` is this backend's one caller — the loop's own work,
                     # including a result the harness had to compact.  A call kept
                     # apart from it is the recall decision's, which reaches
                     # the model server through the context plugin.
-                    "kind": "turn",
+                    "kind": "run",
                     "messages": [m.to_wire() for m in messages],
                     "tools": [t.to_wire() for t in tools],
                 },
@@ -140,7 +140,7 @@ class MCPBackend:
             # empty one.**  FastMCP leaves `CallToolResult.data` as None
             # whenever the far end sent no structured content, and a mapping
             # missing a key `from_wire` requires is just as unreadable.  Either
-            # read as an empty answer ends the turn "successfully" with the
+            # read as an empty answer ends the run "successfully" with the
             # model's real reply discarded — the confident negative SDD
             # Appendix C forbids, on the one hop that does not go through
             # `tool_payload`.  The likely cause is a model server from another
@@ -181,11 +181,11 @@ class MCPBackend:
                     return
                 yield item
         finally:
-            # Reached on normal completion, on failure, or when the turn is
+            # Reached on normal completion, on failure, or when the run is
             # cancelled mid-stream.  Cancelling a finished task is a no-op.
             if not task.done():
                 task.cancel()
-            # A turn abandoned by cancellation is one nobody will await, and an
+            # A run abandoned by cancellation is one nobody will await, and an
             # exception retrieved by nobody is reported later as "never
             # retrieved" against whatever code happens to be running.  Retrieving
             # it here does not stop a caller that *does* await from seeing it --
@@ -218,7 +218,7 @@ async def open_backend(
 
     The client is returned alongside so the caller owns its lifetime — the agent
     server opens it once in its lifespan and keeps it for the process, because
-    reconnecting per turn would pay a handshake per step.
+    reconnecting per run would pay a handshake per step.
 
     `server_name` is the MCP name the server should be advertising.  Empty skips
     the identity check, which is what a caller that does not know it — a test,

@@ -42,6 +42,15 @@ import httpx2
 from fastmcp import Context, FastMCP
 
 from slife.helpers.text import encodable
+from slife.libs.agent.messages import (
+    Message,
+    StreamChatResult,
+    ToolCall,
+    ToolSpec,
+    Usage,
+    read_arguments,
+)
+from slife.libs.agent.tools import as_tool_text
 from slife.libs.host.config import (
     Config,
     ModelSettings,
@@ -54,15 +63,6 @@ from slife.libs.model.base import Chunk, Finish, ProviderEvent, Streamer, ToolCa
 from slife.libs.model.wire import coalesce_chunks, encode_chunk
 from slife.libs.plugin.protocol import house_server, serve_plugin
 from slife.libs.plugin.vocabulary import PROVIDER_REFUSED
-from slife.libs.turn.messages import (
-    Message,
-    StreamChatResult,
-    ToolCall,
-    ToolSpec,
-    Usage,
-    read_arguments,
-)
-from slife.libs.turn.tools import as_tool_text
 
 logger = logging.getLogger(__name__)
 
@@ -150,7 +150,7 @@ class ToolCallAccumulator:
         raised**.  `read_arguments` is the one reading: it gives the call an
         empty dict, the sentence saying why, and the fragment as it arrived —
         and `ToolRegistry.execute` reports that sentence to the model in place
-        of running the tool.  Raising instead would end the turn over one bad
+        of running the tool.  Raising instead would end the run over one bad
         call and tell the model nothing it could act on; running on `{}` would
         dispatch a tool on defaults the model never chose (SDD Appendix C: the
         call is not dispatched, and the error is its answer).
@@ -189,7 +189,7 @@ class _TurnBuilder:
     text_parts: list[str] = field(default_factory=list)
     #: Accumulated on the same terms as the text, and for the same reason: the
     #: reasoning chunks are forwarded to the progress stream to be *watched*, and
-    #: what the turn keeps is the completed message.  A consumer that reassembled
+    #: what the run keeps is the completed message.  A consumer that reassembled
     #: this from the display channel would be reading the record out of a stream
     #: that is allowed to drop fragments.
     thinking_parts: list[str] = field(default_factory=list)
@@ -351,21 +351,21 @@ async def stream_chat_impl(
     content chunk and before the chunk carrying `finish_reason`, a server
     restarted mid-answer, an SSE body closed early — and with nothing reading
     the difference this returned the partial text as the answer, with
-    `stop_reason: ""`, which `slife.libs.turn.loop` maps to "stop".  So a
-    truncated answer was appended to the history and shown as the turn's answer,
+    `stop_reason: ""`, which `slife.libs.agent.loop` maps to "stop".  So a
+    truncated answer was appended to the history and shown as the run's answer,
     and nothing anywhere said the provider had gone silent.
 
     All three wires do signal the end, which is what makes the question
     decidable: chat-completions sets `finish_reason` on its last chunk, Anthropic
     sends `message_delta` with a `stop_reason`, and the Responses API ends with
     `response.completed` or `response.incomplete` — each of which this module's
-    adapters turn into a `Finish`, the event that exists to carry exactly this
+    adapters run into a `Finish`, the event that exists to carry exactly this
     (`slife.libs.model.base`).  A stream with no `Finish` is therefore one that
-    was cut, and the turn fails rather than handing half an answer to a loop
+    was cut, and the run fails rather than handing half an answer to a loop
     that would record it as a whole one.
 
     **And the stream is closed on every way out, not only the normal one.**
-    An interrupted turn raises out of `ctx.report_progress` while the adapter
+    An interrupted run raises out of `ctx.report_progress` while the adapter
     is suspended at its `yield`, and an `async for` abandoned there leaves it
     suspended — holding the SDK's open response and the pool's lease — until
     the collector happens to reach it, with the provider still generating on
@@ -392,7 +392,7 @@ async def stream_chat_impl(
         reported += 1
         # A no-op when the client sent no progress token, which is the intended
         # behaviour: a caller that does not want a stream should not pay for
-        # one, and gets the same result at the end.  See `slife.libs.turn.events`.
+        # one, and gets the same result at the end.  See `slife.libs.agent.events`.
         await ctx.report_progress(reported, None, encode_chunk(chunk))
 
     coalescer = coalesce_chunks(report)
@@ -496,7 +496,7 @@ def content_parts(content: Any, wire: WireParts) -> list[dict[str, Any]]:
     """Neutral content — a string or neutral content parts — as one wire's parts.
 
     **One walk, every wire.**  The parts this build produces are the neutral
-    ones (`slife.libs.turn.attachments`), and each protocol renames them: a
+    ones (`slife.libs.agent.attachments`), and each protocol renames them: a
     text part is `text` or `input_text`, an image is `image` or `input_image`,
     a document is `document` or `input_file`, audio is `input_audio`.  The
     *rules* around the rename are not per-protocol — a part the wire cannot
@@ -604,13 +604,13 @@ def _image_url(raw: Any, wire: WireParts) -> str | None:
 
 
 def system_text(content: Any, wire: WireParts, field: str) -> str:
-    """A system turn's text, for a wire that takes the system prompt separately.
+    """A system run's text, for a wire that takes the system prompt separately.
 
     Both wires that build requests field by field have the same rule, and had a
-    copy each: the system prompt is a string parameter, so a system turn's
+    copy each: the system prompt is a string parameter, so a system run's
     content parts have no field to live in — the text in them is taken and the
     rest is *named*.  **It is taken, not dropped**: reading only `str` content
-    meant a system turn carrying blocks contributed nothing at all, with no
+    meant a system run carrying blocks contributed nothing at all, with no
     word anywhere, so a prompt the caller wrote left the request (SDD Appendix
     C).  `field` is the name this wire gives the parameter, because that is
     what the warning is about.
@@ -624,7 +624,7 @@ def system_text(content: Any, wire: WireParts, field: str) -> str:
     other = [str(part.get("type")) for part in parts if part.get("type") != wire.text]
     if other:
         logger.warning(
-            "%s: a system turn carries %s, which the %s has no field for — the "
+            "%s: a system run carries %s, which the %s has no field for — the "
             "text beside it is kept and these are left out",
             wire.server,
             ", ".join(other),
@@ -651,7 +651,7 @@ def render_tool_result(content: Any) -> str:
     a tool result, and a JSON rendering is a fact the model can read where the
     empty string was a fact hidden.
 
-    **The rendering itself is `slife.libs.turn.tools.as_tool_text`**, which is
+    **The rendering itself is `slife.libs.agent.tools.as_tool_text`**, which is
     where the same question is answered for a tool the loop runs and for one the
     hub serves.  This function is the third caller and keeps only its own half —
     the *result* of a tool call, whatever shape the caller sent, on its way into
@@ -919,7 +919,7 @@ def sdk_client_factory(
     **No call is ever repeated behind the caller's back.**  Both SDKs default
     to two retries, and a retried request may already have reached the
     provider — a second generation billed for one answer.  `max_retries=0`
-    makes a failed call fail the turn, and the caller retries deliberately
+    makes a failed call fail the run, and the caller retries deliberately
     (SDD §2.7); the embeddings server states the same policy for the one
     client it builds itself.
     """
@@ -985,7 +985,7 @@ def sdk_streamer(
             translate = translator()
             # **The response is closed on every way out of the loop.**  An
             # `async for` left by a thrown exception — the GeneratorExit of an
-            # interrupted turn reaching the yield below — does not close its
+            # interrupted run reaching the yield below — does not close its
             # iterator, and an open stream keeps the provider generating on a
             # connection nobody reads.  `close()` is the spelling both SDKs
             # have; `aclose` is OpenAI's alias for it.
@@ -1058,7 +1058,7 @@ def _transport_failure(exc: BaseException) -> bool:
     A transport exception carries no status code of its own, and saying so is
     the difference between "the provider refused the request" and "the provider
     never answered": the two need different next steps from the person reading
-    the turn.  `HTTPStatusError` is deliberately not in this family — a 4xx/5xx
+    the run.  `HTTPStatusError` is deliberately not in this family — a 4xx/5xx
     is the provider's answer, however unwelcome.
     """
     return any(isinstance(one, httpx2.RequestError) for one in _failure_chain(exc))
@@ -1078,7 +1078,7 @@ def refusal_status(exc: BaseException) -> int | None:
     a 5xx is the provider's own failure and a transport failure never reached
     it.  It is the one failure an attached image can cause and keep causing:
     the same request carries the same picture, so a refusal is refused again on
-    every later turn, which is why the agent's `repaired_error` drops the
+    every later run, which is why the agent's `repaired_error` drops the
     pictures for this failure and no other.
 
     The status is read from the exception chain, not its text: the SDKs'
@@ -1158,7 +1158,7 @@ def build_llm_server(*, name: str, streamer: Streamer) -> FastMCP:
                 for one agent's usage, can say *whose* call was served rather than
                 leaving every hop anonymous.
             subagent: Which of that agent's conversations, empty for its own.
-            kind: What sort of call this is — `turn` for the loop's own model
+            kind: What sort of call this is — `run` for the loop's own model
                 calls, `decision` for the recall decision, `compactor` for the
                 live-view selector, and `screen` for the recall screen.  The
                 last three are the calls that reach this server outside the
@@ -1230,9 +1230,9 @@ def build_llm_server(*, name: str, streamer: Streamer) -> FastMCP:
                 detail += "; the failure carries no HTTP status code"
             # **A `RuntimeError`, not a re-raise**: the MCP boundary wraps a
             # non-`ToolError` with its top-level words only, which is how the
-            # turn came to read `Connection error.` with the cause left behind.
+            # run came to read `Connection error.` with the cause left behind.
             # Composing the sentence here is what carries `RemoteProtocolError`
-            # (and the fact that no status exists) to the TUI and the turn log;
+            # (and the fact that no status exists) to the TUI and the run log;
             # `from exc` keeps the provider's own stack in the chained traceback.
             raise RuntimeError(f"{provider}/{model} failed: {detail}") from exc
         # **One line per model call, with the cache breakdown on it.**  The

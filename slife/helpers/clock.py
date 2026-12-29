@@ -1,7 +1,7 @@
 """The one clock.
 
 Everything slife writes down happens at a time, and those times have to be
-comparable — a turn's `created_at` against its `completed_at`, a daemon record
+comparable — a run's `created_at` against its `completed_at`, a daemon record
 against the claim that names it, a `created_at` range query against the index
 over that column.  Letting each writer spell the format out is how that quietly
 stops being true: a single `+00:00` or a microsecond precision among local

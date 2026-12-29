@@ -1,44 +1,26 @@
-"""Who a log line is about: the conversation a call is serving, and its turn.
+"""Who a log line is about: the conversation a call is serving, and its run.
 
 **A server here is one process for every conversation, and its log is one
 file.**  Without a name on the line, `tool_search failed` says nothing about
-which conversation paid for it, and a reader has to reconstruct the answer from
-timestamps across three processes — the gap the 2026-10 runs made obvious.  So
-the conversation is a *context*: set once where a call's arguments name it
-(`TraceMiddleware`, in `slife.libs.plugin.protocol`) and read by every record
-the formatter writes (`TraceFilter`), rather than an argument every log call has
-to remember to pass.
+which conversation paid for it.  So the conversation is a *context*: set once
+where a call's arguments name it (`TraceMiddleware`, in
+`slife.libs.plugin.protocol`) and read by every record the formatter writes
+(`TraceFilter`).
 
-**The turn is the other half of the same question.**  A conversation's turns are
-serialised within one process, but one turn crosses several — the context store,
-a model backend — and one conversation can be served by two processes at once
+**The run is the other half of the same question.**  A conversation runs one
+run at a time, but one run crosses several processes — the context store, a
+model backend — and one conversation can be served by two processes at once
 (the agent server and an agent task).  `agent/subagent` therefore cannot say
-which turn a line in a shared daemon's log belongs to.  A turn token is minted
-when the turn starts (`new_turn`, or `begin_turn` where its scope crosses a
-lock), carried on every hop's `_meta` (`slife.libs.plugin.audience.TURN`), read
-back by the receiving server's `TraceMiddleware`, and printed beside the
-conversation — so every process's lines for one turn share one value.
+which run a line in a shared daemon's log belongs to.  A run token is minted
+when the run starts (`new_run`, or `begin_run` where its scope crosses an
+await), carried on every hop's `_meta` (`slife.libs.plugin.audience.ROUND`),
+read back by the receiving server's `TraceMiddleware`, and printed beside the
+conversation.
 
 **Why a contextvar and not a parameter.**  The code that logs deepest —
-`slife.libs.turn.loop`, `slife.clients.gateway` — deliberately does not know
-which conversation it is serving (`AgentLoop`'s own docstring), and threading a
-name through every call would make it know.  `asyncio` copies the context into
-every task it starts, so a background call keeps the conversation that scheduled
-it; a `with` block ends the trace, and a cancellation unwinds it like any other
-context manager.
-
-**The conversation trace is a description, not an id**, and it never names a
-home.  A log line is read by a person looking at the transcript, and the home is
-where the files are rather than part of who the conversation is
-(`slife.libs.host.runtime.agent_key` states the same rule for a name).  The
-turn's own stored id is written on the turn lines that know it
-(`slife.plugins.agent.core`), not in this prefix: the id exists only after
-the turn has been recorded.
-
-**The turn token is an id, and that is the difference.**  It exists before the
-turn does — the store's rowid does not — so it is on every line the turn writes
-in every process, including the lines of a cancelled turn that never gets a row.
-`turn_done` carries both, which is where the token and the rowid join.
+`slife.libs.agent.loop`, `slife.clients.gateway` — deliberately does not know
+which conversation it is serving, and threading a name through every call
+would make it know.
 """
 
 from __future__ import annotations
@@ -55,10 +37,10 @@ _trace: contextvars.ContextVar[str] = contextvars.ContextVar(
     "slife_log_trace", default=""
 )
 
-#: The turn a call is serving, as an opaque token.  Empty outside a turn: the
+#: The run a call is serving, as an opaque token.  Empty outside a run: the
 #: same start-up, a poll loop, a call that names no conversation.
-_turn: contextvars.ContextVar[str] = contextvars.ContextVar(
-    "slife_log_turn", default=""
+_run: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "slife_log_run", default=""
 )
 
 
@@ -78,7 +60,7 @@ def tracing(agent: str, subagent: str = "") -> Generator[None]:
 
     **A call that names nobody leaves the trace alone.**  Not every tool serves
     a conversation — a clock, a search, a catalogue read — and clearing the trace
-    for one of them would lose the conversation of the turn that called it.  So
+    for one of them would lose the conversation of the run that called it.  So
     the empty case is a no-op rather than a reset.
     """
     if not agent:
@@ -92,50 +74,47 @@ def tracing(agent: str, subagent: str = "") -> Generator[None]:
 
 
 @contextlib.contextmanager
-def turning(token: str) -> Generator[None]:
-    """Put a turn token on every record written inside this block.
+def running(token: str) -> Generator[None]:
+    """Put a run token on every record written inside this block.
 
     **An empty token is a no-op**, for `tracing`'s reason: a call that names no
-    turn keeps whatever turn its caller is running, and clearing it would lose
-    the turn of the hop that made the call.
+    run keeps whatever run its caller is executing, and clearing it would lose
+    the run of the hop that made the call.
     """
     if not token:
         yield
         return
-    handle = _turn.set(token)
+    handle = _run.set(token)
     try:
         yield
     finally:
-        _turn.reset(handle)
+        _run.reset(handle)
 
 
-def new_turn() -> str:
-    """A fresh turn token, minted where a turn starts.
+def new_run() -> str:
+    """A fresh run token, minted where a run starts.
 
-    **Opaque and minted rather than the store's rowid**, because the rowid does
-    not exist until the turn is recorded — and a cancelled turn often never gets
-    one.  The token exists from the turn's first step, which is what lets a line
-    written in another process be joined to the turn that caused it.
+    **Opaque and minted rather than a store id**, because no row id exists
+    until the run is recorded — and a cancelled run often never gets one.  The
+    token exists from the run's first step, which is what lets a line written
+    in another process be joined to the run that caused it.
     """
     return uuid.uuid4().hex
 
 
-def begin_turn() -> tuple[str, contextvars.Token[str]]:
+def begin_run() -> tuple[str, contextvars.Token[str]]:
     """Mint a token and put it on the records written from here.
 
-    **The pair form of `turning`**, for the agent server: its turn starts inside
-    `Loop.lock` and is closed after the `turn_done` line, which is written
-    outside that block.  A `with` block would have to wrap the whole of
-    `send_message` and indent it; a handle can cross the boundary.  `end_turn`
-    is the reset.
+    **The pair form of `running`**, for the agent server: its run is closed
+    after the `run_done` line.  `end_run` is the reset.
     """
-    token = new_turn()
-    return token, _turn.set(token)
+    token = new_run()
+    return token, _run.set(token)
 
 
-def end_turn(handle: contextvars.Token[str]) -> None:
-    """Undo `begin_turn`, restoring the turn that was there before."""
-    _turn.reset(handle)
+def end_run(handle: contextvars.Token[str]) -> None:
+    """Undo `begin_run`, restoring the run that was there before."""
+    _run.reset(handle)
 
 
 def current() -> str:
@@ -143,13 +122,13 @@ def current() -> str:
     return _trace.get()
 
 
-def current_turn() -> str:
-    """The turn being served, or `""` outside one."""
-    return _turn.get()
+def current_run() -> str:
+    """The run being served, or `""` outside one."""
+    return _run.get()
 
 
 class TraceFilter(logging.Filter):
-    """Put the ambient conversation and turn on every record, for the formatter.
+    """Put the ambient conversation and run on every record, for the formatter.
 
     A filter rather than a `LoggerAdapter`, because the loggers that matter are
     module-level and shared: an adapter would have to be threaded through every
@@ -159,18 +138,18 @@ class TraceFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         trace = _trace.get()
-        turn = _turn.get()
+        run = _run.get()
         # Leading space so the formatter's own separator is unchanged when there
         # is no conversation: `slife.db: ...` stays as it was.
-        if trace and turn:
-            record.slife_trace = f" [{trace} turn={turn}]"
+        if trace and run:
+            record.slife_trace = f" [{trace} run={run}]"
         elif trace:
             record.slife_trace = f" [{trace}]"
-        elif turn:
-            # A call may carry a turn without a conversation — a model backend
-            # whose caller named no key.  The turn is still worth printing:
-            # hiding it would make one turn's lines the only unjoinable ones.
-            record.slife_trace = f" [turn={turn}]"
+        elif run:
+            # A call may carry a run without a conversation — a model backend
+            # whose caller named no key.  The run is still worth printing:
+            # hiding it would make one run's lines the only unjoinable ones.
+            record.slife_trace = f" [run={run}]"
         else:
             record.slife_trace = ""
         return True

@@ -1324,10 +1324,10 @@ messages:
       keep_head_dump:
         kind: keep_head_dump
   live_context:
-    policy: dual_granularity
+    policy: message_granularity
     policies:
-      dual_granularity:
-        kind: dual_granularity
+      message_granularity:
+        kind: message_granularity
 """
 
 

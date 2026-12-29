@@ -50,7 +50,7 @@ dependencies = [
     # a payload still arriving no longer trips the keepalive.  Both apply to
     # the mesh's long-lived connections.
     "paho-mqtt>=2.2.0",
-    # The vocabulary ships in slife/libs/turn/tiktoken_cache; a failure to
+    # The vocabulary ships in slife/libs/agent/tiktoken_cache; a failure to
     # read it degrades to the script measure.
     "tiktoken>=0.14.0",
     "griffelib>=2.0.0",

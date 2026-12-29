@@ -3,8 +3,9 @@
 The kind's pipeline runs through the context plugin in
 `tests/plugins/context/test_message_granularity.py`; these pin the pure parts
 the plan names: the bounded document and its paging (including a huge single
-turn shrunk then split), the legality closure (exchanges, openings, fixed
-rows), the budget trim's determinism, the keep-list parse, and the state codec.
+message split into numbered parts), the legality closure (exchanges whole and
+fixed rows), the budget trim's determinism, the keep-list parse, and the state
+codec.
 """
 
 from __future__ import annotations
@@ -16,7 +17,9 @@ from typing import Any
 
 import pytest
 
-from slife.libs.live_context.contract import AgentContext, ToolRefusal
+from slife.libs.agent.messages import Message
+from slife.libs.agent.tokens import estimate_message_tokens, estimate_text_tokens
+from slife.libs.live_context.contract import AgentContext, DecisionMaterial, ToolRefusal
 from slife.libs.live_context.kinds.message_granularity import (
     MESSAGE_GRANULARITY,
     MessageGranularityPolicy,
@@ -31,7 +34,7 @@ from slife.libs.live_context.kinds.message_granularity.document import (
     pack_pages,
     render_document,
     render_row,
-    rows_for_turn,
+    row_of,
     rows_from_wire,
     rows_of_view,
 )
@@ -51,78 +54,45 @@ from slife.libs.live_context.kinds.message_granularity.selection import (
     trim_to_budget,
 )
 from slife.libs.live_context.registry import kind_runtime
-from slife.libs.turn.messages import Message
-from slife.libs.turn.tokens import estimate_message_tokens, estimate_text_tokens
 
 pytestmark = pytest.mark.unit
 
 
-def _turn(turn_id: int, *messages: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "turn_id": turn_id,
-        "created_at": "2026-12-25T10:00:00+08:00",
-        "completed_at": "2026-12-25T10:00:01+08:00",
-        "channel": "tui",
-        "messages": list(messages),
-    }
-
-
-def _exchange(question: str, answer: str) -> list[dict[str, Any]]:
-    return [
-        {"role": "user", "content": question},
-        {"role": "assistant", "content": answer},
-    ]
+def _saved(message_id: int, role: str, content: Any = None, **extra: Any) -> Row:
+    return row_of(str(message_id), {"role": role, "content": content, **extra})
 
 
 def _rows() -> list[Row]:
-    """Two saved turns and a running turn with an exchange in each."""
+    """Six saved messages: two plain exchanges and a tool exchange."""
     return [
-        *rows_for_turn(
-            1,
-            [
-                {"role": "user", "content": "first question"},
-                {"role": "assistant", "content": "first answer"},
-            ],
-        ),
-        *rows_for_turn(
-            2,
-            [
-                {"role": "user", "content": "second question"},
+        _saved(1, "user", "first question"),
+        _saved(2, "assistant", "first answer"),
+        _saved(3, "user", "second question"),
+        _saved(
+            4,
+            "assistant",
+            None,
+            tool_calls=[
                 {
-                    "role": "assistant",
-                    "content": None,
-                    "tool_calls": [
-                        {
-                            "id": "c1",
-                            "type": "function",
-                            "function": {"name": "search", "arguments": '{"q": "x"}'},
-                        }
-                    ],
-                },
-                {"role": "tool", "tool_call_id": "c1", "content": "result one"},
-                {"role": "assistant", "content": "second answer"},
+                    "id": "c1",
+                    "type": "function",
+                    "function": {"name": "search", "arguments": '{"q": "x"}'},
+                }
             ],
         ),
-        *rows_from_wire(
-            [
-                {"role": "system", "content": "You are jack."},
-                {
-                    "_mid": "1.0",
-                    "role": "user",
-                    "content": "first question",
-                },
-            ],
-            carried=None,
-        ),
+        _saved(5, "tool", "result one", tool_call_id="c1"),
+        _saved(6, "assistant", "second answer"),
     ]
 
 
 def _with_cur() -> list[Row]:
+    """Saved messages 2..5 (a tool exchange included) and a running run's tail."""
     live = [
         {"role": "system", "content": "You are jack."},
-        {"_mid": "2.0", "role": "user", "content": "saved question"},
+        {"role": "user", "content": "protocol"},
+        {"_mid": "2", "role": "user", "content": "saved question"},
         {
-            "_mid": "2.1",
+            "_mid": "3",
             "role": "assistant",
             "content": None,
             "tool_calls": [
@@ -134,12 +104,12 @@ def _with_cur() -> list[Row]:
             ],
         },
         {
-            "_mid": "2.2",
+            "_mid": "4",
             "role": "tool",
             "tool_call_id": "c0",
             "content": "saved result",
         },
-        {"_mid": "2.3", "role": "assistant", "content": "saved answer"},
+        {"_mid": "5", "role": "assistant", "content": "saved answer"},
         {"role": "user", "content": "now"},
         {
             "role": "assistant",
@@ -158,31 +128,43 @@ def _with_cur() -> list[Row]:
     return rows_from_wire(live, carried=4)
 
 
+HEAD = [
+    {"role": "system", "content": "You are jack."},
+    {"role": "user", "content": "protocol"},
+]
+
+
 # ── the document ─────────────────────────────────────────────────────────────
 
 
-def test_the_header_names_the_running_turn_and_its_fixed_rows() -> None:
-    """The header names the running turn's fixed rows; the rows carry its state."""
+def test_the_header_names_the_fixed_head_and_the_in_hand_counts() -> None:
+    """The header names the fixed head and the in-hand saved/running counts."""
     rows = _with_cur()
     header = header_text(
-        head={"role": "system", "content": "You are jack."},
+        head=HEAD,
         rows=rows,
         budget_line="budget line",
         usage="12,345 (1.2%)",
     )
-    assert "RUNNING TURN: not saved yet" in header
-    assert "fixed opening cur.0 and fixed frontier cur.3 are always kept" in header
-    assert "IN-HAND TURNS:" in header
+    assert (
+        "FIXED HEAD (the conversation's system prompt and opening user message):"
+        in header
+    )
+    assert "[system] You are jack." in header
+    assert "[user] protocol" in header
+    assert "CONTEXT: last measured call 12,345 (1.2%). budget line" in header
+    assert "IN-HAND MESSAGES: 4 saved message(s)" in header
+    assert "current run: 4 message(s)" in header
+    assert "(current run messages are always kept)." in header
 
 
-def test_the_rebuild_report_keeps_turns_and_messages_apart() -> None:
-    """Each count names its unit: saved vs running, turns vs messages."""
+def test_the_rebuild_report_keeps_saved_and_running_messages_apart() -> None:
+    """Each count names its unit: saved vs running messages."""
     report = rebuild_report(
         RebuildReport(
             kept=0,
             in_hand=6,
             running=1,
-            recalled_turns=3,
             recalled_messages=73,
             outside=225,
             final_keep=1,
@@ -192,7 +174,7 @@ def test_the_rebuild_report_keeps_turns_and_messages_apart() -> None:
     )
     assert report == (
         "kept 0/6 message(s) in hand (+1 running fixed), "
-        "recalled 3/225 turn(s) (73 message(s)), screen dropped 73 message(s), "
+        "recalled 73 message(s) from 225 outside, screen dropped 73 message(s), "
         "final keep 1 message(s), estimated message tokens ~1,909 (0.3%)."
     )
 
@@ -201,20 +183,21 @@ def test_a_row_carries_the_full_message_text_and_metadata() -> None:
     """One JSON line per message; the row carries the whole message text."""
     messages = [
         Message(role="system", content="You are jack."),
-        Message(role="user", content="old", mid="7.0"),
+        Message(role="user", content="protocol"),
+        Message(role="user", content="old", mid="7"),
         Message(
             role="assistant",
             content=None,
             tool_calls=[],
             thinking="a long thought " * 200,
-            mid="7.1",
+            mid="8",
         ),
-        Message(role="tool", content="r" * 5000, tool_call_id="c1", mid="7.2"),
-        Message(role="assistant", content="the answer", mid="7.3"),
+        Message(role="tool", content="r" * 5000, tool_call_id="c1", mid="9"),
+        Message(role="assistant", content="the answer", mid="10"),
         Message(role="user", content="now"),
     ]
-    rows = rows_of_view(messages)
-    assert [row.id for row in rows] == ["7.0", "7.1", "7.2", "7.3", "cur.0"]
+    rows = rows_of_view(messages, opening=2)
+    assert [row.id for row in rows] == ["7", "8", "9", "10", "cur.0"]
     assert [row.kind for row in rows] == [
         "user",
         "thinking",
@@ -223,11 +206,11 @@ def test_a_row_carries_the_full_message_text_and_metadata() -> None:
         "user",
     ]
     assert all(row.tokens > 0 for row in rows)
-    assert rows[-1].fixed is True, "the running opening is fixed"
+    assert rows[-1].fixed is True, "the running frontier is fixed"
 
     doc = render_document(
         header_text(
-            head={"role": "system", "content": "You are jack."},
+            head=HEAD,
             rows=rows,
             budget_line="budget line",
             usage="12,345 (1.2%)",
@@ -243,7 +226,7 @@ def test_a_row_carries_the_full_message_text_and_metadata() -> None:
         )
     )
     parsed = [json.loads(line) for line in lines[marker + 1 :]]
-    assert [row["id"] for row in parsed] == ["7.0", "7.1", "7.2", "7.3", "cur.0"]
+    assert [row["id"] for row in parsed] == ["7", "8", "9", "10", "cur.0"]
     assert set(parsed[0]) >= {"id", "role", "kind", "tokens", "text"}
     assert parsed[0]["role"] == "user"
     assert parsed[1]["kind"] == "thinking"
@@ -283,19 +266,66 @@ def test_message_text_and_kind_agree_on_prose_thinking_and_tool_calls() -> None:
     assert message_text(only_thinking) == "hmm"
 
 
-def test_the_decision_page_budget_charges_the_header_once() -> None:
-    from slife.libs.live_context.contract import DecisionMaterial
+def test_harness_pairs_classify_as_user_and_answer() -> None:
+    """A harness call id carries the tool name; its result is the user or answer."""
+    user_call = {
+        "id": "_harness_check_new_input_1a",
+        "type": "function",
+        "function": {"name": "_check_new_input", "arguments": "{}"},
+    }
+    answer_call = {
+        "id": "_harness_check_new_answer_2b",
+        "type": "function",
+        "function": {"name": "_check_new_answer", "arguments": "{}"},
+    }
+    rows = [
+        row_of(
+            "1",
+            {"role": "assistant", "content": None, "tool_calls": [user_call]},
+        ),
+        row_of(
+            "2",
+            {
+                "role": "tool",
+                "content": "hi there",
+                "tool_call_id": user_call["id"],
+            },
+        ),
+        row_of(
+            "3",
+            {"role": "assistant", "content": None, "tool_calls": [answer_call]},
+        ),
+        row_of(
+            "4",
+            {
+                "role": "tool",
+                "content": "done",
+                "tool_call_id": answer_call["id"],
+            },
+        ),
+        # A model's own call to the same tool has its own id: an ordinary result.
+        row_of(
+            "5",
+            {"role": "tool", "content": "x", "tool_call_id": "call_abc"},
+        ),
+    ]
+    assert [row.kind for row in rows] == [
+        "tool_call",
+        "user",
+        "tool_call",
+        "answer",
+        "result",
+    ]
 
+
+def test_the_decision_page_budget_charges_the_header_once() -> None:
     runtime = kind_runtime(MESSAGE_GRANULARITY)
-    rows = rows_for_turn(
-        1,
-        [
-            {"role": "user", "content": "q " * 100},
-            {"role": "assistant", "content": "a " * 100},
-        ],
-    )
+    rows = [
+        row_of("1", {"role": "user", "content": "q " * 100}),
+        row_of("2", {"role": "assistant", "content": "a " * 100}),
+    ]
     header = header_text(
-        head={"role": "system", "content": "sys " * 1000},
+        head=[{"role": "system", "content": "sys " * 1000}],
         rows=rows,
         budget_line="budget line",
         usage="",
@@ -321,14 +351,14 @@ def test_the_document_carries_full_content_size() -> None:
     """A large message's whole text is in the document, not a bounded preview."""
     small = rows_from_wire(
         [
-            {"role": "user", "content": "x" * 1000},
-            {"role": "assistant", "content": "y" * 1000},
+            {"_mid": "1", "role": "user", "content": "x" * 1000},
+            {"_mid": "2", "role": "assistant", "content": "y" * 1000},
         ]
     )
     large = rows_from_wire(
         [
-            {"role": "user", "content": "x" * 100_000},
-            {"role": "assistant", "content": "y" * 100_000},
+            {"_mid": "1", "role": "user", "content": "x" * 100_000},
+            {"_mid": "2", "role": "assistant", "content": "y" * 100_000},
         ]
     )
     header = "HEADER\n"
@@ -342,23 +372,37 @@ def test_the_document_carries_full_content_size() -> None:
 def test_rows_from_wire_addresses_the_carried_tail_as_cur() -> None:
     messages = [
         {"role": "system", "content": "sys"},
-        {"_mid": "3.0", "role": "user", "content": "old"},
-        {"_mid": "3.1", "role": "assistant", "content": "old answer"},
+        {"role": "user", "content": "protocol"},
+        {"_mid": "3", "role": "user", "content": "old"},
+        {"_mid": "4", "role": "assistant", "content": "old answer"},
         {"role": "user", "content": "now"},
         {"role": "tool", "content": "result", "tool_call_id": "c1"},
     ]
     rows = rows_from_wire(messages, carried=2)
-    assert [row.id for row in rows] == ["3.0", "3.1", "cur.0", "cur.1"]
+    assert [row.id for row in rows] == ["3", "4", "cur.0", "cur.1"]
+    assert "cur.1" in fixed_ids(rows), "the frontier is fixed"
+
+
+def test_rows_from_wire_fixes_the_running_opening_when_it_leads() -> None:
+    """With no saved rows ahead of it, `cur.0` is the first row and is fixed."""
+    live = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "protocol"},
+        {"role": "user", "content": "now"},
+        {"role": "assistant", "content": "done"},
+    ]
+    rows = rows_from_wire(live, carried=2)
+    assert [row.id for row in rows] == ["cur.0", "cur.1"]
     assert [row.id for row in rows if row.fixed] == ["cur.0", "cur.1"]
 
 
 # ── paging ───────────────────────────────────────────────────────────────────
 
 
-def test_pages_pack_whole_turns_and_only_the_running_page_asks_recall() -> None:
+def test_pages_pack_messages_and_only_the_running_page_asks_recall() -> None:
     rows = _with_cur()
     header = header_text(
-        head={"role": "system", "content": "You are jack."},
+        head=HEAD,
         rows=rows,
         budget_line="budget line",
         usage="",
@@ -369,31 +413,28 @@ def test_pages_pack_whole_turns_and_only_the_running_page_asks_recall() -> None:
         page_budget=60,
         ask_recall=True,
     )
-    assert len(pages) >= 2, "a tight budget splits the turns"
-    # Every page repeats the header and the in-hand turn index.
+    assert len(pages) >= 2, "a tight budget splits the messages"
+    # Every page repeats the header and the in-hand counts.
     for page in pages:
-        assert "IN-HAND TURNS:" in page.document
-        assert "FIXED SYSTEM PROMPT" in page.document
+        assert "IN-HAND MESSAGES:" in page.document
+        assert "FIXED HEAD" in page.document
     # Union of page rows covers every input row.
     seen = {row.id for page in pages for row in page.rows}
     assert seen == {row.id for row in rows}
-    # Exactly one page asks the recall condition: the running turn's page.
+    # Exactly one page asks the recall condition: the running row's page.
     marked = [page for page in pages if page.recall]
     assert len(marked) == 1
-    assert any(row.turn == "cur" for row in marked[0].rows)
+    assert any(row.id.startswith("cur.") for row in marked[0].rows)
 
 
-def test_a_turn_over_the_page_budget_splits_at_message_boundaries() -> None:
-    """A turn over one page splits by message, each page within the budget."""
-    rows = rows_for_turn(
-        1,
-        [
-            {"role": "user", "content": "q " + "word " * 400},
-            {"role": "assistant", "content": "a " + "word " * 400},
-            {"role": "user", "content": "q2 " + "word " * 400},
-            {"role": "assistant", "content": "a2 " + "word " * 400},
-        ],
-    )
+def test_messages_over_the_page_budget_split_at_message_boundaries() -> None:
+    """Rows over one page split by message, each page within the budget."""
+    rows = [
+        row_of("1", {"role": "user", "content": "q " + "word " * 400}),
+        row_of("2", {"role": "assistant", "content": "a " + "word " * 400}),
+        row_of("3", {"role": "user", "content": "q2 " + "word " * 400}),
+        row_of("4", {"role": "assistant", "content": "a2 " + "word " * 400}),
+    ]
     header = "HEADER\n"
     one_row = estimate_text_tokens(render_document(header, rows[:1]))
     pages = pack_pages(
@@ -402,22 +443,19 @@ def test_a_turn_over_the_page_budget_splits_at_message_boundaries() -> None:
         page_budget=one_row + 30,
         ask_recall=False,
     )
-    assert len(pages) >= 2, "the turn split at message boundaries"
+    assert len(pages) >= 2, "the rows split at message boundaries"
     seen = [row.id for page in pages for row in page.rows]
-    assert seen == ["1.0", "1.1", "1.2", "1.3"], "every message once, in order"
+    assert seen == ["1", "2", "3", "4"], "every message once, in order"
     assert all(estimate_text_tokens(page.document) <= one_row + 60 for page in pages)
 
 
 def test_a_single_message_over_the_page_budget_splits_into_numbered_parts() -> None:
     """One over-budget message is paged in full text parts sharing its id."""
     content = "a" * 5000
-    rows = rows_for_turn(
-        1,
-        [
-            {"role": "user", "content": "short"},
-            {"role": "tool", "content": content, "tool_call_id": "c1"},
-        ],
-    )
+    rows = [
+        row_of("1", {"role": "user", "content": "short"}),
+        row_of("2", {"role": "tool", "content": content, "tool_call_id": "c1"}),
+    ]
     header = "HEADER\n"
     pages = pack_pages(rows, header=header, page_budget=120, ask_recall=False)
     assert len(pages) >= 2, "the long message split into several pages"
@@ -427,7 +465,7 @@ def test_a_single_message_over_the_page_budget_splits_into_numbered_parts() -> N
         for line in page.document.splitlines()
         if line.startswith('{"id"')
     ]
-    long_parts = [row for row in parsed if row["id"] == "1.1"]
+    long_parts = [row for row in parsed if row["id"] == "2"]
     assert len(long_parts) >= 2
     assert all("part" in row for row in long_parts)
     assert "".join(row["text"] for row in long_parts) == content
@@ -440,21 +478,36 @@ def test_a_single_message_over_the_page_budget_splits_into_numbered_parts() -> N
 # ── closure ──────────────────────────────────────────────────────────────────
 
 
-def test_closure_keeps_exchanges_whole_and_every_turns_opening() -> None:
+def test_closure_keeps_exchanges_whole_and_fixed_rows() -> None:
     rows = _with_cur()
-    # A kept tool call pulls its exchange whole; the turn's opening follows.
-    assert close(rows, {"2.1"}) == {"2.0", "2.1", "2.2"}
-    assert close(rows, {"2.2"}) == {"2.0", "2.1", "2.2"}
-    # A kept plain message keeps its turn's opening only.
-    assert close(rows, {"2.3"}) == {"2.0", "2.3"}
-    # The running turn's exchange is whole, and its opening comes with it.
-    assert close(rows, {"cur.1"}) == {"cur.0", "cur.1", "cur.2"}
-    # Fixed rows are always kept, whatever the answer names.
+    # A kept tool call or result pulls its exchange whole.
+    assert close(rows, {"3"}) == {"3", "4"}
+    assert close(rows, {"4"}) == {"3", "4"}
+    # A plain message is an atom of its own: an exchange is the only group.
+    assert close(rows, {"2"}) == {"2"}
+    assert close(rows, {"5"}) == {"5"}
+    # The running exchange is whole.
+    assert close(rows, {"cur.1"}) == {"cur.1", "cur.2"}
+    # The frontier is always kept, whatever the answer names.
     fixed = fixed_ids(rows)
-    assert fixed == {"cur.0", "cur.3"}
+    assert fixed == {"cur.3"}
     assert close(rows, set(), fixed=fixed) == fixed
     # An id not in the rows is ignored.
-    assert close(rows, {"9.9"}) == set()
+    assert close(rows, {"99"}) == set()
+
+
+def test_closure_keeps_a_harness_pair_whole() -> None:
+    call = {
+        "id": "_harness_check_new_input_1a",
+        "type": "function",
+        "function": {"name": "_check_new_input", "arguments": "{}"},
+    }
+    rows = [
+        row_of("1", {"role": "assistant", "content": None, "tool_calls": [call]}),
+        row_of("2", {"role": "tool", "content": "hi", "tool_call_id": call["id"]}),
+    ]
+    assert close(rows, {"2"}) == {"1", "2"}
+    assert close(rows, {"1"}) == {"1", "2"}
 
 
 # ── budget trim ──────────────────────────────────────────────────────────────
@@ -462,17 +515,20 @@ def test_closure_keeps_exchanges_whole_and_every_turns_opening() -> None:
 
 def test_the_budget_trim_drops_whole_atoms_earliest_first() -> None:
     rows = [
-        *rows_for_turn(1, _exchange("one " * 30, "answer one " * 30)),
-        *rows_for_turn(2, _exchange("two " * 30, "answer two " * 30)),
-        *rows_for_turn(3, _exchange("three " * 30, "answer three " * 30)),
+        _saved(1, "user", "one " * 30),
+        _saved(2, "assistant", "answer one " * 30),
+        _saved(3, "user", "two " * 30),
+        _saved(4, "assistant", "answer two " * 30),
+        _saved(5, "user", "three " * 30),
+        _saved(6, "assistant", "answer three " * 30),
     ]
     all_ids = {row.id for row in rows}
     total = sum(row.tokens for row in rows)
     keep = close(rows, all_ids)
-    budget = total - sum(row.tokens for row in rows if row.turn == "1") + 1
+    budget = total - sum(row.tokens for row in rows if row.id in {"1", "2"}) + 1
     final, dropped = trim_to_budget(rows, keep, budget=budget)
-    assert dropped == ["1.0", "1.1"], "the earliest atom went whole"
-    assert final == ["2.0", "2.1", "3.0", "3.1"]
+    assert dropped == ["1", "2"], "the earliest atom went whole"
+    assert final == ["3", "4", "5", "6"]
     assert sum(row.tokens for row in rows if row.id in final) <= budget
 
     # Determinism: the same input trims the same way.
@@ -480,28 +536,29 @@ def test_the_budget_trim_drops_whole_atoms_earliest_first() -> None:
 
     # A budget below every atom leaves the keep empty rather than refusing.
     final, dropped = trim_to_budget(rows, keep, budget=-5)
-    assert (final, dropped) == ([], ["1.0", "1.1", "2.0", "2.1", "3.0", "3.1"])
+    assert (final, dropped) == ([], ["1", "2", "3", "4", "5", "6"])
 
 
 def test_the_budget_trim_never_drops_a_fixed_atom() -> None:
     """An atom holding a fixed row stays whole, even when the budget is negative."""
     rows = _with_cur()
     fixed = fixed_ids(rows)
+    assert fixed == {"cur.3"}
     final, dropped = trim_to_budget(
         rows, {row.id for row in rows}, budget=-100, fixed=fixed
     )
-    assert set(final) == {"cur.0", "cur.1", "cur.2", "cur.3"}
+    assert final == ["cur.3"]
     assert fixed <= set(final)
-    assert sorted(dropped) == ["2.0", "2.1", "2.2", "2.3"]
+    assert dropped == ["2", "3", "4", "5", "cur.0", "cur.1", "cur.2"]
 
 
-def test_a_partially_kept_turn_trims_as_one_atom() -> None:
+def test_a_partially_kept_exchange_trims_as_one_atom() -> None:
     rows = _with_cur()
-    keep = close(rows, {"2.1", "2.3"})
-    assert keep == {"2.0", "2.1", "2.2", "2.3"}
+    keep = close(rows, {"3"})
+    assert keep == {"3", "4"}
     final, dropped = trim_to_budget(rows, keep, budget=-1)
-    assert final == [], "the whole turn's kept block is one atom"
-    assert sorted(dropped) == ["2.0", "2.1", "2.2", "2.3"]
+    assert final == [], "the whole exchange's kept block is one atom"
+    assert sorted(dropped) == ["3", "4"]
 
 
 # ── the keep-list parse ──────────────────────────────────────────────────────
@@ -509,17 +566,17 @@ def test_a_partially_kept_turn_trims_as_one_atom() -> None:
 
 def test_a_keep_list_parse_collapses_duplicates_and_requires_string_ids() -> None:
     assert parse_decision(
-        '{"keep": ["2.1", "1.0", "2.1"], "recall": {}}', allow_recall=True
-    ) == (Kept(keep=["2.1", "1.0"], recall=None), "")
+        '{"keep": ["4", "2", "4"], "recall": {}}', allow_recall=True
+    ) == (Kept(keep=["4", "2"], recall=None), "")
     assert parse_decision('{"keep": []}', allow_recall=False) == (
         Kept(keep=[], recall=None),
         "",
     )
     # A string containing an array, a non-string item, or a missing keep.
     for text in (
-        '{"keep": "[1.0, 2.1]"}',
-        '{"keep": [1.0]}',
-        '{"keep": [{"id": "1.0"}]}',
+        '{"keep": "[2, 4]"}',
+        '{"keep": [4]}',
+        '{"keep": [{"id": "2"}]}',
         '{"recall": {}}',
         "not json",
     ):
@@ -528,8 +585,8 @@ def test_a_keep_list_parse_collapses_duplicates_and_requires_string_ids() -> Non
 
 
 def test_an_unknown_id_is_left_to_the_pipeline_and_a_bad_recall_is_refused() -> None:
-    kept, reason = parse_decision('{"keep": ["9.9"]}', allow_recall=False)
-    assert kept == Kept(keep=["9.9"]) and reason == "", "the parse never sees the rows"
+    kept, reason = parse_decision('{"keep": ["99"]}', allow_recall=False)
+    assert kept == Kept(keep=["99"]) and reason == "", "the parse never sees the rows"
     kept, reason = parse_decision(
         '{"keep": [], "recall": {"since": "whenever"}}', allow_recall=True
     )
@@ -568,8 +625,6 @@ def test_a_recall_of_all_null_fields_is_no_recall() -> None:
 
 def test_the_decision_instructions_ask_for_structured_data_not_tools() -> None:
     """The decision model answers one JSON object; the harness applies it."""
-    from slife.libs.live_context.contract import DecisionMaterial
-
     runtime = MessageGranularityRuntime(MESSAGE_GRANULARITY)
     material = DecisionMaterial(
         messages=[{"role": "user", "content": "the messages"}],
@@ -579,21 +634,19 @@ def test_the_decision_instructions_ask_for_structured_data_not_tools() -> None:
         call = runtime.decision_call(role, material)
         assert call.kind in ("decision", "screen")
         text = " ".join(call.messages[0]["content"].split())
-        assert "current context for the running turn" in text
+        assert "for the running run" in text
         assert "continue the conversation" in text
         assert "relevant and useful" in text
         assert "sequence must be legal" in text
-        assert "current work" not in text
-        assert "rows" not in text.lower()
         assert "Output one JSON object" in text
         assert '"keep"' in text
-    assert (
-        '"recall"' in runtime.decision_call("select", material).messages[0]["content"]
-    )
-    assert (
-        "no further recall"
-        in runtime.decision_call("screen", material).messages[0]["content"]
-    )
+    select = runtime.decision_call("select", material).messages[0]["content"]
+    screen = runtime.decision_call("screen", material).messages[0]["content"]
+    assert '"recall"' in select
+    assert "no further recall" in screen
+    trim = runtime.decision_call("trim", material)
+    assert trim.kind == "compactor"
+    assert "No message budget applies" in trim.messages[0]["content"]
 
 
 # ── the policy and the state codec ───────────────────────────────────────────
@@ -608,7 +661,7 @@ def test_the_kind_owns_its_parameterless_tools_and_kind() -> None:
     assert tools["select"].name == "_context_select"
     assert tools["trim"].name == "_context_trim"
     for role in ("select", "trim"):
-        assert tools[role].helper == "", (
+        assert not hasattr(tools[role], "helper"), (
             "parameterless: the decision is inside the body"
         )
         assert tools[role].schema["properties"] == {}
@@ -619,62 +672,59 @@ def test_the_kind_owns_its_parameterless_tools_and_kind() -> None:
     assert policy.model_visible_tools() == ("_context_select", "_context_trim")
 
 
-def test_the_state_is_the_kept_message_addresses_and_the_transient_fields() -> None:
+def test_the_state_is_the_kept_message_ids_and_the_transient_fields() -> None:
     runtime = kind_runtime(MESSAGE_GRANULARITY)
     assert isinstance(runtime, MessageGranularityRuntime)
     state = runtime.fresh_state()
-    runtime.on_turn_saved(state, 4, [object(), object(), object()])
-    assert runtime.encode_state(state) == {
-        "kind": "message_granularity",
-        "state": {"kept": ["4.0", "4.1", "4.2"]},
-    }
-    assert runtime.state_turns(state) == [4]
-    decoded = runtime.decode_state({"kept": ["4.0", "4.2"]})
-    assert isinstance(decoded, MGState) and decoded.kept == ["4.0", "4.2"]
+    runtime.on_run_saved(state, [4, 5, 6])
+    assert runtime.encode_state(state) == {"kept": [4, 5, 6]}
+    assert runtime.state_messages(state) == [4, 5, 6]
+    decoded = runtime.decode_state({"kept": [4, 6]})
+    assert isinstance(decoded, MGState) and decoded.kept == [4, 6]
 
     state.hidden.add("cur.1")
     state.compact_hold = True
     state.rebuilt = True
-    runtime.new_turn(state)
+    runtime.new_run(state)
     assert (state.hidden, state.compact_hold, state.rebuilt) == (set(), False, False)
     runtime.set_opening(state, 7)
     assert runtime.opening(state) == 7
 
+    # A delivered input clears the rebuilt flag so the next boundary re-decides.
+    state.rebuilt = True
+    runtime.input_delivered(state)
+    assert state.rebuilt is False
+
     assert runtime.decode_state(None) == MGState()
     for damaged in (
-        {"kept": "[1.0]"},
-        {"kept": [1]},
+        {"kept": "[1]"},
+        {"kept": ["1"]},
         {"kept": ["cur.0"]},
-        {"kept": ["nope"]},
         {"kept": [True]},
-        {"kept": ["1.0"], "extra": 1},
-        ["1.0"],
+        {"kept": [-1]},
+        {"kept": [1], "extra": 1},
+        {"kind": "message_granularity", "state": {"kept": []}},
+        ["1"],
     ):
         with pytest.raises(ValueError, match="kept|state"):
             runtime.decode_state(damaged)
 
 
-def test_the_initial_state_keeps_every_message_of_the_named_turns() -> None:
+def test_the_initial_state_keeps_every_named_message() -> None:
     runtime = kind_runtime(MESSAGE_GRANULARITY)
-    state = runtime.initial_state(
-        [2, 5, 2], {2: [object(), object()], 5: [object(), object(), object()]}
-    )
-    assert state.kept == ["2.0", "2.1", "5.0", "5.1", "5.2"]
+    state = runtime.initial_state([2, 5, 2])
+    assert state.kept == [2, 5]
 
 
-def test_the_policy_has_no_recall_budget_and_renders_with_the_shared_builder() -> None:
+def test_the_policy_has_no_recall_budget_and_prices_messages() -> None:
     """Recall has no budget control: the screen's paging spends the budget."""
     policy = MESSAGE_GRANULARITY
     assert not hasattr(policy, "recall_budget")
     assert not hasattr(policy, "fit")
-    rows = [_turn(1, *_exchange("q", "a"))]
-    rendered = policy.render(rows, head={"role": "system", "content": "sys"})
-    assert [m["_mid"] for m in rendered[1:]] == ["1.0", "1.1"]
-    assert rendered[1]["content"].startswith("q ")
-    assert "[TURN:" in rendered[1]["content"]
+    message = {"role": "user", "content": "hi"}
+    assert policy.message_cost(message) == estimate_message_tokens(message) > 0
     settings = MessageGranularitySettings()
     assert settings.decision_output >= 0
-    assert estimate_message_tokens({"role": "user", "content": "hi"}) > 0
 
 
 def test_a_trim_failure_report_names_the_confirmed_state() -> None:
@@ -725,7 +775,7 @@ async def test_failed_select_and_trim_wrap_their_confirmed_failure_state() -> No
 
 
 @pytest.mark.asyncio
-async def test_a_select_adopts_message_state_and_clears_whole_turns() -> None:
+async def test_a_select_adopts_message_state_and_the_rebuilt_list() -> None:
     runtime = kind_runtime(MESSAGE_GRANULARITY)
 
     class Answer:
@@ -738,12 +788,11 @@ async def test_a_select_adopts_message_state_and_clears_whole_turns() -> None:
                     {"role": "system", "content": "sys"},
                     {"role": "user", "content": "now"},
                 ],
-                "state": {"kind": "message_granularity", "state": {"kept": []}},
+                "state": {"kept": []},
                 "changed": True,
                 "kept": 0,
                 "in_hand": 0,
                 "running": 1,
-                "recalled_turns": 0,
                 "recalled_messages": 0,
                 "outside": 0,
                 "screen_dropped": 0,
@@ -759,7 +808,7 @@ async def test_a_select_adopts_message_state_and_clears_whole_turns() -> None:
     ctx = AgentContext(
         identity=("jack", ""),
         policy=MESSAGE_GRANULARITY,
-        state=runtime.decode_state({"turn_ids": [1]}),
+        state=runtime.decode_state({"kept": [1]}),
         messages=[
             Message(role="system", content="sys"),
             Message(role="user", content="now"),
@@ -774,5 +823,5 @@ async def test_a_select_adopts_message_state_and_clears_whole_turns() -> None:
     )
     report = await runtime.apply_tool(ctx, "_context_select", {})
     assert "kept 0/0" in report
-    assert ctx.state.whole_turns is None
-    assert runtime.encode_state(ctx.state)["state"] == {"kept": []}
+    assert runtime.encode_state(ctx.state) == {"kept": []}
+    assert [m.content for m in ctx.messages] == ["sys", "now"]

@@ -4,7 +4,7 @@
 **run** is one fire of it, keyed by the moment it was due.  Nothing here decides
 *when* anything happens — that is `slife.plugins.schedule.expressions` and the poll loop — and
 nothing here decides what a run means to the person reading it: this is the
-write-and-read half, kept apart for the reason `slife.libs.turn.loop` is kept apart from
+write-and-read half, kept apart for the reason `slife.libs.agent.loop` is kept apart from
 the agent server, so that the rules about fires can be read without a database in
 the way.
 
@@ -17,7 +17,7 @@ minted handle would be a second name for the same fact that can be lost.
 
 **One file per agent, and the file says whose it is.**  SDD §8.1 isolates agents by
 file rather than by a `WHERE` clause, and this is a store with one writer, so
-`<data>/agents/<agent>/schedule.db` is the same shape `turns.db` has — see
+`<data>/agents/<agent>/schedule.db` is the same shape `messages.db` has — see
 `slife.libs.host.paths`.  The `meta` row exists because the directory *cannot* carry the
 name: `safe_agent_name` keeps two names apart but is not the identity (`a/b`
 becomes `a_b-<digest>`), and the poll loop, which is shared, has nothing but
@@ -242,7 +242,7 @@ def database_path(agent: str) -> Path:
 class ScheduleStore:
     """One agent's ledger.
 
-    A connection per call, like `slife.libs.store.db.TurnStore` and for the same reason:
+    A connection per call, like `slife.libs.store.db.MessageStore` and for the same reason:
     the file is the thing, and a handle held open across a poll is a handle to
     keep in step with a restart.
     """
@@ -318,7 +318,7 @@ class ScheduleStore:
 
         **`index.connection_to` and not the four lines it is made of**, which is
         what this was.  A ledger is opened per call and written by one process,
-        so the pragmas are the same four the turns' store and the cabinet's
+        so the pragmas are the same four the runs' store and the cabinet's
         want — and `slife.libs.store.index` says in as many words that a second
         connection path is "a second thing to keep in step" that buys nothing.
         It was one: this file's, which was the only store in the tree that did
@@ -381,7 +381,7 @@ class ScheduleStore:
 
         **`total` counts what the filter matches**, which is what lets a caller
         tell whether another page exists — `offset + len(rows) < total` — without
-        asking a second question (`slife.libs.store.db.TurnStore.turns` is the
+        asking a second question (`slife.libs.store.db.MessageStore.runs` is the
         same shape for the same reason).
 
         **One read transaction for both statements.**  A task written between
@@ -597,7 +597,7 @@ class ScheduleStore:
         `schedule_runs` is the caller that says so to a model).
 
         **One read transaction for both statements**, for the reason
-        `TurnStore.turns` gives and `tasks` repeats: a fire recorded between them
+        `MessageStore.runs` gives and `tasks` repeats: a fire recorded between them
         would make `total` describe a different ledger than the page does, and a
         caller paging by `offset` would skip or repeat a row.
 
@@ -634,7 +634,7 @@ class ScheduleStore:
         "Newest" by *when it was due*, not by rowid: a backfilled run is inserted
         late and belongs where its due time puts it — and by the instant rather
         than the stored string, for the reason `runs` gives.  `_newest_open` is
-        what turns this into a decision, so a wrong answer here closes the wrong
+        what runs this into a decision, so a wrong answer here closes the wrong
         run.
         """
         task = self.task(name)

@@ -19,7 +19,7 @@ GLYPHS: dict[str, str] = {
     "running": "◌",  # dotted circle
     "done": "●",  # filled circle
     "error": "●",
-    # The fourth state of a call's panel: the turn it belonged to ended while the
+    # The fourth state of a call's panel: the run it belonged to ended while the
     # window was still waiting on it.  A glyph of its own rather than a second use
     # of one of the two above, because it answers neither of their questions —
     # nothing is running and nothing came back (`slife.tui.widgets._status`).

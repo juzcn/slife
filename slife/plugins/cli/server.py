@@ -202,7 +202,7 @@ def _missing_program(command: str) -> str:
     **The one failure this family is certain to meet**, in its own docstring's
     words: an entry is a program already on the machine, and a model writing one
     down from a documentation page has no way to know whether that is true here.
-    Answering it after the fact — `install` is shown when the command turns out
+    Answering it after the fact — `install` is shown when the command runs out
     to be missing — says it too late; this says it at the moment the entry is
     written, which is the only moment anybody is looking.
 
@@ -318,7 +318,7 @@ def register_tools(mcp: FastMCP, homes: Homes[Documents]) -> None:
         """One entry's canonical object, or this family's miss.
 
         The file read hops, for `cli_set`'s reason: a full YAML parse on the one
-        loop this plugin serves every conversation from stalls turns that have
+        loop this plugin serves every conversation from stalls runs that have
         nothing to do with the command list.
         """
         raw = (await off_loop(configfile.read_section, SECTION)).get(name)

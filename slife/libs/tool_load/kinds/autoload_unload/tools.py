@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from slife.libs.agent.tools import FUNC_TOOL_LOAD, FUNC_TOOL_UNLOAD
 from slife.libs.tool_load.contract import MAX_LOAD_NAMES, ToolLoadTool
-from slife.libs.turn.tools import FUNC_TOOL_LOAD, FUNC_TOOL_UNLOAD
 
 FUNC_TOOL_LOAD_PARAMETERS: dict[str, Any] = {
     "type": "object",

@@ -41,12 +41,12 @@ class TestTranslation:
         assert t("interrupted") == "已中断"
 
     def test_format_placeholders(self):
-        assert t("restored", turns="3 turns") == "restored 3 turns"
+        assert t("restored", messages="3 messages") == "restored 3 messages"
 
     def test_format_placeholders_chinese(self):
         set_language("zh")
-        out = t("restored", turns="3 轮")
-        assert out == "已恢复 3 轮"
+        out = t("restored", messages="3 条消息")
+        assert out == "已恢复 3 条消息"
 
     def test_a_switch_takes_effect_both_ways(self):
         set_language("zh")
@@ -66,7 +66,7 @@ class TestTranslation:
     def test_a_missing_placeholder_raises(self):
         """Strict formatting, for the same reason: a call-site bug."""
         with pytest.raises(KeyError):
-            t("restored")  # no turns=
+            t("restored")  # no messages=
 
     def test_every_key_has_both_languages(self):
         """A half-translated entry is a key that renders as nothing in one language."""

@@ -1,8 +1,8 @@
 """The read-only screen that watches one subagent's conversation.
 
 The screen is driven by a scripted `WatchClient`, which is the seam the real one
-crosses: a `Snapshot`, then `TurnStarted` and the turn events, exactly as the
-agent server pushes them (`slife.libs.turn.watch`).  Nothing here needs a
+crosses: a `Snapshot`, then `RunStarted` and the turn events, exactly as the
+agent server pushes them (`slife.libs.agent.watch`).  Nothing here needs a
 server, so these belong in the fast lane.
 """
 
@@ -15,15 +15,15 @@ from fakes import FakeWatchClient
 from textual.app import App
 from textual.widgets import Static
 
-from slife.libs.turn.events import (
+from slife.libs.agent.events import (
     TextDelta,
     ToolCallFinished,
     ToolCallStarted,
-    TurnFinished,
+    RunFinished,
     UsageReported,
 )
-from slife.libs.turn.messages import Message, Usage
-from slife.libs.turn.watch import Closed, Snapshot, TaskBrief, TurnStarted
+from slife.libs.agent.messages import Message, Usage
+from slife.libs.agent.watch import Closed, Snapshot, TaskBrief, RunStarted
 from slife.tui.surface.panel import SurfacePanel
 from slife.tui.watch import WatchScreen
 from slife.tui.widgets import ChatView, HistoryInput, PlanView
@@ -38,25 +38,53 @@ def stored_turn(
     answered: str = "one two three",
     *,
     channel: str = "agent:jack",
-) -> dict:
-    """One stored turn, in the shape `restore` draws."""
-    return {
-        "turn_id": 1,
-        "messages": [
-            Message(role="user", content=asked).to_record(),
-            Message(role="assistant", content=answered).to_record(),
-        ],
-        "created_at": "",
-        "completed_at": None,
-        "channel": channel,
-        "what_model": "fake",
-        "token_count": 0,
-        "context_tokens": 0,
-    }
+) -> list[dict]:
+    """One stored run, as message rows the server hands back to `restore`."""
+    from slife.libs.agent.loop import harness_call
+    from slife.libs.agent.tools import CHECK_NEW_ANSWER, CHECK_NEW_INPUT
+    from slife.libs.store.db import message_kind
+
+    rows: list[dict] = []
+
+    def add(message: Message) -> None:
+        record = message.to_record()
+        rows.append(
+            {
+                "message_id": len(rows) + 1,
+                "message": record,
+                "kind": message_kind(record),
+                "unreadable": False,
+                "summary": "",
+                "tags": "",
+                "created_at": "",
+                "channel": record.get("channel") or "",
+                "who_helped": "",
+                "what_model": "fake",
+                "token_count": 0,
+                "context_tokens": 0,
+                "usage": None,
+            }
+        )
+
+    for name, text, row_channel in (
+        (CHECK_NEW_INPUT, asked, channel),
+        (CHECK_NEW_ANSWER, answered, ""),
+    ):
+        call = harness_call(name)
+        add(Message(role="assistant", content=None, tool_calls=[call]))
+        add(
+            Message(
+                role="tool",
+                content=text,
+                tool_call_id=call.id,
+                channel=row_channel,
+            )
+        )
+    return rows
 
 
-def finished(text: str) -> TurnFinished:
-    return TurnFinished(
+def finished(text: str) -> RunFinished:
+    return RunFinished(
         text=text,
         usage=Usage(),
         last_usage=Usage(),
@@ -69,7 +97,7 @@ def finished(text: str) -> TurnFinished:
 async def test_the_screen_draws_the_history_the_message_and_the_live_answer() -> None:
     """Three layers, in the order a watcher receives them.
 
-    The snapshot is the conversation the store holds; `TurnStarted` is the
+    The snapshot is the conversation the store holds; `RunStarted` is the
     message its caller sent and a watcher never saw; the deltas and the final
     answer are the turn as it happens.  The bubble on that message is the
     channel's, so the maker is named by the same function every other surface
@@ -78,8 +106,8 @@ async def test_the_screen_draws_the_history_the_message_and_the_live_answer() ->
     """
     watch = FakeWatchClient(
         (
-            Snapshot([stored_turn()]),
-            TurnStarted("what is 6*7?", "agent:jack"),
+            Snapshot(stored_turn()),
+            RunStarted("what is 6*7?", "agent:jack"),
             TextDelta("It is "),
             # The bar's per-call report crosses the watch stream too; this
             # screen has no bar, and drawing it would put a figure in the
@@ -219,7 +247,7 @@ async def test_a_closed_turn_leaves_no_parked_plan_write() -> None:
     watch = FakeWatchClient(
         (
             Snapshot([]),
-            TurnStarted("plan it", "agent:jack"),
+            RunStarted("plan it", "agent:jack"),
             ToolCallStarted(
                 call_id="p1",
                 name="plan_write",
@@ -242,7 +270,7 @@ async def test_a_closed_turn_leaves_no_parked_plan_write() -> None:
 
         # A later turn reuses the id and finishes it without a start of its
         # own: nothing is parked for it, so the stale items are not drawn.
-        watch.send(TurnStarted("again", "agent:jack"))
+        watch.send(RunStarted("again", "agent:jack"))
         watch.send(
             ToolCallFinished(
                 call_id="p1",

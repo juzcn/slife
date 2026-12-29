@@ -7,7 +7,7 @@ rule needs saying rather than the call needing wrapping.
 statement issued on the loop holds it for as long as the disk takes.  Every
 server in this system answers *every* agent instance from one loop — that is what
 a shared server is — so a blocking call on it does not slow one conversation
-down, it stalls all of them: a turn with nothing to do with the cabinet waits for
+down, it stalls all of them: a run with nothing to do with the cabinet waits for
 the cabinet's write, and a hub's catalogue read stalls the conversations that are
 not searching anything.
 
@@ -19,7 +19,7 @@ than a hop.
 
 Not every `asyncio.to_thread` in the tree goes through this: a one-off hop inside
 a function that already explains itself does not need a second name.  It is the
-places where *every* call of a store is hopped — the turn store, the cabinet, the
+places where *every* call of a store is hopped — the run store, the cabinet, the
 context store, the hub — that want the rule stated once.
 """
 

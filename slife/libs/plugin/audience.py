@@ -19,7 +19,7 @@ Who a tool is for, said on the tool itself.
 
 Every server in this system offers tools to one of two callers, and they are not
 interchangeable.  A **plugin** — the context store, the agent, a model backend —
-is called by our own code at a moment the code already knows: `remember` after a turn,
+is called by our own code at a moment the code already knows: `remember` after a run,
 `stream_chat` when the loop wants an answer.  A **tool server** offers tools to a
 language model, which picks one by reading its description and calls it with
 arguments it invented.
@@ -125,7 +125,7 @@ CONVERSATION = "slife/client"
 #:
 #: **In here rather than in a key of its own**, because it travels exactly as the
 #: identity does and for the same reason: the servers are shared, so a plugin
-#: writing an agent's turn file is not the process that was started with
+#: writing an agent's run file is not the process that was started with
 #: `--data-dir`, and only the caller knows which directory the work belongs in.
 #: `forwarded_conversation` already carries this whole mapping on to the next hop, so a
 #: home reaches the far end of a chain of proxies without a second mechanism.
@@ -134,21 +134,21 @@ CONVERSATION = "slife/client"
 #: could name a directory could name somebody else's.
 DATA_DIR = "data_dir"
 
-#: The `_meta` key a call carries to say **which turn** it belongs to.
+#: The `_meta` key a call carries to say **which run** it belongs to.
 #:
 #: **A key of its own rather than a member of `CONVERSATION`.**  That blob is
 #: the conversation's identity — `conversation_of`, `home_of` and the state key
-#: `conversation_key` read it — and a turn is not part of who a conversation is.
+#: `conversation_key` read it — and a run is not part of who a conversation is.
 #: A separate key also keeps the token out of `forwarded_conversation`, which
 #: forwards the conversation's identity and nothing else; a proxy that has to
 #: make the token reach its far end adds it beside that (`slife-toolhub`'s
 #: `call_tool` does, because a live-conversation tool needs it to tell its own
-#: turn from another one on the same id).
+#: run from another one on the same id).
 #:
 #: An opaque value, not the store's rowid: the rowid does not exist until the
-#: turn is recorded, and the lines this must join are written before that
-#: (`slife.helpers.logcontext.new_turn`).
-TURN = "slife/turn"
+#: run is recorded, and the lines this must join are written before that
+#: (`slife.helpers.logcontext.new_run`).
+ROUND = "slife/run"
 
 
 def conversation_meta(agent: str, subagent: str = "", home: str = "") -> dict[str, Any]:
@@ -230,7 +230,7 @@ def conversation_key(agent: str, subagent: str = "") -> ConversationKey:
     keys its state by an agent name at all; the moment there are two homes there
     are two agents called `jack`, and a table keyed by the name alone answers the
     second one with the first one's conversation.  That is not a stale value but
-    the wrong conversation — a turn written into somebody else's history, or a
+    the wrong conversation — a run written into somebody else's history, or a
     tool list built for a config that is not the caller's.
 
     **A spelling is not an identity.**  A caller sends its `data_dir` as it was
@@ -260,15 +260,15 @@ def home_of(meta: Mapping[str, Any] | None) -> str:
     return named if isinstance(named, str) else ""
 
 
-def turn_of(meta: Mapping[str, Any] | None) -> str:
-    """The turn token a call carries, or `""` when it names none.
+def run_of(meta: Mapping[str, Any] | None) -> str:
+    """The run token a call carries, or `""` when it names none.
 
-    `""` is the honest answer for a call made outside any turn — a status read,
-    a start-up probe — and the receiving reader treats it as "keep whatever turn
-    the caller is running", the same rule `tracing` states for a call that
+    `""` is the honest answer for a call made outside any run — a status read,
+    a start-up probe — and the receiving reader treats it as "keep whatever run
+    the caller is executing", the same rule `tracing` states for a call that
     names no conversation.
     """
-    found = (meta or {}).get(TURN)
+    found = (meta or {}).get(ROUND)
     return found if isinstance(found, str) else ""
 
 
@@ -325,17 +325,17 @@ def with_home(meta: Mapping[str, Any] | None) -> dict[str, Any]:
     return found
 
 
-def with_turn(meta: Mapping[str, Any] | None, turn: str) -> dict[str, Any]:
-    """`meta`, with *turn* in it unless it already names one.
+def with_run(meta: Mapping[str, Any] | None, run: str) -> dict[str, Any]:
+    """`meta`, with *run* in it unless it already names one.
 
     **What every outgoing call to one of our own servers goes through** — the
     second thing a call says that its arguments do not (`with_home` is the
     first).  A token already on the call is left alone: a forwarded call is
-    about the turn its caller named, which is the one the far end should print.
+    about the run its caller named, which is the one the far end should print.
     """
     found = dict(meta or {})
-    if turn:
-        found.setdefault(TURN, turn)
+    if run:
+        found.setdefault(ROUND, run)
     return found
 
 

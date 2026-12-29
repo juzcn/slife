@@ -1,7 +1,7 @@
-"""The eval lane: scripted cases through the real turn pipeline, per policy.
+"""The eval lane: scripted cases through the real run pipeline, per policy.
 
 **What it measures.**  A case file (`slife.lab.cases`) names tasks, optional
-conversation histories, success checks and relevant turns.  This module runs the
+conversation histories, success checks and relevant runs.  This module runs the
 whole suite under each named `messages.live_context` policy from the home's
 `context.yaml`, through the real agent server, the real context plugin and the
 real tool hub — so the decision model's keep/recall, the recall funnel, the
@@ -13,16 +13,16 @@ and settings and every surface's selected policy and surface settings.  Only the
 two external edges may be
 substituted: an injectable embedding model, decision/screen seams and the
 agent's model backend are for tests; the CLI opens the configured model and
-embeddings server exactly as a live turn does.
+embeddings server exactly as a live run does.
 
 **Three metrics, one row per run.**
 
 * *success* — the case's `expect` check over the final answer; a run that
   raised is an error row and counts as not successful, with its error named;
-* *context recall* — the fraction of the case's `relevant` turns that are in
-  the context the last turn ended on (absent when a case declares no relevant
-  turns);
-* *cost* — the turn loop's measured token usage, model iterations, measured
+* *context recall* — the fraction of the case's `relevant` runs that are in
+  the context the last run ended on (absent when a case declares no relevant
+  runs);
+* *cost* — the run loop's measured token usage, model iterations, measured
   context size, rebuild count and wall time.
 
 **Recording is part of the run.**  Every agent model call goes through
@@ -30,7 +30,7 @@ embeddings server exactly as a live turn does.
 tool names, the reply's text, tool calls, usage and elapsed time) under the
 run directory.  Each policy condition's rebuild trace is enabled under its own
 directory (`runtime/eval-trace/<tag>/<n>-<policy>/`), so the events replay
-with the policy's own kind; for single-turn cases with `relevant` turns, a
+with the policy's own kind; for single-run cases with `relevant` runs, a
 labels file is written for that policy's replay.  Cases may declare `tags`;
 `--tag` keeps the cases carrying at least one of the named tags, and every
 row records its case's tags.
@@ -67,6 +67,7 @@ from fastmcp import Client
 from slife import __version__
 from slife.helpers import timeouts as _T
 from slife.helpers.clock import now
+from slife.libs.agent.messages import Message, StreamChatResult, ToolSpec
 from slife.libs.host import config as host_config
 from slife.libs.host import paths
 from slife.libs.host.config import API_SERVER_NAMES, Config
@@ -79,9 +80,8 @@ from slife.libs.host.context_config import (
 from slife.libs.live_context.contract import MessagesPolicy
 from slife.libs.live_context.registry import kind_runtime
 from slife.libs.model.base import LLMBackend, Stream
-from slife.libs.store.db import TurnStore, database_path
+from slife.libs.store.db import MessageStore, database_path
 from slife.libs.store.index import MAX_PAGE
-from slife.libs.turn.messages import Message, StreamChatResult, ToolSpec
 from slife.plugins.agent.server import build_server as build_agent
 from slife.plugins.context.server import build_server as build_context
 from slife.plugins.toolhub.server import build_server as build_hub
@@ -117,7 +117,7 @@ _PAIRED_METRICS: tuple[tuple[str, Callable[[Mapping[str, Any]], float]], ...] = 
 class RecordingBackend:
     """An :class:`~slife.libs.model.base.LLMBackend` that records every call.
 
-    Wraps the backend the real turn pipeline uses and appends one JSONL record
+    Wraps the backend the real run pipeline uses and appends one JSONL record
     per `stream` call: the request messages, the tool names, the complete
     reply's text, tool calls and usage, and the elapsed milliseconds.  A call
     that fails records its error instead of losing the attempt.  `path=None`
@@ -197,11 +197,11 @@ def _sum_usage(usages: Sequence[Mapping[str, Any]]) -> dict[str, int]:
     return totals
 
 
-def _read_turns(store: TurnStore) -> list[Any]:
+def _read_messages(store: MessageStore) -> list[Any]:
     records: list[Any] = []
     offset = 0
     while True:
-        page, total = store.turns(limit=MAX_PAGE, offset=offset)
+        page, total = store.messages(limit=MAX_PAGE, offset=offset)
         records.extend(page)
         offset += len(page)
         if not page or offset >= total:
@@ -223,39 +223,37 @@ async def _run_case(
     Returns the result row and the trace events the case wrote, so the caller
     can write relevance labels for replay.
     """
-    history_ids: list[int] = []
-    for exchange in case.history:
+    history_ids: list[list[int]] = []
+    for index, exchange in enumerate(case.history, start=1):
         stored = await ctx_client.call_tool(
             "remember",
-            {"agent": agent, "messages": exchange.messages()},
+            {"agent": agent, "messages": exchange.rows(index)},
         )
         payload = (
             stored.data if isinstance(getattr(stored, "data", None), Mapping) else {}
         )
-        turn_id = int(payload.get("turn_id") or 0)
-        if turn_id <= 0:
-            raise RuntimeError("remember answered without a turn id")
-        history_ids.append(turn_id)
+        ids = payload.get("message_ids")
+        if not isinstance(ids, list) or not ids:
+            raise RuntimeError("remember answered without message ids")
+        history_ids.append([int(message_id) for message_id in ids])
     runtime = kind_runtime(policy)
     if case.history:
-        store = TurnStore(database_path(agent))
-        wanted = [history_ids[index - 1] for index in case.initial_context()]
-        records, _missing = store.fetch_turns(wanted)
-        counts = {
-            record.turn_id: record.messages
-            for record in records
-            if not record.body_unreadable
-        }
-        state = runtime.initial_state(wanted, counts)
+        store = MessageStore(database_path(agent))
+        wanted = [
+            message_id
+            for index in case.initial_context()
+            for message_id in history_ids[index - 1]
+        ]
+        state = runtime.initial_state(wanted)
         store.set_context(runtime.encode_state(state))
-    # Wall time is the task turns' loop, not the history seeding before it.
+    # Wall time is the task messages' loop, not the history seeding before it.
     started = time.monotonic()
     answers: list[str] = []
     usages: list[dict[str, Any]] = []
     iterations = 0
     stop_reason = ""
     model = ""
-    for prompt in case.turns:
+    for prompt in case.messages:
         result = await agent_client.call_tool(
             "send_message",
             {"agent": agent, "prompt": prompt, "watched": False},
@@ -272,22 +270,24 @@ async def _run_case(
         model = str(payload.get("model") or "")
     answer = answers[-1] if answers else ""
     success, failed = evaluate_expectation(case.expect, answer)
-    store = TurnStore(database_path(agent))
+    store = MessageStore(database_path(agent))
     stored_context = store.context()
     final_context: list[int] = []
     if stored_context is not None:
-        final_context = runtime.state_turns(runtime.decode_state(stored_context))
-    records = _read_turns(store)
-    history_set = set(history_ids)
-    task_records = [record for record in records if record.turn_id not in history_set]
+        final_context = runtime.state_messages(runtime.decode_state(stored_context))
+    records = _read_messages(store)
+    history_set = {message_id for group in history_ids for message_id in group}
+    task_records = [record for record in records if record.message_id not in history_set]
     max_context = max(
         (int(record.context_tokens) for record in task_records), default=0
     )
     events = read_events(trace_file(trace_dir, agent))
     estimated = max((rendered_tokens(event) for event in events), default=0)
-    relevant_ids = (
-        [history_ids[index - 1] for index in case.relevant] if case.relevant else []
-    )
+    relevant_ids = [
+        message_id
+        for index in case.relevant
+        for message_id in history_ids[index - 1]
+    ]
     context_recall = (
         len(set(relevant_ids) & set(final_context)) / len(relevant_ids)
         if relevant_ids
@@ -303,7 +303,7 @@ async def _run_case(
         "success": success,
         "failed_checks": failed,
         "answer": answer,
-        "turns": len(case.turns),
+        "messages": len(case.messages),
         "iterations": iterations,
         "model": model,
         "stop_reason": stop_reason,
@@ -607,7 +607,7 @@ def _write_rows_csv(rows: Sequence[Mapping[str, Any]], path: Path) -> None:
         "success",
         "failed_checks",
         "answer",
-        "turns",
+        "runs",
         "iterations",
         "model",
         "stop_reason",
@@ -754,7 +754,7 @@ async def _run_condition(
                                 "success": False,
                                 "failed_checks": [],
                                 "answer": "",
-                                "turns": len(case.turns),
+                                "messages": len(case.messages),
                                 "iterations": 0,
                                 "model": "",
                                 "stop_reason": "",
@@ -775,7 +775,7 @@ async def _run_condition(
                         if (
                             events
                             and case.relevant
-                            and len(case.turns) == 1
+                            and len(case.messages) == 1
                             and row.get("status") == "ok"
                         ):
                             relevant = list(row.get("relevant") or [])
@@ -824,7 +824,7 @@ async def run(
     resamples: int = 1000,
     seed: int = 0,
 ) -> dict[str, Any]:
-    """Run *cases* through the real turn pipeline under each named policy.
+    """Run *cases* through the real run pipeline under each named policy.
 
     Writes the JSON matrix report to *out* (default `runtime/eval-matrix.json`),
     and optional summary/row CSV files.  The run directory
@@ -1082,7 +1082,7 @@ def _ensure_stack(config: Config, config_path: Path) -> list[str]:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m slife.lab.eval",
-        description="Run evaluation cases through the real turn pipeline per policy.",
+        description="Run evaluation cases through the real run pipeline per policy.",
     )
     parser.add_argument("--home", default=None, help="the home to evaluate in")
     parser.add_argument("--cases", required=True, help="the YAML case file")

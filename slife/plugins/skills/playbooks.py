@@ -74,7 +74,7 @@ Why this is a module rather than part of the server
 ---------------------------------------------------
 It is everything that knows what a skill is — the folder, the manifest, its
 reading and its writing — and nothing else: no FastMCP, no transport, no `_meta`,
-no idea that a tool list exists.  `slife.plugins.skills.server` turns what is here into
+no idea that a tool list exists.  `slife.plugins.skills.server` runs what is here into
 a tool and into catalogue rows — this file could be used by a `slife skills`
 listing tomorrow without a line changing, and a server is free to be wrong about
 skills without the folder being wrong about itself.  The split is the same one
@@ -557,7 +557,7 @@ def document(skill: Skill, note: str = "") -> str:
 
     The shape has a reason: a skill's body names its own files by relative path
     (`scripts/search.py`), and a model reading it has no way to know what those
-    are relative *to*.  One line in front of the document turns a path it cannot
+    are relative *to*.  One line in front of the document runs a path it cannot
     use into one it can.
 
     **The base is the skill's own directory, not the `skills/` root.**  A
@@ -594,7 +594,7 @@ def _within(base: Path, name: str) -> Path:
     a list of `{path, content}` pairs and `skill_remove` takes a name, and in
     both the path becomes a filesystem path on the operator's machine: `..\\..`
     or an absolute path in one of them is how a playbook would rewrite the
-    config that describes it, or the turn log beside it.
+    config that describes it, or the run log beside it.
 
     Resolved *before* the comparison, because `scripts/../../..` is only outside
     once it has been resolved — a check on the string would pass it, and the

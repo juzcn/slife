@@ -8,7 +8,7 @@ subagent made today and removed tomorrow takes its settings with it, and nothing
 in `slife.yaml` has to be kept in step with a directory that is no longer there.
 
 **Why this is a library rather than the agent server's.**  Two servers open a
-conversation: the agent server runs its turns, and an agent task runs one turn
+conversation: the agent server runs its runs, and an agent task runs one run
 standing in for the same conversation.  Both have to render the same prompt and
 resolve the same model, so the record both read is here rather than in one of
 them — the server that ran a task would otherwise have to import the server that
@@ -76,7 +76,7 @@ def subagent_spec(agent: str, subagent: str, *, strict: bool = False) -> Subagen
     answer.**  A record that cannot be read is not the default model and the
     default role: running on them would silently move the subagent to the
     maker's model and give it the plain role.  The run path raises, naming the
-    record, and the turn ends as a harness failure.
+    record, and the run ends as a harness failure.
 
     **A read keeps the flag, not the defaults.**  A list or a transcript shows
     `model`/`role` as empty/plain only because the record could not be read, and
@@ -126,11 +126,11 @@ def read_subagent(agent: str, subagent: str, *, strict: bool = False) -> dict[st
     conversation started from this answer must not silently use the maker's
     model and `DEFAULT_ROLE` because a file was truncated; that is a configured
     subagent running as a different one, which is the deformation Appendix C
-    forbids.  The caller's turn fails with the record named instead.
+    forbids.  The caller's run fails with the record named instead.
 
     So the shape is the one `slife.plugins.wechat.server` keeps for its login and
     for its reason: a per-agent file whose absence is a normal state, whose
-    damage is reported where a person can read it, and which never turns into a
+    damage is reported where a person can read it, and which never runs into a
     refusal of the thing the reader actually asked for.
     """
     record, error = _read(agent, subagent)

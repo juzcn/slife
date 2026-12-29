@@ -14,7 +14,7 @@ import pytest
 
 from slife.libs.model.base import Chunk, ToolCallDelta
 from slife.libs.model.wire import decode_chunk, encode_chunk
-from slife.libs.turn.events import (
+from slife.libs.agent.events import (
     NULL_OBSERVER,
     PREVIEW_CHARS,
     MessageCutIn,
@@ -24,13 +24,13 @@ from slife.libs.turn.events import (
     ToolCallFinished,
     ToolCallStarted,
     ToolsCounted,
-    TurnFinished,
+    RunFinished,
     UsageReported,
     decode,
     encode,
     preview,
 )
-from slife.libs.turn.messages import (
+from slife.libs.agent.messages import (
     Message,
     StreamChatResult,
     ToolCall,
@@ -100,7 +100,7 @@ EVENTS = [
     # A turn's bill and the size it left the conversation at are different
     # numbers, so the fixture makes them different and the round trip has to
     # keep them apart.
-    TurnFinished(
+    RunFinished(
         text="done",
         usage=Usage(10, 20),
         last_usage=Usage(7, 3),

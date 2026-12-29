@@ -19,7 +19,7 @@ from textual.widgets import Button, Input
 import slife.tui.a2ui  # noqa: F401 - registers the A2UI renderer
 from slife.libs.a2ui import terminal_catalog
 from slife.libs.a2ui.envelope import SurfaceEnvelope
-from slife.libs.turn.events import SurfaceRequested
+from slife.libs.agent.events import SurfaceRequested
 from slife.tui.app import SlifeApp
 from slife.tui.surface.panel import FallbackRenderer, SurfacePanel
 from slife.tui.surface.registry import factory_for

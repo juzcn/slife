@@ -165,9 +165,9 @@ def _default_context_config() -> ContextConfig:
     """The in-memory `context.yaml` base for a config that names no file.
 
     `default_config()` carries it so a test that injects a `Config` has a
-    working `dual_granularity` definition without writing a home; `load` always
-    replaces it with the home's file.  Lazy import because the policy seam
-    reaches back to this module.
+    working `message_granularity` definition without writing a home; `load`
+    always replaces it with the home's file.  Lazy import because the policy
+    seam reaches back to this module.
     """
     from slife.libs.host.context_config import builtin_context_config
 
@@ -235,7 +235,7 @@ BROADCAST = "broadcast"
 #: as a message nobody connected to the id — the only way to ask what is still
 #: open was to remember.
 TASK_LIST = "task_list"
-#: **The two task verbs that are not sends.**  `task_response` settles a round
+#: **The two task verbs that are not sends.**  `task_response` settles a run
 #: somebody sent us (completed/failed/rejected, or the interrupted states that
 #: keep it open); `continue_task` resumes a task this conversation sent after
 #: the peer paused it.  They are verbs rather than `message_type` values so a
@@ -264,7 +264,7 @@ ORGANIZATION_CREATE = "organization_create"
 #: and the approval path read.  The local network has no posts.
 TAKE_POST = "take_post"
 #: The other half: **clocking off**.  It clears the claim's post and profile,
-#: so the next turn's prompt is the classic one and the card advertises no role.
+#: so the next run's prompt is the classic one and the card advertises no role.
 #: A tool of its own rather than an empty `take_post`, because the two are
 #: different acts to a model choosing by intent.
 LEAVE_POST = "leave_post"
@@ -293,7 +293,7 @@ class Net:
     **remote** peers, the agent↔its-subagents one carries its **local** ones.  A
     record rather than prose, because each field is a name that crosses a process
     boundary and two of them have to agree: the section the plugin reads, the
-    name it answers as, the tool names the model is handed, the channel a turn
+    name it answers as, the tool names the model is handed, the channel a run
     says it arrived on, and the envelope its messages open with.
 
     **A network with more than one kind of speaker has more than one record.**
@@ -322,7 +322,7 @@ class Net:
     settings: tuple[str, ...]
     #: The model's tools are this plus a verb (`peer_agent_send_message`).
     prefix: str
-    #: What a turn that arrived over this network says it came in on.
+    #: What a run that arrived over this network says it came in on.
     channel: str
     #: What an inbound message's stored envelope opens with.
     marker: str
@@ -421,7 +421,7 @@ class Net:
 #: `slife.plugins.a2a` module, the `slife-a2a` process, the broker, the
 #: `a2a-over-mqtt` SDK, the topics on the wire.  A model that knows the protocol
 #: learns a wire it cannot use; a person who writes the config needs the section
-#: that turns the feature on.  It is the same line the local network draws —
+#: that runs the feature on.  It is the same line the local network draws —
 #: its section (`a2a_subagent:`) and its tools never say `a2a` either, and both are
 #: served by that one technical plugin.
 #:
@@ -506,7 +506,7 @@ LOCAL = Net(
 LOCAL_AGENT = replace(LOCAL, channel="agent", marker="[Agent:", bubble="Agent")
 
 #: The remote network's section key — what a person writes in `slife.yaml`
-#: to turn the network on.  The section carries its broker and namespace; the
+#: to run the network on.  The section carries its broker and namespace; the
 #: plugin that serves it is named separately (`PLUGINS`, `slife-a2a`).  Its
 #: `servers:` key is `REMOTE.plugin_key` (`peer-agent`) and is a different word
 #: on purpose.
@@ -582,7 +582,7 @@ JOB_SOURCE = "job"
 #: Every server slife starts, in the order they are described in.
 #:
 #: **The order of the two halves is load-bearing.**  The model backends come
-#: first, so a first turn is not a failed attempt and a retry; `openai-responses`
+#: first, so a first run is not a failed attempt and a retry; `openai-responses`
 #: is last because it is a protocol of its own, not a flag on
 #: `openai-completions` — different input shape, tool names, and events.  What
 #: follows is `LOCAL_SERVERS`' order, a preference rather than a dependency: the
@@ -590,7 +590,7 @@ JOB_SOURCE = "job"
 #: `context`, and every plugin the hub asks before `toolhub`.
 #:
 #: **There is no `db` here, and its absence is the design.**  A store has one
-#: writer, and that is a property of a SQLite file, not of a server: the turns
+#: writer, and that is a property of a SQLite file, not of a server: the runs
 #: are `context`'s and the catalogue is the hub's, both out of the same library.
 PLUGINS: tuple[Plugin, ...] = (
     # One port per wire protocol, not per provider: a process speaks one format,
@@ -631,8 +631,8 @@ PLUGINS: tuple[Plugin, ...] = (
         probe="describe",
         port=24004,
     ),
-    # A conversation's memory: the turn log, and the decision about which of its
-    # turns a turn runs on.  It identifies itself by `remember`, the write
+    # A conversation's memory: the run log, and the decision about which of its
+    # runs a run runs on.  It identifies itself by `remember`, the write
     # everything else about a conversation follows from.
     Plugin(
         key="context",
@@ -714,7 +714,7 @@ PLUGINS: tuple[Plugin, ...] = (
         port=24030,
     ),
     # The private cabinet: notes, a diary, saved files, reports, and the dumps
-    # and images a turn leaves there — one cabinet per agent under
+    # and images a run leaves there — one cabinet per agent under
     # `<data>/agents/<agent>/cabinet/`.  It reads no config
     # section of its own — a cabinet is written by the model and by a person,
     # never configured — so what is here is its address.  It identifies itself by
@@ -866,7 +866,7 @@ PLUGINS: tuple[Plugin, ...] = (
     # The **local** network: the same module, one port over, and the other half
     # of SDD §3.5's pair.  It is here rather than absent for `a2a`'s reason read
     # the other way round: a machine reaches its own subagents, and `subagent_*`
-    # is a feature the config can turn on by writing the section — while the
+    # is a feature the config can run on by writing the section — while the
     # *port* is nobody's decision, so it is written down with every other one.
     # A second plugin row rather than a second module because it is the same
     # protocol and the same mesh: what a subagent's traffic needs is a namespace
@@ -985,7 +985,7 @@ def _credstore_lookup(key: str) -> str | None:
     damaged installation, and its `ImportError` is the resolving operation's
     failure rather than "this host has no store" (SDD Appendix C).  A keyring
     that *is* there and refused (locked, corrupt, a platform credstore does not
-    support) raises instead, because reading that as "not found" turns a
+    support) raises instead, because reading that as "not found" runs a
     credential nobody could read into a credential that is absent, and the
     `${VAR}` text then travels as the secret itself.  The failure lands where
     the secret is resolved.
@@ -1044,7 +1044,7 @@ class _Reference(str):
 
     A plain `str` subclass, so the settings classes that hold these stay
     ordinary mappings and a reader that prints one shows the reference rather
-    than a secret.  Only :func:`resolve_deferred` turns one into a value, and
+    than a secret.  Only :func:`resolve_deferred` runs one into a value, and
     only where the value is about to be handed to a process — which is the
     point: `load()` runs in every server of the stack, and resolving there
     would make each of them pay a credential-store lookup for a key none of
@@ -1178,7 +1178,7 @@ class ModelSettings:
     `temperature` they did not ask for, and a model that reasons natively may
     refuse a `thinking` field entirely.  Saying nothing is the safe value, so
     saying nothing is what an absent field means.  `context_window` is not a
-    generation number: it is the bound the turn is measured against, and the
+    generation number: it is the bound the run is measured against, and the
     config entry must state it.
     """
 
@@ -1197,7 +1197,7 @@ class ModelSettings:
     #: The model thinks natively, so reasoning is worth asking for.
     #:
     #: On the OpenAI-compatible wire this also decides that the model's own
-    #: reasoning is carried *back* to it: the turn keeps it, and
+    #: reasoning is carried *back* to it: the run keeps it, and
     #: `slife.plugins.llm.openai_server` re-sends it as `reasoning_content`, which the
     #: DeepSeek reasoners require on every assistant message once thinking has
     #: been asked for.  The two belong together — a model that thinks is the
@@ -1333,7 +1333,7 @@ class ProviderSettings:
 
 @dataclass(frozen=True)
 class EmbeddingProviderSettings:
-    """One OpenAI-compatible endpoint that turns text into vectors.
+    """One OpenAI-compatible endpoint that runs text into vectors.
 
     **Not a `ProviderSettings`, and not one of the `providers:`.**  What arrives
     here is `base_url`, one model id and a key: an embedding endpoint speaks no
@@ -1459,8 +1459,8 @@ class TuiSettings:
     arrive, and a context rebuild or a compaction edits the model's view without
     redrawing what the window shows.  **`live` follows the model's live view**:
     after a rebuild changes the context the history is redrawn from the
-    conversation the turn now runs on, and after a compaction changes the view
-    the hidden messages disappear (and come back when a rebuild or the next turn
+    conversation the run now runs on, and after a compaction changes the view
+    the hidden messages disappear (and come back when a rebuild or the next run
     clears the projection).  `Ctrl+L` toggles the mode and writes it back here,
     so the next start restores the mode last left.
     """
@@ -1511,7 +1511,7 @@ class ToolServerSettings:
     #: nothing about *running* — but a plugin's tools are the model's under their
     #: own names while everybody else's are prefixed by the entry's, and that
     #: branch is `slife.plugins.toolhub.server.model_name` reading exactly this field.  Dropping
-    #: it would rename every plugin tool (`turn_read` → `toolhub__turn_read`).
+    #: it would rename every plugin tool (`message_read` → `toolhub__message_read`).
     kind: str = "mcp"
     #: What the server is for, in the operator's words.  Not the model's: the
     #: descriptions the model reads come from the server itself, tool by tool.
@@ -1543,7 +1543,7 @@ class ToolServerSettings:
     #:
     #: **`autoload` is not here.**  Whether a tool starts in the model's list is
     #: a fact about the *tool*, not about the server that offers it: one server
-    #: may offer ninety endpoints of which two are wanted every turn, and a flag
+    #: may offer ninety endpoints of which two are wanted every run, and a flag
     #: here could only say "all of them".  The names live in
     #: `context.yaml`'s `tool_schema.tool_load` policy, where the model calls them by.
 
@@ -1651,11 +1651,11 @@ class CliToolSettings:
     **`command` is one string, and it may be more than one word.**  A command
     such as `python -m mytool` is as acceptable as `gh`, and quietly narrowing
     that to a single binary would refuse an entry the file it was copied from
-    accepted.  How a caller turns it into a process is the caller's business —
+    accepted.  How a caller runs it into a process is the caller's business —
     this class records what the operator wrote and nothing more.
 
     `install` and `source` are for a person rather than for a call.  The first
-    is what to say when the command turns out not to be on `PATH`, which is the
+    is what to say when the command runs out not to be on `PATH`, which is the
     one failure this family is certain to meet; the second is where the entry
     came from, so that the answer to "why is this here" is written down beside
     it instead of remembered.  Nothing reads `source`.
@@ -1795,7 +1795,7 @@ class MediaSettings:
     """Where images, video, speech and transcripts come from.  May be empty.
 
     **No `enabled` switch and no requirement**, unlike `embeddings:` — and the
-    difference is what each one is *for*.  A turn cannot be stored without a
+    difference is what each one is *for*.  A run cannot be stored without a
     vector, so an embeddings config that is absent is a system that cannot run;
     nothing here is on any other plugin's path, so a config with no `media:`
     section is a system where the model has four fewer tools and everything else
@@ -2276,7 +2276,7 @@ class Config:
         """Every server slife itself brings up, in the order it must start.
 
         The model backends first, then the rest, because a model server
-        answering first is what makes the first turn work rather than fail and
+        answering first is what makes the first run work rather than fail and
         retry.
 
         One statement of what this system runs, read by the launcher that starts
@@ -2378,7 +2378,7 @@ def post_reference(
     authority rather than spelling.  The value is split at its **last** dot; a
     post name containing a dot therefore has to name its profile too.
 
-    Validation is `post_refusal`'s: this only turns the spelling into the pair,
+    Validation is `post_refusal`'s: this only runs the spelling into the pair,
     and an unknown profile or post is refused where the file can be named.
     """
     text = (raw or "").strip()
@@ -2805,7 +2805,7 @@ def _stamp(path: Path, *, missing_ok: bool) -> _Stamp:
 #: that answered with a fresh object on every alternation would look to
 #: `LiveProviders`, and to every conversation, like a config that is edited
 #: between calls — rebuilding the provider table, its cached SDK clients, and
-#: the model a new conversation starts on, every single turn.
+#: the model a new conversation starts on, every single run.
 #:
 #: **The machine file is in the stamp too.**  It is optional (a missing one is
 #: the built-in endpoints), but editing it changes `config.server(...)`, the
@@ -3393,7 +3393,7 @@ def _assemble(
     # **The brokers are home keys**: a broker is an external endpoint a machine
     # may run several of, so it is not a machine-singleton fact like `servers:`.
     # `a2a_subagent:` carries the local network's broker and `org`, and its
-    # presence turns the network on; a remote mesh that names no broker of its
+    # presence runs the network on; a remote mesh that names no broker of its
     # own meets where `a2a_subagent:` does, and a remote mesh with neither is
     # refused rather than dialled at a built-in address.
     subagent = _subagent(raw.get("a2a_subagent"), base.subagent)
@@ -3606,7 +3606,7 @@ def _subagent(raw: Any, base: SubagentSettings) -> SubagentSettings:
     """The `a2a_subagent:` section, defaulted — the local network.
 
     The section carries the local broker's `provider`, `host` and `port` plus
-    the mesh's `org`, and its presence is what turns the local network on.
+    the mesh's `org`, and its presence is what runs the local network on.
 
     **A `unit:` is refused rather than ignored** — `_refuse_unit` says why there
     is nothing it could mean — which is the one key the two network sections
@@ -3917,7 +3917,7 @@ def _embeddings(raw: Any) -> EmbeddingsSettings:
 
 _EMBEDDINGS_NEEDS_PROVIDERS = (
     "needs at least one provider — there is no mode in which slife stores "
-    "turns it cannot search semantically"
+    "runs it cannot search semantically"
 )
 
 
@@ -4063,7 +4063,7 @@ def _rest_api(raw: Any, name: str) -> ToolServerSettings:
 
     What is *not* available is neither: an entry with no `spec` and no `command`
     describes a REST API nobody can reach, and finding that out at load says so
-    once instead of on every turn.
+    once instead of on every run.
     """
     if not isinstance(raw, dict):
         raise SectionError(f"rest-api.{name}: expected a mapping")

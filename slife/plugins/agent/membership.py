@@ -242,13 +242,13 @@ def register_tools(
             model: Which model it runs on, as `provider/model`.  Empty — the
                 default — is *your* model, read when the subagent first runs
                 rather than now, so a `model_switch` you make in between reaches
-                it the way it reaches your own next turn.
-            role: What it is for, as a word: it goes into the prompt the subagent
-                starts with, which opens `You are <name>, one of <agent>'s
-                subagents — your role is <role>`.  The default is the plain
-                one — `subagent` — and anything else is worth saying only when
-                it changes what the agent would do, the way "code reviewer"
-                does.
+                it the way it reaches your own next run.
+            role: What it is for, as a word: it goes into the `subagent.j2`
+                section of the subagent's system prompt — `You are one of
+                <agent>'s subagents — your role is <role>`.  The default is the
+                plain one — `subagent` — and anything else is worth saying only
+                when it changes what the agent would do, the way "code
+                reviewer" does.
 
         Returns:
             `name`, `model`, `role`, and `created`: whether this call was the
@@ -312,54 +312,48 @@ def register_tools(
             # `subagent_create` rewrote the file and answered `model: B` while the
             # running conversation kept model A and its old role — the list and
             # the conversation disagreeing about the same subagent.  The lock is
-            # the turn's, so the update lands between turns; a turn that will not
+            # the run's, so the update lands between runs; a run that will not
             # yield is left for the idle reap (which rebuilds from the file) and
             # is named in the log rather than blocking this call for ever.
             live_loop = core.conversations.get(key)
             if live_loop is not None:
                 spec = SubagentSpec(model=model, role=role or DEFAULT_ROLE)
-                try:
-                    async with asyncio.timeout(_T.timeouts.grace.turn):
-                        await live_loop.lock.acquire()
-                except TimeoutError:
+                if not await live_loop.wait_idle(timeout=_T.timeouts.grace.run):
                     logger.info(
-                        "subagent %s is mid-turn; its new settings apply from "
+                        "subagent %s is mid-run; its new settings apply from "
                         "the next conversation",
                         describe((maker, directory.name)),
                     )
                 else:
                     try:
-                        try:
-                            name, provider, settings = core.current().resolve(
-                                model or spec.model
-                            )
-                        except ConfigError as exc:
-                            # The record is written and this conversation cannot
-                            # move to it yet; saying so where the operator looks
-                            # keeps a successful edit from reading as a failed
-                            # call, and the next conversation starts from the
-                            # file (where the same reference fails its turn).
-                            logger.warning(
-                                "subagent %s: the new model was not applied: %s",
-                                describe((maker, directory.name)),
-                                exc,
-                            )
-                        else:
-                            live_loop.model = f"{name}/{settings.model}"
-                            live_loop.provider = name
-                            live_loop.api = provider.api
-                            live_loop.model_id = settings.model
-                            live_loop.accepts_images = settings.accepts_images
-                            live_loop.accepts_documents = settings.accepts_documents
-                            live_loop.accepts_audio = settings.accepts_audio
-                            live_loop.prompt_window = settings.prompt_window
-                            head = opening_messages(
-                                maker, directory.name, core.current(), spec
-                            )
-                            if head and live_loop.messages:
-                                live_loop.messages[0] = head[0]
-                    finally:
-                        live_loop.lock.release()
+                        name, provider, settings = core.current().resolve(
+                            model or spec.model
+                        )
+                    except ConfigError as exc:
+                        # The record is written and this conversation cannot
+                        # move to it yet; saying so where the operator looks
+                        # keeps a successful edit from reading as a failed
+                        # call, and the next conversation starts from the
+                        # file (where the same reference fails its run).
+                        logger.warning(
+                            "subagent %s: the new model was not applied: %s",
+                            describe((maker, directory.name)),
+                            exc,
+                        )
+                    else:
+                        live_loop.model = f"{name}/{settings.model}"
+                        live_loop.provider = name
+                        live_loop.api = provider.api
+                        live_loop.model_id = settings.model
+                        live_loop.accepts_images = settings.accepts_images
+                        live_loop.accepts_documents = settings.accepts_documents
+                        live_loop.accepts_audio = settings.accepts_audio
+                        live_loop.prompt_window = settings.prompt_window
+                        head = opening_messages(
+                            maker, directory.name, core.current(), spec
+                        )
+                        if head and live_loop.messages:
+                            live_loop.messages[0] = head[0]
         logger.info(
             "subagent %s %s (model %s, role %s)",
             describe((maker, directory.name)),
@@ -378,11 +372,11 @@ def register_tools(
     async def subagent_remove(ctx: Context, name: str) -> dict[str, Any]:
         """Unmake a subagent, and take everything it wrote with it.
 
-        Its conversation is forgotten and everything it wrote — turns, cabinet,
+        Its conversation is forgotten and everything it wrote — runs, cabinet,
         ledger — is deleted. Removing a subagent that is not there is not an
         error: the caller wanted it gone, and it is gone. A name that exists but
-        is not one of your subagents is refused rather than deleted. A turn it
-        is running is interrupted first, so removal works mid-turn.
+        is not one of your subagents is refused rather than deleted. A run it
+        is running is interrupted first, so removal works mid-run.
 
         Args:
             name: Which of your subagents.  The same name you made it with.
@@ -413,29 +407,29 @@ def register_tools(
                     f"not yours to remove, and this call will not delete it."
                 )
             return {"name": directory.name, "removed": False}
-        # **The network is told first, and that is what interrupts a turn.**  A
-        # member's turn runs in the subagent-network process (a subagent has no
+        # **The network is told first, and that is what interrupts a run.**  A
+        # member's run runs in the subagent-network process (a subagent has no
         # window), and giving up its place drops the session, which interrupts
-        # that turn at the caller — the same caller-abandoned ending a window's
-        # Escape gives its own turn.  Waiting for the lock without that was the
-        # old order, and a mid-turn removal could only refuse: nothing else in
-        # this process can interrupt a turn, so the maker had no lever at all
-        # (SDD §4.5.4 says this is a forced cleanup, idle or mid-turn).
+        # that run at the caller — the same caller-abandoned ending a window's
+        # Escape gives its own run.  Waiting for the lock without that was the
+        # old order, and a mid-run removal could only refuse: nothing else in
+        # this process can interrupt a run, so the maker had no lever at all
+        # (SDD §4.5.4 says this is a forced cleanup, idle or mid-run).
         #
         # **No store call before the delete.**  The live-context list is a table
-        # in `turns.db` — the file this is about to delete.  Asking the store to
+        # in `messages.db` — the file this is about to delete.  Asking the store to
         # clear it first would be asking it to open a file on its way out, and
         # on Windows the asking is not free: opening a store that does not exist
         # *creates* it, and the handle that created it can hold the file against
         # the `rmtree` that follows.
         #
         # **The loop is marked removed before it is dropped**, so a message
-        # already queued behind the lock cannot run and save a turn into the
+        # already queued behind the lock cannot run and save a run into the
         # directory after the delete, recreating it without a record.
         key = conversation_key(maker, directory.name)
         # **The claim is synchronous and comes before the first await.**  A
         # message that arrives during the network notification or the delete
-        # checks this claim on the loop-creating path, so it cannot start a turn
+        # checks this claim on the loop-creating path, so it cannot start a run
         # whose save recreates the directory.  One removal at a time per name:
         # a second concurrent removal would walk a tree the first is deleting
         # and report its vanished files as held open, and the first's `finally`
@@ -452,78 +446,46 @@ def register_tools(
                 await leave_the_mesh(core, maker, directory.name, client=mesh_client)
             else:
                 if core.current().subagent.network.configured:
-                    # A turn in flight is interrupted by this call; an idle one has
+                    # A run in flight is interrupted by this call; an idle one has
                     # nothing to interrupt, and the later call below still gives up
                     # the place (a new session may have been created in between).
                     await leave_the_mesh(
                         core, maker, directory.name, client=mesh_client
                     )
-                try:
-                    async with asyncio.timeout(_T.timeouts.grace.turn):
-                        await loop.lock.acquire()
-                except TimeoutError:
-                    # **A turn the clean interrupt did not reach is interrupted
-                    # here.**  The network's cancel is a caller abandoning the call,
-                    # which the agent server honours at its next checkpoint; a turn
-                    # wedged somewhere that is not one is ended by cancelling its
-                    # own handler.  It is the last step because it reaches into a
-                    # request the server does not own, and it is bounded so a turn
-                    # that cannot be interrupted cannot hold the removal for ever.
-                    task = loop.turn_task
-                    if task is not None:
-                        task.cancel()
-                        try:
-                            async with asyncio.timeout(_T.timeouts.grace.drain):
-                                await loop.lock.acquire()
-                        except TimeoutError:
-                            raise ToolError(
-                                f"{directory.name!r} is still running a turn that "
-                                f"will not stop; nothing was deleted — try again."
-                            ) from None
-                    else:
+                if not await loop.wait_idle(timeout=_T.timeouts.grace.run):
+                    task = loop.run_task
+                    if task is None:
                         raise ToolError(
-                            f"{directory.name!r} is still running a turn; wait for "
+                            f"{directory.name!r} is still running a run; wait for "
                             f"it, then remove it again — removing it now would let "
-                            f"that turn write the directory back."
-                        ) from None
-                try:
-                    if core.conversations.get(key) is not loop:
-                        raise ToolError(
-                            f"{directory.name!r} changed while it was being removed; "
-                            f"try again."
+                            f"that run write the directory back."
                         )
-                    pending = loop.record_pending
-                    if pending is not None:
-                        # **The detached write is not under the lock.**  It is a
-                        # cancelled turn's record already on its way to the context
-                        # store; letting the tree go before it lands recreates the
-                        # directory.  A refused write has nothing more to wait for.
-                        try:
-                            async with asyncio.timeout(_T.timeouts.grace.drain):
-                                await asyncio.shield(pending.written)
-                        except TimeoutError:
-                            raise ToolError(
-                                f"{directory.name!r} is still recording its last "
-                                f"turn; try again in a moment."
-                            ) from None
-                        except Exception:  # noqa: BLE001 — a refused write writes nothing
-                            pass
-                    # **The place is given up again under the lock.**  The call
-                    # above was what stopped a turn; this one is what makes the
-                    # state true at the moment of the delete — a message that
-                    # arrived while the lock was being taken may have placed a
-                    # fresh session.  A failure here leaves the files alone: the
-                    # loop is untouched, because `leave_the_mesh` raises before the
-                    # record is dropped.
-                    await leave_the_mesh(
-                        core, maker, directory.name, client=mesh_client
+                    task.cancel()
+                    if not await loop.wait_idle(timeout=_T.timeouts.grace.drain):
+                        raise ToolError(
+                            f"{directory.name!r} is still running a run that "
+                            f"will not stop; nothing was deleted — try again."
+                        )
+                if core.conversations.get(key) is not loop:
+                    raise ToolError(
+                        f"{directory.name!r} changed while it was being removed; "
+                        f"try again."
                     )
-                    loop.removed = True
-                    core.conversations.pop(key)
-                finally:
-                    loop.lock.release()
+                await leave_the_mesh(core, maker, directory.name, client=mesh_client)
+                loop.removed = True
+                core.conversations.pop(key)
+                core._refuse_inbox(
+                    loop,
+                    f"{describe((maker, directory.name))} was removed; this "
+                    f"message was not delivered.",
+                )
+                resident = loop.resident
+                if resident is not None and not resident.done():
+                    resident.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await resident
             # The retry loop sleeps up to `storage.sqlite_busy` between attempts;
-            # on the event loop that stalls every turn, stream and approval in this
+            # on the event loop that stalls every run, stream and approval in this
             # shared server, so the whole removal runs on a thread.
             removal = asyncio.create_task(asyncio.to_thread(_remove_tree, directory))
             try:
@@ -568,10 +530,10 @@ def _remove_tree(directory: Path) -> None:
     """Take a subagent's whole directory away, waiting out a file still in use.
 
     **Windows will not delete a file that is open**, and the one thing in there
-    that can be is the subagent's own conversation store: `Recorder.remember_turn`
-    detaches the record of a turn, so a write can outlive the answer that produced it, and
+    that can be is the subagent's own conversation store: `Recorder.remember_run`
+    detaches the record of a run, so a write can outlive the answer that produced it, and
     a write genuinely in flight is not something the caller can wait for — it
-    belongs to a turn that has already been answered, in another process.
+    belongs to a run that has already been answered, in another process.
 
     The wait is `storage.sqlite_busy`, which is the registry's number for exactly
     this ("how long a writer waits for the writer holding the database"): a
@@ -581,7 +543,7 @@ def _remove_tree(directory: Path) -> None:
     A recursive delete cannot be atomic, so the *record* is what is made last:
     a failed removal leaves the remaining files and `subagent.yaml` — still a
     subagent, and one a second `subagent_remove` can finish.  Previous versions
-    removed the record in `rmtree`'s own order, so a locked `turns.db` could
+    removed the record in `rmtree`'s own order, so a locked `messages.db` could
     leave a directory no caller could own.
 
     Raises:
@@ -591,7 +553,7 @@ def _remove_tree(directory: Path) -> None:
     """
     # **The record goes last.**  A recursive delete is not atomic anywhere, and
     # `rmtree` walks in its own order: a Windows `PermissionError` on the open
-    # `turns.db` could leave the directory with `subagent.yaml` already gone —
+    # `messages.db` could leave the directory with `subagent.yaml` already gone —
     # neither a subagent nor a directory nobody can create, refused by both
     # `subagent_create` and `subagent_remove` until somebody cleans the tree by
     # hand.  Removing the record at the end makes a failed delete leave a

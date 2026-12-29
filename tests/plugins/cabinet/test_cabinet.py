@@ -746,7 +746,7 @@ async def test_removing_a_note_takes_its_file_row_and_vectors() -> None:
 
 @pytest.mark.asyncio
 async def test_a_listing_is_a_page_a_caller_can_walk() -> None:
-    """**The envelope is `turn_list`'s, so `offset` is the one arithmetic a model
+    """**The envelope is `message_list`'s, so `offset` is the one arithmetic a model
     needs**: `total` is counted before the page is cut, which is what makes
     "there are three and here are two" answerable rather than guessed from a
     full page.  Each entry is a row to *choose* from and not the document

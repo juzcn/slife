@@ -4,7 +4,7 @@
 
 **slife 是一个终端里的通用 AI agent。** 它与语言模型进行对话，通过模型上下文协议（MCP）向模型提供工具，并通过本地插件进程连接外部世界。终端窗口只是一个客户端：agent 主循环、工具 hub、模型后端、记忆以及每一项能力，都是 slife 启动并共享的 MCP server。
 
-它同时是一个 **context engineering 的科研与实验平台**。上下文工程是 `context.yaml` 里的一棵 surface 树——每个 surface 独立定义并选择自己的策略，不存在总的 context policy——`slife.lab.*` 让它可观测、可度量：rebuild trace、离线反事实 replay、带相关性标注的 recall 指标、配对统计，以及在真实 turn 流水线上跨具名策略运行的 live eval 矩阵。实验平台就是同一个通用 agent，而不是独立模式：实验使用同一套配置界面和线上运行的同一套 turn 流水线。
+它同时是一个 **context engineering 的科研与实验平台**。上下文工程是 `context.yaml` 里的一棵 surface 树——每个 surface 独立定义并选择自己的策略，不存在总的 context policy——`slife.lab.*` 让它可观测、可度量：rebuild trace、离线反事实 replay、带相关性标注的 recall 指标、配对统计，以及在真实运行流水线上跨具名策略运行的 live eval 矩阵。实验平台就是同一个通用 agent，而不是独立模式：实验使用同一套配置界面和线上运行的同一套运行流水线。
 
 本文件是用户手册。设计见 [SDD.md](SDD.md)。这里每一条都是读者可以照着做的事；不改变读者做法的解释属于设计文档。
 
@@ -32,8 +32,8 @@
 | **agent** | 由 `--agent NAME` 命名的身份。一个名字在一台机器上只能有一个活着的持有者。 |
 | **对话 id** | `(agent, subagent)`：一次调用所面向的对话身份。 |
 | **对话** | 一个 agent 自己的历史，或它的某个 subagent 的历史。 |
-| **轮次** | 一次交换：输入、模型的回答，以及它发起的工具调用。 |
-| **计划** | 模型为一个对话准备的步骤列表，存放在该对话旁，并在每一轮重放。 |
+| **运行（run）** | 对话循环的一次运行：送达的输入、模型发起的工具调用和最终回答；对话本身是一条连续的消息流，没有运行边界，也没有 session。 |
+| **计划** | 模型为一个对话准备的步骤列表，存放在该对话旁，并在每次运行重放。 |
 | **channel** | 消息到达的位置：`tui`、`wechat`、`peer_agent:<peer>`、`peer_agent_group:<group>:<sender>`、`agent:<name>`、`subagent:<name>`、`subagent_group:<group>:<sender>`、`agent-task:<name>` 或 `async-tool:<name>`。 |
 | **marker** | 发送者在消息前添加的机器可读前缀，例如 `[Wechat:{…}]`。随消息一起存储，只在显示时移除。 |
 | **家族** | 拥有一个配置节或文件夹，并向 hub 声明其所含条目的插件。 |
@@ -211,7 +211,7 @@ Commands:
   probe     Ask a running agent one task over the peer network.
 ```
 
-`down` 停止共享 server 和 broker，但不关闭已打开的窗口。保持打开的窗口在 server 再次启动后的下一次输入时重连，对话会被恢复。它的 agent 名字在窗口退出前一直保持占用，因此在此之前，同名 `--agent` 的新实例会被拒绝。另一个活着的客户端正在使用 server 时，`down` 也会拒绝；`--force` 仍然停止它们，并打断该客户端正在进行的轮次。
+`down` 停止共享 server 和 broker，但不关闭已打开的窗口。保持打开的窗口在 server 再次启动后的下一次输入时重连，对话会被恢复。它的 agent 名字在窗口退出前一直保持占用，因此在此之前，同名 `--agent` 的新实例会被拒绝。另一个活着的客户端正在使用 server 时，`down` 也会拒绝；`--force` 仍然停止它们，并打断该客户端正在进行的运行。
 
 选项：
 
@@ -223,22 +223,22 @@ Commands:
 | `--url URL` | 把窗口连接到 `URL` 处的 agent server。 |
 | `--post POST.PROFILE` | 本次运行上岗到某个岗位——`coder.dev` 表示 profile `dev` 的 post `coder`。不带该参数就是 classic。岗位必须存在于该 profile；只写岗位时使用 home 里唯一的 profile。仅 `run`。 |
 | `--keep-servers` | 本实例退出后保留共享 server。 |
-| `--headless` | 在没有显示的情况下运行同一个窗口、server、连接和轮次。agent 仍可在 peer 网络上访问。按 Ctrl+C 退出。 |
+| `--headless` | 在没有显示的情况下运行同一个窗口、server、连接和运行。agent 仍可在 peer 网络上访问。按 Ctrl+C 退出。 |
 | `--lang {en,zh}` | 设置窗口语言。不带该参数时从操作系统检测。 |
 | `--json` | 以 JSON 打印 `status`（`ok`、`servers`、`brokers`；每一行都带自己的日志路径）。 |
 | `--force` | 即使另一个客户端正在使用，也停止共享 server。仅 `down`。 |
 | `--prompt TEXT` | 要询问运行中 agent 的任务。仅 `probe`。 |
 | `--timeout SECONDS` | `probe` 等待完整回答的时长。默认 3600。 |
-| `--channel {a2a,agent-task,tui}` | `probe` 走哪条路询问：A2A peer 网络（默认）、agent task 投递的回答，或窗口自己的一轮。 |
+| `--channel {a2a,agent-task,tui}` | `probe` 走哪条路询问：A2A peer 网络（默认）、agent task 投递的回答，或窗口自己的一次运行。 |
 | `--lines N`、`-n N` | `logs` 显示多少行日志；`0` 读取整个日志。默认 50。 |
 | `--all` | 配合 `logs` 使用，在每个已配置 server 自己的标题下打印其日志。 |
 | `--version` | 打印版本并退出。 |
 
 只有整套栈完全可用时，`status` 和 `down` 才以 0 退出：任一配置的 server 或 broker 未运行时，`status` 返回 2；server 或 broker 未停止，或命令因另一个客户端活着而被拒绝时，`down` 返回 2。server 无法启动时，`run` 返回 2。
 
-`--headless` 是同一个窗口去掉显示，不是另一种 agent。system prompt 会被告知没有人在看，而且那里没人能回答，所以它的轮次无人值守：`_approve` 按“背后没人”的规则处理，阻塞式 surface 会立即被拒绝。
+`--headless` 是同一个窗口去掉显示，不是另一种 agent。system prompt 会被告知没有人在看，而且那里没人能回答，所以它的运行无人值守：`_approve` 按“背后没人”的规则处理，阻塞式 surface 会立即被拒绝。
 
-`slife probe --agent NAME --prompt '…'` 向运行中的 agent——headless 或打开的窗口——询问一个任务。`--channel a2a`（默认）是一个模拟 peer：它在 peer 网络上发送 `task_request`，目标运行该轮，模型的 `task_response` 就是回答；它需要 `a2a_peer_agent:` 节。`--channel agent-task` 通过 agent task 询问，回答是 task 投递的 `agent-task:<name>` 消息——而不是窗口的 assistant 文本，后者回答的是并入这一轮的所有内容。`--channel tui` 像人打字一样（`tui` channel）把消息提交给 agent 的窗口，提交后下一条结束的 turn 就是回答——它开启的那一轮，或把消息折入的正在运行的那一轮。三种模式在得到完整回答时退出 0，用法错误时退出 2，没有完整回答返回时退出 3。容器的一次性模式走默认的 A2A 路。
+`slife probe --agent NAME --prompt '…'` 向运行中的 agent——headless 或打开的窗口——询问一个任务。`--channel a2a`（默认）是一个模拟 peer：它在 peer 网络上发送 `task_request`，目标运行本次运行，模型的 `task_response` 就是回答；它需要 `a2a_peer_agent:` 节。`--channel agent-task` 通过 agent task 询问，回答是 task 投递的 `agent-task:<name>` 消息——而不是窗口的 assistant 文本，后者回答的是并入这次运行的所有内容。`--channel tui` 像人打字一样（`tui` channel）把消息提交给 agent 的窗口，提交后下一次结束的运行就是回答——它开启的那一次运行，或把消息折入的正在运行的那一次运行。三种模式在得到完整回答时退出 0，用法错误时退出 2，没有完整回答返回时退出 3。容器的一次性模式走默认的 A2A 路。
 
 `--lang` 只影响窗口：标签、harness 行、面板、模型选择器、审批行和状态栏。system prompt、工具 schema 和日志行保持英文。外部文本按原语言透传。
 
@@ -254,7 +254,7 @@ Commands:
 | `slife-llm-openai-responses` | OpenAI Responses | 24003 |
 | `slife-llm-embeddings` | Embeddings | 24004 |
 | `slife-tui` | 终端收件箱，每个 agent 一个会话 | 24005 |
-| `slife-context` | 轮次日志与上下文决策 | 24010 |
+| `slife-context` | 消息日志与上下文决策 | 24010 |
 | `slife-toolhub` | 工具目录与模型工具清单 | 24020 |
 | `slife-wechat` | 微信登录与收发 | 24030 |
 | `slife-skills` | playbook 与 `skill_use` | 24031 |
@@ -262,7 +262,7 @@ Commands:
 | `slife-jobs` | 代码定义的工具（`job__<name>`） | 24042 |
 | `slife-mcp-tools` | `mcp:` 节 | 24033 |
 | `slife-restapi-tools` | `rest-api:` 节 | 24034 |
-| `slife-cabinet` | 笔记、日记、文件、报告；一轮的 dump 和图片 | 24035 |
+| `slife-cabinet` | 笔记、日记、文件、报告；一次运行的 dump 和图片 | 24035 |
 | `slife-media` | 图片、视频、语音、转写 | 24036 |
 | `slife-agent-task` | 后台 agent task | 24037 |
 | `slife-file-tunnel` | 本地文件的公网 HTTPS URL | 24038 |
@@ -281,7 +281,7 @@ subagent 网络通过自己的入口模块 `python -m slife.plugins.a2a.local_se
 |---|---|
 | `Enter` | 发送消息。 |
 | `Shift+Enter` | 插入换行。 |
-| `Esc` | 打断正在运行的轮次。 |
+| `Esc` | 打断正在运行的运行。 |
 | `Ctrl+C` | 有选中内容时复制；否则打断；再否则退出。 |
 | `Ctrl+N` | 清空当前对话的上下文，以同一个名字开始新对话。 |
 | `Ctrl+S` | 打开模型选择器。`↑`/`↓` 移动，`Enter` 选择，`Esc` 关闭。 |
@@ -299,25 +299,25 @@ subagent 网络通过自己的入口模块 `python -m slife.plugins.a2a.local_se
 终端有两种显示模式，由 `tui.display:` 选择（默认 `classic`），用 `Ctrl+L` 切换。两种模式下 agent 的工作完全相同，只有显示不同。
 
 - **`classic`**：现有的对话记录显示——事件到达即绘制，上下文重建或压缩只改模型的视图，不重画窗口。
-- **`live`**：跟随模型的实时视图——上下文重建改变了上下文时，按这一轮当前运行的对话重画历史；轮次压缩隐藏它从视图中移除的消息（重建或下一轮会重新显示）。
+- **`live`**：跟随模型的实时视图——上下文重建改变了上下文时，按这次运行当前运行的对话重画历史；运行压缩隐藏它从视图中移除的消息（重建或下一次运行会重新显示）。
 
-两种模式在窗口打开时都会绘制恢复的对话。切回经典模式会重新显示经典对话记录——被重建丢掉的轮次和被压缩隐藏的消息都会回来。状态栏显示当前模式；`Ctrl+L` 会把所选模式写回 `tui.display:`，下次启动按最后退出时的模式恢复。
+两种模式在窗口打开时都会绘制恢复的对话。切回经典模式会重新显示经典对话记录——被重建丢掉的运行和被压缩隐藏的消息都会回来。状态栏显示当前模式；`Ctrl+L` 会把所选模式写回 `tui.display:`，下次启动按最后退出时的模式恢复。
 
 ### 发送消息
 
-轮次运行期间发送的消息会在队列中等待。运行中的轮次会在下一个迭代边界取走它，并并入该轮；本轮没有触及的消息，轮到它的位置时作为自己的一轮运行。状态栏显示队列深度。`Esc` 打断正在运行的轮次，但保留等待中的消息。
+运行运行期间发送的消息会在队列中等待。运行中的运行会在下一个迭代边界取走它，并并入本次运行；本次运行没有触及的消息，轮到它的位置时作为自己的一次运行运行。状态栏显示队列深度。`Esc` 打断正在运行的运行，但保留等待中的消息。
 
 ### 计划
 
-模型可以为手头的工作维护一个计划。每一项是一行文本加一个状态——`pending`、`active`、`done` 或 `blocked`——模型用 `plan_write` 写入整份列表。列表随每一轮开头的 `[TURN-PROMPT:{…}]` marker 一同传递，因此上下文重建不会丢掉它；输入框上方的条带会显示它。这些状态是模型自己的声明，不是 harness 的观测。计划以 `plan.yaml` 的形式存放在对话自己的目录中；写入空列表即删除它。
+模型可以为手头的工作维护一个计划。每一项是一行文本加一个状态——`pending`、`active`、`done` 或 `blocked`——模型用 `plan_write` 写入整份列表。列表随每次运行开头的 `[RUN-PROMPT:{…}]` marker 一同传递，因此上下文重建不会丢掉它；输入框上方的条带会显示它。这些状态是模型自己的声明，不是 harness 的观测。计划以 `plan.yaml` 的形式存放在对话自己的目录中；写入空列表即删除它。
 
 ### 模型选择
 
-`Ctrl+S` 列出 `providers:` 下的每一个模型，并标出正在使用的那个。选中一个会调用模型自己也能调用的同一个 `model_switch` 工具。对话保留历史，并在下一轮切换到新模型；进行中的轮次会在它启动时的模型上跑完。
+`Ctrl+S` 列出 `providers:` 下的每一个模型，并标出正在使用的那个。选中一个会调用模型自己也能调用的同一个 `model_switch` 工具。对话保留历史，并在下一次运行切换到新模型；进行中的运行会在它启动时的模型上跑完。
 
 ### 观看 subagent 或 agent task
 
-`Ctrl+O` 列出本 agent 创建的 subagent 和它正在运行的 agent task，并打开你所选条目的只读视图。视图先显示已存储的对话，再显示正在进行的轮次——包括你打开它时已经在运行的那一轮。task 没有已存储的对话：它的视图以收到的 description 开头，然后是它唯一的一轮。`Esc` 返回。视图是只读的：观看不会让你成为该 subagent 的窗口，prompt 不会显示，审批请求也不会交给你。在被观看的对话中，唤醒它的消息显示为 `Agent(<name>)>`；来自兄弟 subagent 的消息显示为 `Subagent(<name>)>`；task 说的话显示为 `AsyncTask(<name>)>`。
+`Ctrl+O` 列出本 agent 创建的 subagent 和它正在运行的 agent task，并打开你所选条目的只读视图。视图先显示已存储的对话，再显示正在进行的运行——包括你打开它时已经在运行的那一次运行。task 没有已存储的对话：它的视图以收到的 description 开头，然后是它唯一的一次运行。`Esc` 返回。视图是只读的：观看不会让你成为该 subagent 的窗口，prompt 不会显示，审批请求也不会交给你。在被观看的对话中，唤醒它的消息显示为 `Agent(<name>)>`；来自兄弟 subagent 的消息显示为 `Subagent(<name>)>`；task 说的话显示为 `AsyncTask(<name>)>`。
 
 只列出正在运行的 task。如果 task 在选择器打开之后、你做出选择之前停止，它的视图会以最终状态和结束时携带的那句话打开。观看永远不会让 task 变成 finished：它的回答仍然通过 hand-over 到达对话。
 
@@ -325,15 +325,15 @@ subagent 网络通过自己的入口模块 `python -m slife.plugins.a2a.local_se
 
 关闭再打开窗口、重启 server，或经过空闲清理，都不会开始新对话。对话记录会按原始时间戳、工具调用和结果恢复；推理折叠在它实时运行时折叠的位置。**`Ctrl+N`** 才会开始一个真正的新对话。
 
-状态栏开头是本次运行的名字：`jack`，担任 profile `dev` 的 `coder` 岗位时则是 `jack.coder.dev`。它还报告上一次模型调用留下的上下文大小，以及它占 **prompt 预算**（模型窗口减去 `max_tokens`，provider 把两者算在同一个窗口里）的比例。每一轮开始时，`_context_rebuild` 的回答会点名上下文决策保留了什么、召回了什么。它还报告 `tools 26/358`：先是 hub 已加载的集合，然后是目录的大小。skill、job 和 CLI 条目都计入总数，已下线 server 的工具也计入；前半部分是下一次请求实际携带的内容。两个数字来自同一次询问。
+状态栏开头是本次运行的名字：`jack`，担任 profile `dev` 的 `coder` 岗位时则是 `jack.coder.dev`。它还报告上一次模型调用留下的上下文大小，以及它占 **prompt 预算**（模型窗口减去 `max_tokens`，provider 把两者算在同一个窗口里）的比例。每次运行开始时，`_context_select` 的回答会点名上下文决策保留了什么、召回了什么。它还报告 `tools 26/358`：先是 hub 已加载的集合，然后是目录的大小。skill、job 和 CLI 条目都计入总数，已下线 server 的工具也计入；前半部分是下一次请求实际携带的内容。两个数字来自同一次询问。
 
-旁边的 `服务器 18/19` 是你配置的 MCP/REST server：已应答（`ready`）的数量，分母是已开启的条目数。slife 自己的插件和 jobs 目录不计入——插件坏了是一轮 turn 失败，不是缺 server。只有一个失败时直接点名（`✗desk`），多个时给计数；`enabled: false` 的条目不计入分母。窗口在启动时和每轮结束后读取 hub 自己的 `servers` 答案；如果还有 server 在连接中，会重复读取，所以冷启动的 `2/19` 会自己收敛到 `19/19`，不用等下一轮。
+旁边的 `服务器 18/19` 是你配置的 MCP/REST server：已应答（`ready`）的数量，分母是已开启的条目数。slife 自己的插件和 jobs 目录不计入——插件坏了是一次运行失败，不是缺 server。只有一个失败时直接点名（`✗desk`），多个时给计数；`enabled: false` 的条目不计入分母。窗口在启动时和每轮结束后读取 hub 自己的 `servers` 答案；如果还有 server 在连接中，会重复读取，所以冷启动的 `2/19` 会自己收敛到 `19/19`，不用等下一次运行。
 
 ### 清空上下文
 
-`Ctrl+N` 清空当前对话的上下文，但不删除它的轮次：窗口清空、计划条带清空，下一条消息只从 system prompt 开始。已存储的实时上下文也会被清空，所以重启窗口不会把旧上下文带回来。正在运行的轮次和排在它后面的消息会被停止。
+`Ctrl+N` 清空当前对话的上下文，但不删除它的运行：窗口清空、计划条带清空，下一条消息只从 system prompt 开始。已存储的实时上下文也会被清空，所以重启窗口不会把旧上下文带回来。正在运行的运行和排在它后面的消息会被停止。
 
-当对话已经超出模型的上下文窗口、provider 返回 400 时用它——之后的每一轮都会重发同一份溢出的列表。轮次仍留在轮次日志里：模型仍可以用 `turn_list` 和 `turn_search` 找到它们。服务器拒绝的清空（例如仍有轮次占着对话）会保留对话记录并说明原因。
+当对话已经超出模型的上下文窗口、provider 返回 400 时用它——之后的每次运行都会重发同一份溢出的列表。运行仍留在消息日志里：模型仍可以用 `message_list` 和 `message_search` 找到它们。服务器拒绝的清空（例如仍有运行占着对话）会保留对话记录并说明原因。
 
 ### 图片
 
@@ -345,7 +345,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 模型会为它调用 `attach_image`。没有特殊语法。一次调用可以接受本地路径、`http(s)` URL 或 `data:` URI，也可以一次接受多个。无法读取的来源会在回答中被点名，但不会让其余部分失败。URL 会交给 provider，由它去抓取。
 
-只有当模型条目在 `input` 下列出 `image` 时，图片才可用。实时对话携带像素；轮次日志保留句子、工具调用与回答，以及指向文件柜副本的 `[Image:…]` 引用。之后的轮次会用引用的 key 或图片的 URL 调用 `attach_image`。provider 拒绝某张图片时会丢弃它并说明；那一轮的行是 note-only。暂态失败（超时、断连、限流、5xx）会保留图片，留给重试。
+只有当模型条目在 `input` 下列出 `image` 时，图片才可用。实时对话携带像素；消息日志保留句子、工具调用与回答，以及指向文件柜副本的 `[Image:…]` 引用。之后的运行会用引用的 key 或图片的 URL 调用 `attach_image`。provider 拒绝某张图片时会丢弃它并说明；那一次运行的行是 note-only。暂态失败（超时、断连、限流、5xx）会保留图片，留给重试。
 
 ## 交互式界面（A2UI）
 
@@ -353,7 +353,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 - **catalog**：`a2ui.catalog` 默认 `terminal`，即随附的
   `https://slife.local/a2ui/terminal/catalog.json`；也可以指向一个自定义 JSON 文档。支持的组件是 Text、Row、Column、Card、Divider、Button、TextField、CheckBox、ChoicePicker、Slider。
-- **谁能看到**：只有正在显示该对话的终端窗口（watched turn）能展示。WeChat、peer、计划任务、headless 和 subagent 的轮次背后没有人可画，会拒绝这次调用。
+- **谁能看到**：只有正在显示该对话的终端窗口（watched run）能展示。WeChat、peer、计划任务、headless 和 subagent 的运行背后没有人可画，会拒绝这次调用。
 - **生命周期**：工具调用会等待用户提交；提交后返回用户的 `action`，按 Esc 取消后返回 `The user cancelled the surface.`。界面像模型选择器一样挂在输入框上方，并且是临时的——重启后只保留对话里的工具调用和结果。
 - **限制**：没有图片、视频、音频或图标；v1 只支持 `action.event`，不支持 `action.functionCall`；每个 blocking surface 必须至少包含一个带 `action.event` 的 Button，否则会被拒绝。
 
@@ -365,7 +365,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 `slife.yaml` 是必需的，并且必须在 `providers:` 下点名至少一个 provider，在 `embeddings:` 下点名至少一个 embedding provider。文件缺失时，启动会停止，并用一行错误指出搜索过的目录或文件；文件无法加载时，启动会停止，并指出文件与错误。
 
-**与它并列的 `context.yaml`** 保存该 home 的上下文工程：一棵 surface 树，每个 surface 定义自己的具名策略并选中其中一个，不存在总的 context policy。今天 `tool_schema` 下有 `tool_load`（autoload 列表与上限），`messages` 下有 `tool_result`（超长工具结果保留窗口——头部，或头尾——并 dump 到文件）和 `live_context`（双粒度契约：turn 粒度的重建与消息粒度的压缩，联合使用构成完整的策略）。每个定义由一个 `kind`（该 surface 的 `slife.libs.<surface>.kinds/` 下按需加载的独立实现库）和该 surface 的参数组成；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife.yaml` 一起加载；无法读取的 surface、选择或参数会在加载时被拒绝。**修改 `context.yaml` 需要重启**：该文件在 slife 启动时读取，切换或修改策略都要重启 slife 才生效；运行中的进程沿用启动时的策略（选中的策略拥有 server 启动时注册的 harness 工具与 endpoint，每个对话在启动时快照其策略）。`slife.yaml` 中残留的 `agent:`、`agent-task:`、`context:`、`tool_load:` 或 `tool_result:` 会作为未知键被拒绝。它可选的 `trace:`（默认关闭）和 `eval:` 节用于配置下文所述的上下文实验室。
+**与它并列的 `context.yaml`** 保存该 home 的上下文工程：一棵 surface 树，每个 surface 定义自己的具名策略并选中其中一个，不存在总的 context policy。今天 `tool_schema` 下有 `tool_load`（autoload 列表与上限），`messages` 下有 `tool_result`（超长工具结果保留窗口——头部，或头尾——并 dump 到文件）和 `live_context`（消息粒度的 keep-list 策略）。每个定义由一个 `kind`（该 surface 的 `slife.libs.<surface>.kinds/` 下按需加载的独立实现库）和该 surface 的参数组成；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife.yaml` 一起加载；无法读取的 surface、选择或参数会在加载时被拒绝。**修改 `context.yaml` 需要重启**：该文件在 slife 启动时读取，切换或修改策略都要重启 slife 才生效；运行中的进程沿用启动时的策略（选中的策略拥有 server 启动时注册的 harness 工具与 endpoint，每个对话在启动时快照其策略）。`slife.yaml` 中残留的 `agent:`、`agent-task:`、`context:`、`tool_load:` 或 `tool_result:` 会作为未知键被拒绝。它可选的 `trace:`（默认关闭）和 `eval:` 节用于配置下文所述的上下文实验室。
 
 **一台机器还有一个配置文件**：`~/.slife/machine.yaml`（或 `SLIFE_MACHINE_CONFIG` 点名的文件）；开发环境（工作目录即本检出）读取检出根目录的 `machine.yaml`。它只持有机器级单例配置——`servers:`、`file-tunnel:` 和 `wsl_port_offset:`——一台机器一套插件 endpoint、一条隧道、一个端口偏移，供该机器的每个 home 共享，因为插件按设计就是共享的。home 的 `slife.yaml` 写这些键会被按名拒绝。该文件可选；缺失的节使用内置默认值。
 
@@ -380,7 +380,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 | 节 | 用途 |
 |---|---|
 | `providers:` | chat provider 及其模型；`providers.default:` 点名新对话启动时使用的模型，写作 `provider/model`。 |
-| `embeddings:` | 轮次、工具和文件柜索引使用的 embedding provider；`embeddings.default:` 选择正在使用的那个，每个可以指定一个可选的 `rerank_model`，供召回的精排阶段使用。 |
+| `embeddings:` | 运行、工具和文件柜索引使用的 embedding provider；`embeddings.default:` 选择正在使用的那个，每个可以指定一个可选的 `rerank_model`，供召回的精排阶段使用。 |
 | `media:` | 图片、视频、语音和转写 provider。 |
 | `mcp:` | 外部 MCP server（stdio 或 HTTP）。 |
 | `rest-api:` | 暴露为工具的 OpenAPI 文档。 |
@@ -455,22 +455,19 @@ messages:
     compact_at: 0.9            # surface 级共享参数；0 关闭自动压缩
     policy: message_granularity
     policies:
-      dual_granularity:
-        kind: dual_granularity
+      message_granularity:
+        kind: message_granularity
         ceiling: 0.8           # of the prompt budget (window - max_tokens)
         recall_page_limit: 80
         min_similarity: 0.52
         keyword_weight: 1.0
         rerank_min_score: 0.3
-      message_granularity:
-        kind: message_granularity
-        ceiling: 0.8
         decision_output: 1024
 trace:
   enabled: false             # true 时每次 rebuild 写一条 JSONL 事件
   path: runtime/context-trace
 eval:
-  policies: [dual_granularity, message_granularity] # slife.lab.replay 与 eval lane 的默认值
+  policies: [message_granularity] # slife.lab.replay 与 eval lane 的默认值
   ceiling_sweep: []
   out: runtime/eval-report.json
 ```
@@ -479,11 +476,11 @@ eval:
 
 ### Context engineering 实验室
 
-`context.yaml` 也是配置上下文实验的地方；不打开就什么都不运行。线上运行的是通用 agent，实验平台共享它的配置界面而不是另起一套模式，因此在这里度量的 policy 定义就是 agent 实际运行的策略。把 `trace.enabled: true` 打开后，context 插件会在 trace 路径下为每次 rebuild 写一条 JSONL 事件——事件 id、slife 版本、policy 名、kind 与 settings、决策、embedding 与 rerank 模型信息、带相似度与 rerank 分数的候选、每轮成本、预算算术、选择结果与渲染估算——不写入 `turns.db`。
+`context.yaml` 也是配置上下文实验的地方；不打开就什么都不运行。线上运行的是通用 agent，实验平台共享它的配置界面而不是另起一套模式，因此在这里度量的 policy 定义就是 agent 实际运行的策略。把 `trace.enabled: true` 打开后，context 插件会在 trace 路径下为每次 rebuild 写一条 JSONL 事件——事件 id、slife 版本、policy 名、kind 与 settings、决策、embedding 与 rerank 模型信息、带相似度与 rerank 分数的候选、每轮成本、预算算术、选择结果与渲染估算——不写入 `messages.db`。
 
-`python -m slife.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...] [--labels FILE]` 会离线把这些事件按具名定义（ceiling、`min_similarity`、`rerank_min_score`、成本、fit 与 render；对 `message_granularity` 则是召回漏斗重新过阈值、closure、消息预算与预算裁剪）重放，并写出 `eval.out` 指定的指标报告：决策计数、turn 语料画像与组成、每个 policy 的溢出、token、轮数、超预算、headroom 与匹配计数，附带 bootstrap 区间与 policy 间配对检验。`keyword_weight` 与 `recall_page_limit` 来自记录的检索结果，定义改了它们会被标记；事件只能由记录它的同一 kind 的 policy 重放。`--labels` 增加带相关性标注的 recall 指标，`--csv`、`--outcomes` 导出汇总表与逐事件表。
+`python -m slife.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...] [--labels FILE]` 会离线把这些事件按具名定义（ceiling、`min_similarity`、`rerank_min_score`、成本、fit 与 render；对 `message_granularity` 则是召回漏斗重新过阈值、closure、消息预算与预算裁剪）重放，并写出 `eval.out` 指定的指标报告：决策计数、消息语料画像与组成、每个 policy 的溢出、token、轮数、超预算、headroom 与匹配计数，附带 bootstrap 区间与 policy 间配对检验。`keyword_weight` 与 `recall_page_limit` 来自记录的检索结果，定义改了它们会被标记；事件只能由记录它的同一 kind 的 policy 重放。`--labels` 增加带相关性标注的 recall 指标，`--csv`、`--outcomes` 导出汇总表与逐事件表。
 
-`python -m slife.lab.eval --home <data> --cases <file> [--policy NAME ...] [--repeat N] [--tag TAG ...]` 运行 eval lane：每个 case 在真实 turn 流水线上按每个具名 `messages.live_context` policy 执行，记录模型调用、每个 policy 各自的 rebuild trace 与标签文件，并给出每个 policy 的成功率、上下文 recall 与成本指标（成功、recall 与各项成本指标都带配对比较）。每个条件运行该定义的重建算术，并共用 `messages.live_context` surface 的 `compact_at` 压缩阈值——报告 provenance 会记录 cases 文件与摘要、context 配置、配置的模型与嵌入、该定义的设置、surface 设置以及每个 surface 选中的策略。case 可以带 `tags`；每行结果会记录它，`--tag` 保留带有任一给定 tag 的 case。case 文件是 YAML：
+`python -m slife.lab.eval --home <data> --cases <file> [--policy NAME ...] [--repeat N] [--tag TAG ...]` 运行 eval lane：每个 case 在真实运行流水线上按每个具名 `messages.live_context` policy 执行，记录模型调用、每个 policy 各自的 rebuild trace 与标签文件，并给出每个 policy 的成功率、上下文 recall 与成本指标（成功、recall 与各项成本指标都带配对比较）。每个条件运行该定义的重建算术，并共用 `messages.live_context` surface 的 `compact_at` 压缩阈值——报告 provenance 会记录 cases 文件与摘要、context 配置、配置的模型与嵌入、该定义的设置、surface 设置以及每个 surface 选中的策略。case 可以带 `tags`；每行结果会记录它，`--tag` 保留带有任一给定 tag 的 case。case 文件是 YAML：
 
 ```yaml
 version: 1
@@ -492,11 +489,11 @@ cases:
     history:
       - user: "the code is 4417"
         assistant: "noted"
-    context: []              # 省略则全部 history turn 都在手边
-    turns: ["what was the code?"]
+    context: []              # 省略则全部 history exchange 都在手边
+    messages: ["what was the code?"]
     expect:
       contains: ["4417"]
-    relevant: [1]            # 期望上下文包含的 history turn
+    relevant: [1]            # 期望上下文包含的 history exchange
 ```
 
 随附的 `context.yaml` 默认关闭 trace。可运行的示例 case 文件见 `context-eval/eval-cases.yaml`。
@@ -522,13 +519,13 @@ cases:
 
 ### 对话与记忆
 
-对话不会无界地累积上下文。每一轮的第一个 boundary，harness 会询问决策模型：哪些历史轮次保留、哪些从日志召回（`keep`/`recall`），然后运行这一轮，上下文是这些选择加上本轮本身。模型也可以自己调用 `_context_rebuild`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；keep 保留的轮次是对话手里的 in-hand 上下文，原样运行，recall 只能花它们留在选中 `messages.live_context` policy 的 `ceiling`（在 `context.yaml` 中）之下的余量——被保留的轮次已占满预算时不做 recall，报告里会说明。
+对话是一条连续的消息流，没有运行边界，也不会无界地累积上下文。用户输入以 harness 工具 `_check_new_input` 的结果进入流中，模型一次运行的最后一条 assistant 消息以 `_check_new_answer` 的结果进入（这两组 pair 由 harness 自己写入）。每有一条消息通过 `_check_new_input` 送达（包括本次运行的第一个输入），harness 都会询问决策模型：保留哪些已保存的消息、从日志召回哪些更早的消息（`keep`/`recall`），然后以这些选择加上本次运行自己的消息运行。模型也可以自己调用 `_context_select`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；保留的消息是对话手里的 in-hand 上下文，原样运行，recall 只能花它们留在选中 `messages.live_context` policy 的 `ceiling`（在 `context.yaml` 中）之下的余量——被保留的消息已占满预算时不做 recall，报告里会说明。
 
-一轮超过该预算的 `messages.live_context` surface 共享 `compact_at`（默认 0.9）时，会用 `_context_compact` 把自己不再需要的内容从视图中隐藏；回答会报告隐藏后视图的 `estimated message tokens ~N (P%)`，日志保留一切，下一轮从完整对话开始。模型可以随时用 `context_usage` 查询上一次模型调用的实测 token 用量和自动压缩阈值，而不必让每次请求都携带一个数字。
+一次运行超过该预算的 `messages.live_context` surface 共享 `compact_at`（默认 0.9）时，会用 `_context_trim` 把自己不再需要的内容从视图中隐藏；回答会报告隐藏后视图的 `estimated message tokens ~N (P%)`，日志保留一切，下一次运行从完整对话开始。模型可以随时用 `context_usage` 查询上一次模型调用的实测 token 用量和自动压缩阈值，而不必让每次请求都携带一个数字。
 
-`turn_list`、`turn_search`、`turn_read` 和 `turn_summarize` 用于浏览模型自己的历史。`turn_search`、`cabinet_search` 和 `tool_search` 共用一种回答形式：输入 `keywords` 和 `sentences`，输出 `results`、`best`、`confidence`、`browsed` 和 `limit`。
+`message_list`、`message_search`、`message_read` 和 `message_summarize` 用于浏览模型自己的历史。`message_search`、`cabinet_search` 和 `tool_search` 共用一种回答形式：输入 `keywords` 和 `sentences`，输出 `results`、`best`、`confidence`、`browsed` 和 `limit`。
 
-一轮以 `[TURN-PROMPT:{…}]` 开头（包含 `now`，存在计划时还有 `plan`）；被重建的轮次带有一个 `[TURN:{…}]` 脚注。未以回答结束的轮次以 harness 的 `[TURN-FAILED:{…}]` 或 `[TURN-INTERRUPTED:{…}]` 收尾。大写开头的 marker 是 harness 的注解；像 `[Wechat:{…}]` 这样词形的 marker 是发送者写的，会随消息一起存储。
+送达的消息在 `_check_new_input` 结果里以 `[RUN-PROMPT:{…}]` 开头（包含 `now`，存在计划时还有 `plan`）。未以回答结束的运行以 harness 的 `[RUN-FAILED:{…}]` 或 `[RUN-INTERRUPTED:{…}]` 作为 `_check_new_answer` 的结果收尾。大写开头的 marker 是 harness 的注解；像 `[Wechat:{…}]` 这样词形的 marker 是发送者写的，会随消息一起存储。
 
 ### 工具
 
@@ -541,7 +538,7 @@ hub 提供四个集合级工具：
 - `func_tool_load` 把工具放入展示给模型的清单；加载超过上限时会自动逐出最久未使用的工具，并在 `unloaded` 中列出。
 - `func_tool_unload` 移除指定的工具；`names` 为必填，`tool_load` 的 `autoload` 中的可调用工具会被拒绝。
 
-模型可以不加载就直接调用目录中的任何名字：harness 会加载它，并在同一轮中运行这次调用，所以被预算逐出、只留在历史里的名字也照样可用。目录只负责确认工具存在，参数由工具自己的服务判断，它的拒绝就是模型读到的回答。加载后，该工具及其当前声明会保留在每次请求随附的清单中。`tool_schema.tool_load` 的 `autoload` 点名启动时即加载的工具；其余工具按需发现。
+模型可以不加载就直接调用目录中的任何名字：harness 会加载它，并在同一次运行中运行这次调用，所以被预算逐出、只留在历史里的名字也照样可用。目录只负责确认工具存在，参数由工具自己的服务判断，它的拒绝就是模型读到的回答。加载后，该工具及其当前声明会保留在每次请求随附的清单中。`tool_schema.tool_load` 的 `autoload` 点名启动时即加载的工具；其余工具按需发现。
 
 已加载的集合在重启后保留。它受 `tool_schema.tool_load` 的 `threshold` 限制（默认 100）；超过上限时，最久未被使用或加载的工具会被卸载，`autoload` 中的任何工具都不会被逐出，模型也不能卸载它们。
 
@@ -556,7 +553,7 @@ hub 提供四个集合级工具：
 | 参数 | 效果 |
 |---|---|
 | `_timeout` | 本次调用的秒数，覆盖工具的默认值。任何不是正有限数的值——`0`、负数、文本——都会使调用失败；它绝不会被读作“不限时”或“默认值”。自带 `timeout` 参数的工具会自己执行该超时。 |
-| `_async` | 在后台运行调用。模型会收到一个 `task_id`；结果带着 `[AgentToolResult:{…}]` marker 从 `async-tool:<tool>` channel 到达。`check_async` 报告状态；`cancel_async` 放弃它。agent task 只有一轮：它的 prompt 告诉模型不要使用 `_async` 或启动另一个任务。 |
+| `_async` | 在后台运行调用。模型会收到一个 `task_id`；结果带着 `[AgentToolResult:{…}]` marker 从 `async-tool:<tool>` channel 到达。`check_async` 报告状态；`cancel_async` 放弃它。agent task 只有一次运行：它的 prompt 告诉模型不要使用 `_async` 或启动另一个任务。 |
 | `_approve` | 运行前询问。`true` 询问本地窗口；在 `org` 组织 profile 中，岗位名表示委托，`{"post": ..., "class": ...}` 还声明动作的类别。审批岗位的章程决定：`machine` 类别可以由机岗裁决，`human` 类别必须由有人值守的岗位在终端签名，headless 岗位不能签。终端会画出一行内联提示（`y` 批准，`n` 或 `Esc` 拒绝），并用 `answer_approval` 回答。如果 channel 背后没有人，调用会直接运行而不询问。能够回答的调用方用 `watched=true` 声明这一点。 |
 
 #### skill 与命令
@@ -614,7 +611,7 @@ expose_local_file(path)      -> https://<tunnel>/share/<token>
 unexpose_local_file(token)   -> the URL stops working
 ```
 
-文件从原位置提供。文件变化、调用 `unexpose_local_file`，或进程退出时，链接就会失效。一个共享比创建它的轮次活得更久。私钥、`.env` 文件和保存的密码会按名字被拒绝。`path` 是绝对路径，或相对于数据目录的路径——agent 自己的工具就在那里运行。
+文件从原位置提供。文件变化、调用 `unexpose_local_file`，或进程退出时，链接就会失效。一个共享比创建它的运行活得更久。私钥、`.env` 文件和保存的密码会按名字被拒绝。`path` 是绝对路径，或相对于数据目录的路径——agent 自己的工具就在那里运行。
 
 隧道指向一个只提供 `/share/<token>` 的 loopback 监听器；MCP 端点不会被发布，因此知道主机名并不能让调用方运行工具。
 
@@ -630,7 +627,7 @@ unexpose_local_file(token)   -> the URL stops working
 
 ### 文件柜
 
-文件柜是每个 agent 的存储，保存笔记、日记条目、已保存文件、报告、dump 和图片。前四类构成它的语料库；语义检索按文件的全文覆盖笔记、日记的某一天和报告，而已保存的文件只按词找到，dump 和图片则通过轮次中的 marker 寻址。
+文件柜是每个 agent 的存储，保存笔记、日记条目、已保存文件、报告、dump 和图片。前四类构成它的语料库；语义检索按文件的全文覆盖笔记、日记的某一天和报告，而已保存的文件只按词找到，dump 和图片则通过运行中的 marker 寻址。
 
 笔记、日记的某一天和报告共用四个动词：`{kind}_write` 创建，key 已存在时拒绝（并指出 `_read` 和 `_update`）；`{kind}_read` 读取；`{kind}_update` 替换整篇文档；`{kind}_remove` 删除它。
 
@@ -649,7 +646,7 @@ dump 是对对话而言过大的工具输出。它完整存储在它的文件中
 
 已保存的文件用同一套读取器（`file_read`、`file_grep`）在其解码后的文本上读取和搜索。两者都流式处理，因此内存中存放的是窗口，而不是整个文件；文件永远不会被截断，`next` 请求下一个窗口。PDF、图片或压缩包会以其字节的有界转义渲染显示。
 
-图片完整存储在 `pictures/` 下，以内容摘要为键，轮次携带 `[Image:…]` 引用；`attach_image` 是模型再次看到它的方式。
+图片完整存储在 `pictures/` 下，以内容摘要为键，运行携带 `[Image:…]` 引用；`attach_image` 是模型再次看到它的方式。
 
 笔记、日记条目和报告只作为文件存在一份，位于 `agents/<agent>/cabinet/` 下；行是地址，文件的文本就是语义检索所嵌入的内容。每个回答都带 `path`，即相对于数据目录的文件路径，因此模型可以把它交给 `pandoc` 或 `rg`。
 
@@ -668,15 +665,15 @@ dump 是对对话而言过大的工具输出。它完整存储在它的文件中
 | `wechat_send_message` | 向对端发送文本、图片、文件，或组合发送。 |
 | `wechat_logout` | 忘记本 agent 的登录。 |
 
-连接的到达与离开会画成 harness 行（`[⚡ Wechat online]`、`[✗ Wechat offline]`），而不是轮次。
+连接的到达与离开会画成 harness 行（`[⚡ Wechat online]`、`[✗ Wechat offline]`），而不是运行。
 
-来自微信的消息会成为该 agent 对话中的一轮，并画在显示该对话的窗口里。它以 channel `wechat` 和点名发送者的 `[Wechat:{…}]` 前缀记录。回复是模型的工作：没有任何机制会自动派发回答。模型用对端和 marker 中的 `context_token` 调用 `wechat_send_message`。轮次运行期间，对方会看到“正在输入”的提示。每个 agent 单独登录；subagent 不登录，而插件是一个共享进程。
+来自微信的消息会成为该 agent 对话中的一次运行，并画在显示该对话的窗口里。它以 channel `wechat` 和点名发送者的 `[Wechat:{…}]` 前缀记录。回复是模型的工作：没有任何机制会自动派发回答。模型用对端和 marker 中的 `context_token` 调用 `wechat_send_message`。运行运行期间，对方会看到“正在输入”的提示。每个 agent 单独登录；subagent 不登录，而插件是一个共享进程。
 
-收到的图片、语音和文件会从桥接端取回并解密：图片成为该轮对话的附件；语音转成文字（微信已带文字时直接使用，否则经 media 插件转写）；文件保存为该 agent 文件柜中的文档。回复可以通过同一个 `wechat_send_message` 携带文本、图片和/或文件（本地路径或 `data:` URI）。
+收到的图片、语音和文件会从桥接端取回并解密：图片成为本次运行对话的附件；语音转成文字（微信已带文字时直接使用，否则经 media 插件转写）；文件保存为该 agent 文件柜中的文档。回复可以通过同一个 `wechat_send_message` 携带文本、图片和/或文件（本地路径或 `data:` URI）。
 
 ### Agent 任务
 
-agent task 是发起对话——agent 自己的，或某个 subagent 的——的一个独立轮次，用名字和描述启动，稍后由一条消息回答。它只有一轮：它的 prompt 告诉它不要使用 `_async` 或启动另一个任务，因为稍后到达的结果无处可去。
+agent task 是发起对话——agent 自己的，或某个 subagent 的——的一次独立运行，用名字和描述启动，稍后由一条消息回答。它只有一次运行：它的 prompt 告诉它不要使用 `_async` 或启动另一个任务，因为稍后到达的结果无处可去。
 
 | 工具 | 用途 |
 |---|---|
@@ -685,11 +682,11 @@ agent task 是发起对话——agent 自己的，或某个 subagent 的——�
 | `agent_task_list` | 列出本对话的任务，正在运行的在前。 |
 | `agent_task_cancel` | 停止任务，并报告调用之后的状态。 |
 
-任务以发起它的对话身份运行：agent 的任务使用 agent 的 system prompt、模型、工具，以及自己的上下文决策；subagent 的任务使用 subagent 的 prompt、角色和模型。**上下文是克隆**：任务读取对话的上下文，并选择它这一轮运行在什么之上；任务结束时，对话存储的上下文保持不变。它没有启动它的那一轮，因此描述必须复述相关上下文。它的回答带着 `[AgentTaskResult:{…}]` marker 从 `agent-task:<name>` channel 到达，显示为 `AsyncTask(<name>)>`。谁调用，结果就回到谁那儿：任务的句柄（`agent_task_list`、`status`、`cancel`）和回答都属于发起该任务的对话。agent 自己的任务回答投递给它的窗口；subagent 没有窗口，因此 subagent 的任务回答成为 subagent 自己对话里的一轮。任务停止时如果没有窗口正在显示该 agent，任务以 `failed` 结束——回答就是产物，不会被保留——日志会说明原因。
+任务以发起它的对话身份运行：agent 的任务使用 agent 的 system prompt、模型、工具，以及自己的上下文决策；subagent 的任务使用 subagent 的 prompt、角色和模型。**上下文是克隆**：任务读取对话的上下文，并选择它这次运行运行在什么之上；任务结束时，对话存储的上下文保持不变。它没有启动它的那一次运行，因此描述必须复述相关上下文。它的回答带着 `[AgentTaskResult:{…}]` marker 从 `agent-task:<name>` channel 到达，显示为 `AsyncTask(<name>)>`。谁调用，结果就回到谁那儿：任务的句柄（`agent_task_list`、`status`、`cancel`）和回答都属于发起该任务的对话。agent 自己的任务回答投递给它的窗口；subagent 没有窗口，因此 subagent 的任务回答成为 subagent 自己对话里的一次运行。任务停止时如果没有窗口正在显示该 agent，任务以 `failed` 结束——回答就是产物，不会被保留——日志会说明原因。
 
 ### 定时任务
 
-定时任务是模型写下的名字、描述和 cron 表达式。`slife-schedule` 在 slife 运行期间触发它。任务到期时，调度器会询问是否有窗口正在显示该 agent：没有窗口时，这次运行以 `missed` 结束——回答将无处送达——有窗口时，则直接以 agent task 启动工作。每次运行的工作都是一个名为 `<task>@<due time>` 的 agent task，因此同一任务两次重叠的运行是两个任务，而不是一个名字同时为两者作答。不会打开轮次，也不消耗模型调用。终端无法询问，或派发失败时，这次运行以 `failed` 结束，并记录原因。
+定时任务是模型写下的名字、描述和 cron 表达式。`slife-schedule` 在 slife 运行期间触发它。任务到期时，调度器会询问是否有窗口正在显示该 agent：没有窗口时，这次运行以 `missed` 结束——回答将无处送达——有窗口时，则直接以 agent task 启动工作。每次运行的工作都是一个名为 `<task>@<due time>` 的 agent task，因此同一任务两次重叠的运行是两个任务，而不是一个名字同时为两者作答。不会打开运行，也不消耗模型调用。终端无法询问，或派发失败时，这次运行以 `failed` 结束，并记录原因。
 
 | 工具 | 用途 |
 |---|---|
@@ -700,7 +697,7 @@ agent task 是发起对话——agent 自己的，或某个 subagent 的——�
 | `schedule_run_now` | 立刻启动这次运行的工作；带 `due_at` 时，补跑一次错过或失败的运行。 |
 | `schedule_run_skip` | 带原因关闭一次不会发生的运行。 |
 
-一次运行就是一次触发，以它到期的那一刻命名。它的状态从 `pending` 变为 `ran`、`failed`、`missed` 或 `skipped`。`ran` 表示任务已完成，且回答到达了对话；无法送达的任务是 `failed`，可以重跑。行会在询问窗口之前写入，因此同一次触发不会在下一次轮询时重复。这个时钟是轮询：一次触发可能在到期时刻之后最多 30 秒才启动，已完成的运行在下一轮轮询时关闭；`ran_at` 是任务自己的结束时间。
+一次运行就是一次触发，以它到期的那一刻命名。它的状态从 `pending` 变为 `ran`、`failed`、`missed` 或 `skipped`。`ran` 表示任务已完成，且回答到达了对话；无法送达的任务是 `failed`，可以重跑。行会在询问窗口之前写入，因此同一次触发不会在下一次轮询时重复。这个时钟是轮询：一次触发可能在到期时刻之后最多 30 秒才启动，已完成的运行在下一次运行轮询时关闭；`ran_at` 是任务自己的结束时间。
 
 任务只在 slife 运行时触发。启动时，扫描会关闭被停止的进程遗留下来的运行——从未启动的运行记为 `missed`，已经点名了任务的运行记为 `failed`——轮询会为每个任务记录最新一次错过的触发。`schedule_runs(status="missed")` 和 `status="failed"` 列出它们；两者都可以用 `schedule_run_now(name, due_at)` 重跑，或用 `schedule_run_skip` 关闭。
 
@@ -708,9 +705,9 @@ agent task 是发起对话——agent 自己的，或某个 subagent 的——�
 
 ### Peer agent
 
-**岗位是角色，不是 agent 名。** `organization:` 的每个 profile 是一个组织的岗位目录，每个岗位带 description、可选的 principal 和审批类别。一次运行用 `--post coder.dev` 上岗（profile `dev` 的 `coder` 岗位）；**没有 `--post` 就是 classic**：没有章程、没有审批规则，行为与本手册其他部分完全相同。agent 名是它的记忆和 mesh 身份，岗位只是这次运行担任的角色，两者可以独立变化。运行中的 agent 用 `peer_agent_take_post` 上岗，用 `peer_agent_leave_post` 下班；下一轮的提示词、卡片、花名册和 `_approve` schema 随之更新。运行中上岗与 `--post` 是同一个绑定：broker 会在窗口离开时保留该岗位的会话，审批也有跨重启持久化的 inbox；下班则回到干净会话。
+**岗位是角色，不是 agent 名。** `organization:` 的每个 profile 是一个组织的岗位目录，每个岗位带 description、可选的 principal 和审批类别。一次运行用 `--post coder.dev` 上岗（profile `dev` 的 `coder` 岗位）；**没有 `--post` 就是 classic**：没有章程、没有审批规则，行为与本手册其他部分完全相同。agent 名是它的记忆和 mesh 身份，岗位只是这次运行担任的角色，两者可以独立变化。运行中的 agent 用 `peer_agent_take_post` 上岗，用 `peer_agent_leave_post` 下班；下一次运行的提示词、卡片、花名册和 `_approve` schema 随之更新。运行中上岗与 `--post` 是同一个绑定：broker 会在窗口离开时保留该岗位的会话，审批也有跨重启持久化的 inbox；下班则回到干净会话。
 
-`_approve` 可以指定岗位和类别；发起方把岗位解析成当前担任它的 agent，由该 agent 的章程决定是机器裁决还是必须由人签名。`peer_agent_list` 的每一行带上岗位的 description、staffing（`attended` / `unattended`）和岗位名。**一个岗位同时只有一个担任者**：如果别处 online 的卡片已经占着这个岗位，无论是启动时的 `--post` 还是运行中的 `peer_agent_take_post` 都会被拒绝，必须等对方先下班。上岗/下班都会重新发布 retained 卡片，harness 以 `⚑` 的 PeerAgent channel 消息推送给**同一组织（profile）里持有岗位的 agent**——这是一轮 turn，提示词里的值守句子随之重渲染，不必等别人先来消息。classic peer，或共用同一 mesh 的另一 profile 成员，只缓存卡片，不会被唤醒。`organization_list` 直接给出 `holders`（每个岗位的担任者与状态）、`waiting_for`（还没人值守的岗位）和 `staffed`（本组织所有岗位都有 online 担任者）——这正是 leader 在分配工作前等待的条件。`organization_*` 工具负责列出、读取、修改和删除岗位；一个域只有一个发布 home。没有该节时没有岗位，所有运行都是 classic，除非显式点名一个。
+`_approve` 可以指定岗位和类别；发起方把岗位解析成当前担任它的 agent，由该 agent 的章程决定是机器裁决还是必须由人签名。`peer_agent_list` 的每一行带上岗位的 description、staffing（`attended` / `unattended`）和岗位名。**一个岗位同时只有一个担任者**：如果别处 online 的卡片已经占着这个岗位，无论是启动时的 `--post` 还是运行中的 `peer_agent_take_post` 都会被拒绝，必须等对方先下班。上岗/下班都会重新发布 retained 卡片，harness 以 `⚑` 的 PeerAgent channel 消息推送给**同一组织（profile）里持有岗位的 agent**——这是一次运行，提示词里的值守句子随之重渲染，不必等别人先来消息。classic peer，或共用同一 mesh 的另一 profile 成员，只缓存卡片，不会被唤醒。`organization_list` 直接给出 `holders`（每个岗位的担任者与状态）、`waiting_for`（还没人值守的岗位）和 `staffed`（本组织所有岗位都有 online 担任者）——这正是 leader 在分配工作前等待的条件。`organization_*` 工具负责列出、读取、修改和删除岗位；一个域只有一个发布 home。没有该节时没有岗位，所有运行都是 classic，除非显式点名一个。
 
 agent 的 peer 是其他 agent，通过已发布的 A2A-over-MQTT profile（0.1，基于 A2A v1.0.0）访问。人在 `slife.yaml` 中写入 `a2a_peer_agent:`；模型看到 `peer_agent_*` 工具，而协议名不会出现在它读到的任何内容中。
 
@@ -741,7 +738,7 @@ agent 的 peer 是其他 agent，通过已发布的 A2A-over-MQTT profile（0.1�
 
 发送可以附带文件：`peer_agent_send_message`、`peer_agent_continue_task`、`peer_agent_task_response`（配合 `completed`）和 `peer_agent_group_send_message` 接受 `files`——本地路径或 `http(s)` URL。本地文件以字节发送（A2A 的 `Part.raw`），URL 发送为引用；最多 8 个文件、单个 8 MB、合计 16 MB。接收方把每个文件存到 `agents/<agent>/a2a-files/` 下，送达的消息里给出路径，因此 `file_save`、shell 或 `attach_image` 都能打开它。委派的 `_approve` 会附带被审批调用所点名的文件，因此审批文件时可以直接读到内容；`human` 签名行会列出这些文件。
 
-每个 agent 一个 mesh；同一名字下的第二个活实例会被拒绝。subagent 不在这个网络上。在线状态是 harness 行，不是轮次；名册是 `peer_agent_list`；窗口（或 `--headless`）持有其 `join` 调用期间，agent 在线。任务状态保存在内存中，因此重启后从零开始。
+每个 agent 一个 mesh；同一名字下的第二个活实例会被拒绝。subagent 不在这个网络上。在线状态是 harness 行，不是运行；名册是 `peer_agent_list`；窗口（或 `--headless`）持有其 `join` 调用期间，agent 在线。任务状态保存在内存中，因此重启后从零开始。
 
 群组是带 owner 的具名名册；没有邀请流程。群消息是向其他每个成员的即发即忘消息，走 `peer_agent_group:<group>:<sender>` channel。**群聊是随意的**：没有成员欠一个回答，`sent` 只确认已发送，不表示有人读过；需要回答时使用直接发送工具。发送消息时离线的成员会错过它。
 
@@ -756,11 +753,11 @@ a2a_peer_agent:
   unit: default
 ```
 
-省略 broker 键时，peer 网络使用 `a2a_subagent` 的地址；两边都没有 broker 时文件会被拒绝。省略 `a2a_peer_agent:` 则让这台机器完全不在该网络上。重启会同样丢弃进行中的轮次和已暂停的任务；仍在等待的 peer 会在自己的 `peer_agent_task_list` 中看到该任务，可以取消或重发。
+省略 broker 键时，peer 网络使用 `a2a_subagent` 的地址；两边都没有 broker 时文件会被拒绝。省略 `a2a_peer_agent:` 则让这台机器完全不在该网络上。重启会同样丢弃进行中的运行和已暂停的任务；仍在等待的 peer 会在自己的 `peer_agent_task_list` 中看到该任务，可以取消或重发。
 
 ### Subagent
 
-subagent 是依附在创建者上的 headless agent：它有创建者的工具集、自己的角色化 system prompt 和自己的对话与记忆，但没有进程、没有窗口、不占用 agent 名字，也没有自己的外部身份。它的轮次无人值守（它不是岗位，保持 classic 的 `_approve` 分支）。当有消息发给它时，它在本地 subagent 网络上运行。若只是在对话旁做一件工作，请使用 agent task。
+subagent 是依附在创建者上的 headless agent：它有创建者的工具集、自己的角色化 system prompt 和自己的对话与记忆，但没有进程、没有窗口、不占用 agent 名字，也没有自己的外部身份。它的运行无人值守（它不是岗位，保持 classic 的 `_approve` 分支）。当有消息发给它时，它在本地 subagent 网络上运行。若只是在对话旁做一件工作，请使用 agent task。
 
 subagent 用 `subagent_create` 创建，用 `subagent_remove` 删除。创建后，它通过本地网络以 `subagent_*` 名字寻址：`subagent_send_message`、`subagent_task_response`、`subagent_continue_task`、`subagent_cancel_task`、`subagent_list`、`subagent_task_list`、`subagent_broadcast`，以及六个群组工具。
 
@@ -770,7 +767,7 @@ subagent 用 `subagent_create` 创建，用 `subagent_remove` 删除。创建后
 | `model` | `provider/model`；为空则使用创建者的模型。 |
 | `role` | 一个包含在 subagent prompt 中的词。 |
 
-subagent 位于 `agents/<maker>/subagents/<name>/`，拥有自己的 `turns.db`、`subagent.yaml`、文件柜和媒体目录。它在这个对话之外没有自己的身份：`peer_agent_*` 和 `wechat_*` 调用作用在创建者的会话和登录上，它的计划任务工具写入创建者的账本（触发的是创建者的 agent task）。谁调用，结果就回到谁那儿：subagent 启动的 agent task（使用它自己的 prompt、模型、上下文和计划）和后台调用结果都回到 subagent 自己的对话，它的 `agent_task_list`、`status`、`cancel` 也只面向自己的任务。subagent 不能创建或删除 subagent，也不能承担或离开岗位。
+subagent 位于 `agents/<maker>/subagents/<name>/`，拥有自己的 `messages.db`、`subagent.yaml`、文件柜和媒体目录。它在这个对话之外没有自己的身份：`peer_agent_*` 和 `wechat_*` 调用作用在创建者的会话和登录上，它的计划任务工具写入创建者的账本（触发的是创建者的 agent task）。谁调用，结果就回到谁那儿：subagent 启动的 agent task（使用它自己的 prompt、模型、上下文和计划）和后台调用结果都回到 subagent 自己的对话，它的 `agent_task_list`、`status`、`cancel` 也只面向自己的任务。subagent 不能创建或删除 subagent，也不能承担或离开岗位。
 
 删除 subagent 时，先让本地网络释放它的位置，然后停止它的循环，最后删除它的目录。如果无法完成网络通知，subagent 保持不变。
 
@@ -798,17 +795,30 @@ a2a_subagent:
   agents/
     tools.db                   the shared tool catalogue for this home
     <agent>/
-      turns.db                 the conversation and its live context
+      messages.db                 the conversation and its live context
       schedule.db              scheduled tasks and their run ledger
       cabinet/                 notes/, diary/, reports/, saved files, .index.db
       media/                   generated images, video, and audio
       wechat.yaml              this agent's WeChat login
       subagents/
-        <name>/                a subagent's turns.db, subagent.yaml,
+        <name>/                a subagent's messages.db, subagent.yaml,
                                cabinet/ and media/
 ```
 
 工具目录位于 agent 目录旁边，因为它属于整个 home，而不是某一个 agent。
+
+### 迁移旧的 `turns.db` 日志
+
+旧版本在每个 `agents/**/turns.db` 里一轮存一行；当前版本在 `agents/**/messages.db`
+里每条消息存一行。一次性脚本会转换已有的日志、保留 live context，并保留旧文件：
+
+```bash
+uv run python scripts/migrate_turns_to_messages.py --from ../slife2 --to .
+```
+
+`--from` 与 `--to` 默认分别为 `../slife2` 与 `.`；`--include-eval` 同时迁移 `eval-*`
+临时 agent（默认跳过），`--cabinet` 复制每个 agent 的 `cabinet/` 让 `[Image:…]`/`[DUMP:…]`
+引用继续有效，`--force` 覆盖已有的 `messages.db`。搜索索引留空，由 context 插件在下次启动时重建。
 
 ### 运行时目录
 

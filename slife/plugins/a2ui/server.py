@@ -44,7 +44,7 @@ INSTRUCTIONS = (
     "A2UI surfaces for the terminal. `ui_catalog` is the component/function "
     "contract; `ui_surface` shows one interactive screen and waits for the "
     "user's submission, which is returned as the tool result. Read the a2ui "
-    "skill for examples. Only a TUI turn with a window can answer one."
+    "skill for examples. Only a TUI run with a window can answer one."
 )
 
 

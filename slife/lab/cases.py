@@ -1,16 +1,16 @@
 """The eval lane's case format: a task, an optional history, a success check.
 
 **A case is one scripted evaluation run.**  It names a conversation history
-(optional), the user turns the task sends, what the final answer must satisfy
-for the case to count as a success, and — optionally — which historical turns
+(optional), the user runs the task sends, what the final answer must satisfy
+for the case to count as a success, and — optionally — which historical runs
 the rebuilt context should hold for the recall metric.  The runner in
 `slife.lab.eval` executes the same cases under each named
 `messages.live_context` policy.
 
-**History vs context.**  `history` is written to the turn store as ordinary
-turns (ids 1..N in order).  `context` is the starting live-context list: omitted
-it is every history turn (a conversation continuing with its history in hand),
-an explicit list names the turns in hand (so `[]` leaves the whole history
+**History vs context.**  `history` is written to the run store as ordinary
+runs (ids 1..N in order).  `context` is the starting live-context list: omitted
+it is every history run (a conversation continuing with its history in hand),
+an explicit list names the runs in hand (so `[]` leaves the whole history
 archived and retrievable by recall only).  This lets a case probe both
 continuation and recall with one format.
 
@@ -37,13 +37,37 @@ from ruamel.yaml.error import YAMLError
 #: The case-file format version this build reads.
 CASES_VERSION = 1
 
-_CASE_KEYS = ("id", "history", "context", "turns", "expect", "relevant", "tags")
+_CASE_KEYS = ("id", "history", "context", "messages", "expect", "relevant", "tags")
 _EXPECT_KEYS = ("contains", "not_contains", "regex", "ignore_case")
 _EXCHANGE_KEYS = ("user", "assistant")
 
 
 class CaseError(ValueError):
     """A case file is missing, unreadable, or says something refused."""
+
+
+def _harness_pair(
+    name: str, result: str, call_id: str
+) -> list[dict[str, Any]]:
+    """One harness pair as wire messages: an assistant call and its tool result."""
+    return [
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": f"_harness_{name.removeprefix('_')}_{call_id}",
+                    "type": "function",
+                    "function": {"name": name, "arguments": "{}"},
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "content": result,
+            "tool_call_id": f"_harness_{name.removeprefix('_')}_{call_id}",
+        },
+    ]
 
 
 @dataclass(frozen=True)
@@ -53,10 +77,11 @@ class Exchange:
     user: str
     assistant: str
 
-    def messages(self) -> list[dict[str, Any]]:
+    def rows(self, index: int) -> list[dict[str, Any]]:
+        """The exchange in the message protocol: an input pair and an answer pair."""
         return [
-            {"role": "user", "content": self.user},
-            {"role": "assistant", "content": self.assistant},
+            *_harness_pair("_check_new_input", self.user, f"{index}i"),
+            *_harness_pair("_check_new_answer", self.assistant, f"{index}a"),
         ]
 
 
@@ -76,9 +101,10 @@ class Case:
 
     id: str
     history: tuple[Exchange, ...]
-    #: History turn ids to start in the live context; `None` means all of them.
+    #: History exchange ids to start in the live context; `None` means all.
     context: tuple[int, ...] | None
-    turns: tuple[str, ...]
+    #: The task's prompts, sent in order through `send_message`.
+    messages: tuple[str, ...]
     expect: Expectation
     relevant: tuple[int, ...]
     tags: tuple[str, ...]
@@ -88,7 +114,7 @@ class Case:
         return tuple(range(1, len(self.history) + 1))
 
     def initial_context(self) -> tuple[int, ...]:
-        """The history turn ids the live context starts with."""
+        """The history exchange ids the live context starts with."""
         if self.context is not None:
             return self.context
         return self.history_ids
@@ -111,24 +137,24 @@ def _string_list(
     return tuple(out)
 
 
-def _turn_ids(
+def _message_ids(
     value: Any, where: str, *, history_size: int, allow_empty: bool = True
 ) -> tuple[int, ...]:
     if not isinstance(value, list):
-        raise CaseError(f"{where}: expected a list of turn ids")
+        raise CaseError(f"{where}: expected a list of history exchange ids")
     ids: list[int] = []
     for item in value:
         if isinstance(item, bool) or not isinstance(item, int) or item < 1:
-            raise CaseError(f"{where}: {item!r} is not a turn id")
+            raise CaseError(f"{where}: {item!r} is not an exchange id")
         if item > history_size:
             raise CaseError(
-                f"{where}: turn id {item} is not in the {history_size}-turn history"
+                f"{where}: exchange id {item} is not in the {history_size}-exchange history"
             )
         if item in ids:
-            raise CaseError(f"{where}: turn id {item} is repeated")
+            raise CaseError(f"{where}: exchange id {item} is repeated")
         ids.append(item)
     if not allow_empty and not ids:
-        raise CaseError(f"{where}: expected at least one turn id")
+        raise CaseError(f"{where}: expected at least one exchange id")
     return tuple(ids)
 
 
@@ -203,11 +229,13 @@ def _one_case(raw: Any, where: str) -> Case:
     if context_raw is None:
         context = None
     else:
-        context = _turn_ids(context_raw, f"{where}.context", history_size=history_size)
-    turns = _string_list(raw.get("turns"), f"{where}.turns", allow_empty=False)
-    for turn in turns:
-        if not turn.strip():
-            raise CaseError(f"{where}.turns: a task turn is empty")
+        context = _message_ids(context_raw, f"{where}.context", history_size=history_size)
+    messages = _string_list(
+        raw.get("messages"), f"{where}.messages", allow_empty=False
+    )
+    for message in messages:
+        if not message.strip():
+            raise CaseError(f"{where}.messages: a task message is empty")
     if "expect" not in raw:
         raise CaseError(f"{where}.expect: is required")
     expect = _expectation(raw.get("expect"), f"{where}.expect")
@@ -215,14 +243,14 @@ def _one_case(raw: Any, where: str) -> Case:
     relevant = (
         ()
         if relevant_raw is None
-        else _turn_ids(relevant_raw, f"{where}.relevant", history_size=history_size)
+        else _message_ids(relevant_raw, f"{where}.relevant", history_size=history_size)
     )
     tags = _string_list(raw.get("tags"), f"{where}.tags")
     return Case(
         id=identifier,
         history=history,
         context=context,
-        turns=turns,
+        messages=messages,
         expect=expect,
         relevant=relevant,
         tags=tags,

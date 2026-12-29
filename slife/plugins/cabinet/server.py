@@ -1,10 +1,10 @@
 """slife-cabinet — the private cabinet: notes, a diary, saved files, reports,
-and the dumps and images a turn leaves here.
+and the dumps and images a run leaves here.
 
 The cabinet is typed knowledge stores — a note, a day, a saved file, a report, a
 dump and an image — written both as a row and, for the text kinds, as a markdown
-file.  The first four are the corpus a search ranks; the last two are a turn's
-attachments, stored here and addressed by the turn's own markers.  It is built
+file.  The first four are the corpus a search ranks; the last two are a run's
+attachments, stored here and addressed by the run's own markers.  It is built
 the way a plugin here is built: one process, `house_server` plus `serve_plugin`,
 the *store* as a library (`slife.plugins.cabinet.store`), the embedder opened
 once against the embeddings server, and state keyed by the conversation id every call
@@ -12,7 +12,7 @@ carries.
 
 **The store's calls hop off the event loop where the hop pays**: opening a
 cabinet, a single read, and any listing, which are the calls that run while
-another agent's turn is being served.  A *write* does its SQLite inline — it is
+another agent's run is being served.  A *write* does its SQLite inline — it is
 one transaction against a local file, it is already the shortest path through a
 sequence of awaited steps, and wrapping it would be a thread hop per write for a
 wait nobody is making.
@@ -29,7 +29,7 @@ they share a directory, a key and a write path.  The corpus is the four the
 cabinet manages, so a search ranks them against each other rather than against
 their own kind — a rank only means something inside the corpus that produced it,
 and one index per kind would be one corpus per kind (SDD §8.3).  A dump and an
-image are a turn's attachments: the turn's marker is their address
+image are a run's attachments: the run's marker is their address
 (`[DUMP:…]` → `dump_read`/`dump_grep`, `[Image:…]` → `attach_image`), so they
 are stored here and are not indexed.  What differs per kind is what a *document* is, and
 that is `SPECS` in the store: its key, its time axis, where its markdown goes,
@@ -64,8 +64,8 @@ again, because a public URL that answers `302 http://127.0.0.1/` is the same
 request as naming the loopback address.
 
 **An image is the same shape with a different reader.**  `image_save` is the
-harness's — the agent server stores what a turn carried — and the model's way
-back is `attach_image`, not a cabinet read: the turn keeps an `[Image:{…}]`
+harness's — the agent server stores what a run carried — and the model's way
+back is `attach_image`, not a cabinet read: the run keeps an `[Image:{…}]`
 reference and `image_source` resolves its key to a `data:` URI or the original
 URL.  An `http(s)` image is never fetched here; the row keeps the URL and the
 provider fetches it.  Like a dump, an image is not in the corpus: the reference
@@ -112,6 +112,7 @@ from slife.helpers import timeouts as _T
 from slife.helpers.fs import WINDOWS_RESERVED_NAMES
 from slife.helpers.threads import off_loop
 from slife.helpers.timeutil import InvalidTimeBound
+from slife.libs.agent.tools import as_tool_text
 from slife.libs.host.config import (
     CABINET_SERVER_NAME,
     Config,
@@ -123,7 +124,6 @@ from slife.libs.plugin.audience import FOR_THE_MODEL
 from slife.libs.plugin.protocol import conversation_reader, house_server, serve_plugin
 from slife.libs.store.answer import search_answer
 from slife.libs.store.index import MAX_PAGE, Embedder, page_limit, storable
-from slife.libs.turn.tools import as_tool_text
 from slife.plugins.cabinet.store import (
     CORPUS_KIND_HINT,
     DIARY,
@@ -172,7 +172,7 @@ INSTRUCTIONS = (
     "so you can hand it to a tool of your own (`pandoc`, `rg`, …). A tool "
     "output the harness kept whole is read with `dump_read` by the call id in "
     "its `[DUMP:…]` marker, in line or character units, and searched with "
-    "`dump_grep`; an image a turn carried comes back with `attach_image` from "
+    "`dump_grep`; an image a run carried comes back with `attach_image` from "
     "its `[Image:…]` key."
 )
 
@@ -240,7 +240,7 @@ OTHER = "other"
 #: saved file among the notes' own mirrors and `file_list(category="notes")`
 #: would list both as one thing; a file filed under `dumps` is silently
 #: overwritten by a later `dump_save` whose mirror stem matches its name, and one
-#: under `pictures` is indistinguishable from a picture a turn's `[Image:…]`
+#: under `pictures` is indistinguishable from a picture a run's `[Image:…]`
 #: reference points at.
 #:
 #: **Derived from the one place that owns the directories**, not respelled: the
@@ -602,7 +602,7 @@ async def _save_entry(
         )
     except BaseException:
         # **A save that raises stores nothing** — the same contract a
-        # turn's save keeps.  The bytes are already on disk by now, so
+        # run's save keeps.  The bytes are already on disk by now, so
         # they are what has to be taken back; a row without its file, or
         # a file the cabinet has forgotten, are both worse than a refusal.
         # **Cancellation is one of the endings**, and it is `BaseException`:
@@ -611,7 +611,7 @@ async def _save_entry(
         # no remove could reach.  The flag lets a worker still holding the
         # file finish the take-back when this attempt cannot (`_write_with_abort`);
         # the unlink here is synchronous because a cancelled task may not get
-        # another turn at the loop.  A row that did commit — the cancellation
+        # another run at the loop.  A row that did commit — the cancellation
         # landed as the write returned — still needs its file, so a file the
         # cabinet names is left in place.
         aborted.set()
@@ -638,7 +638,7 @@ def _binary_text(data: bytes) -> str:
     """A non-text file as bytes a reader can search and read.
 
     `latin-1` maps each byte to one character without guessing an encoding, and
-    `translate` turns the non-printable ones into `\\xNN`.  The result is not a
+    `translate` runs the non-printable ones into `\\xNN`.  The result is not a
     decode of anything — it is the bytes, shown.
     """
     return data.decode("latin-1").translate(_BINARY_CHARS)
@@ -753,7 +753,7 @@ def build_server(
     # reports.  A note, a day and a report each answer write, read, update and
     # remove, plus a page; a saved file answers the same read and remove by its
     # own names because its text comes from disk, and `file_save` copies bytes
-    # in rather than writing text.  The two attachments a turn leaves here are
+    # in rather than writing text.  The two attachments a run leaves here are
     # read by address instead: a dump by `dump_read` or `dump_grep`, an image
     # by `image_source`.  What differs between the kinds is the key, the sentence
     # a refusal answers with, and — for a report — the period; those are
@@ -1668,7 +1668,7 @@ def build_server(
         would be the duplication this arrangement exists to avoid.
 
         **The row is not in the cabinet's corpus.**  Its address is the call id
-        in the turn's `[DUMP:…]` marker, and `dump_read`/`dump_grep` are the
+        in the run's `[DUMP:…]` marker, and `dump_read`/`dump_grep` are the
         readers, so no keyword entry and no vector are written: a search is not
         how a dump is found, and machine output ranked against a person's notes
         is the dilution the store's docstring names.
@@ -1720,10 +1720,10 @@ def build_server(
     # **The bytes are content-addressed, so a picture attached twice is one
     # file and one row.**  An `http(s)` URL is not downloaded: this system
     # never makes a request nobody asked for, so such a row keeps the URL in
-    # `source` and the provider fetches it (`slife.libs.turn.attachments`
+    # `source` and the provider fetches it (`slife.libs.agent.attachments`
     # states the same rule for the encoder).
     #
-    # **The row is not in the corpus.**  The turn's `[Image:{…}]` key is the
+    # **The row is not in the corpus.**  The run's `[Image:{…}]` key is the
     # address and `attach_image` is the reader, so an image is stored here for
     # its bytes and metadata and is never indexed.
 
@@ -1731,10 +1731,10 @@ def build_server(
     async def image_save(ctx: Context, url: str) -> dict[str, Any]:
         """Keep one image whole, keyed by its content digest.
 
-        Called by the agent server when a turn is recorded — never by a model.
+        Called by the agent server when a run is recorded — never by a model.
         A `data:` URI is decoded and written under `pictures/`; an `http(s)`
         URL is kept as its own source and nothing is fetched here.  The row is
-        not searched: the turn's `[Image:…]` key is its address, and
+        not searched: the run's `[Image:…]` key is its address, and
         `attach_image` is how the picture comes back.
 
         Args:
@@ -1742,7 +1742,7 @@ def build_server(
                 or an `http(s)` URL.
 
         Returns:
-            `key` (the cabinet path, and what the turn's `[Image:…]` reference
+            `key` (the cabinet path, and what the run's `[Image:…]` reference
             names), `source` (the URL, empty for stored bytes), `mime` and
             `size`.
         """
@@ -1826,7 +1826,7 @@ def build_server(
             # committed its row in the window — that row (and every marker
             # pointing at it) still needs the bytes, so a file a row references
             # is left in place.  Cancellation reaches here too; `discard_file`
-            # is synchronous because a cancelled task has no turn left for one.
+            # is synchronous because a cancelled task has no run left for one.
             if created and opened.get(IMAGE, relative) is None:
                 discard_file(target)
             raise
@@ -1983,7 +1983,7 @@ def build_server(
 
         A dump and an image are not described: they are not found by a search.
         A dump is read with `dump_read` or `dump_grep`, and an image is
-        attached with `attach_image`, both by the address the turn carries.
+        attached with `attach_image`, both by the address the run carries.
 
         Args:
             kind: `note`, `diary`, `file` or `report`.

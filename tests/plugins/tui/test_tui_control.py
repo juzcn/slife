@@ -30,8 +30,8 @@ from slife.libs.harness.signature import SignatureRequest
 from slife.libs.host.config import TUI_SERVER_NAME
 from slife.libs.plugin.audience import for_the_model
 from slife.libs.plugin.vocabulary import Handover, decode, encode
-from slife.libs.turn.events import TextDelta, TurnFinished
-from slife.libs.turn.messages import Usage
+from slife.libs.agent.events import TextDelta, RunFinished
+from slife.libs.agent.messages import Usage
 from slife.plugins.tui import server as control
 from slife.tui.app import SlifeApp
 from slife.tui.widgets import ChatView
@@ -48,7 +48,7 @@ def answering(text: str):
         for char in text:
             on_event(TextDelta(char))
         on_event(
-            TurnFinished(
+            RunFinished(
                 text=text,
                 usage=Usage(),
                 last_usage=Usage(),
@@ -400,7 +400,7 @@ async def test_the_surface_answers_to_the_name_it_advertises() -> None:
 
 
 async def test_a_handover_round_trips_and_foreign_lines_are_dropped() -> None:
-    """One codec, tested once, for `slife.libs.turn.events`' reason: the halves live
+    """One codec, tested once, for `slife.libs.agent.events`' reason: the halves live
     beside each other so a single round trip covers the contract.
 
     And a line that is not ours reads as None rather than raising: it arrives on
@@ -421,20 +421,19 @@ async def test_a_handover_round_trips_and_foreign_lines_are_dropped() -> None:
 async def test_a_kind_this_build_has_no_word_for_is_refused_rather_than_run() -> None:
     """The kind is on the wire, and a hand-over may only be what it says it is.
 
-    An absent or unknown `k` used to read as `TURN`, argued from the
-    older-plugin direction.  The direction that costs something is the other
-    one: a *newer* plugin's third kind would be executed as a conversation turn
-    instead of drawn as a line, and a line run as a turn is a model call nobody
+    An absent or unknown `k` is refused, argued from the safer direction: a
+    *newer* plugin's unknown kind would be executed as a conversation run
+    instead of drawn as a line, and a line run as a run is a model call nobody
     asked for.  So an absent or unknown kind is refused like any other line this
     build has no word for — `decode` answers None rather than picking the more
     consequential branch.
     """
-    turn = Handover(ticket=1, text="hi", channel="wechat")
+    run = Handover(ticket=1, text="hi", channel="wechat")
     note = Handover(ticket=2, text="⚡ jill online", channel="", kind=control.NOTE)
 
-    assert decode(encode(turn)) == turn
+    assert decode(encode(run)) == run
     assert decode(encode(note)) == note
-    assert turn.kind == control.TURN, "the default, for every existing caller"
+    assert run.kind == control.RUN, "the default, for every existing caller"
 
     # No `k` at all: refused, not run as the more consequential branch.
     assert decode('{"t":"handover","id":3,"d":"hi","c":"wechat"}') is None
@@ -488,7 +487,7 @@ async def test_a_refusal_is_not_written_to_the_server_log_as_an_error(
 
 
 @pytest.mark.integration
-async def test_a_message_handed_to_the_window_runs_and_appears_as_a_turn() -> None:
+async def test_a_message_handed_to_the_window_runs_and_appears_as_a_run() -> None:
     """End to end, over a real port: plugin → attach → window → queue → screen.
 
     This is the feature as a channel uses it, and the assertion that matters is

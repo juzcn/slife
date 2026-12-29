@@ -47,12 +47,13 @@ MAX_LOAD_NAMES = 50
 #: * `tool_list` is the other way to reach the rest: what is installed, in
 #:   pages, with no words needed.
 #: * `func_tool_unload` is the model's own way to take tools out of its list.
-#: * `_check_new_input` is written into conversations as a tool pair — a request
-#:   that omitted it is a 400 the model could not have avoided.
+#: * `_check_new_input` and `_check_new_answer` are written into conversations
+#:   as tool pairs — a request that omitted them is a 400 the model could not
+#:   have avoided.
 #: * `skill_use` reads the playbooks every session is meant to reach for.
 #: * `check_async` and `cancel_async` are the only tools that can use the task id
 #:   an `_async` call returns.
-#: * `context_usage` is the only read of how full the turn's view is.
+#: * `context_usage` is the only read of how full the run's view is.
 #:
 #: **Spelled here rather than imported from the skills plugin**, because this
 #: module is a library and `slife.plugins.skills.playbooks` is a plugin.  The
@@ -66,6 +67,7 @@ REQUIRED_AUTOLOAD: tuple[str, ...] = (
     "func_tool_load",
     "func_tool_unload",
     "_check_new_input",
+    "_check_new_answer",
     "context_usage",
     "skill_use",
     "check_async",

@@ -3,7 +3,7 @@
 Both connection families hand a model its whole entry, and both carry a
 credential in a mapping: `mcp:` in `env` and `headers`, `rest-api:` in `env`.
 A model that reads one of those literals has the secret in its context, its
-turn record and every later provider request — so the rule is one rule, and it
+run record and every later provider request — so the rule is one rule, and it
 lives here rather than in either family's tool module:
 
 * `shown` returns a reference as written and a literal as empty;
@@ -80,7 +80,7 @@ def unresolved(*mappings: Mapping[str, Any] | None) -> list[str]:
     `${VAR}` nothing resolves to is not an error — the loader keeps the
     reference and `resolved_env` omits it with a warning — but the warning is
     in a log the model does not read, and the place the omission surfaces is a
-    child that starts without its key one turn later.  The field is the
+    child that starts without its key one run later.  The field is the
     difference between that and knowing now, and each name is a value the model
     can fix.
     """

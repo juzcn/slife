@@ -21,12 +21,12 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
+from slife.libs.agent.messages import ToolCall
 from slife.libs.host.config import DEFAULT_AGENT, load, load_cached
 from slife.libs.host.configfile import read_default, read_providers
 from slife.libs.host.launcher import Outcome, Status
 from slife.libs.model.base import Chunk, StreamChatResult
 from slife.libs.plugin.audience import conversation_meta
-from slife.libs.turn.messages import ToolCall
 from slife.plugins.agent.server import build_server
 from slife.plugins.context.server import build_server as build_context
 from slife.plugins.toolhub.server import build_server as build_hub
@@ -741,7 +741,7 @@ async def answering_server(
     switch is not the same claim, and it is the one the whole tool exists for.
 
     **The agent itself is wired into the hub**, which is `test_server.py`'s
-    `wired` and its reason: a message that arrives mid-turn is folded in by a
+    `wired` and its reason: a message that arrives mid-run is folded in by a
     call to `_check_new_input`, that call is made through the hub, and a hub
     holding `blank_plugin` for the agent would hand the loop a registry with no
     such tool — so the fold would silently not happen.
@@ -900,15 +900,15 @@ async def test_the_five_tools_are_marked_for_the_model(isolated_runtime) -> None
 
 
 @pytest.mark.asyncio
-async def test_a_turn_names_the_model_that_answered_it_not_the_one_it_moved_to(
+async def test_a_run_names_the_model_that_answered_it_not_the_one_it_moved_to(
     isolated_runtime,
 ) -> None:
-    """**A switch lands under a turn that is already running, and the answer is
+    """**A switch lands under a run that is already in flight, and the answer is
     still the old model's.**
 
     `model_switch` is used *from inside a turn* — it is the way out of a model
     that has stopped answering — and it takes no lock on the conversation, so the
-    loop's reference moves while that turn is still in flight.  The reply must
+    loop's reference moves while that run is still in flight.  The reply must
     name what answered (`Outcome.model`, taken where `loop_for` resolves the
     backend), or it disagrees with the turn's own record and with itself: the
     caller is told the model that never saw its message.
@@ -937,16 +937,16 @@ async def test_a_turn_names_the_model_that_answered_it_not_the_one_it_moved_to(
         await wait_for_streams(backend)
         second = asyncio.create_task(send(server, "two"))
         # The message must be waiting before the iteration boundary, which is where
-        # the running turn folds it in (a `delay` of half a second above).
+        # the running run folds it in (a `delay` of half a second above).
         await asyncio.sleep(0.05)
-        # ...and the switch must land while the absorbing turn is still in flight.
+        # ...and the switch must land while the absorbing run is still in flight.
         await wait_for_streams(backend, 2)
         async with Client(server) as client:
             switched = await ask(client, "model_switch", ref="local/small")
         one, two = await asyncio.gather(first, second)
 
-    assert switched["moved"] == 1, "the switch did land, mid-turn"
-    assert one.data["model"] == "local/big", "the model that answered the turn"
+    assert switched["moved"] == 1, "the switch did land, mid-run"
+    assert one.data["model"] == "local/big", "the model that answered the run"
     assert two.data["injected"] is True, "and the message really was folded in"
     assert two.data["text"] == one.data["text"]
     assert two.data["model"] == "local/big", "the same model, said to both callers"
@@ -975,11 +975,11 @@ embeddings:
 
 
 @pytest.mark.asyncio
-async def test_a_switch_does_not_change_the_running_turns_image_capability(
+async def test_a_switch_does_not_change_the_running_runs_image_capability(
     isolated_runtime,
 ) -> None:
-    """**The turn keeps the model's facts, not only its name.**  `model_switch`
-    moves `accepts_images` and `prompt_window` on the loop, and the turn already
+    """**The run keeps the model's facts, not only its name.**  `model_switch`
+    moves `accepts_images` and `prompt_window` on the loop, and the run already
     in flight runs on the old backend: an image the old vision model could read
     was refused because the new, text-only one was named, and a compaction was
     sized against a window the running model does not have.
@@ -1023,19 +1023,19 @@ async def test_a_switch_does_not_change_the_running_turns_image_capability(
 
 
 @pytest.mark.asyncio
-async def test_a_switch_before_the_turn_opens_does_not_move_its_backend(
+async def test_a_switch_before_the_run_opens_does_not_move_its_backend(
     isolated_runtime, monkeypatch
 ) -> None:
-    """**The turn's backend and its record come from one snapshot.**
+    """**The run's backend and its record come from one snapshot.**
 
-    `run_turn_into` takes the model facts, then awaits (the attachment resolve)
+    `_drive_run` takes the model facts, then awaits (the attachment resolve)
     before `loop_for` opens the backend.  A switch landing in that gap used to
-    give the turn the new backend while its record, compaction window and image
-    gate kept the old model — the turn ran on a model its own row did not name.
+    give the run the new backend while its record, compaction window and image
+    gate kept the old model — the run ran on a model its own row did not name.
     """
     import threading
 
-    from slife.libs.turn.runtime import TurnRuntime
+    from slife.libs.agent.runtime import RunRuntime
     from slife.plugins.agent import core as core_module
 
     started = threading.Event()
@@ -1049,30 +1049,30 @@ async def test_a_switch_before_the_turn_opens_does_not_move_its_backend(
 
     monkeypatch.setattr(core_module.attachments, "resolve", paused_resolve)
     references: list[str] = []
-    real_make_loop = TurnRuntime.make_loop
+    real_make_loop = RunRuntime.make_loop
 
     async def record(self, identity, model, *args, **kwargs):
         references.append(model.reference)
         return await real_make_loop(self, identity, model, *args, **kwargs)
 
-    monkeypatch.setattr(TurnRuntime, "make_loop", record)
+    monkeypatch.setattr(RunRuntime, "make_loop", record)
 
     backend = FakeBackend(text_turn("done"))
     async with answering_server(isolated_runtime, backend=backend) as server:
         first = asyncio.create_task(send(server, "one"))
-        # Wait until the turn is parked between its snapshot and its backend.
+        # Wait until the run is parked between its snapshot and its backend.
         for _ in range(500):
             if started.is_set():
                 break
             await asyncio.sleep(0.01)
-        assert started.is_set(), "the turn never reached its await"
+        assert started.is_set(), "the run never reached its await"
         async with Client(server) as client:
             switched = await ask(client, "model_switch", ref="local/small")
         release.set()
         result = await first
 
     assert switched["moved"] == 1, "the switch landed before the backend opened"
-    assert references == ["local/big"], "the turn kept the backend it started on"
+    assert references == ["local/big"], "the run kept the backend it started on"
     assert result.data["model"] == "local/big"
 
 

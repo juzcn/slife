@@ -1,8 +1,8 @@
 """slife-toolhub — the model's tools, and the one process that decides them.
 
 Every other plugin in this system is a place a capability comes from: a model
-backend speaks one wire protocol, the context plugin keeps turns, the agent loop
-runs turns.
+backend speaks one wire protocol, the context plugin keeps runs, the agent loop
+runs runs.
 This one is where **the tools come from**, and it exists because tools are the
 one capability that has to reach *outside* the machine — to somebody else's MCP
 server, to a REST API, to a program that wants an API key in its environment.
@@ -77,7 +77,7 @@ that exist.**  Three tools find, list and load (`tool_search`, `tool_list`,
 `func_tool_load`), one reads a skill, and everything else arrives on demand: a
 server with ninety tools is a catalogue entry until one of them is wanted, and
 so is a plugin's tool the operator did not put in `tool_schema.tool_load.autoload` — the
-list of names that are wanted every turn, which neither the budget nor the
+list of names that are wanted every run, which neither the budget nor the
 model's own unload may take back.  The catalogue is where that state lives, in
 the home's own `agents/tools.db`, so a tool loaded in one conversation is
 loaded for the next, and a tool loaded yesterday is still loaded after a
@@ -85,10 +85,10 @@ restart — the two things a snapshot in this process could never do.
 
 The budget that bounds it is enforced **when a load would pass the cap**: the
 load evicts the least recently used tool(s) over `tool_schema.tool_load.threshold` and
-names what it took, so the list never grows past the budget between turns.
+names what it took, so the list never grows past the budget between runs.
 `func_tool_unload` is a normal model tool for taking named tools out of the
 list; a name in `tool_schema.tool_load.autoload` is refused.  The machines' own pairs —
-`_check_new_input`, `_context_compact` and `_context_rebuild` — are still written
+`_check_new_input`, `_context_trim` and `_context_select` — are still written
 into conversations and declared in the model's list; `tool_schema.tool_load.autoload` is
 where they are kept from leaving.
 
@@ -118,7 +118,7 @@ somewhere to land.  So the hub's own tools are exactly the set-level four —
 are named as themselves rather than `{server}__{tool}`, because there is no
 server to name.
 Neither are ours for the neighbouring reason that the server is slife:
-`turn_read`, not `context__turn_read`.  `model_name` is that rule and SDD
+`message_read`, not `context__message_read`.  `model_name` is that rule and SDD
 SDD §7.1 is the argument for it.
 
 They are still *rows*, though — owned by this plugin, like every other tool's
@@ -164,7 +164,7 @@ The failure rules, all four
   next ask tries again: no timer, no backoff loop.
 * **The catalogue missing is a broken system too.**  Every answer this process
   gives about the tool set is read from the catalogue, so one that cannot be
-  opened is a turn that fails with that said out loud.  It is deliberately
+  opened is a run that fails with that said out loud.  It is deliberately
   *not* reported as
   "that tool server is broken": the next ask would then look in the wrong place.
 * **An upstream refusing a call is data.**  It comes back as text with `ok`
@@ -203,6 +203,14 @@ from slife.clients.gateway import (
 )
 from slife.clients.toolclient import UpstreamTool
 from slife.helpers.threads import off_loop
+from slife.libs.agent import attachments
+from slife.libs.agent.tools import (
+    FUNC_TOOL_LOAD as _FUNC_TOOL_LOAD,
+)
+from slife.libs.agent.tools import (
+    FUNC_TOOL_UNLOAD as _FUNC_TOOL_UNLOAD,
+)
+from slife.libs.agent.tools import as_tool_text, with_failure_state
 from slife.libs.host.config import (
     TOOLHUB_SERVER_NAME,
     Config,
@@ -216,8 +224,8 @@ from slife.libs.plugin.audience import (
     for_the_model,
     forwarded_conversation,
     request_meta,
-    turn_of,
-    with_turn,
+    run_of,
+    with_run,
 )
 from slife.libs.plugin.family import settle_attempts
 from slife.libs.plugin.protocol import (
@@ -250,14 +258,6 @@ from slife.libs.store.catalogue import (
 from slife.libs.store.index import Embedder, storable
 from slife.libs.store.textindex import terms
 from slife.libs.tool_load.contract import MAX_LOAD_NAMES, ToolLoadTool
-from slife.libs.turn import attachments
-from slife.libs.turn.tools import (
-    FUNC_TOOL_LOAD as _FUNC_TOOL_LOAD,
-)
-from slife.libs.turn.tools import (
-    FUNC_TOOL_UNLOAD as _FUNC_TOOL_UNLOAD,
-)
-from slife.libs.turn.tools import as_tool_text, with_failure_state
 
 logger = logging.getLogger(__name__)
 
@@ -377,9 +377,9 @@ def model_name(server: str, tool: str, category: str) -> str:
     """What the model calls one tool: **the bare name for ours**, `server__tool`
     for everybody else's.
 
-    `context__turn_read` would be a name telling the model about a division it
+    `context__message_read` would be a name telling the model about a division it
     has no business reasoning about: there is one set of tools here, slife's,
-    and `turn_read` is the name of one of them.  A server in front of a name earns its
+    and `message_read` is the name of one of them.  A server in front of a name earns its
     place by keeping two of *somebody else's* tools apart — the operator may
     write down four servers that each offer a `search`, and `arxiv__search`
     against `serper__search` is the difference between a call reaching the tool
@@ -412,7 +412,7 @@ class Catalogue:
     That it was ever a hop is worth stating, because the reason it stopped being
     one is the reason the `db` plugin stopped existing.  A store needs a process
     when something *else* has to reach it, and the two things that used to were
-    the turns and this catalogue — one writer each, and one writer is a property
+    the runs and this catalogue — one writer each, and one writer is a property
     of a SQLite file rather than of a server.  The catalogue therefore lives in
     the hub that serves it rather than in a plugin of its own: `ToolStore` is a
     library, imported where a hop buys nothing, and the hub is its one writer.
@@ -454,7 +454,7 @@ class Catalogue:
         #: in `remember` calls it for every other home as well.  Keyed by source
         #: alone, a file that will not take a listing in one home failed
         #: `list_tools` in all of them — with a reason naming a source and no
-        #: home, in a turn whose own catalogue was working, which is the
+        #: home, in a run whose own catalogue was working, which is the
         #: module's third failure rule applied to the wrong party.
         self._failed: dict[str, dict[str, str]] = {}
         #: What the sources **this machine** reaches last said — the hub's own
@@ -501,7 +501,7 @@ class Catalogue:
         cannot say: the fan-out writes one listing into every home
         (`remember`), so a key of source only would carry one home's broken file
         into every other home's `list_tools` — "the tool catalogue is not working
-        — context: …" in a turn reading a catalogue that is working.  What this
+        — context: …" in a run reading a catalogue that is working.  What this
         home's answer is made of is therefore this home's own entry, and the
         other homes' are read by their own asks.
         """
@@ -633,7 +633,7 @@ class Catalogue:
         **The ambient home is written first, through `store()`**, and that is not
         politeness: a listing that cannot be recorded has to be *this source's*
         problem, and only a write against a real file can refuse one (a name
-        another source already holds).  `_listed` is what turns that refusal into
+        another source already holds).  `_listed` is what runs that refusal into
         the source's verdict, and it can only do so if the write happened here
         rather than one call later, at a home's first ask.  The rows are held
         *after* that write, so a refusal is not remembered as the truth.
@@ -1173,7 +1173,7 @@ def _server_row(
         "loaded": counted.get("loaded", empty),
         "description": description,
         "error": error,
-        #: Ours rather than somebody else's: the answer to "why did a whole turn
+        #: Ours rather than somebody else's: the answer to "why did a whole run
         #: fail over a server that was merely down".
         "required": required,
     }
@@ -1281,7 +1281,7 @@ class Upstream:
     rather than in the layer that holds connections.
 
     Everything here is safe to call concurrently: the agent asks for the tool
-    list while a turn that is already running is calling a tool.
+    list while a run that is already running is calling a tool.
     """
 
     def __init__(
@@ -1599,9 +1599,9 @@ class Upstream:
         catalogue budget and took the stack down with it.
 
         **The one call in this process that no caller bounds.**  Every other
-        `call` here runs inside a turn, where the loop holds the model's own
+        `call` here runs inside a run, where the loop holds the model's own
         `_timeout`; this one runs from `refresh_declared`, which `start()` and
-        the first `list_tools` reach before any turn exists — and
+        the first `list_tools` reach before any run exists — and
         `gateway.make_client` deliberately sets no client-wide deadline, so
         without this a plugin that accepted the connection and then never
         answered would hold the hub's first listing open for good.  The bound is
@@ -1809,7 +1809,7 @@ class LocalTool:
     """
 
     #: Arguments in, and the answer out — an object `call_tool` says as JSON for
-    #: the model (`slife.libs.turn.tools.as_tool_text`), or text for an answer
+    #: the model (`slife.libs.agent.tools.as_tool_text`), or text for an answer
     #: that is already words.  **A refusal is raised** (`ToolError`), which is the
     #: contract every tool in this system keeps, and which is why there is no
     #: second half to this answer: a call that did nothing is not an answer at
@@ -1976,13 +1976,13 @@ def local_tools(
     descriptors (`policy_tools`), served here by role like every policy's
     tools.  Everything else a model can
     *call* is served by a plugin: bare-named when it is that plugin's own tool
-    (`turn_read`), `{server}__{tool}` when it is an entry under `mcp:`.  What the hub
+    (`message_read`), `{server}__{tool}` when it is an entry under `mcp:`.  What the hub
     kept when `skill_use` moved out to `slife-skills` is exactly this remainder,
     and the remainder is the reason `LocalTool` still exists at all.
 
     **Find a tool** — `tool_search`, the hybrid search over the catalogue.  What
     it *does* is the store's: the two legs, the fusion and the filters all happen
-    there, and this half turns rows into text a model reads.
+    there, and this half runs rows into text a model reads.
 
     **Enumerate them** — `tool_list`, the browse.  A search needs a question
     the model can phrase; a listing needs none, which is what makes a tool
@@ -2035,7 +2035,7 @@ def local_tools(
                 "instead, use `tool_list`."
             )
         # **A keywords-only call reaches both legs, and the rule is the store's.**
-        # `ToolStore.search` turns words with no sentence into a sentence of them
+        # `ToolStore.search` runs words with no sentence into a sentence of them
         # — the measurement and the reason are there.  What is here is only the
         # fact that this tool has nothing to add: the same call is both legs
         # whether the model gave it one list or two.
@@ -2184,7 +2184,7 @@ async def load_tools(
     **Two callers, one meaning.**  The model's `func_tool_load` and the
     harness's `tool_load` ask the same question about the same rows; the second
     exists so a call that fits a catalogued tool can run without the model
-    spending a turn on the load itself.  The answer is the hub's, not either
+    spending a run on the load itself.  The answer is the hub's, not either
     caller's: `loaded`, `refused` and `unloaded` are verdicts, and a refusal
     carries the sentence the model acts on.
 
@@ -2333,7 +2333,7 @@ def _unload_answer(found: Mapping[str, Any]) -> dict[str, Any]:
     verdict").
 
     The object is the model's answer; the line a person reads is not this one.
-    `slife.libs.harness.notes.unloaded` turns the five lists into the names
+    `slife.libs.harness.notes.unloaded` runs the five lists into the names
     that left.
     """
     return {
@@ -2529,7 +2529,7 @@ def _results(
     read, the caller's own words first and then by meaning; `best` and
     `confidence` are the verdict about the page as a whole.  No pointer at
     `func_tool_load` follows them any more: it is in every model's list from the
-    first turn, its own description says what it does, and a tool's answer that
+    first run, its own description says what it does, and a tool's answer that
     instructs a model about another tool is the cross-reference this surface is
     trying not to carry.
 
@@ -2537,7 +2537,7 @@ def _results(
     An empty `results` is a verdict a model acts on rather than a failure it
     retries, so only a *readable* empty list may say it; an answer with no
     `results` list at all is damage, and it raises (SDD Appendix C, "a failure is
-    not a verdict").  `call_tool` turns the raise into `ok` false, so the model
+    not a verdict").  `call_tool` runs the raise into `ok` false, so the model
     reads the failure instead of the confident negative.  The read is this
     caller's rather than the envelope's because the failure is the catalogue's
     answer, and each server raises in its own vocabulary.
@@ -2592,7 +2592,7 @@ def _page_answer(
     no `tools` list, or with numbers that are not numbers, raises: a `total: 0`
     that came from a broken read is a confident "nothing is installed", which is
     the one thing a browse must never say falsely (SDD Appendix C, "a failure is
-    not a verdict").  `call_tool` turns the raise into `ok` false.
+    not a verdict").  `call_tool` runs the raise into `ok` false.
     """
     rows = found.get("tools")
     if not isinstance(rows, list):
@@ -2884,7 +2884,7 @@ def build_server(
     `embedder` is the third, and it is not a seam in the same sense: the
     catalogue is a *file* this process opens, and its vectors come from the
     embedding model the config names.  Injecting one is what lets a test index a
-    catalogue with no endpoint behind it, exactly as it does for the turns.
+    catalogue with no endpoint behind it, exactly as it does for the runs.
 
     `source` is what makes this hub serve *the caller's* home rather than the one
     it was started in: `load_cached` in production, nothing at all when a test
@@ -2945,7 +2945,7 @@ def build_server(
         for the reason `list_tools` gives: a hub that cannot say what the model
         may call is not a hub with fewer abilities.
 
-        The **sync runs here, once**, and it is the same pass the turns get: an
+        The **sync runs here, once**, and it is the same pass the runs get: an
         index built by another model, or by other normalization rules, is an
         index this one cannot search, and the answer is to build it again from
         the rows rather than to read numbers that do not mean what they say.
@@ -2991,7 +2991,7 @@ def build_server(
         return store
 
     #: The embedder, opened on first use: the catalogue's rows are placed in a
-    #: vector index by the same model the turns are, through the same hop.
+    #: vector index by the same model the runs are, through the same hop.
     #:
     #: **One per home**, because the width and the model come from the
     #: embeddings plugin's `describe` — which answers for the home the call came
@@ -3041,7 +3041,7 @@ def build_server(
     #: declarations on every refresh**, because a source is not a connection this
     #: process keeps and there is nowhere else the fact could live.
     #:
-    #: **Per home**, and that is the fact the whole hub turns on: what a plugin
+    #: **Per home**, and that is the fact the whole hub runs on: what a plugin
     #: holds is its section of the *caller's* `slife.yaml` — `mcp:` entries,
     #: playbooks, commands, and the server a home's model may call — so one table
     #: for the process would answer one home with another's address book, and
@@ -3065,7 +3065,7 @@ def build_server(
 
     #: **One refresh at a time, per home** (`Declarations.lock`), and this
     #: process is the one that has to say so: the hub answers every conversation
-    #: in the system, so two asks arriving together — two turns, or a turn and a
+    #: in the system, so two asks arriving together — two runs, or a run and a
     #: search — would otherwise declare the same plugin twice at once.  Two
     #: things break when that happens, and the second is why a lock and not a
     #: repair: `ToolStore.merge` *plans* its writes and applies them in a second
@@ -3201,7 +3201,7 @@ def build_server(
                 except ConnectionError as exc:
                     return upstream, None, exc
 
-            # **Every ask at once, every merge in turn.**  A round trip is what a
+            # **Every ask at once, every merge in run.**  A round trip is what a
             # build waits for, and an ask does not touch the catalogue, so asking
             # together costs the slowest plugin instead of their sum — the sum
             # once outlived the launcher's catalogue budget and took the stack
@@ -3217,7 +3217,7 @@ def build_server(
                     # up but still installing the external servers it holds:
                     # its last rows stay in the catalogue, and this refresh
                     # loses freshness rather than failing the stack.  The
-                    # required-plugin gate is what still fails a turn, and it
+                    # required-plugin gate is what still fails a run, and it
                     # reads `usable`, not this answer.
                     logger.warning(
                         "%s: declarations are not current (%s); keeping the "
@@ -3366,7 +3366,7 @@ def build_server(
         **Three calls and not one because the middle one is the only one that
         waits**, and it is deliberately bounded: a plugin that is still starting
         is left out of this answer rather than waited for, because waiting on it
-        properly would hold a turn open for as long as an `npx` takes to install
+        properly would hold a run open for as long as an `npx` takes to install
         itself.  A search asks for the declarations alone — `local_tools`'
         `search` calls `refresh_declared` directly — because a search must not
         wait at all.
@@ -3474,18 +3474,18 @@ def build_server(
 
         Args:
             wait: Whether this answer waits for the sources' declarations.
-                **The start-up build does; a turn's list does not.**  The
+                **The start-up build does; a run's list does not.**  The
                 declarations refresh talks to every plugin and can outlast a
-                turn's `work.hub` when external sources are connecting — making
-                the turn's ask wait for it is how a fresh catalogue becomes
+                run's `work.hub` when external sources are connecting — making
+                the run's ask wait for it is how a fresh catalogue becomes
                 `Request 'tools/call' timed out`.  A late source costs freshness
-                and not the turn: the refresh this answer starts runs on, and the
+                and not the run: the refresh this answer starts runs on, and the
                 source is in the next list.  **The connections are waited for
                 when `wait` is set**: the dials still in flight are drained and a
                 failed plugin is asked once more, so one that has just come up is
-                not read as gone.  A turn's ask settles for a bounded moment
+                not read as gone.  A run's ask settles for a bounded moment
                 only; a plugin still connecting after it is reported as one that
-                is not answering, which fails the turn rather than shortening its
+                is not answering, which fails the run rather than shortening its
                 tool list.
 
         Returns:
@@ -3505,7 +3505,7 @@ def build_server(
         # Ask for connects that are not running, then give the ones that are a
         # moment: a tool server that is still starting is left out of this
         # answer, and the alternative — waiting on it properly — would hold a
-        # turn open for as long as an `npx` takes to install itself.
+        # run open for as long as an `npx` takes to install itself.
         #
         # The declarations are refreshed here as well as before a search, and it
         # is not symmetry: `live_sources` is what this answer gates on, and it
@@ -3514,8 +3514,8 @@ def build_server(
         # would keep its tools in the model's list for one more call.
         #
         # **But only the ask that can afford it waits.**  The start-up build's
-        # budget is `work.catalogue`; a turn's is `work.hub`, and the refresh's
-        # plugin round trips can exceed the latter.  A turn starts the refresh
+        # budget is `work.catalogue`; a run's is `work.hub`, and the refresh's
+        # plugin round trips can exceed the latter.  A run starts the refresh
         # and answers from the catalogue it has.
         #
         # **The declarations are the part it does not wait for, and the links
@@ -3525,7 +3525,7 @@ def build_server(
         # the hub before `agent-task` and `schedule` (they reach the hub, so it
         # cannot wait for them), so their first asks fail while they start and
         # the next ask is the one that finds them.  `settle` is bounded by
-        # `ready.list_settle` and fits a turn; the declarations refresh is what
+        # `ready.list_settle` and fits a run; the declarations refresh is what
         # can outlast `work.hub`, and that is what the background task carries.
         if wait:
             await refresh()
@@ -3567,7 +3567,7 @@ def build_server(
         # out — their own transport bounds them, and the start-up build's
         # budget is the catalogue's — and the failed ones are asked once more.
         # This is the "next ask" the comment above promises, made here because
-        # the start-up build is the one ask that cannot leave it to a turn.
+        # the start-up build is the one ask that cannot leave it to a run.
         if wait and any(not one.usable for one in upstreams):
             dialing = [
                 attempt for one in upstreams if (attempt := one.attempt) is not None
@@ -3632,11 +3632,11 @@ def build_server(
         nothing here *adds* to it: what the caller said it was is the whole of
         what the far end is told.
 
-        **The turn rides beside the conversation**, and for the same reason: the
-        conversation id alone cannot tell the agent server's live turn from an
+        **The run rides beside the conversation**, and for the same reason: the
+        conversation id alone cannot tell the agent server's live run from an
         agent task standing in for the same conversation, and a live-conversation
         tool that resolved the loop by id alone would act on somebody else's
-        turn.  The token is the caller's, forwarded as it is; a call that named
+        run.  The token is the caller's, forwarded as it is; a call that named
         none (a server API, a test) carries none.
 
         Args:
@@ -3673,9 +3673,9 @@ def build_server(
                 return {"text": f"{name} failed: {exc}", "ok": False}
             return {"text": as_tool_text(answer), "ok": True}
 
-        forwarded = with_turn(
+        forwarded = with_run(
             forwarded_conversation(request_meta(ctx)),
-            turn_of(request_meta(ctx)),
+            run_of(request_meta(ctx)),
         )
         row = await catalogue.route(name)
         if row is None:
@@ -3773,7 +3773,7 @@ def build_server(
         # still the model asking; a tool that keeps erroring is one it keeps
         # wanting.
         #
-        # **Before the answer is returned**: the harness trims after the turn, and
+        # **Before the answer is returned**: the harness trims after the run, and
         # a detached write could land after the trim and cost the model the tool
         # it had just been using.
         await catalogue.touch(name)
@@ -3817,8 +3817,8 @@ def build_server(
         """Whether a missing row may still arrive — the transient half of `tool_exists`.
 
         **A row is written by a merge, and a merge takes time.**  The hub's
-        start-up pass connects every source and writes each one's tools in turn,
-        so a session's first turn can ask for a tool whose server has already
+        start-up pass connects every source and writes each one's tools in run,
+        so a session's first run can ask for a tool whose server has already
         answered and whose row has not been written yet.  `tool_exists` answered
         `exists: false` there, and the registry turned that into "no such tool" —
         true about the file, false about the machine, and the reason a model went
@@ -3854,13 +3854,13 @@ def build_server(
         **A missing row is two answers, and the second is why this is not a
         boolean.**  A name no source is going to write is a capability this
         machine does not have; a name whose row is being written — the start-up
-        merge is a pass over every source, and a first turn can arrive inside it
+        merge is a pass over every source, and a first run can arrive inside it
         — is one the model should retry rather than replace.  `starting` is that
         second fact, and it is only meaningful when `exists` is false.
 
         **A present row carries its advertised definition**, because the
         harness's next move is to load it and run the call: the definition is
-        the spec it advertises for the rest of the turn and reads the tool's
+        the spec it advertises for the rest of the run and reads the tool's
         own `timeout` declaration from.  The row is the authority — the model's
         history is not — and a tool's own server is the judge of the arguments,
         so the definition is a declaration and not a gate.  A definition this
@@ -3892,10 +3892,10 @@ def build_server(
     async def tool_load(name: str) -> dict[str, Any]:
         """Load one tool into the model's list — the harness's call.
 
-        **The load `func_tool_load` performs, without a model turn.**  The
+        **The load `func_tool_load` performs, without a model run.**  The
         registry calls it when a model asks for a catalogued tool: the tool
         enters the list the next request carries, and the call itself runs in
-        this turn, whatever its arguments — the tool's own server validates
+        this run, whatever its arguments — the tool's own server validates
         them.  The answer is the same verdict `func_tool_load` gives —
         `loaded`, `refused`, and `unloaded` if passing the cap evicted a tool.
         """
@@ -3931,7 +3931,7 @@ def build_server(
             source that is not live is `0` whatever its rows say), the
             `description` it was configured with, the `error` if there is one,
             and `required` — whether slife starts it, which is what decides if
-            its absence fails a turn or merely shortens the tool list.  A
+            its absence fails a run or merely shortens the tool list.  A
             source that has not answered reports `"not counted"` for both counts
             rather than `0`, because `0` would be a number this process does not
             have (`NOT_COUNTED`); a ready source that offered no tools reports

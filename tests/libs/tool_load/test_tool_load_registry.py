@@ -76,7 +76,7 @@ def test_a_named_definition_keeps_its_name_over_the_kind() -> None:
 
 def test_the_kind_owns_its_load_and_unload_tools() -> None:
     """Names, descriptions and parameter schemas come from the policy's `tools()`."""
-    from slife.libs.turn.tools import FUNC_TOOL_LOAD, FUNC_TOOL_UNLOAD
+    from slife.libs.agent.tools import FUNC_TOOL_LOAD, FUNC_TOOL_UNLOAD
 
     policy = shipped_tool_load_policy()
     by_role = {tool.role: tool for tool in policy.tools()}

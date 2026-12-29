@@ -124,29 +124,29 @@ def set_language(lang: str) -> None:
 #: to be able to move its spacing with it.
 #:
 #: **A counted noun is two keys rather than one.**  `str.format` has no plural
-#: machinery and neither does this table, so `{n} turn` and `{n} turns` are
+#: machinery and neither does this table, so `{n} run` and `{n} runs` are
 #: separate entries that Chinese gives the same value: the *caller* picks, which
 #: is the only place that knows the count, and a language that inflects
 #: differently from English is a value change rather than a code change.
 _STRINGS: dict[str, dict[str, str]] = {
     # ── the harness's own lines (`slife.libs.harness.notes`) ──────────────────────
-    # The count of turns, in the two spellings the notes below are written in.
-    "turn_one": {
-        "en": "{n} turn",
-        "zh": "{n} 轮",
+    # The count of runs, in the two spellings the notes below are written in.
+    "message_one": {
+        "en": "{n} message",
+        "zh": "{n} 条消息",
     },
-    "turn_many": {
-        "en": "{n} turns",
-        "zh": "{n} 轮",
+    "message_many": {
+        "en": "{n} messages",
+        "zh": "{n} 条消息",
     },
     # History came back when the window opened.
     "restored": {
-        "en": "restored {turns}",
-        "zh": "已恢复 {turns}",
+        "en": "restored {messages}",
+        "zh": "已恢复 {messages}",
     },
-    # What one turn's context decision chose to run on.  Two counts that are not
+    # What one run's context decision chose to run on.  Two counts that are not
     # the same number: what it kept of the conversation in hand, and how many
-    # earlier turns it went to the log for.
+    # earlier runs it went to the log for.
     # The trim's five lists, as the one sentence the transcript shows.  The
     # verdict a name carries is its list's, so each label is that verdict.
     "trim_unloaded": {
@@ -177,22 +177,22 @@ _STRINGS: dict[str, dict[str, str]] = {
     # server's (`"unavailable"`, `"failed"`, `"empty"`); the sentence is the
     # window's, and it says what the person actually lost — the fused order
     # stands in place of the ranker's.
-    # A turn the person stopped.
+    # A run the person stopped.
     "interrupted": {
         "en": "interrupted",
         "zh": "已中断",
     },
-    # A turn that stopped itself — the harness's record, with its own reason
+    # A run that stopped itself — the harness's record, with its own reason
     # quoted rather than restated.
-    "turn_failed": {
-        "en": "turn failed: {error}",
-        "zh": "轮次失败：{error}",
+    "run_failed": {
+        "en": "run failed: {error}",
+        "zh": "运行失败：{error}",
     },
-    # A turn that was cut short before its answer — cancelled by its caller or
+    # A run that was cut short before its answer — cancelled by its caller or
     # stopped by the harness — with the reason quoted for the same reason.
-    "turn_interrupted": {
-        "en": "turn interrupted: {reason}",
-        "zh": "轮次中断：{reason}",
+    "run_interrupted": {
+        "en": "run interrupted: {reason}",
+        "zh": "运行中断：{reason}",
     },
     # The window could not put its agent on the mesh, and why.  `reason` is the
     # transport's own sentence, quoted rather than restated.
@@ -232,8 +232,8 @@ _STRINGS: dict[str, dict[str, str]] = {
     # One stored row the screen could not read.  The row itself goes to the log;
     # this is what the person is told, because the note under it counts what did
     # come back.
-    "turn_unreadable": {
-        "en": "a stored turn could not be drawn",
+    "message_unreadable": {
+        "en": "a stored run could not be drawn",
         "zh": "有一条存档轮次无法绘制",
     },
     # ── the window (`slife.tui.app`) ─────────────────────────────────────
@@ -252,7 +252,7 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "disconnected: {err}",
         "zh": "连接已断开：{err}",
     },
-    # What a turn, a switch or an approval raises when there is no transport.
+    # What a run, a switch or an approval raises when there is no transport.
     "not_connected": {
         "en": "not connected to the agent server ({state})",
         "zh": "未连接到 agent server（{state}）",
@@ -272,7 +272,7 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "the model was not switched: {err}",
         "zh": "模型未切换：{err}",
     },
-    # `Ctrl+N` against a conversation the server refused to clear — a turn still
+    # `Ctrl+N` against a conversation the server refused to clear — a run still
     # holds it, so the transcript stays up rather than claiming a clear that did
     # not happen.
     "context_not_cleared": {
@@ -289,18 +289,18 @@ _STRINGS: dict[str, dict[str, str]] = {
         "zh": "`default:` 现在是 `{default}`；之前是 `{previous}`。{moved}",
     },
     "model_switched_moved": {
-        "en": " {n} conversation(s) already running moved with it, from the next turn.",
+        "en": " {n} conversation(s) already running moved with it, from the next run.",
         "zh": " {n} 个已经在跑的对话也随之切换，从下一轮开始。",
     },
-    # The approval answer that arrived after the turn it belonged to had ended.
+    # The approval answer that arrived after the run it belonged to had ended.
     "approval_undelivered": {
         "en": "the answer was not delivered: {err}",
         "zh": "答复未能送达：{err}",
     },
     # ── a tool call's panel (`slife.tui.widgets`) ────────────────────────
     # The four states of a call, as the collapsed header row's trailing word.
-    # The fourth is not a failure: it says the turn ended while the window was
-    # still waiting, which is a fact about the turn and not about the tool —
+    # The fourth is not a failure: it says the run ended while the window was
+    # still waiting, which is a fact about the run and not about the tool —
     # so it is drawn in the dim colour, with no verdict attached.
     "tool_running": {
         "en": "running",
@@ -319,12 +319,12 @@ _STRINGS: dict[str, dict[str, str]] = {
         "zh": "已中断",
     },
     # The line under it, in the expanded panel.  It says the one thing the window
-    # knows — the turn ended first — and deliberately does not distinguish a
-    # cancellation from a failure: the difference is the turn's business and is
+    # knows — the run ended first — and deliberately does not distinguish a
+    # cancellation from a failure: the difference is the run's business and is
     # already on screen above it, and what a reader of *this* panel needs is why
     # there is no result under it.
     "tool_interrupted_note": {
-        "en": "The turn ended before this call answered, so there is no result to show.",
+        "en": "The run ended before this call answered, so there is no result to show.",
         "zh": "本轮在此调用返回前就已结束，因此没有结果可显示。",
     },
     "tool_arguments": {
@@ -471,7 +471,7 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "watching task {task} — Esc closes",
         "zh": "正在观看 task {task} — Esc 关闭",
     },
-    # The task's brief, above the live turn.  The status is the server's word
+    # The task's brief, above the live run.  The status is the server's word
     # (`running`, `finished`, ...), drawn as it was written rather than mapped.
     "task_brief_title": {
         "en": "task {name} — {status}",
@@ -572,7 +572,7 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "working",
         "zh": "处理中",
     },
-    # Messages sent that have not had their turn yet.
+    # Messages sent that have not had their run yet.
     "status_queued": {
         "en": "{n} queued",
         "zh": "{n} 个排队中",

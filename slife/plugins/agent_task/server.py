@@ -1,8 +1,8 @@
-"""slife-agent-task — the agent task: one turn of the caller's own, run on a
+"""slife-agent-task — the agent task: one run of the caller's own, run on a
 description, answered by a message.
 
-An **agent task** is a background turn.  The model starts one with a name and a
-description; the turn runs as the conversation that asked for it — the agent's
+An **agent task** is a background run.  The model starts one with a name and a
+description; the run runs as the conversation that asked for it — the agent's
 own or one of its subagents' — with that conversation's system prompt, model,
 tools and context, and its last assistant message is the task result.  Nothing
 waits for it: the call that starts one answers at once, and the answer arrives
@@ -11,11 +11,11 @@ which task it was (SDD §9.3).
 
 **It is a plugin because it holds loops**, which is what `slife-agent` holds and
 why that one is a plugin.  What it does *not* do is reach for anything the agent
-*server* owns: the turn it runs is `slife.libs.turn.loop.AgentLoop` with its
+*server* owns: the run it runs is `slife.libs.agent.loop.AgentLoop` with its
 own `auto` — the rebuild at the first boundary and the compaction, never an
-inbox, which a task does not have — and an observer that publishes the turn to
+inbox, which a task does not have — and an observer that publishes the run to
 whoever is watching.  That observer is a reader, not a caller's
-progress stream: a task has no caller waiting on it.  A behaviour this turn needs
+progress stream: a task has no caller waiting on it.  A behaviour this run needs
 and the loop does not have belongs in `AgentLoop` behind a parameter that
 defaults off, never in a copy of the loop.
 
@@ -23,42 +23,42 @@ defaults off, never in a copy of the loop.
 The key every hop carries is `(agent, subagent)`: the agent's own conversation
 for a task the agent started, and the subagent's when a subagent started it.
 `restore` reads that conversation's live-context list, and `rebuild` at the
-turn's first boundary decides on that snapshot with `publish=False` — the
+run's first boundary decides on that snapshot with `publish=False` — the
 task's context is its own, and the conversation's list is not moved.  The head
 is that conversation's system prompt, rendered the way the agent server renders
 it.
 SDD §5.5's *the context is chosen, not accumulated* has no exception for a
-task: one that ran on whatever happened to be in a list would be the one turn in
+task: one that ran on whatever happened to be in a list would be the one run in
 this system whose context nobody decided.  `restore` and `rebuild` are
 `slife-context`'s and the trim is `slife-toolhub`'s; the order they are called
-in is `slife.libs.turn.runtime`'s, one runtime shared with the agent server.
+in is `slife.libs.agent.runtime`'s, one runtime shared with the agent server.
 
 **Nothing is recorded, and that is a decision about tasks.**  A task's result
 reaches the conversation as a message and *that* message is what the agent server
 records, so writing the task's own round trip as well would file the same answer
-twice under a description that is a rendered template rather than anything the person
+twice under a description the model wrote rather than anything the person
 said.  A task reads a clone of the caller's context and adds nothing to it — no
-turn, and no context decision written back.
+run, and no context decision written back.
 
 **Five of the model's tools are served here rather than by the agent server.**
-A task is a live turn, but the agent server's live turn is a different one — the
+A task is a live run, but the agent server's live run is a different one — the
 same conversation id, a different message list, in a different process — so the
-five tools that act on a live turn are the task's own
+five tools that act on a live run are the task's own
 (`LIVE_CONVERSATION_TOOLS`).  `_check_new_input` has nothing to hand over: a task
 has no inbox and no harness cut-in, so it answers "nothing waiting" and never
 touches the maker's queue.  `attach_image` injects into the task's own single
-user message — the rendered description — because that message *is* the turn's
+user message — the rendered description — because that message *is* the run's
 request, and the cabinet key route is asked of the cabinet directly, as the
-agent server asks it.  `_context_compact` and `_context_rebuild` act on the task's
+agent server asks it.  `_context_trim` and `_context_select` act on the task's
 own list and its clone of the history, and `context_usage` reads the task's own
 view and budget.  A by-name call reaches the same five bodies; none is left to
 fall through to the hub.
 
-**A running task is watchable, and the watch is a read.**  The turn's observer
-publishes to the task's tap and watchers (`slife.libs.turn.watchhub`, shared
+**A running task is watchable, and the watch is a read.**  The run's observer
+publishes to the task's tap and watchers (`slife.libs.agent.watchhub`, shared
 with the agent server); the stream opens with an empty snapshot and the agent's
-plan, a `TaskBrief` with the description, the turn's events from its start, and
-`Closed` with the ending.  Watching starts no turn, spends no model call, and
+plan, a `TaskBrief` with the description, the run's events from its start, and
+`Closed` with the ending.  Watching starts no run, spends no model call, and
 does not change the `finished` rule: the answer still reaches the conversation
 by hand-over.
 
@@ -66,14 +66,16 @@ Two things it deliberately does not have, each because nothing needs it rather
 than because it was left out:
 
 * **No cancellation repair of its own.**  The loop completes an interrupted
-  batch for every caller (`slife.libs.turn.loop`), so the list it leaves is well
+  batch for every caller (`slife.libs.agent.loop`), so the list it leaves is well
   formed; and a task's list is local and dies with it, so there is no next
   request to poison either way.
-* **The rules are the prompt's, not the registry's.**  A task is one turn, so a
+* **The rules are the prompt's, not the registry's.**  A task is one run, so a
   result that arrives later — from a background tool call or from another task —
-  has nowhere to land.  The opening template tells the model not to use
-  `_async` or start another task; the hub's catalogue is unchanged.  The
-  registry is **flat** — no parents, no depth — and there is no cap on tasks
+  has nowhere to land.  The `agent_task.j2` section appended to the maker's
+  system prompt (`slife.libs.agent.prompt`) tells the model not to use `_async`
+  or start another task and that the final reply is the task result.  The hub's
+  catalogue is unchanged.
+  The registry is **flat** — no parents, no depth — and there is no cap on tasks
   started; `agent_task_list` and `agent_task_cancel` make them visible and
   stoppable.
 
@@ -81,11 +83,11 @@ The answer goes back to the conversation that asked for it.  The agent's own
 task hands it to the agent's window through `slife-tui`'s `submit` (SDD §5.4);
 a window not showing that agent is a **failed delivery** — the work happened,
 the answer reached no conversation, and the log says so.  A subagent has no
-window (SDD §4.5), so its task's answer becomes a turn in the subagent's own
+window (SDD §4.5), so its task's answer becomes a run in the subagent's own
 conversation through `slife.libs.harness.handover.to_subagent` — the same road
 the local network takes for every message to a member — and the task ends
-`finished` when that turn returns.  A task is over either way, and running a
-turn for nobody to make the two agree is the "carry on without the window" this
+`finished` when that run returns.  A task is over either way, and running a
+run for nobody to make the two agree is the "carry on without the window" this
 system refuses.
 """
 
@@ -108,6 +110,43 @@ import slife.helpers.logcontext as logcontext
 import slife.helpers.timeouts as _T
 from slife.clients.toolclient import acquire_tool, remote_tools, tool_lookup
 from slife.helpers.clock import now
+from slife.libs.agent import attachments, plan
+from slife.libs.agent.context import (
+    context_usage_report,
+    failure_text,
+    run_prompt_lead,
+)
+from slife.libs.agent.events import (
+    RunEvent,
+    RunObserver,
+    coalesce_run_events,
+)
+from slife.libs.agent.loop import AgentLoop, AutoCall, RunResult
+from slife.libs.agent.messages import Message, ToolCall
+from slife.libs.agent.prompt import opening_messages
+from slife.libs.agent.runtime import (
+    ModelRef,
+    RunRuntime,
+)
+from slife.libs.agent.tools import (
+    ATTACH_IMAGE,
+    CHECK_NEW_ANSWER,
+    CHECK_NEW_INPUT,
+    CONTEXT_USAGE,
+    META_PROPERTIES,
+    META_PROPERTIES_ORG,
+    ApprovalRequest,
+    ApprovalVerdict,
+    CatalogueAnswer,
+    Tool,
+    ToolFailed,
+    ToolFunc,
+    ToolRegistry,
+    live_conversation_tools,
+)
+from slife.libs.agent.watch import Closed, Snapshot, TaskBrief, WatchItem
+from slife.libs.agent.watch import encode as encode_watch
+from slife.libs.agent.watchhub import Tap, WatchHub
 from slife.libs.harness.approvals import request_approval
 from slife.libs.harness.handover import DeliveryFailed, hand_over, to_subagent
 from slife.libs.host.config import (
@@ -157,43 +196,6 @@ from slife.libs.plugin.vocabulary import (
 from slife.libs.plugin.vocabulary import (
     AGENT_TASK_MARKER as MARKER_PREFIX,
 )
-from slife.libs.turn import attachments, plan
-from slife.libs.turn.context import (
-    context_usage_report,
-    failure_text,
-    turn_prompt_lead,
-    with_lead,
-)
-from slife.libs.turn.events import (
-    TurnEvent,
-    TurnObserver,
-    coalesce_turn_events,
-)
-from slife.libs.turn.loop import AgentLoop, AutoCall, TurnResult
-from slife.libs.turn.messages import Message, ToolCall
-from slife.libs.turn.prompt import opening_messages, render_instruction
-from slife.libs.turn.runtime import (
-    ModelRef,
-    TurnRuntime,
-)
-from slife.libs.turn.tools import (
-    ATTACH_IMAGE,
-    CHECK_NEW_INPUT,
-    CONTEXT_USAGE,
-    META_PROPERTIES,
-    META_PROPERTIES_ORG,
-    ApprovalRequest,
-    ApprovalVerdict,
-    CatalogueAnswer,
-    Tool,
-    ToolFailed,
-    ToolFunc,
-    ToolRegistry,
-    live_conversation_tools,
-)
-from slife.libs.turn.watch import Closed, Snapshot, TaskBrief, WatchItem
-from slife.libs.turn.watch import encode as encode_watch
-from slife.libs.turn.watchhub import Tap, WatchHub
 
 logger = logging.getLogger(__name__)
 
@@ -205,19 +207,14 @@ SERVER_NAME = AGENT_TASK_SERVER_NAME
 CONFIG_KEY = CHANNEL
 
 # **A task shares the maker's identity, and the prompt carries the rest.**  The
-# modes it must not use — `_async` and another task — are named in the opening
-# template; the registry is the hub's list, with the five live-conversation
-# bodies replaced by this turn's own (`live_bodies`).
+# task rules (`agent_task.j2`) are appended to the maker's system prompt by
+# `opening_messages(kind="agent_task")`; the registry is the hub's list, with
+# the five live-conversation bodies replaced by this run's own (`live_bodies`).
 
 # The tools, the states, the channel and the marker are
 # `slife.libs.plugin.vocabulary`'s: each crosses a process boundary — the
 # scheduler starts a task, the window draws its answer, the probe reads the
 # result — so the readers import the names without loading this server.
-
-#: The template a task is opened with.  Asked for by bare name, so it is the
-#: shipped one — this is machinery, the way this system tells a loop that nobody
-#: is listening, rather than something an operator writes.
-OPENING_TEMPLATE = "agent_task.j2"
 
 #: How many *ended* tasks the registry keeps, so that asking about one that has
 #: finished still has an answer.  Bounded because a model can start tasks for as
@@ -239,11 +236,11 @@ TaskKey = tuple[str, str, str, str]
 
 
 class WatchPublisher:
-    """The observer a task's turn publishes through, for whoever is watching.
+    """The observer a task's run publishes through, for whoever is watching.
 
-    A task has no caller progress stream: nobody asked for the turn and nobody
+    A task has no caller progress stream: nobody asked for the run and nobody
     is waiting on it, so the one reader it can have is a watcher.  `publish` is
-    synchronous by the hub's contract; `on_event` is async because a turn's
+    synchronous by the hub's contract; `on_event` is async because a run's
     observer is.
 
     **Deltas are coalesced before they are published** (`DeltaCoalescer`,
@@ -251,24 +248,24 @@ class WatchPublisher:
     notification per streamed token the caller's observer also batches.
     """
 
-    def __init__(self, publish: Callable[[TurnEvent], None]) -> None:
+    def __init__(self, publish: Callable[[RunEvent], None]) -> None:
         self._publish = publish
-        self._coalescer = coalesce_turn_events(self._deliver)
+        self._coalescer = coalesce_run_events(self._deliver)
 
-    async def _deliver(self, event: TurnEvent) -> None:
+    async def _deliver(self, event: RunEvent) -> None:
         self._publish(event)
 
-    async def on_event(self, event: TurnEvent) -> None:
+    async def on_event(self, event: RunEvent) -> None:
         await self._coalescer.on_event(event)
 
     def close(self) -> None:
-        """Stop the coalescer's timer; the task's turn is over."""
+        """Stop the coalescer's timer; the task's run is over."""
         self._coalescer.close()
 
 
 @dataclass
 class AgentTask:
-    """One background turn, and everything this process knows about it.
+    """One background run, and everything this process knows about it.
 
     The five fields `report` answers with are a task's *whole* description:
     there is no message list here, no transcript and no result beyond the one
@@ -287,7 +284,7 @@ class AgentTask:
     #: — empty for the agent's own, a name for one of its subagents'.  A task
     #: stands in for the conversation that asked for it, so this is the key every
     #: hop it makes carries: the context it restores and rebuilds, the plan it
-    #: reads and writes, the model it runs on, and the store a `turn_read` reads.
+    #: reads and writes, the model it runs on, and the store a `message_read` reads.
     #: It is part of the registry's key (`TaskKey`), so a subagent's task is its
     #: own handle and not the agent's.
     subagent: str = ""
@@ -363,13 +360,13 @@ class AgentTask:
     def identity(self) -> ConversationId:
         """`(agent, subagent)` — **the conversation this task stands in for.**
 
-        A task is one turn of the caller's own conversation: the same prompt,
+        A task is one run of the caller's own conversation: the same prompt,
         the same model, the same tools, the same context store, and the same
         key.  So every hop it makes carries that conversation id — the tool list
         the hub hands back is bound to it, the model call goes out under it, and
         `restore` and `rebuild` are asked about *its* context, which is what "it
         runs on the caller's current context" means at the only place that is
-        observable.  A `turn_read` from inside a task answers from the log the
+        observable.  A `message_read` from inside a task answers from the log the
         conversation is also written to, because that is the log a task is
         working out of.
 
@@ -409,25 +406,25 @@ class AgentTask:
 
 
 @dataclass
-class TaskTurn:
-    """The live half of a task's one turn: the list a tool mutates, and the model
+class TaskRun:
+    """The live half of a task's one run: the list a tool mutates, and the model
     that reads it.
 
-    **Not on `AgentTask`.**  A task object outlives its turn — the registry keeps
+    **Not on `AgentTask`.**  A task object outlives its run — the registry keeps
     it answerable until the retired cap forgets it — and the message list is the
     one thing that must die with the coroutine that produced it (`run` lets go of
     the answer for that reason).  So the list lives here, in a holder the tool
-    registry closes over, made when the turn is built and dropped when `run_loop`
+    registry closes over, made when the run is built and dropped when `run_loop`
     returns.
     """
 
-    #: The list `run_turn` advances in place.  `attach_image` injects into its
+    #: The list `run` advances in place.  `attach_image` injects into its
     #: last user message — the rendered description, the task's single request.
     messages: list[Message]
     #: The model reference, for the "cannot read images" refusal.
     model: str
-    #: Whether that model accepts images at all.  Taken once, when the turn is
-    #: built: a task's backend is fixed for its one turn, so a `model_switch`
+    #: Whether that model accepts images at all.  Taken once, when the run is
+    #: built: a task's backend is fixed for its one run, so a `model_switch`
     #: mid-task moves the agent server's loops and not this one.
     accepts_images: bool
     #: **The prompt budget**: the model's window minus the completion request,
@@ -438,8 +435,8 @@ class TaskTurn:
     #: The context policy this task started on, read from the selected
     #: definition when the task starts — the same snapshot the agent server's
     #: conversations take.  Its compaction half renders the view, applies the
-    #: selection and prices the view left.  A task is one turn and records
-    #: nothing, so a turn that overflows has no next turn to recover on: the
+    #: selection and prices the view left.  A task is one run and records
+    #: nothing, so a run that overflows has no next run to recover on: the
     #: threshold is the bound that keeps it alive.
     policy: MessagesPolicy
     #: The `messages.live_context` surface's shared `compact_at`, snapshotted
@@ -450,18 +447,25 @@ class TaskTurn:
     accepts_documents: bool = False
     accepts_audio: bool = False
     #: The selected kind's live state for this task's clone — the restored
-    #: selection and the turn-scoped working fields (the hidden set, the
+    #: selection and the run-scoped working fields (the hidden set, the
     #: compaction hold, the rebuild flag, the opening).  Runtime-owned and
     #: opaque here, like the agent server's `Loop.live_state`.
     state: Any = None
-    #: The figure the last saved turn measured, read back with the list.  The
+    #: The figure the last saved run measured, read back with the list.  The
     #: task's own rebuild runs before its first call, so this is the context
     #: usage the decision is shown until one of the task's own calls completes.
     context_tokens: int = 0
-    #: The loop running this task's one turn, set once it is built; the
+    #: The loop running this task's one run, set once it is built; the
     #: compaction reads its last measured call, the same figure the agent
     #: server's own tool uses.
     live: AgentLoop | None = None
+    #: Where this run's messages start in `messages` (after the fixed head and
+    #: the restored context): `attach_image` targets a media message from here.
+    opening: int = 0
+    #: The rendered description returned by this task's own `_check_new_input`.
+    description: str = ""
+    #: Whether the description has been delivered yet.
+    delivered: bool = False
 
 
 def task_id_for(name: str) -> str:
@@ -501,7 +505,7 @@ def channel_for(task: AgentTask) -> str:
     The name is part of it because the window draws the bubble from the channel
     and nothing else (`slife.tui.widgets.channel_prefix`), so `AsyncTask(name)> `
     is a fact the channel has to carry rather than one the window could guess.
-    The *recorded* channel carries it too, which is what the `[TURN:{…}]`
+    The *recorded* channel carries it too, which is what the `[Wechat:{…}]`
     footnote hands the model (SDD §5.5) — so a result says which task it came from
     outside the marker as well as inside it.
     """
@@ -560,16 +564,16 @@ def build_server(
     """Build the agent-task server.
 
     **The same seams the agent server takes, and for the same reason**: a task is
-    a turn, so exercising one means exercising a model call, a tool list, a
+    a run, so exercising one means exercising a model call, a tool list, a
     restore, a rebuild and a hand-over — and every peer that would make those
     network calls can be handed in as a client over the in-memory transport
     instead.  `window_client` is the agent server's too, because the hand-over is
-    the one thing a task does that a turn does not; `agent_client` is the seam
-    for the other destination — a subagent's answer becomes a turn of the
+    the one thing a task does that a run does not; `agent_client` is the seam
+    for the other destination — a subagent's answer becomes a run of the
     subagent's own conversation through the agent server's `send_message`
     (`handover.to_subagent`) — and `cabinet_client` is the harness's route to the
     cabinet — an oversized result's dump and the `[Image:…]` key a task's own
-    `attach_image` resolves — and it is opened lazily so a turn with neither
+    `attach_image` resolves — and it is opened lazily so a run with neither
     never reaches it.
 
     `source` is the config to read when a task actually runs.  In production it
@@ -591,20 +595,20 @@ def build_server(
     #: would throw away the new one.
     retired: list[AgentTask] = []
 
-    #: The turn in flight and every open `watch` call, keyed like the registry.
-    #: **The mechanism is `slife.libs.turn.watchhub`'s**, shared with the agent
+    #: The run in flight and every open `watch` call, keyed like the registry.
+    #: **The mechanism is `slife.libs.agent.watchhub`'s**, shared with the agent
     #: server: a task's tap carries its `TaskBrief` and the events its loop
-    #: produced, and a watcher that joins mid-turn is handed them from the start.
-    #: A task records nothing, so the tap's `recorded_turn` stays `None`.
+    #: produced, and a watcher that joins mid-run is handed them from the start.
+    #: A task records nothing, so the tap's `recorded_message` stays `None`.
     watching: WatchHub[TaskKey] = WatchHub()
 
-    #: **The middle of a task's turn**, shared with the agent server: the model
+    #: **The middle of a task's run**, shared with the agent server: the model
     #: clients, the context and hub connections, the restore, the rebuild and
     #: the trim.  What is a task's own is its store (the local message list) and
     #: its policy — it records nothing and delivers its answer by hand-over.
     #: The cabinet is the maker's: a task writes its oversized results there as
     #: dumps, and asks it for an `[Image:…]` key its restored context carries.
-    runtime = TurnRuntime(
+    runtime = RunRuntime(
         config,
         backend=backend,
         context_client=context_client,
@@ -624,7 +628,7 @@ def build_server(
         return runtime.current()
 
     async def registry(
-        task: AgentTask, turn: TaskTurn, *, org: bool = False
+        task: AgentTask, run: TaskRun, *, org: bool = False
     ) -> ToolRegistry:
         """The tools a task runs with: the hub's list, bound to the maker.
 
@@ -632,19 +636,20 @@ def build_server(
         reads the one the task is standing in for — which is the same fact as
         the key being the maker's, seen from the tool side.
 
-        **The hub's whole list, by name, with two bodies replaced.**  A task's
-        opening template is the one place that says what *choices* not to make —
-        `_async` and another task — and the registry is not a second list of the
-        same rules.  But `attach_image` and `_check_new_input` are not choices:
-        they act on a live turn's own message list, and the list the hub's
-        versions would reach is this conversation's *other* turn, in another
+        **The hub's whole list, by name, with two bodies replaced.**  The
+        `agent_task.j2` section of a task's system prompt is the one place that
+        says what *choices* not to make — `_async` and another task — and the
+        registry is not a second list of the same rules.  But `attach_image` and
+        `_check_new_input` are not choices:
+        they act on a live run's own message list, and the list the hub's
+        versions would reach is this conversation's *other* run, in another
         process.  So their declarations stay the hub's and their bodies are this
-        turn's (`live_tools`), and a by-name call is answered with the same body
+        run's (`live_tools`), and a by-name call is answered with the same body
         rather than fetched from the hub (`catalogue_acquire`).
         """
 
         tools = await remote_tools(await runtime.hub(), task.identity)
-        local = live_tools(task, turn, tools)
+        local = live_tools(task, run, tools)
 
         async def catalogue_has(name: str) -> CatalogueAnswer:
             """What the catalogue says about a name outside this request's list."""
@@ -653,18 +658,18 @@ def build_server(
         async def catalogue_acquire(name: str) -> Tool | None:
             """The same name, made runnable when the catalogue holds it."""
             if name in live_conversation_tools(
-                tool.name for tool in turn.policy.tools()
+                tool.name for tool in run.policy.tools()
             ):
-                # **A by-name call is this turn's, not the hub's.**  The
+                # **A by-name call is this run's, not the hub's.**  The
                 # registry would otherwise fetch the agent server's version,
-                # which acts on the conversation's other live turn — the exact
+                # which acts on the conversation's other live run — the exact
                 # action the local body exists to keep off it.  The hub is still
                 # asked for the declaration (and does the load), so the model's
                 # next request carries the same tool.
                 found = await acquire_tool(await runtime.hub(), name, task.identity)
                 if found is None:
                     return None
-                return Tool(spec=found.spec, run=live_bodies(task, turn)[name])
+                return Tool(spec=found.spec, run=live_bodies(task, run)[name])
             return await acquire_tool(await runtime.hub(), name, task.identity)
 
         # **A task made by a subagent keeps the classic schema**, like the
@@ -680,40 +685,40 @@ def build_server(
         )
 
     def live_tools(
-        task: AgentTask, turn: TaskTurn, tools: list[Tool]
+        task: AgentTask, run: TaskRun, tools: list[Tool]
     ) -> dict[str, Tool]:
-        """The live-conversation tools as this turn's, paired with the hub's
+        """The live-conversation tools as this run's, paired with the hub's
         declarations.
 
         `registry` passes the advertised list through, so the model reads the
         agent server's own description and schema; only the body is the task's.
         """
         declared = {tool.spec.name: tool.spec for tool in tools}
-        bodies = live_bodies(task, turn)
+        bodies = live_bodies(task, run)
         return {
             name: Tool(spec=declared[name], run=body)
             for name, body in bodies.items()
             if name in declared
         }
 
-    def task_context(task: AgentTask, turn: TaskTurn) -> AgentContext:
-        """What the selected kind's agent-side runtime is handed for this task's turn.
+    def task_context(task: AgentTask, run: TaskRun) -> AgentContext:
+        """What the selected kind's agent-side runtime is handed for this task's run.
 
         **The task's own state and list, and `publish=False`.**  A task records
         nothing, so its rebuild must not move the conversation it stands in for;
-        the runtime receives the clone's live state, its messages and the turn
+        the runtime receives the clone's live state, its messages and the run
         runtime's RPC seam, and reports as a task (`recorded=False`).
         """
         return AgentContext(
             identity=task.identity,
-            policy=turn.policy,
-            state=turn.state,
-            messages=turn.messages,
-            model=turn.model,
-            prompt_window=turn.prompt_window,
-            compact_at=turn.compact_at,
-            context_tokens=measured_tokens(turn.live, turn.context_tokens),
-            live=turn.live,
+            policy=run.policy,
+            state=run.state,
+            messages=run.messages,
+            model=run.model,
+            prompt_window=run.prompt_window,
+            compact_at=run.compact_at,
+            context_tokens=measured_tokens(run.live, run.context_tokens),
+            live=run.live,
             transport=runtime,
             logger=logger,
             subject=f"agent task {task.name}",
@@ -721,26 +726,35 @@ def build_server(
             recorded=False,
         )
 
-    def live_bodies(task: AgentTask, turn: TaskTurn) -> dict[str, ToolFunc]:
+    def live_bodies(task: AgentTask, run: TaskRun) -> dict[str, ToolFunc]:
         """The bodies behind `LIVE_CONVERSATION_TOOLS`, for **this task's own
-        turn**.
+        run**.
 
         **The five tools are the task's because the list is.**  A task is a single
-        user message and a single turn; `_check_new_input` has no inbox to hand
+        user message and a single run; `_check_new_input` has no inbox to hand
         anything over from and no harness cut-in to serve, `attach_image`
         injects into the task's own message list so the picture is on the task's
-        *next* model call, `_context_rebuild` edits the task's clone with
+        *next* model call, `_context_select` edits the task's clone with
         `publish=False`, and `context_usage` reads the task's own view and
         window.  The agent server's versions resolve a loop by the conversation
-        id alone, and a task's id is the maker's — the other live turn on that
+        id alone, and a task's id is the maker's — the other live run on that
         conversation — so leaving them in the list is the aliasing this body
         exists to close.
         """
 
-        async def nothing_waiting(_arguments: dict[str, Any]) -> str:
-            """There is never anything waiting here, and saying so is the whole
-            answer: a task has no queue, and the maker's is not the task's."""
-            return NOTHING_WAITING
+        async def deliver_description(_arguments: dict[str, Any]) -> str:
+            """The task's one input: its description, returned once."""
+            if run.delivered:
+                return NOTHING_WAITING
+            run.delivered = True
+            return run.description
+
+        async def check_new_answer(_arguments: dict[str, Any]) -> str:
+            """Accepted, and nothing is done: the harness records the answer."""
+            return (
+                "The harness records the task's final answer as this call's "
+                "result; nothing was changed."
+            )
 
         async def attach_image(arguments: dict[str, Any]) -> dict[str, Any]:
             """Attach images to the task's own single user message."""
@@ -752,8 +766,8 @@ def build_server(
             )
             if not wanted:
                 raise ToolFailed(attachments.NO_SOURCE)
-            if not turn.accepts_images:
-                raise ToolFailed(attachments.cannot_read_images(turn.model))
+            if not run.accepts_images:
+                raise ToolFailed(attachments.cannot_read_images(run.model))
 
             async def lookup(
                 keys: list[tuple[str, str]],
@@ -795,7 +809,7 @@ def build_server(
                 wanted, base=Path(task.home), lookup=lookup
             )
             if pairs and not attachments.inject(
-                turn.messages, [url for _source, url in pairs]
+                run.messages, [url for _source, url in pairs], opening=run.opening
             ):
                 raise ToolFailed(attachments.NO_MESSAGE)
             logger.info(
@@ -811,10 +825,10 @@ def build_server(
 
         async def context_body(tool_name: str, arguments: dict[str, Any]) -> str:
             """Apply one kind-owned harness tool to this task's own clone."""
-            kind = kind_runtime(turn.policy)
+            kind = kind_runtime(run.policy)
             try:
                 return await kind.apply_tool(
-                    task_context(task, turn), tool_name, arguments
+                    task_context(task, run), tool_name, arguments
                 )
             except ToolRefusal as exc:
                 raise ToolFailed(str(exc)) from None
@@ -824,14 +838,14 @@ def build_server(
 
             **The task's own list and the task's own state.**  The agent
             server's version resolves a loop by the conversation id, which is
-            the maker's — the other live turn on that conversation — so this
+            the maker's — the other live run on that conversation — so this
             body exists for the reason `attach_image`'s does: the id alone
             cannot tell the two loops apart.  A task records nothing, so a
-            compaction here is a projection of `turn.messages` and touches no
+            compaction here is a projection of `run.messages` and touches no
             record at all.
             """
             return await context_body(
-                tool_for(turn.policy, "trim").name,
+                tool_for(run.policy, "trim").name,
                 {"compact": arguments.get("compact")},
             )
 
@@ -841,11 +855,11 @@ def build_server(
             The figure is this loop's own `total_tokens` — the number the task's
             automatic threshold compares — and it is a measurement, not an
             estimate; the agent server's body would read the maker's loop, the
-            other live turn on the same conversation id.  The answer is the
+            other live run on the same conversation id.  The answer is the
             shared `context_usage_report`'s: the tool is the same fixed harness
             tool for every kind.
             """
-            ctx = task_context(task, turn)
+            ctx = task_context(task, run)
             last = ctx.live.last_usage.total_tokens if ctx.live is not None else 0
             return context_usage_report(
                 last,
@@ -859,60 +873,67 @@ def build_server(
             **The task's clone, and `publish=False`.**  The task records
             nothing, so its context decision must not move the conversation it
             stands in for; the restored state is the snapshot and the rebuild
-            replaces its historical prefix only.  The turn running is carried
+            replaces its historical prefix only.  The run running is carried
             verbatim, exactly as on the agent server.
             """
             return await context_body(
-                tool_for(turn.policy, "select").name,
+                tool_for(run.policy, "select").name,
                 {"keep": arguments.get("keep"), "recall": arguments.get("recall")},
             )
 
         return {
-            CHECK_NEW_INPUT: nothing_waiting,
+            CHECK_NEW_INPUT: deliver_description,
+            CHECK_NEW_ANSWER: check_new_answer,
             ATTACH_IMAGE: attach_image,
-            tool_for(turn.policy, "trim").name: context_compact,
-            tool_for(turn.policy, "select").name: context_rebuild,
+            tool_for(run.policy, "trim").name: context_compact,
+            tool_for(run.policy, "select").name: context_rebuild,
             CONTEXT_USAGE: context_usage,
         }
 
     # ── the loop ─────────────────────────────────────────────────────────
 
-    async def run_loop(task: AgentTask, observer: TurnObserver) -> TurnResult:
-        """One task's turn: the template as the user message, then the maker's
-        own order around it — restore, rebuild, and the loop.
+    async def run_loop(task: AgentTask, observer: RunObserver) -> RunResult:
+        """One task's run: the head (the maker's system prompt with
+        `agent_task.j2` appended, plus the fixed `user.j2` message), then the
+        task description delivered as the `_check_new_input` tool result, with
+        the maker's own order around them — restore, rebuild, and the loop.
 
-        **The steps are the turn runtime's** (`slife.libs.turn.runtime`),
-        shared with the agent server: the head is the maker's system prompt,
+        **The steps are the run runtime's** (`slife.libs.agent.runtime`),
+        shared with the agent server: the head is the maker's system prompt
+        with the task section appended and the fixed opening user message,
         `restore` reads the context this conversation had, `rebuild` decides
-        what the turn runs on **privately** — `publish=False`, so the
+        what the run runs on **privately** — `publish=False`, so the
         conversation's live-context list is not moved — and the loop advances
         it.  What is a task's own is the store — a local list — the absence of
         an inbox, and the absence of a record, which is argued below.
 
         **The head and the model are the maker's, not the agent's.**  A task
         stands in for the conversation that asked for it, so an agent's task
-        runs on the agent's shipped system prompt and the default model, and
-        a subagent's task runs on `subagent.j2` and the model its own record
-        names.  The two are the same choice the agent server makes when it opens
-        that conversation, and they are read from `subagent_spec` — the library
-        both servers share — so a prompt or a model changed since the maker's
-        last turn reaches the next task.
+        runs on the agent's system prompt with `agent_task.j2` appended and the
+        default model, and a subagent's task runs on `system.j2` + `AGENTS.md` +
+        `subagent.j2` + `agent_task.j2` and the model its own record names.  The
+        two are the same choice the agent server makes when it opens that
+        conversation, and they are read from `subagent_spec` — the library both
+        servers share — so a prompt or a model changed since the maker's last
+        run reaches the next task.  `agent_task.j2` is last in the stack, so its
+        rule overrides the maker prompt's reply routing: a task answers with its
+        final reply, not through a reply tool.
 
         **The observer is the watcher's half**, and it is the same seam the
         agent server uses: the loop reports every event through it, and the
-        task's `_context_rebuild` pair is in the turn's stream like every other
+        task's `_context_select` pair is in the run's stream like every other
         tool's.  A task has no caller progress stream; the observer is the only
-        reader its turn can have.
+        reader its run can have.
 
         `opening` travels **beside** the list rather than inside it, and
-        `run_turn` appends it: the first boundary's `_context_rebuild` then
+        `run` appends it: the first boundary's `_context_select` then
         replaces the historical prefix and carries the task's opening verbatim.
 
         **The one step that is missing is the record, and it is missing on
         purpose.**  A task's result reaches the conversation as a message, and
         *that* message is what the agent server records — so storing the task's
         own round trip as well would put the same answer in the transcript
-        twice, under a description that is a rendered template rather than anything the
+        twice, under a description the model wrote rather than anything the
         person said.  A task reads a clone of the maker's context and adds
         nothing to it: what the conversation gains is the answer, which is the
         thing it asked for.  There is no switch here because there is nothing
@@ -925,7 +946,7 @@ def build_server(
         # ran on it anyway would restore a conversation whose store recreates
         # the directory without a record, blocking the name for both subagent
         # tools.  The agent server refuses the same name the same way
-        # (`conversation`); a task fails with a message instead of a turn, which
+        # (`conversation`); a task fails with a message instead of a run, which
         # is SDD §5.1's rule one level down.
         if task.subagent and not subagent_file(task.agent, task.subagent).is_file():
             raise RuntimeError(
@@ -942,33 +963,29 @@ def build_server(
         spec = subagent_spec(task.agent, task.subagent, strict=True)
         name, provider, settings = current.resolve(spec.model)
         model = ModelRef(f"{name}/{settings.model}", name, provider.api, settings.model)
-        # **The maker's own head, built by the one builder** — including the
-        # claim's `headless` paragraph and the empty-prompt case.  Rendering it
-        # here by hand diverged from `opening_messages` on both: a task of an
-        # unattended agent was told it had a person, and a template that
-        # rendered empty produced a `content: ""` system message where an
-        # ordinary turn sends none.
-        head = opening_messages(task.agent, task.subagent, current, spec)
-        opening = render_instruction(
-            OPENING_TEMPLATE, name=task.name, description=task.description
-        )
+        # **The maker's own head, built by the one builder.**  `kind="agent_task"`
+        # appends `agent_task.j2` to the maker's system prompt (after
+        # `subagent.j2` for a subagent's task) and uses the common `user.j2`
+        # message; the task's description is the run's input.  An empty system
+        # prompt produces no message, exactly as for an ordinary conversation.
+        head = opening_messages(task.agent, task.subagent, current, spec, kind="agent_task")
 
         # **A clone, not a share.**  `restore` reads the conversation's
-        # live-context list once; the task's own `_context_rebuild` decides on
-        # that snapshot with `publish=False`, so the task's turn runs on a
+        # live-context list once; the task's own `_context_select` decides on
+        # that snapshot with `publish=False`, so the task's run runs on a
         # context of its own and the conversation's list is not moved.  A task
-        # records nothing, and a turn that leaves no record must not change what
+        # records nothing, and a run that leaves no record must not change what
         # the conversation comes back to.  No lock is needed: a read and a
         # private decision have no write to interleave.
         restored = await runtime.restore(
             task.identity, head, policy=current.messages_policy
         )
 
-        # **The live half of the turn**, made before the loop because the list a
+        # **The live half of the run**, made before the loop because the list a
         # tool mutates is the one the rebuild decides on.  The registry closes
-        # over it, so `attach_image` injects into the same list `run_turn`
-        # advances and `_context_rebuild` replaces the same prefix.
-        turn = TaskTurn(
+        # over it, so `attach_image` injects into the same list `run`
+        # advances and `_context_select` re-renders the same prefix.
+        run = TaskRun(
             messages=restored.messages,
             model=model.reference,
             accepts_images=settings.accepts_images,
@@ -979,7 +996,15 @@ def build_server(
             compact_at=current.messages_compact_at,
             state=restored.state,
             context_tokens=restored.context_tokens,
+            opening=len(restored.messages),
+            description=task.description,
         )
+        kind = kind_runtime(run.policy)
+        # The head and the restored rows are the opening context; the task's own
+        # rows start at `run.opening`.  A new run's transient view fields (the
+        # hidden set, the hold, the rebuild flag) start clean.
+        kind.set_opening(run.state, run.opening)
+        kind.new_run(run.state)
 
         #: The task's own mode: a subagent's task is classic; a top-level
         #: agent's task follows the post the run took (the claim's binding).
@@ -1017,27 +1042,27 @@ def build_server(
         async def attach_media(
             call: ToolCall, media: Sequence[dict[str, Any]], messages: list[Message]
         ) -> str:
-            """Attach a tool result's non-text media to the task's own turn."""
+            """Attach a tool result's non-text media to the task's own run."""
             return attachments.attach_media(
                 messages,
                 media,
                 accepted={
-                    "image": turn.accepts_images,
-                    "audio": turn.accepts_audio,
-                    "document": turn.accepts_documents,
+                    "image": run.accepts_images,
+                    "audio": run.accepts_audio,
+                    "document": run.accepts_documents,
                 },
-                model=turn.model,
+                model=run.model,
+                opening=run.opening,
             )
 
-        kind = kind_runtime(turn.policy)
         loop = await runtime.make_loop(
             task.identity,
             model,
-            partial(registry, task, turn, org=org),
+            partial(registry, task, run, org=org),
             # Asked again before every model call, as the agent server asks it:
             # a tool loaded mid-task is in the next call's list rather than
             # nowhere.
-            refresh=partial(registry, task, turn, org=org),
+            refresh=partial(registry, task, run, org=org),
             # A task's `_approve` is the task's own: a local request is granted
             # (there is no window), and a post target is the peer path.
             approve=approve,
@@ -1055,64 +1080,51 @@ def build_server(
                 policy=current.tool_result_policy,
             ),
             media=attach_media,
-            # **No `deliver` and no background calls.**  A task is one turn, so
+            # **No `deliver` and no background calls.**  A task is one run, so
             # a result arriving after it would have nowhere to land — and the
-            # `check_async` the prompt used to rely on is served by the *agent
-            # server*, whose registry is another process's.  The prompt still
+            # `check_async` the prompt names is served by the *agent server*,
+            # whose registry is another process's.  The prompt still
             # says the rule; `background=False` is what refuses the mode, so a
             # call the model backgrounds anyway is answered with the correction
             # instead of stranding work in this process.  `agent_task_start` is
             # in the list too — the prompt is what tells the model not to start
             # another task.
-            # **The task's own view.**  A `_context_compact` call hides messages
-            # from `turn.hidden`; the list `run_turn` advances is the task's
+            # **The task's own view.**  A `_context_trim` call hides messages
+            # from `run.hidden`; the list `run` advances is the task's
             # whole exchange, and the answer the task hands back is its own.
             # The task's policy snapshot renders the view.
-            present=lambda messages: kind.present(messages, turn.state),
-            live_id=kind.live_id,
+            present=lambda messages: kind.present(messages, run.state),
+            live_id=lambda messages, index: kind.live_id(messages, index, run.state),
             background=False,
         )
         # **The loop, for the one tool that reads its bill.**  The registry was
-        # built above and closes over `turn`, so the body sees this the moment a
-        # `_context_compact` call arrives.
-        turn.live = loop
+        # built above and closes over `run`, so the body sees this the moment a
+        # `_context_trim` call arrives.
+        run.live = loop
+
+        lead = run_prompt_lead(plan.read(*task.identity))
+
+        input_offered = False
 
         async def auto_invoke() -> AutoCall | None:
             """The harness's own move at an iteration boundary.
 
-            **The rebuild first, once** — the task's clone gets the same
-            historical selection the agent server's turn gets, with
-            `publish=False` and no record — then the compaction when due.  The
-            helpers assemble the call's arguments here, before the call, so the
-            pair never starts as an empty call.  The threshold rule and the two
-            failure sentences are the agent server's
-            (`policy.compact_due`, `TurnRuntime.compact_arguments`): a task is
-            one turn, so the same rule has to keep it alive.
+            **The description first**, once, as `_check_new_input`; then the
+            rebuild once per run (with `publish=False`, no record), then the
+            compaction when due.  The loop drains `auto` until it answers None,
+            so the description pair is written before the rebuild decision reads
+            the list.
             """
-            if call := await kind.boundary_call(task_context(task, turn)):
+            nonlocal input_offered
+            if not run.delivered and not input_offered:
+                input_offered = True
+                return AutoCall(CHECK_NEW_INPUT, lead=lead)
+            if call := await kind.boundary_call(task_context(task, run)):
                 return call
-            # **A task is one turn and records nothing**, so a turn that
-            # overflows has no next turn to recover on: the same threshold rule
-            # as the agent server's is the bound that keeps it alive.
-            return await kind.trim_call(task_context(task, turn))
+            return await kind.trim_call(task_context(task, run))
 
-        # **The task's prompt marker, and no strip after it.**  A task's messages
-        # are not recorded — the answer is what the conversation gains — so
-        # there is no row to keep the marker out of; it is prompt text for this
-        # one turn and goes out of scope with the task.  The context figure is
-        # not here: `_context_rebuild`'s report carries the turn's own estimate.
-        opening = with_lead(
-            opening,
-            turn_prompt_lead(
-                # A task runs on the maker's own conversation, so it runs on the
-                # same plan: the halfway case — a task that did not see the plan
-                # it could write — would be two answers to one conversation.
-                plan.read(*task.identity),
-            ),
-        )
-        result = await loop.run_turn(
-            turn.messages,
-            opening,
+        result = await loop.run(
+            run.messages,
             observer,
             auto=auto_invoke,
         )
@@ -1123,7 +1135,7 @@ def build_server(
     #: **Nothing is recorded.**  A task's result reaches the conversation as a
     #: message, and *that* message is what the agent server records — so storing
     #: the task's own round trip as well would put the same answer in the
-    #: transcript twice, under a description that is a rendered template rather than
+    #: transcript twice, under a description the model wrote rather than
     #: anything the person said.  A task reads the maker's context and adds
     #: nothing to it; what the conversation gains is the answer, which is the
     #: thing it asked for.  There is no switch here because there is nothing to
@@ -1157,14 +1169,14 @@ def build_server(
         publisher = WatchPublisher(partial(watching.publish, task.key))
         try:
             outcome = FINISHED
-            # **One token for one task turn.**  A task runs a turn of the
+            # **One token for one task run.**  A task runs a run of the
             # maker's conversation from a process beside the agent server's, so
-            # the conversation alone cannot tell this turn's lines — or its
+            # the conversation alone cannot tell this run's lines — or its
             # live-list tools — from that server's; the token is what does.  It
-            # covers the turn's failure line as well as its hops.  The delivery
+            # covers the run's failure line as well as its hops.  The delivery
             # below is outside it on purpose — the agent server mints the token
-            # of the turn that delivery starts.
-            with logcontext.turning(logcontext.new_turn()):
+            # of the run that delivery starts.
+            with logcontext.running(logcontext.new_run()):
                 try:
                     result = await run_loop(task, publisher)
                     task.text = (
@@ -1181,7 +1193,7 @@ def build_server(
                     task.finished_at = now()
                     raise
                 except Exception as exc:  # noqa: BLE001 - SDD §5.1's rule, one level down
-                    # **The same words the agent server's failed turn uses**
+                    # **The same words the agent server's failed run uses**
                     # (`failure_text`): a task reports a provider's failure with
                     # the type and message, not the message alone.
                     logger.warning(
@@ -1209,8 +1221,8 @@ def build_server(
             if outcome == FINISHED:
                 task.status = FINISHED if delivered else FAILED
         finally:
-            # **The coalescing window ends with the task's turn**, before the
-            # watchers are closed: a failed or cancelled turn drops what was
+            # **The coalescing window ends with the task's run**, before the
+            # watchers are closed: a failed or cancelled run drops what was
             # still held and stops the timer.
             publisher.close()
             # **A watcher is told how it ended, and the tap goes with the task.**
@@ -1243,7 +1255,7 @@ def build_server(
             # **The tap goes with the handle.**  Dropping it from the hub is
             # not enough: this task holds the object, and `Tap.events` keeps
             # every `TextDelta`, every reasoning delta and every tool preview
-            # the turn produced.  The answer is the part worth megabytes, but
+            # the run produced.  The answer is the part worth megabytes, but
             # the event stream can be larger still, and 32 retired tasks
             # outlive it until the cap forgets them.
             task.tap = None
@@ -1299,9 +1311,9 @@ def build_server(
         **A subagent's answer goes back to the subagent, not to its maker.**
         The maker did not start the task and would not know what the answer
         answers; the subagent started it and is the one to act on it.  It has no
-        window, so the delivery is a turn of its own conversation through
+        window, so the delivery is a run of its own conversation through
         `to_subagent` — the road the local network takes for a member's
-        messages — and it waits for that turn to end: `finished` means the
+        messages — and it waits for that run to end: `finished` means the
         subagent's conversation ran on the answer.  The channel and the marker
         name the task the answer came from, and the name is the handle back to
         it.
@@ -1341,7 +1353,7 @@ def build_server(
             # `finally` that unwinds — so the *work* would end in a trace nobody
             # saw instead of the message the agent is owed.  A failure to deliver
             # is a failure to deliver, however it arrived; it is said at `error`
-            # with the trace, and `run` turns this `False` into a `failed` task.
+            # with the trace, and `run` runs this `False` into a `failed` task.
             logger.exception(
                 "agent task %s for %s was not delivered (%s); "
                 "nothing else would report it",
@@ -1399,21 +1411,21 @@ def build_server(
     async def agent_task_start(
         ctx: Context, name: str, description: str
     ) -> dict[str, Any]:
-        """Start an agent task: one background turn that runs as you.
+        """Start an agent task: one background run that runs as you.
 
         For work that would hold you — long, or waiting on the home. It returns
         at once and the answer reaches this conversation on its own: do not wait
         or poll. **An agent's own task ends `failed` if no window is showing its
         conversation when it stops** — the answer is the product and is not kept.
 
-        The task is one turn: inside it, do not use `_async` or start another
-        task, because there is no later turn to receive their result. It starts
-        from this conversation's stored turns, so **the turn you are answering is
+        The task is one run: inside it, do not use `_async` or start another
+        task, because there is no later run to receive their result. It starts
+        from this conversation's stored runs, so **the run you are answering is
         not among them** — include what it needs from the last exchange. It runs
         with your prompt, tools and model, and nobody can answer its questions.
 
         A subagent's task runs as that subagent and its answer returns to the
-        subagent's conversation as a new turn. `name` is the handle for status
+        subagent's conversation as a new run. `name` is the handle for status
         and cancel; this is not a way to run a program in the background.
 
         Args:
@@ -1472,7 +1484,7 @@ def build_server(
         )
         # Detached from the call that starts it, which is the whole of what
         # "background" means here: the request that asked returns, and the loop
-        # keeps going.  SDD §5.6's rule for a write from a cancelled turn is the same
+        # keeps going.  SDD §5.6's rule for a write from a cancelled run is the same
         # rule — work created outside the cancelled scope does land.
         task.handle = asyncio.create_task(run(task))
         logger.info(
@@ -1490,7 +1502,7 @@ def build_server(
         the result, which arrives by itself and cannot be fetched. `finished`
         means the answer reached this conversation; a task whose answer could
         not be delivered is `failed`. Do not poll: if it is `running`, end your
-        turn. `unknown` is a name no task here has.
+        run. `unknown` is a name no task here has.
 
         Args:
             name: The task's name, as `agent_task_start` was given it.
@@ -1570,14 +1582,14 @@ def build_server(
 
     @mcp.tool
     async def watch(name: str, ctx: Context) -> dict[str, Any]:
-        """Watch a running agent task's turn — read-only, until it stops.
+        """Watch a running agent task's run — read-only, until it stops.
 
         **Hold this call open for as long as the view is up.**  The first
         progress notification is a `Snapshot` of the task's opening read — an
-        empty turn list, because a task records nothing, and the agent's plan,
+        empty run list, because a task records nothing, and the agent's plan,
         because that is what the task runs on.  `TaskBrief` follows with the
-        description the task was given, then the turn events from the task's
-        start (a watcher that joins mid-turn is handed the events already
+        description the task was given, then the run events from the task's
+        start (a watcher that joins mid-run is handed the events already
         produced), then live events.  The last frame is `Closed`, and the call
         returns after it.  A cancelled call is the detach.
 
@@ -1588,7 +1600,7 @@ def build_server(
         failing to open on a task that ran.  A name this process does not hold
         is a refusal.
 
-        **Watching is a read.**  It starts no turn, spends no model call, and
+        **Watching is a read.**  It starts no run, spends no model call, and
         does not make the task finished: the answer still reaches the
         conversation that asked for it, and a task whose answer reaches no
         conversation is `failed` whether or not somebody watched.
@@ -1645,9 +1657,9 @@ def build_server(
                 return {"closed": True}
             # **A running task always has a tap**, because `agent_task_start`
             # opens it in the same synchronous step that puts the task in the
-            # registry — so this is the brief and every event the turn has
+            # registry — so this is the brief and every event the run has
             # produced, from its start.  A task's tap has no store id, so there
-            # is no snapshot that could already contain this turn and nothing
+            # is no snapshot that could already contain this run and nothing
             # to skip.
             assert replay is not None
             await send(replay.started)

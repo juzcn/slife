@@ -144,7 +144,7 @@ jobs:
       # The second lane: the whole stack as processes, against a stub provider
       # (`tests/e2e/`, excluded from the run above by `addopts`).  It is here
       # rather than merged into it because what it proves is different in kind —
-      # that the launcher's start order works, that a turn crosses every process
+      # that the launcher's start order works, that a run crosses every process
       # boundary — and because seventeen daemons per platform on the fast lane
       # would be paid for by every push.
       - name: Run the end-to-end lane

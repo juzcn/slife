@@ -34,7 +34,7 @@ class AutoloadUnloadSettings:
     evicted costs a `tool_search` and a `func_tool_load`, not a capability.
 
     **`autoload` is the list that starts loaded and is never evicted.**  It is a
-    list of *tool names*, as the model calls them (`turn_read`, or
+    list of *tool names*, as the model calls them (`message_read`, or
     `serper__search` for somebody else's server).  Everything not named here is
     discoverable by `tool_search` and callable once found, and is a candidate for
     the budget.  Taking a name off the list does not unload it: the loaded set

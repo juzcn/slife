@@ -52,7 +52,7 @@ Check = Callable[[Any, str], None]
 class Field:
     """One key of one section: how it is read, and what its value must satisfy.
 
-    *read* turns the raw value into the typed one (`None` for a key written
+    *read* runs the raw value into the typed one (`None` for a key written
     empty).  *check* — the bound — runs on a value the key wrote and refuses
     it; it is declared with the field, so a bound cannot be forgotten beside a
     key that is read.  *required* is the sentence the key's **absence** is

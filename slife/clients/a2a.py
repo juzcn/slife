@@ -1,7 +1,7 @@
 """The requester half of the peer network: one task, one answer.
 
 **A probe, not a channel.**  It asks a headless agent one task and waits for the
-model's own `task_response`.  Nothing here reads a turn store or speaks to the
+model's own `task_response`.  Nothing here reads a run store or speaks to the
 TUI: a window's progress frames are its own business, and the artifact its
 terminal status closes is the answer.  That is the whole of what a one-shot
 driver needs.

@@ -19,20 +19,20 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from slife.helpers import timeouts as _T
+from slife.libs.agent.tools import ApprovalRequest, ApprovalVerdict
 from slife.libs.host.config import APPROVAL_REQUEST, REMOTE
 from slife.libs.host.paths import home as home_dir
 from slife.libs.plugin.audience import ConversationId, conversation_meta
-from slife.libs.turn.tools import ApprovalRequest, ApprovalVerdict
 from slife.plugins.a2a.approval import APPROVAL_ARGUMENT_CHARS
 from slife.plugins.a2a.parts import argument_files
 
 if TYPE_CHECKING:
-    from slife.libs.turn.messages import ToolCall
-    from slife.libs.turn.runtime import TurnRuntime
+    from slife.libs.agent.messages import ToolCall
+    from slife.libs.agent.runtime import RunRuntime
 
 
 async def request_approval(
-    runtime: TurnRuntime,
+    runtime: RunRuntime,
     identity: ConversationId,
     call: ToolCall,
     request: ApprovalRequest,
@@ -69,7 +69,7 @@ async def request_approval(
             meta=conversation_meta(*identity, home=home),
             timeout=_T.timeouts.deliver.approval + _T.timeouts.deliver.reply_first,
         )
-    except Exception as exc:  # noqa: BLE001 - every failure here is the gate's refusal, not the turn's
+    except Exception as exc:  # noqa: BLE001 - every failure here is the gate's refusal, not the run's
         return ApprovalVerdict(
             False,
             f"Error: the approval request to {request.post!r} failed: {exc}",

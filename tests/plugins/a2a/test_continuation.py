@@ -131,11 +131,11 @@ def _error(corr: str, code: int, text: str) -> SimpleNamespace:
     )
 
 
-def _corr(mesh: A2AMesh, task_id: str, round_no: int) -> str:
+def _corr(mesh: A2AMesh, task_id: str, run_no: int) -> str:
     for corr, route in mesh._corr_to_task.items():
-        if route.task_id == task_id and route.round == round_no:
+        if route.task_id == task_id and route.round == run_no:
             return corr
-    raise AssertionError(f"no correlation for {task_id} round {round_no}")
+    raise AssertionError(f"no correlation for {task_id} round {run_no}")
 
 
 @pytest_asyncio.fixture

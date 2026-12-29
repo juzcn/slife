@@ -5,7 +5,7 @@ is about to run; a signature is the approver's person answering a peer's task in
 the post's name.  The shapes are separate for that reason: the request names
 the requester, the post, the call and its class; the verdict is a person's yes
 or no and the reason they gave.  The window draws one row and the a2a plugin
-turns the answer into the task's terminal.
+runs the answer into the task's terminal.
 """
 
 from __future__ import annotations

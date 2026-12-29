@@ -222,8 +222,8 @@ def specs(config: Config) -> list[ServerSpec]:
     provider uses has nothing to serve, and starting it would be a process
     holding nobody's key.
 
-    **Order matters.**  The agent server connects to a model server when a turn
-    needs it, but a model server answering first is what makes the first turn
+    **Order matters.**  The agent server connects to a model server when a run
+    needs it, but a model server answering first is what makes the first run
     work rather than fail and retry.
     """
     result = [spec_for_api(config, api) for api in config.apis_in_use()]
@@ -257,7 +257,7 @@ def probe(spec: ServerSpec, *, timeout: float | None = None) -> bool:
     Identity comes from the handshake, which is what makes this better than a
     connection test: it catches the port being held by a different MCP server,
     which a connect would wave through and which would then fail in the middle
-    of a turn.  See `slife.libs.plugin.protocol.identifies`.
+    of a run.  See `slife.libs.plugin.protocol.identifies`.
 
     Takes the whole spec rather than a URL and a name so the two cannot be
     paired up wrongly at a call site — there are five of them, and a mismatched
@@ -272,7 +272,7 @@ def probe(spec: ServerSpec, *, timeout: float | None = None) -> bool:
     calling it from one anyway is a **programming error, not an absent server**.
     That distinction has to be made here rather than caught below: `asyncio.run`
     raises when a loop is already running, and an `except Exception` around it
-    turns "you called this wrong" into "nothing is running" — a wrong answer
+    runs "you called this wrong" into "nothing is running" — a wrong answer
     that looks like a right one.
     """
     try:
@@ -327,14 +327,14 @@ async def _open_catalogue_async(url: str) -> ToolCounts:
     **Both numbers, and they are different questions.**  The loaded half is the
     hub's loaded set and the total is the catalogue's size; the window's status
     bar starts on `loaded/total`, and this is the ask that can hand it both
-    before a turn exists.  A turn asks the same hub for the same pair, so the
+    before a run exists.  A run asks the same hub for the same pair, so the
     bar and this answer stay one fact.
     """
     client = await open_server(url, name=TOOLHUB_SERVER_NAME, fallback_tool=LIST_TOOLS)
     try:
         # The cold budget: this is the ask that builds the file, so it waits for
         # plugins that are still starting and for the rows to be embedded.  A
-        # turn's ask stays `work.hub` (`slife.clients.toolclient`).
+        # run's ask stays `work.hub` (`slife.clients.toolclient`).
         listing = await remote_catalogue(client, timeout=_T.timeouts.work.catalogue)
         return ToolCounts(loaded=len(listing.tools), total=listing.total)
     finally:
@@ -347,15 +347,15 @@ def open_catalogue(config: Config) -> ToolCounts:
     **Both numbers**: `loaded` is the rows the hub has loaded and `total` counts
     every row the file has, skills and CLI entries included and a source that is
     down among them (`slife.libs.store.catalogue.ToolStore.count`).  It is the
-    pair the window puts in its status bar, and a turn's report is the same
+    pair the window puts in its status bar, and a run's report is the same
     pair from the same hub.
 
     **A home is formed when an agent starts in it**, and the catalogue is the
     part of that this process cannot write itself: `agents/tools.db` belongs to
     the *hub*, which is its one writer (`slife.plugins.toolhub.server.Catalogue`),
-    so the way to make it exist is to ask the hub the question a turn asks —
+    so the way to make it exist is to ask the hub the question a run asks —
     `list_tools` — once, before the window opens.  Without this ask the file
-    appears only if a model turn happens to ask, so a data directory an agent
+    appears only if a model run happens to ask, so a data directory an agent
     has been started in and not yet used holds its `slife.yaml`, the `agents/`
     and `skills/` `slife._open_home` makes, and no catalogue at all.
 
@@ -369,7 +369,7 @@ def open_catalogue(config: Config) -> ToolCounts:
     `ConnectionError` naming what could not be reached or what could not be read.
     **Deliberately not caught**: a hub that cannot say what the model may call is
     this system come apart, and the caller's job is to say so rather than to start
-    a window that cannot run a turn.
+    a window that cannot run a run.
 
     Blocks, for `probe`'s reason and under the same rule — see there for why the
     loop check is made *before* `asyncio.run` rather than caught below it.
@@ -688,7 +688,7 @@ def others_running() -> list[ClientRecord]:
 
 
 #: The plugins the hub cannot be made to wait for, because each of them waits on
-#: the hub: itself, `agent-task` (a task's turn *runs on* the hub's tool list) and
+#: the hub: itself, `agent-task` (a task's run *runs on* the hub's tool list) and
 #: `schedule` (its runs are handed to `agent-task`).  Named once, so that the
 #: entry below can be the rule rather than a list of names.
 _AFTER_THE_HUB: tuple[str, ...] = ("toolhub", "agent-task", "schedule")
@@ -698,7 +698,7 @@ _AFTER_THE_HUB: tuple[str, ...] = ("toolhub", "agent-task", "schedule")
 #:
 #: **These are edges, and everything not named here is a preference.**  The rest
 #: of `slife.libs.host.config.LOCAL_SERVERS`' order says only that a model server
-#: answering first is what keeps a first turn from failing and retrying, and a
+#: answering first is what keeps a first run from failing and retrying, and a
 #: preference is not a reason to serialise a launcher — so servers with no entry
 #: here all start at once.
 #:
@@ -712,12 +712,12 @@ _AFTER_THE_HUB: tuple[str, ...] = ("toolhub", "agent-task", "schedule")
 #: later is one the hub waits for without a tuple to revisit.  What the edge is
 #: for is not politeness — `list_tools` *refuses* while any plugin is not
 #: answering (`slife.plugins.toolhub.server`: a missing hub is a plugin gone
-#: and fails the turn), so a plugin that comes up after the hub is a first turn
+#: and fails the run), so a plugin that comes up after the hub is a first run
 #: that cannot run.  The hub asks the plugins with nothing to offer the model
 #: too, which is why this is the whole set and not the ones with tools.
 #:
 #: **`agent` is a peer the agent server reaches and this table cannot say.**  Its
-#: tool list and its turn log both come from a peer, and the hub is one of them —
+#: tool list and its run log both come from a peer, and the hub is one of them —
 #: but the hub asks *it*, so that edge closes a cycle and `ensure_all` would
 #: refuse to start.  What makes leaving it out safe is the other half of the same
 #: fact: the agent server is inert until a caller arrives, and a caller arrives

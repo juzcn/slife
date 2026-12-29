@@ -1,6 +1,6 @@
 """The grammar a model writes a time window in.
 
-`turn_list` takes `since` and `until`, and a model that means "yesterday" is not
+`message_list` takes `since` and `until`, and a model that means "yesterday" is not
 going to write `2026-10-06T00:00:00+08:00`.  So the bounds accept both, and this
 is the single place that grammar is implemented — one function, one error, and
 one sentence describing what it takes, which is what the tool's argument
@@ -176,13 +176,13 @@ def _today() -> date:
     """Today, as this module reads it — **and the seam a test pins it through**.
 
     A function rather than an inline `date.today()` in `normalize_bound` for the
-    same reason `slife.libs.turn.tokens` resolves its vocabulary through one:
+    same reason `slife.libs.agent.tokens` resolves its vocabulary through one:
     a test that asserts what "yesterday" means has to say *which day* it is
     asking about.  Reading the runner's clock from both sides — the expectation
     built with `date.today()` in the test and the answer resolved with another
     call in here — makes a run whose two readings straddle midnight, or a month
     end, fail for a reason that has nothing to do with the grammar.  Pinning this
-    is what turns "yesterday" into a fact.
+    is what runs "yesterday" into a fact.
     """
     return date.today()
 
@@ -196,7 +196,7 @@ def normalize_bound(value: str, *, role: str = "since") -> str:
 
     That last one is worth stating because it looks like an off-by-one.  A bound
     of `2026-10-07` against a column holding `2026-10-07T09:31:02+08:00` sorts
-    *before* every turn written that day, so `until=yesterday` would silently
+    *before* every run written that day, so `until=yesterday` would silently
     exclude yesterday.  A date means a day, and a day ends at its end.
 
     Raises:
@@ -256,10 +256,10 @@ def normalize_bound(value: str, *, role: str = "since") -> str:
     # `2026-10-07T09:31:02` means the second the wall clock in this zone read,
     # which is the column's own reckoning — but as a *string* it is a prefix of
     # the column's `2026-10-07T09:31:02+08:00` and sorts just before the instant
-    # it names.  That made `until` fall one second short (the turn at the named
+    # it names.  That made `until` fall one second short (the run at the named
     # second was excluded) while `since` did not, so two spellings of one instant
     # gave two windows and the spelling a model is likeliest to write dropped the
-    # turn.  `at` attaches the local offset, which is the shape the column holds
+    # run.  `at` attaches the local offset, which is the shape the column holds
     # and the only one where the comparison means the second it says.
     if "T" in resolved:
         try:
@@ -300,10 +300,10 @@ def can_place(value: str, *, role: str = "since") -> bool:
     caller that hands a model-written bound straight to the store finds out it
     is unreadable as an `InvalidTimeBound` out of the middle of a query — which
     is the right thing for a caller with no answer, and the wrong thing for one
-    that has a better answer available.  `slife.libs.turn.context`'s
+    that has a better answer available.  `slife.libs.agent.context`'s
     decision-model reply
     is the second kind: a bound it cannot place is a reply it should drop, and
-    an exception out of there fails a whole turn that had a perfectly good
+    an exception out of there fails a whole run that had a perfectly good
     fallback.
 
     A predicate rather than a second parser: `"now"`, a period word, a relative

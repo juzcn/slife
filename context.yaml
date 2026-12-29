@@ -41,13 +41,14 @@ tool_schema:
           - func_tool_load
           - func_tool_unload
           - _check_new_input
+          - _check_new_answer
           - context_usage
           - skill_use
           - check_async
           - cancel_async
-          - turn_search
-          - turn_read
-          - turn_list
+          - message_search
+          - message_read
+          - message_list
           - cabinet_search
           - note_write
           - diary_write
@@ -77,10 +78,9 @@ messages:
         kind: keep_head_tail_dump
         bytes: 32768
 
-  # What conversation the model is sent: a turn-granularity rebuild and a
-  # message-granularity compaction, used together (`dual_granularity`), or a
-  # message keep-list for both (`message_granularity`).  Defining the same kind
-  # twice under different names gives two selectable policies to compare.
+  # What conversation the model is sent: a message-granularity keep-list
+  # (`message_granularity`).  Defining the same kind twice under different
+  # names gives two selectable policies to compare.
   #
   # `compact_at` and `decision_thinking` are the surface's own shared
   # parameters, not a policy's: they apply to whichever policy is selected.
@@ -97,20 +97,10 @@ messages:
     decision_thinking: enabled
     policy: message_granularity
     policies:
-      dual_granularity:
-        kind: dual_granularity
-        ceiling: 0.8
-        recall_page_limit: 80
-        min_similarity: 0.52
-        keyword_weight: 1.0
-        rerank_min_score: 0.3
-      # The message-unit kind: the same keep -> recall -> screen logic with the
-      # message as the selection unit.  Defined beside dual_granularity so
-      # `live_context.policy` selects either one; the selected policy's harness
-      # tools are added to `autoload` above automatically.  A switch takes
-      # effect on the next slife start, not in a running stack; an existing
-      # conversation keeps its turns across the switch because each kind's
-      # codec reads the other kind's live state.
+      # The message-unit kind: keep -> recall -> screen with the message as the
+      # selection unit.  The selected policy's harness tools are added to
+      # `autoload` above automatically.  A policy switch takes effect on the
+      # next slife start, not in a running stack.
       message_granularity:
         kind: message_granularity
         ceiling: 0.8
@@ -119,11 +109,10 @@ messages:
         keyword_weight: 1.0
         rerank_min_score: 0.3
         decision_output: 1024
-      # Same kind, different parameters: select it under `live_context.policy`,
-      # or replay it beside dual_granularity to see what the tighter ceiling
-      # changes.
-      # dual_granularity_tight:
-      #   kind: dual_granularity
+      # Same kind, different parameters: select it under `live_context.policy`
+      # to see what the tighter ceiling changes.
+      # message_granularity_tight:
+      #   kind: message_granularity
       #   ceiling: 0.6
       #   recall_page_limit: 80
       #   min_similarity: 0.52
@@ -139,6 +128,6 @@ trace:
 # Defaults for `python -m slife.lab.replay` and the eval lane's `live_context`
 # policy list.
 eval:
-  policies: [dual_granularity, message_granularity]
+  policies: [message_granularity]
   ceiling_sweep: []
   out: runtime/eval-report.json

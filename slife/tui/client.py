@@ -1,7 +1,7 @@
 """How the TUI talks to the servers it needs.
 
 Five protocols, because a window holds five conversations with the outside: it
-*asks* the agent server for turns (:class:`AgentClient`); it *is asked* by the
+*asks* the agent server for runs (:class:`AgentClient`); it *is asked* by the
 plugin that hands it messages from other channels (:class:`WindowClient`); it
 *holds a place* for its agent on the A2A mesh (:class:`MeshClient`); it lists
 the agent tasks the picker offers (:class:`AgentTaskClient`); and a watch screen
@@ -30,6 +30,10 @@ from fastmcp.exceptions import ToolError
 
 import slife.helpers.timeouts as _T
 from slife.clients.toolclient import LIST_TOOLS, SERVERS, ServerCounts
+from slife.libs.agent import plan
+from slife.libs.agent.events import RunEvent, decode
+from slife.libs.agent.watch import WatchItem
+from slife.libs.agent.watch import decode as decode_watch
 from slife.libs.host.config import (
     A2A_SERVER_NAME,
     AGENT_SERVER_NAME,
@@ -50,10 +54,6 @@ from slife.libs.plugin.vocabulary import (
     Handover,
 )
 from slife.libs.plugin.vocabulary import decode as decode_handover
-from slife.libs.turn import plan
-from slife.libs.turn.events import TurnEvent, decode
-from slife.libs.turn.watch import WatchItem
-from slife.libs.turn.watch import decode as decode_watch
 from slife.tui.widgets import WINDOW_CHANNEL
 
 
@@ -62,8 +62,8 @@ def _unreadable(
 ) -> ConnectionError:
     """The loud failure a tool's answer that is not its shape raises, worded once.
 
-    The answers here are contracts rather than data — a turn's `text`, the
-    transcript's `turns`, the subagent list, the task list, and the switch
+    The answers here are contracts rather than data — a run's `text`, the
+    transcript's `runs`, the subagent list, the task list, and the switch
     `model_switch` reports — and each has an obvious empty that reads as a
     legitimate one: an answer with no words, a conversation that never ran, an
     agent with no subagents or tasks, a switch that worked.  So each quotes the
@@ -75,13 +75,13 @@ def _unreadable(
 
 
 @dataclass(frozen=True)
-class TurnReply:
-    """What one submission was answered with, and by whose turn.
+class RunReply:
+    """What one submission was answered with, and by whose run.
 
     `text` is the authoritative answer, as it always was.  `injected` is the
     half the window could not previously see: **whether this submission ran a
-    turn of its own or was folded into one that was already running.**  A folded
-    submission produces no events — the absorbing turn's stream carries them —
+    run of its own or was folded into one that was already running.**  A folded
+    submission produces no events — the absorbing run's stream carries them —
     so a window that waited for events to open a block would show a person's
     message with no answer, and one that always opened a block would draw the
     same answer twice.  The server says which, and this is where it arrives.
@@ -93,17 +93,17 @@ class TurnReply:
 
 @dataclass(frozen=True)
 class Conversation:
-    """What a window opens with: the conversation's turns and its current plan.
+    """What a window opens with: the conversation's runs and its current plan.
 
-    **One read, because the plan is drawn beside the history.**  `turns` is the
+    **One read, because the plan is drawn beside the history.**  `runs` is the
     context store's and `plan` is the conversation's own file
-    (`slife.libs.turn.plan`), validated here as the shape this build accepts.
+    (`slife.libs.agent.plan`), validated here as the shape this build accepts.
     A window and a watcher that open at the same moment must start from the
     same pair, which is why the server answers both together and `Snapshot`
     carries the same two fields.
     """
 
-    turns: list[dict[str, Any]]
+    messages: list[dict[str, Any]]
     plan: list[dict[str, str]]
 
 
@@ -114,9 +114,9 @@ class AgentClient(Protocol):
     def connected(self) -> bool:
         """Whether a live connection is held right now.
 
-        Asked rather than remembered by the caller.  A turn that fails at the
+        Asked rather than remembered by the caller.  A run that fails at the
         transport drops the connection here, and a window keeping its own latch
-        would go on believing it was connected — every later turn failing the
+        would go on believing it was connected — every later run failing the
         same way, against a server nothing is talking to.
         """
         ...
@@ -177,18 +177,18 @@ class AgentClient(Protocol):
         ...
 
     async def transcript(self) -> Conversation:
-        """The turns this conversation is made of, and its plan, for a window.
+        """The runs this conversation is made of, and its plan, for a window.
 
-        Empty turns are the honest answer for a new name and not a failure, and
+        Empty runs are the honest answer for a new name and not a failure, and
         so is an empty plan.  Read once, when the window opens: the history is
         the server's, so a window that failed to read it has lost nothing but
         the sight of it.
 
-        **A read that is missing `turns` or `plan` is not that empty.**  A name
-        with no history is answered with a real turn list that happens to be
+        **A read that is missing `runs` or `plan` is not that empty.**  A name
+        with no history is answered with a real run list that happens to be
         empty (`slife.plugins.agent.core.transcript`, over `restore`'s own
-        `{"turns": []}`), and a conversation with no plan with a real empty
-        list; a payload whose `turns` or `plan` cannot be read is damage, and
+        `{"runs": []}`), and a conversation with no plan with a real empty
+        list; a payload whose `runs` or `plan` cannot be read is damage, and
         reading it as empty is a window that shows a blank history or no plan
         and marks itself restored (SDD Appendix C: a value that cannot be read
         is not a value that is absent).
@@ -199,7 +199,7 @@ class AgentClient(Protocol):
         """Clear this conversation's context on the server.  See `Ctrl+N`.
 
         Forgets the live loop and replaces the stored live context with the
-        selected kind's fresh state; the turns stay in the log.  A turn in
+        selected kind's fresh state; the runs stay in the log.  A run in
         flight is waited for (bounded) and refused with a `ToolError` while it
         still holds the conversation, which is an answer and not a lost link.
 
@@ -209,18 +209,18 @@ class AgentClient(Protocol):
         """
         ...
 
-    async def run_turn(
+    async def run_message(
         self,
         prompt: str,
-        on_event: Callable[[TurnEvent], None],
+        on_event: Callable[[RunEvent], None],
         *,
         channel: str = WINDOW_CHANNEL,
         images: list[str] | None = None,
         receipt: str = "",
-    ) -> TurnReply:
-        """Run a turn, calling `on_event` as it goes.
+    ) -> RunReply:
+        """Run a run, calling `on_event` as it goes.
 
-        Returns the final assistant text and whether a running turn took this
+        Returns the final assistant text and whether a running run took this
         message instead of this call running one.  The text is authoritative —
         `on_event` is a display channel and its events may be dropped or
         delayed.  A reply without it is not an answer, and it raises rather than
@@ -228,13 +228,13 @@ class AgentClient(Protocol):
         and no error.
 
         `receipt` is the window's own id for this submission.  The server echoes
-        it on a `MessageCutIn` event when a running turn folds the message in, so
+        it on a `MessageCutIn` event when a running run folds the message in, so
         the window can match that delivery to the request it answered; it is
         absent for every caller that does not draw.
 
         `channel` is where the message came in on.  The window passes its own for
         what the person typed, and something else when it is running a message
-        another channel handed it (`slife.tui.app.deliver`) — the turn is
+        another channel handed it (`slife.tui.app.deliver`) — the run is
         recorded with it and the line wears it as a bubble.
 
         `images` are `data:` URLs to send with the prompt.
@@ -242,21 +242,21 @@ class AgentClient(Protocol):
         ...
 
     async def answer_approval(self, request_id: str, approved: bool) -> str:
-        """Answer the `_approve` request a turn is waiting on, and say what happened.
+        """Answer the `_approve` request a run is waiting on, and say what happened.
 
         **`request_id` is the token the event carried**, not the tool call's id:
         a provider may reuse a call id in a later response, and a delayed answer
         naming it must not decide a question its person never saw.
 
-        **It is a call of its own because the turn's channel runs one way**: the
+        **It is a call of its own because the run's channel runs one way**: the
         request arrives as a progress notification (`ToolApprovalRequested`), and
         a notification cannot carry an answer back.  So the window answers here,
-        on the same connection, while the turn that asked is still parked inside
+        on the same connection, while the run that asked is still parked inside
         `send_message` — which is why this must not wait for anything the server
-        holds per conversation: the waiting turn holds that.
+        holds per conversation: the waiting run holds that.
 
         The returned sentence is the server's, and it is empty when a waiting
-        turn took the answer.  **Losing the race is not an error**: the turn may
+        run took the answer.  **Losing the race is not an error**: the run may
         have ended (the person pressed Esc a moment before pressing `y`), and a
         client that raised over it would call a prompt that arrived too late a
         failure of the connection.
@@ -269,14 +269,14 @@ class AgentClient(Protocol):
         action: dict[str, Any] | None,
         cancelled: bool = False,
     ) -> str:
-        """Answer the blocking surface a turn is waiting on.
+        """Answer the blocking surface a run is waiting on.
 
         `request_id` is the token the `SurfaceRequested` carried, for
         `answer_approval`'s reason.
 
         The same handshake and the same race semantics as `answer_approval`: the
         request arrives as a progress event (`SurfaceRequested`), the answer is
-        this call, and an empty sentence means a waiting turn took it.  `action`
+        this call, and an empty sentence means a waiting run took it.  `action`
         is the renderer's resolved action; `cancelled` is the user dismissing
         the surface.
         """
@@ -290,7 +290,7 @@ class WatchClient(Protocol):
     because the two callers are different in kind: the window *runs* its
     conversation, and a watch screen only reads somebody else's.  The screen
     gets its own client — and therefore its own connection — so a watch that
-    drops cannot take the window's turn with it.
+    drops cannot take the window's run with it.
     """
 
     async def connect(self) -> None: ...
@@ -301,8 +301,8 @@ class WatchClient(Protocol):
         """Hold this conversation's watch open, calling `on_item` as it goes.
 
         **Does not return while the conversation is watchable.**  The first item
-        is a `Snapshot` of the stored history, then `TurnStarted` and the turn
-        events (`slife.libs.turn.watch`).  It returns when the server closes the
+        is a `Snapshot` of the stored history, then `RunStarted` and the run
+        events (`slife.libs.agent.watch`).  It returns when the server closes the
         conversation — a removed subagent's last frame is `Closed` — and a
         cancelled call is the detach.
         """
@@ -314,7 +314,7 @@ class AgentTaskClient(Protocol):
 
     A second connection rather than methods on :class:`AgentClient`, because
     the tasks are another plugin's state: the agent server lists conversations
-    and the agent-task server lists the turns it is running, and a picker that
+    and the agent-task server lists the runs it is running, and a picker that
     asked one of them about the other would be reading a table that does not
     hold it.  It is separate from :class:`WatchClient` too: the list is one
     call, and the watch screen opens its own client for the stream.
@@ -341,7 +341,7 @@ class ServersClient(Protocol):
     **A read, and one question.**  Adding, switching and retrying a server is
     the model's surface (`mcp_*`, `rest_api_*`); the window asks only how many
     are answering, so that "why is my tool missing" has an answer that does not
-    need a turn.  A failure here is a status bar that says nothing, never a
+    need a run.  A failure here is a status bar that says nothing, never a
     window that cannot run: the capability is the agent's, and this is a fact
     about it.
     """
@@ -369,7 +369,7 @@ def _progress[T](
     Every stream here is progress notifications whose `message` is one line in
     a vocabulary one module owns; a line this build has no word for is dropped
     rather than killing the view, which is that decoder's contract
-    (`slife.libs.turn.events.decode`).  The three streams read different
+    (`slife.libs.agent.events.decode`).  The three streams read different
     vocabularies and hand the result to different callbacks, and differ in
     nothing else — so the "drop the unreadable, forward the rest" half is
     spelled here, once.
@@ -404,11 +404,11 @@ class _MCPClient:
 
     **A transport failure drops the connection; a `ToolError` does not.**
     `ToolError` is the server *answering* — a refusal it wrote for a person to
-    read — and the connection is fine, so dropping it would turn a bad request
+    read — and the connection is fine, so dropping it would run a bad request
     into a reconnect storm on every retry.  Anything else is the transport
     itself, and dropping the client is what lets the app's lazy retry reconnect
     instead of believing it is connected to a server nothing is talking to
-    (see `run_turn`).
+    (see `run`).
 
     **The rule lives here, once, because the callers that need it differ only
     in their arguments.**  It used to be copied into every streaming call and
@@ -490,7 +490,7 @@ class MCPAgentClient(_MCPClient):
     """An :class:`AgentClient` backed by an MCP connection.
 
     **This class holds an identity, not a conversation.**  The server keeps the
-    history — that is what makes a message sent to a busy agent wait its turn
+    history — that is what makes a message sent to a busy agent wait its run
     instead of displacing it — and it addresses that history by the conversation id
     this client already knows: who it is (`agent`) and which of that agent's
     conversations it is (`subagent`).
@@ -515,16 +515,16 @@ class MCPAgentClient(_MCPClient):
         watched: bool = True,
     ):
         self._url = url
-        #: Whether this caller can be asked a question mid-turn and will answer
-        #: it — the `watched` its turns carry.  True for a window with a person
+        #: Whether this caller can be asked a question mid-run and will answer
+        #: it — the `watched` its runs carry.  True for a window with a person
         #: at it; **False for `--headless`**, which draws nothing and reads no
         #: key, so a `_approve` row would park on a question nobody answers.
-        #: An unwatched turn follows §7.7's no-person rule: the call runs
+        #: An unwatched run follows §7.7's no-person rule: the call runs
         #: unasked (or, on an unattended org post, is refused with the
         #: delegation sentence) and a blocking surface is refused at once.
         self._watched = watched
         #: Who this client is.  It selects the conversation's system prompt and
-        #: is the name its turns are recorded under.
+        #: is the name its runs are recorded under.
         self._agent = agent
         #: Which of that agent's conversations.  Empty for the one a person is
         #: watching; a name for a subagent's, which is a different conversation
@@ -533,7 +533,7 @@ class MCPAgentClient(_MCPClient):
         #: is why the window does not expose this as a flag.
         self._subagent = subagent
         #: Which model to ask for, as `provider/model`.  The server reads it when
-        #: a conversation *starts*, so sending it every turn is idempotent rather
+        #: a conversation *starts*, so sending it every run is idempotent rather
         #: than wrong.  What changes a model is `model_switch`, and it is why
         #: `switch_model` moves this too: the next conversation to start — after
         #: an idle conversation is let go, or a window reopened — must start on
@@ -584,7 +584,7 @@ class MCPAgentClient(_MCPClient):
                 name=AGENT_SERVER_NAME,
                 fallback_tool="send_message",
                 # **No clock on the connection**, because a connection-level
-                # deadline is a deadline on *every* call that crosses it — turns
+                # deadline is a deadline on *every* call that crosses it — runs
                 # included (see `slife.helpers.timeouts.work.management`).  Each call states
                 # its own patience below, which is where a number that applies to
                 # one thing belongs.
@@ -621,7 +621,7 @@ class MCPAgentClient(_MCPClient):
         would look connected to a server nothing is talking to for the rest of
         the session.
 
-        A `turns` that is not a list raises rather than answering `[]`: an empty
+        A `runs` that is not a list raises rather than answering `[]`: an empty
         read is a name with no history, and a damaged one read as empty is a
         window that shows nothing and calls itself restored for the session.
         `plan` is read the same way — and through the plan's own validator, so a
@@ -633,9 +633,9 @@ class MCPAgentClient(_MCPClient):
             TRANSCRIPT, {"agent": self._agent, "subagent": self._subagent}
         )
         payload = result.data
-        turns = payload.get("turns") if isinstance(payload, dict) else None
-        if not isinstance(turns, list):
-            raise _unreadable("return a turn list", payload)
+        messages = payload.get("messages") if isinstance(payload, dict) else None
+        if not isinstance(messages, list):
+            raise _unreadable("return a message list", payload)
         raw_plan = payload.get("plan") if isinstance(payload, dict) else None
         if not isinstance(raw_plan, list):
             raise _unreadable("return a plan", payload)
@@ -643,13 +643,13 @@ class MCPAgentClient(_MCPClient):
             items = plan.from_wire(raw_plan, where="the plan")
         except plan.PlanError as exc:
             raise _unreadable("return a plan", payload) from exc
-        return Conversation(list(turns), items)
+        return Conversation(list(messages), items)
 
     async def reset(self) -> dict[str, Any]:
         """Clear the conversation's context on the server.  See `AgentClient.reset`.
 
         The transport rule is `_call_tool`'s, and the shape check is after it:
-        a `ToolError` is the server refusing to reset a conversation a turn
+        a `ToolError` is the server refusing to reset a conversation a run
         still holds, and leaves the link up; a shape without a bool `reset` is
         another build's answer, not a cleared conversation.
         """
@@ -708,10 +708,10 @@ class MCPAgentClient(_MCPClient):
                 "approved": approved,
             },
         )
-        # **The empty sentence is a real answer — a waiting turn took it — so
+        # **The empty sentence is a real answer — a waiting run took it — so
         # a shape this build cannot read is refused, not read as that empty.**
         # The server writes `text` on both outcomes; a payload without one is
-        # a different build, and reporting it as "the turn moved on" would
+        # a different build, and reporting it as "the run moved on" would
         # present a failure as a verdict (SDD Appendix C, invariant 11).
         payload = result.data
         text = payload.get("text") if isinstance(payload, dict) else None
@@ -748,7 +748,7 @@ class MCPAgentClient(_MCPClient):
         """Hold this conversation's watch open.  See `WatchClient.watch`.
 
         A transport failure drops this client — the screen's own, never the
-        window's — so a watch that goes away cannot cost a running turn.
+        window's — so a watch that goes away cannot cost a running run.
         """
         await self._stream_call(
             "watch",
@@ -756,31 +756,31 @@ class MCPAgentClient(_MCPClient):
             _progress(decode_watch, on_item),
         )
 
-    async def run_turn(
+    async def run_message(
         self,
         prompt: str,
-        on_event: Callable[[TurnEvent], None],
+        on_event: Callable[[RunEvent], None],
         *,
         channel: str = WINDOW_CHANNEL,
         images: list[str] | None = None,
         receipt: str = "",
-    ) -> TurnReply:
+    ) -> RunReply:
         payload: dict[str, object] = {
             "agent": self._agent,
             "subagent": self._subagent,
             "prompt": prompt,
-            # Where this turn came in on, as the caller knows it.  For a message
+            # Where this run came in on, as the caller knows it.  For a message
             # the person typed that is this window; for one another channel
             # handed the window, it is that channel's key, and the window is only
             # the thing running it.
             "channel": channel,
             # **Only a window with a person at it can be asked and will answer.**
             # A terminal draws the `_approve` prompt and answers it with
-            # `answer_approval` below, so a turn whose model asks to be checked
+            # `answer_approval` below, so a run whose model asks to be checked
             # waits for a person here rather than running unasked — which is the
             # only reason the meta-parameter exists.  A `--headless` window has
             # nobody to press the key and declares False, like every other
-            # caller in the system, and its turns grant the request.
+            # caller in the system, and its runs grant the request.
             "watched": self._watched,
         }
         # Omitted rather than sent empty: an empty string and an absent key mean
@@ -800,28 +800,28 @@ class MCPAgentClient(_MCPClient):
             "send_message", payload, _progress(decode, on_event)
         )
 
-        # **The turn's answer is `text`, and a payload without it is refused.**
+        # **The run's answer is `text`, and a payload without it is refused.**
         # Reading it as `""` draws a question with no answer and no error — a
-        # failed turn presented as a finished one (SDD Appendix C).  Raised here,
+        # failed run presented as a finished one (SDD Appendix C).  Raised here,
         # after the call, so the connection stays: the server answered, and it
         # is the answer this build cannot read.
         payload = result.data
         if not isinstance(payload, dict):
-            raise _unreadable("answer the turn", payload)
+            raise _unreadable("answer the run", payload)
         text = payload.get("text")
         if not isinstance(text, str):
-            raise _unreadable("answer the turn", payload)
+            raise _unreadable("answer the run", payload)
         # **A folded reply is not a missing one**, and the flag travels with the
         # text for the same reason the text is read here rather than from the
         # events: the window has to know whether to open a block, and no event
         # can tell it when there are none.  The server's one reply literal
         # always writes it, so a missing or non-bool flag is an answer this
         # build cannot read — reading it as False draws a folded reply as its
-        # own turn.
+        # own run.
         injected = payload.get("injected")
         if not isinstance(injected, bool):
-            raise _unreadable("answer the turn", payload)
-        return TurnReply(text=text, injected=injected)
+            raise _unreadable("answer the run", payload)
+        return RunReply(text=text, injected=injected)
 
 
 class MCPAgentTaskClient(_MCPClient):
@@ -905,7 +905,7 @@ class MCPServersClient(_MCPClient):
 
     **One short read at a time.**  The window opens it when it wants the count
     and closes it when the window goes away; it holds no session of its own and
-    takes no part in any turn.  `fresh=False` keeps the ask cheap: the hub
+    takes no part in any run.  `fresh=False` keeps the ask cheap: the hub
     answers from the states it last recorded and starts its own refresh in the
     background, where waiting for one would hold a fraction in the bar hostage
     to somebody else's `npx`.
@@ -1010,7 +1010,7 @@ class MCPWindowClient(_MCPClient):
 
     Holds an identity and nothing else — which window this is — because
     everything a message does afterwards belongs to the app: this class never
-    sees the queue, the turn or the transcript.
+    sees the queue, the run or the transcript.
     """
 
     def __init__(self, url: str, *, agent: str = DEFAULT_AGENT):

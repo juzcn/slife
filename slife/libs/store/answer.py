@@ -1,12 +1,12 @@
 """The one answer the three searches give.
 
-`tool_search`, `cabinet_search` and `turn_search` are one question over three
-corpora — the tool catalogue, the cabinet and a conversation's turns — and a
+`tool_search`, `cabinet_search` and `message_search` are one question over three
+corpora — the tool catalogue, the cabinet and a conversation's runs — and a
 model that has learned one has learned all three.  They share both halves of
 their spelling: the inputs (`keywords` for the words leg, `sentences` for the
 meaning leg) and this envelope.
 
-**What is shared is the page, not the row.**  A tool, a document and a turn are
+**What is shared is the page, not the row.**  A tool, a document and a run are
 not one thing, so each corpus keeps its own fields; what a reader should not
 have to relearn is where the hits are, how sure the page is, and how big it is.
 The envelope is those four answers in one shape, whichever corpus produced them.
@@ -88,7 +88,7 @@ def search_answer(
     all: no words and no sentence were given, the corpus was listed newest
     first, and no verdict was asked or given.  `limit` is the page size
     *applied*, so a reader can trust it beside a page it may page through
-    elsewhere (`turn_list`).
+    elsewhere (`message_list`).
 
     **A browse is not a low-confidence search.**  Its rows may be exactly what
     the caller wants — newest first is the right answer to "what is here" — so

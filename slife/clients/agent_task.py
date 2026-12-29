@@ -1,16 +1,16 @@
 """The agent-task probe: one task, and the message it delivers.
 
-**A window's turn has no answer of its own.**  A `submit` hands a message to the
-window and returns; the turn's assistant text answers everything folded into
-that turn, so no assistant text can be attributed to one probe.  This road asks
-through an *agent task* instead: the task runs one turn of the agent's own (no
+**A window's run has no answer of its own.**  A `submit` hands a message to the
+window and returns; the run's assistant text answers everything folded into
+that run, so no assistant text can be attributed to one probe.  This road asks
+through an *agent task* instead: the task runs one run of the agent's own (no
 inbox, no cut-ins), and its stop message is delivered to the conversation as an
 `agent-task:<name>` message wearing `[AgentTaskResult:{…}]`.  That named message
 is the answer.
 
-The task's opening template (`agent_task.j2`) already says nobody is waiting,
-nobody can answer a question, and the message sent when the task stops is the
-whole of what comes back — so the probe adds no prompt of its own.
+The task's system prompt already carries the `agent_task.j2` section — one
+background task, nobody waiting, the final reply is the result — so the probe
+adds no prompt of its own.
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ logger = logging.getLogger(__name__)
 _ENDED = frozenset({FAILED, CANCELLED})
 
 
-def _answer(turns: list[dict[str, Any]], task_id: str) -> str | None:
+def _answer(rows: list[dict[str, Any]], task_id: str) -> str | None:
     """The answer *task_id* delivered, or None while it has not landed.
 
     The marker's JSON is the task's report; the answer follows the closing
@@ -64,25 +64,27 @@ def _answer(turns: list[dict[str, Any]], task_id: str) -> str | None:
     returning another task's message — the per-task answer this road exists for.
     """
     decoder = json.JSONDecoder()
-    for turn in turns:
-        for message in turn.get("messages") or []:
-            text = message_text(message.get("content"))
-            if not text.startswith(MARKER_PREFIX):
-                continue
-            try:
-                report, end = decoder.raw_decode(text[len(MARKER_PREFIX) :])
-            except ValueError:
-                continue
-            if not isinstance(report, dict) or report.get("task_id") != task_id:
-                continue
-            rest = text[len(MARKER_PREFIX) + end :]
-            if rest.startswith("]"):
-                rest = rest[1:]
-            return rest.lstrip(" ")
+    for row in rows:
+        message = row.get("message") if isinstance(row, dict) else None
+        if not isinstance(message, dict):
+            continue
+        text = message_text(message.get("content"))
+        if not text.startswith(MARKER_PREFIX):
+            continue
+        try:
+            report, end = decoder.raw_decode(text[len(MARKER_PREFIX) :])
+        except ValueError:
+            continue
+        if not isinstance(report, dict) or report.get("task_id") != task_id:
+            continue
+        rest = text[len(MARKER_PREFIX) + end :]
+        if rest.startswith("]"):
+            rest = rest[1:]
+        return rest.lstrip(" ")
     return None
 
 
-def _unreadable_marker(turns: list[dict[str, Any]]) -> bool:
+def _unreadable_marker(rows: list[dict[str, Any]]) -> bool:
     """Whether a result marker was delivered that this build cannot read.
 
     **A marker that will not parse is not a marker that is absent.**  `_answer`
@@ -91,15 +93,17 @@ def _unreadable_marker(turns: list[dict[str, Any]]) -> bool:
     delivered" verdict apart from "delivered, and unreadable".
     """
     decoder = json.JSONDecoder()
-    for turn in turns:
-        for message in turn.get("messages") or []:
-            text = message_text(message.get("content"))
-            if not text.startswith(MARKER_PREFIX):
-                continue
-            try:
-                decoder.raw_decode(text[len(MARKER_PREFIX) :])
-            except ValueError:
-                return True
+    for row in rows:
+        message = row.get("message") if isinstance(row, dict) else None
+        if not isinstance(message, dict):
+            continue
+        text = message_text(message.get("content"))
+        if not text.startswith(MARKER_PREFIX):
+            continue
+        try:
+            decoder.raw_decode(text[len(MARKER_PREFIX) :])
+        except ValueError:
+            return True
     return False
 
 
@@ -115,7 +119,7 @@ async def probe_agent_task(
     The task is started as *agent* (`conversation_meta`), so it runs on that agent's
     prompt, model, tools and context.  Its stop message is delivered to the
     conversation by the agent-task plugin; this reads the delivered message,
-    never the turn's assistant text.
+    never the run's assistant text.
 
     Raises:
         ProbeError: the task server or agent server is unreachable, the task
@@ -133,7 +137,7 @@ async def probe_agent_task(
     agent_server = None
     #: **A probe that gives up still owns the work it started.**  The agent-task
     #: server deliberately outlives its callers, so a timeout left a full agent
-    #: turn running — and later delivering an unsolicited `agent-task:probe-…`
+    #: run running — and later delivering an unsolicited `agent-task:probe-…`
     #: message into the conversation the probe had already reported failed.
     #: This is cleared on the one exit that has an answer.
     cancel_task = False
@@ -192,15 +196,15 @@ async def probe_agent_task(
                 )
             except Exception as exc:  # noqa: BLE001 - the read is the whole gate
                 raise ProbeError(f"the transcript could not be read: {exc}") from exc
-            turns = payload.get("turns")
-            if not isinstance(turns, list):
-                raise ProbeError("the agent server answered with no turn list")
-            text = _answer(turns, task_id)
+            rows = payload.get("messages")
+            if not isinstance(rows, list):
+                raise ProbeError("the agent server answered with no message list")
+            text = _answer(rows, task_id)
             if text is not None:
                 cancel_task = False
                 return ProbeResult(text=text, task_id=task_id)
             if loop.time() >= deadline:
-                if _unreadable_marker(turns):
+                if _unreadable_marker(rows):
                     raise ProbeError(
                         f"the agent task {name!r} finished, but a result marker "
                         f"in {agent!r}'s transcript could not be read"

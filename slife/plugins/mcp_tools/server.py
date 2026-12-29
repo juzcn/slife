@@ -119,7 +119,7 @@ async def _prepare(
     is already using, and an entry the config layer will not parse.
 
     **Validated by the parser the loader uses.**  `slife.libs.host.config._tool_server`
-    is what turns an entry into settings at every start, so an entry that goes
+    is what runs an entry into settings at every start, so an entry that goes
     through it here is one the next start accepts, and an entry that fails
     ("both `command` and `url`", "needs `command` or `url`") is refused in the
     words the loader would have used — a restart later, and in a process that

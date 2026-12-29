@@ -33,10 +33,10 @@ messages:
       keep_head_dump:
         kind: keep_head_dump
   live_context:
-    policy: dual_granularity
+    policy: message_granularity
     policies:
-      dual_granularity:
-        kind: dual_granularity
+      message_granularity:
+        kind: message_granularity
 """
 
 VALID = """\
@@ -58,20 +58,20 @@ messages:
   live_context:
     compact_at: 0.75
     decision_thinking: enabled
-    policy: dual_granularity
+    policy: message_granularity
     policies:
-      dual_granularity:
-        kind: dual_granularity
+      message_granularity:
+        kind: message_granularity
         ceiling: 0.8
-      dual_granularity_tight:
-        kind: dual_granularity
+      message_granularity_tight:
+        kind: message_granularity
         ceiling: 0.6
         recall_page_limit: 120
 trace:
   enabled: true
   path: runtime/context-trace
 eval:
-  policies: [dual_granularity, dual_granularity_tight]
+  policies: [message_granularity, message_granularity_tight]
   ceiling_sweep: [0.5, 0.8]
   out: runtime/report.json
 """
@@ -103,10 +103,10 @@ def test_a_context_file_loads_its_surfaces_and_defaults(tmp_path: Path) -> None:
     assert loaded.tool_result_policy().name == "head"
     assert loaded.tool_result_policy().kind == "keep_head_dump"
     assert loaded.tool_result_policy().settings.bytes == 4096
-    assert loaded.messages_names() == ("dual_granularity", "dual_granularity_tight")
-    base = loaded.messages_named("dual_granularity")
-    tight = loaded.messages_named("dual_granularity_tight")
-    assert base.kind == "dual_granularity" and tight.kind == "dual_granularity"
+    assert loaded.messages_names() == ("message_granularity", "message_granularity_tight")
+    base = loaded.messages_named("message_granularity")
+    tight = loaded.messages_named("message_granularity_tight")
+    assert base.kind == "message_granularity" and tight.kind == "message_granularity"
     assert base.settings.ceiling == 0.8
     assert base.settings.recall_page_limit == 80
     assert tight.settings.ceiling == 0.6
@@ -119,7 +119,7 @@ def test_a_context_file_loads_its_surfaces_and_defaults(tmp_path: Path) -> None:
     assert not hasattr(tight.settings, "decision_thinking")
     assert loaded.trace.enabled is True
     assert loaded.trace_root(home) == home / "runtime" / "context-trace"
-    assert loaded.eval.policies == ("dual_granularity", "dual_granularity_tight")
+    assert loaded.eval.policies == ("message_granularity", "message_granularity_tight")
     assert loaded.eval.ceiling_sweep == (0.5, 0.8)
     assert loaded.eval_out(home) == home / "runtime" / "report.json"
 
@@ -132,11 +132,11 @@ def test_the_defaults_are_one_policy_per_surface(tmp_path: Path) -> None:
         loaded.messages_policy()
     )
     assert loaded.tool_result_policy().settings.bytes == DEFAULT_TOOL_RESULT_BYTES
-    assert loaded.messages_policy().name == "dual_granularity"
+    assert loaded.messages_policy().name == "message_granularity"
     assert loaded.messages_compact_at() == 0.9
     assert loaded.messages_decision_thinking() == "enabled"
     assert loaded.trace.enabled is False
-    assert loaded.eval.policies == ("dual_granularity",)
+    assert loaded.eval.policies == ("message_granularity",)
     assert loaded.eval.ceiling_sweep == ()
 
 
@@ -145,10 +145,10 @@ def test_an_absent_eval_follows_the_defined_message_names(tmp_path: Path) -> Non
     path = _write(
         tmp_path,
         MINIMAL.replace(
-            "  live_context:\n    policy: dual_granularity\n    policies:\n"
-            "      dual_granularity:\n        kind: dual_granularity\n",
+            "  live_context:\n    policy: message_granularity\n    policies:\n"
+            "      message_granularity:\n        kind: message_granularity\n",
             "  live_context:\n    policy: tight\n    policies:\n"
-            "      tight:\n        kind: dual_granularity\n        ceiling: 0.6\n",
+            "      tight:\n        kind: message_granularity\n        ceiling: 0.6\n",
         ),
     )
     loaded = load_context_config(path)
@@ -167,7 +167,7 @@ def test_an_unknown_message_policy_is_refused_naming_the_defined_ones(
     tmp_path: Path,
 ) -> None:
     loaded = load_context_config(_write(tmp_path, VALID))
-    with pytest.raises(ContextConfigError, match="'nope'.*defined: dual_granularity"):
+    with pytest.raises(ContextConfigError, match="'nope'.*defined: message_granularity"):
         loaded.messages_named("nope")
 
 
@@ -206,7 +206,7 @@ def test_an_unknown_message_policy_is_refused_naming_the_defined_ones(
         ),
         MINIMAL.replace("kind: autoload_unload", "kind: nope"),
         MINIMAL.replace("kind: keep_head_dump", "kind: nope"),
-        MINIMAL.replace("kind: dual_granularity", "kind: nope"),
+        MINIMAL.replace("kind: message_granularity", "kind: nope"),
         MINIMAL.replace(
             "        kind: autoload_unload\n",
             "        kind: autoload_unload\n        threshold: 0\n",
@@ -224,12 +224,12 @@ def test_an_unknown_message_policy_is_refused_naming_the_defined_ones(
             "        kind: keep_head_dump\n        tokens: 8000\n",
         ),
         MINIMAL.replace(
-            "        kind: dual_granularity\n",
-            "        kind: dual_granularity\n        ceiling: 2\n",
+            "        kind: message_granularity\n",
+            "        kind: message_granularity\n        ceiling: 2\n",
         ),
         MINIMAL.replace(
-            "        kind: dual_granularity\n",
-            "        kind: dual_granularity\n        compact_at: -0.1\n",
+            "        kind: message_granularity\n",
+            "        kind: message_granularity\n        compact_at: -0.1\n",
         ),
         MINIMAL.replace(
             "  live_context:\n",
@@ -268,7 +268,7 @@ def test_the_load_policy_defaults_to_the_required_names(tmp_path: Path) -> None:
     required = required_autoload(loaded.messages_policy())
     assert loaded.tool_load_policy().settings.autoload == required
 
-    mine = (*required, "turn_read", "serper__search")
+    mine = (*required, "message_read", "serper__search")
     listed = "".join(f"        - {name}\n" for name in mine)
     loaded = load_context_config(
         _write(
@@ -285,7 +285,7 @@ def test_the_load_policy_defaults_to_the_required_names(tmp_path: Path) -> None:
         tmp_path,
         MINIMAL.replace(
             "        kind: autoload_unload\n",
-            "        kind: autoload_unload\n        autoload:\n        - turn_read\n",
+            "        kind: autoload_unload\n        autoload:\n        - message_read\n",
         ),
     )
     with pytest.raises(ContextConfigError, match="missing .*tool_search"):
@@ -369,11 +369,11 @@ def test_load_resolves_the_selected_message_policy(tmp_path: Path) -> None:
     _write(
         home,
         VALID.replace(
-            "    policy: dual_granularity\n", "    policy: dual_granularity_tight\n"
+            "    policy: message_granularity\n", "    policy: message_granularity_tight\n"
         ),
     )
     config = load(home / "slife.yaml")
-    assert config.messages_policy.name == "dual_granularity_tight"
+    assert config.messages_policy.name == "message_granularity_tight"
     assert config.messages_policy.settings.ceiling == 0.6
     assert config.messages_policy.settings.recall_page_limit == 120
     assert config.messages_compact_at == 0.75
@@ -388,8 +388,8 @@ def test_an_undefined_selection_is_refused_at_load(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
     (home / "slife.yaml").write_text(A_HOME_CONFIG, encoding="utf-8")
-    _write(home, VALID.replace("    policy: dual_granularity\n", "    policy: nope\n"))
-    with pytest.raises(ConfigError, match="'nope'.*defined: dual_granularity"):
+    _write(home, VALID.replace("    policy: message_granularity\n", "    policy: nope\n"))
+    with pytest.raises(ConfigError, match="'nope'.*defined: message_granularity"):
         load(home / "slife.yaml")
 
 
@@ -432,16 +432,16 @@ def test_an_absolute_trace_path_is_kept(tmp_path: Path) -> None:
     assert load_context_config(path).trace_root(home) == absolute
 
 
-def test_switching_to_message_granularity_changes_the_required_autoload(
+def test_the_selected_policys_harness_tools_are_added_to_autoload(
     tmp_path: Path,
 ) -> None:
     """The selected kind decides which harness tools `autoload` receives.
 
     A home selecting `message_granularity` gets its two parameterless tools
     (`_context_select`, `_context_trim`) added by the loader from the selected
-    policy's `required_tools()`; a written `autoload` needs to name neither
-    kind's tools.  An `autoload` still listing the dual pair is refused: those
-    harness names belong to another policy.  The kind's own definition fields
+    policy's `required_tools()`; a written `autoload` needs to name neither.
+    An `autoload` listing a harness name the policy does not provide is
+    refused: harness names are the system's.  The kind's own definition fields
     are parsed and defaulted.
     """
     mg = """\
@@ -474,14 +474,14 @@ messages:
     autoload = loaded.tool_load_policy().settings.autoload
     assert autoload == required_autoload(policy)
     assert "_context_select" in autoload and "_context_trim" in autoload
-    assert "_context_rebuild" not in autoload and "_context_compact" not in autoload
+    assert "_context_compact" not in autoload
 
     fixed = [
         name
         for name in required_autoload(policy)
         if name not in ("_context_select", "_context_trim")
     ]
-    listed_names = [*fixed, "turn_read"]
+    listed_names = [*fixed, "message_read"]
     listed = "".join(f"        - {name}\n" for name in listed_names)
     policy_tools_added = mg.replace(
         "        kind: autoload_unload\n",
@@ -494,14 +494,14 @@ messages:
         "_context_trim",
     )
 
-    stale_names = [*fixed, "_context_rebuild", "_context_compact"]
-    listed = "".join(f"        - {name}\n" for name in stale_names)
-    stale = mg.replace(
+    foreign_names = [*fixed, "_context_compact"]
+    listed = "".join(f"        - {name}\n" for name in foreign_names)
+    foreign = mg.replace(
         "        kind: autoload_unload\n",
         "        kind: autoload_unload\n        autoload:\n" + listed,
     )
     with pytest.raises(ContextConfigError, match="may only name the harness tools"):
-        load_context_config(_write(tmp_path, stale))
+        load_context_config(_write(tmp_path, foreign))
 
 
 def test_the_shipped_context_file_autoloads_only_its_selected_policys_tools() -> None:
@@ -509,7 +509,7 @@ def test_the_shipped_context_file_autoloads_only_its_selected_policys_tools() ->
 
     Its `autoload` carries only the fixed names; the selected
     `messages.live_context` policy's pair is added by the loader, so the file
-    can define both shipped kinds without carrying the unselected one's tools.
+    carries no policy's harness tools.
     """
     shipped = Path(__file__).resolve().parents[3] / CONTEXT_CONFIG_NAME
     loaded = load_context_config(shipped)
@@ -538,34 +538,37 @@ def test_the_e2e_lanes_context_file_loads_with_the_selected_policy(
     _home, _machine, context = _config_text("http://stub", {"agent": 1}, 2)
     loaded = load_context_config(_write(tmp_path, context))
     policy = loaded.messages_policy()
-    assert policy.kind == "dual_granularity"
+    assert policy.kind == "message_granularity"
     autoload = loaded.tool_load_policy().settings.autoload
     assert set(required_autoload(policy)) <= set(autoload)
 
 
-def test_selecting_a_live_context_policy_swaps_its_harness_tools_in_autoload(
+def test_selecting_another_definition_keeps_the_harness_tools_in_autoload(
     tmp_path: Path,
 ) -> None:
-    """Selecting another kind's policy keeps the selected policy's tools loaded.
+    """Selecting another definition keeps the selected policy's tools loaded.
 
     The loader adds the selected policy's tools at load; a copy that selects
     another definition (`ContextConfig.selecting`, the eval lane's condition)
-    must move them with the selection: the previous policy's pair leaves and
-    the new policy's pair enters.
+    carries that definition's tools.  Two definitions of the one kind own the
+    same pair, so each stays listed once.
     """
     text = MINIMAL.replace(
-        "        kind: dual_granularity\n",
-        "        kind: dual_granularity\n"
-        "      message_granularity:\n"
         "        kind: message_granularity\n",
+        "        kind: message_granularity\n"
+        "      tight:\n"
+        "        kind: message_granularity\n"
+        "        ceiling: 0.6\n",
     )
     loaded = load_context_config(_write(tmp_path, text))
     autoload = loaded.tool_load_policy().settings.autoload
-    assert "_context_rebuild" in autoload and "_context_compact" in autoload
-    assert "_context_select" not in autoload and "_context_trim" not in autoload
+    assert autoload.count("_context_select") == 1
+    assert autoload.count("_context_trim") == 1
 
-    chosen = loaded.selecting("messages.live_context", "message_granularity")
+    chosen = loaded.selecting("messages.live_context", "tight")
     swapped = chosen.tool_load_policy().settings.autoload
+    assert chosen.messages_policy().name == "tight"
+    assert chosen.messages_policy().settings.ceiling == 0.6
     assert set(required_autoload(chosen.messages_policy())) <= set(swapped)
-    assert "_context_select" in swapped and "_context_trim" in swapped
-    assert "_context_rebuild" not in swapped and "_context_compact" not in swapped
+    assert swapped.count("_context_select") == 1
+    assert swapped.count("_context_trim") == 1

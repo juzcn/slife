@@ -318,13 +318,13 @@ def test_probe_dispatches_the_tui_channel(
 
     async def fake_probe(config, agent, prompt, *, timeout):
         assert (agent, prompt, timeout) == ("tb-1", "do it", 30.0)
-        return tui.ProbeResult(text="the turn's answer", task_id="1")
+        return tui.ProbeResult(text="the run's answer", task_id="1")
 
     monkeypatch.setattr(tui, "probe_tui", fake_probe)
 
     assert slife._probe(default_config(), "do it", "tb-1", 30.0, "tui") == 0
     out, err = capsys.readouterr()
-    assert out == "the turn's answer\n"
+    assert out == "the run's answer\n"
     assert "agent=tb-1 task=1" in err
 
 
@@ -1043,7 +1043,7 @@ def test_headless_reaches_the_driver_and_the_claim(
         "button's motion and the wheel rather than any-motion"
     )
     assert "headless" not in seen, "the window is the same window"
-    assert seen["watched"] is False, "its turns must declare nobody can answer"
+    assert seen["watched"] is False, "its runs must declare nobody can answer"
     claim = seen["claim"]
     assert claim is not None, "no claim was written for the running instance"
     assert claim.headless is True, "the servers cannot read the flag"
@@ -1060,7 +1060,7 @@ def test_the_home_is_made_before_the_window_opens(
     come up (`_ensure`), and the tool catalogue is built (`_open_catalogue`).  That
     last one has to come *after* the servers, because `agents/tools.db` is the
     hub's file and the hub is what writes it, and it has to come *before* the
-    window, because a window is a conversation and the file is what its first turn
+    window, because a window is a conversation and the file is what its first run
     is served from.
     """
     from slife.tui import app as app_module
@@ -1113,7 +1113,7 @@ def test_a_catalogue_that_cannot_be_built_does_not_open_a_window(
 
     So the start says so and stops, like a server that would not come up — one
     line and exit 2 — rather than opening a terminal that would fail its first
-    turn instead: later, and with less to go on.  This is the same rule as
+    run instead: later, and with less to go on.  This is the same rule as
     `_ensure`'s and deliberately not a degraded start, which would be a window
     nobody can use reported as success.
     """

@@ -53,7 +53,7 @@ from openai.types.responses import (
 from slife.libs.host.config import Config, ModelSettings, ProviderSettings
 from slife.libs.model.base import Chunk, Finish, Streamer, ToolCallDelta
 from slife.libs.model.wire import decode_chunk
-from slife.libs.turn.messages import Message, ToolCall, ToolSpec, Usage
+from slife.libs.agent.messages import Message, ToolCall, ToolSpec, Usage
 from slife.plugins.llm import openai_server
 from slife.plugins.llm.anthropic_server import (
     DEFAULT_MAX_TOKENS,
@@ -451,7 +451,7 @@ def test_anthropic_usage_is_split_across_two_events_without_double_counting() ->
     assert usage_chunk.usage.prompt_tokens == 0
     assert usage_chunk.usage.completion_tokens == 22
     # Said the way every backend says it — `slife.plugins.llm.openai_responses_server`
-    # normalises too, and `TurnResult.stop_reason` is read by the status line
+    # normalises too, and `RunResult.stop_reason` is read by the status line
     # and by `send_message`'s result, where two backends telling one story
     # different words is a caller branching on the backend it chose.
     assert finish == Finish(stop_reason="tool_calls")
@@ -525,7 +525,7 @@ def test_anthropic_stop_reasons_speak_the_shared_vocabulary() -> None:
     reason this build has not heard of is passed through rather than folded
     into "stop" — a fact about the model, not a gap to paper over.
     """
-    assert normalised_stop("end_turn") == "stop"
+    assert normalised_stop("end_run") == "stop"
     assert normalised_stop("stop_sequence") == "stop"
     assert normalised_stop("tool_use") == "tool_calls"
     assert normalised_stop("max_tokens") == "length"
@@ -1688,7 +1688,7 @@ def test_responses_a_damaged_call_replays_its_own_arguments() -> None:
     """
     damaged = ToolCall(
         id="c1",
-        name="_context_rebuild",
+        name="_context_select",
         arguments={},
         error='the arguments are not JSON: "Expecting value"',
         raw_arguments='{"context": "keep"',
@@ -1975,18 +1975,18 @@ async def test_the_decision_options_reach_the_streamer() -> None:
             {
                 "type": "function",
                 "function": {
-                    "name": "_context_rebuild",
+                    "name": "_context_select",
                     "description": "d",
                     "parameters": {"type": "object"},
                 },
             }
         ],
         model="m",
-        tool_choice="_context_rebuild",
+        tool_choice="_context_select",
         thinking="disabled",
     )
 
-    assert seen == {"tool_choice": "_context_rebuild", "thinking": "disabled"}
+    assert seen == {"tool_choice": "_context_select", "thinking": "disabled"}
     assert result.data["text"] == "ok"
 
 
@@ -2273,7 +2273,7 @@ async def test_stream_chat_reassembles_a_fragmented_tool_call() -> None:
 
 @pytest.mark.asyncio
 async def test_stream_chat_accumulates_usage_across_chunks() -> None:
-    from slife.libs.turn.messages import Usage
+    from slife.libs.agent.messages import Usage
 
     server = build_llm_server(
         name="t",
@@ -2483,18 +2483,18 @@ def test_the_decision_options_are_per_call() -> None:
     that did not ask for it.
     """
     tool = ToolSpec(
-        name="_context_rebuild", description="d", parameters={"type": "object"}
+        name="_context_select", description="d", parameters={"type": "object"}
     )
     request = openai_build_request(
         [],
         [tool],
         ModelSettings(model="m", reasoning=True),
-        tool_choice="_context_rebuild",
+        tool_choice="_context_select",
         thinking="disabled",
     )
     assert request["tool_choice"] == {
         "type": "function",
-        "function": {"name": "_context_rebuild"},
+        "function": {"name": "_context_select"},
     }
     assert request["extra_body"]["thinking"]["type"] == "disabled"
 
@@ -2504,7 +2504,7 @@ def test_the_decision_options_are_per_call() -> None:
 
     with pytest.raises(ValueError, match="sends no tools"):
         openai_build_request(
-            [], [], ModelSettings(model="m"), tool_choice="_context_rebuild"
+            [], [], ModelSettings(model="m"), tool_choice="_context_select"
         )
     with pytest.raises(ValueError, match="does not send"):
         openai_build_request(
@@ -2523,13 +2523,13 @@ def test_the_thinking_override_covers_an_explicit_compat_thinking() -> None:
     override must not open a hatch the operator left closed.
     """
     tool = ToolSpec(
-        name="_context_rebuild", description="d", parameters={"type": "object"}
+        name="_context_select", description="d", parameters={"type": "object"}
     )
     declared = openai_build_request(
         [],
         [tool],
         ModelSettings(model="m", reasoning=False, thinking="enabled", max_tokens=8000),
-        tool_choice="_context_rebuild",
+        tool_choice="_context_select",
         thinking="disabled",
     )
     assert declared["extra_body"] == {"thinking": {"type": "disabled"}}
@@ -2538,7 +2538,7 @@ def test_the_thinking_override_covers_an_explicit_compat_thinking() -> None:
         [],
         [tool],
         ModelSettings(model="m"),
-        tool_choice="_context_rebuild",
+        tool_choice="_context_select",
         thinking="disabled",
     )
     assert "extra_body" not in silent, "an endpoint that was not asked to think"
@@ -2547,7 +2547,7 @@ def test_the_thinking_override_covers_an_explicit_compat_thinking() -> None:
         [],
         [tool],
         ModelSettings(model="m", reasoning=True, thinking="omit"),
-        tool_choice="_context_rebuild",
+        tool_choice="_context_select",
         thinking="disabled",
     )
     assert "extra_body" not in omitted, "the operator's `omit` is respected"
@@ -2562,28 +2562,28 @@ def test_anthropic_and_responses_map_the_forced_choice() -> None:
     and `reasoning: {"effort": "none"}` on the Responses wire.
     """
     tool = ToolSpec(
-        name="_context_rebuild", description="d", parameters={"type": "object"}
+        name="_context_select", description="d", parameters={"type": "object"}
     )
     anthropic = anthropic_build_request(
         [],
         [tool],
         ModelSettings(model="m", reasoning=True, max_tokens=8000),
-        tool_choice="_context_rebuild",
+        tool_choice="_context_select",
         thinking="disabled",
     )
-    assert anthropic["tool_choice"] == {"type": "tool", "name": "_context_rebuild"}
+    assert anthropic["tool_choice"] == {"type": "tool", "name": "_context_select"}
     assert anthropic["thinking"] == {"type": "disabled"}
 
     responses = responses_build_request(
         [],
         [tool],
         ModelSettings(model="m", reasoning=True),
-        tool_choice="_context_rebuild",
+        tool_choice="_context_select",
         thinking="disabled",
     )
     assert responses["tool_choice"] == {
         "type": "function",
-        "name": "_context_rebuild",
+        "name": "_context_select",
     }
     assert responses["reasoning"] == {"effort": "none"}
 

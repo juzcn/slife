@@ -2,10 +2,10 @@
 
 **The answer is a keep-list.**  The decision model names the message ids to
 keep; a message not named is left out, and `[]` keeps none of the shown rows.
-The harness turns that decision into a legal selection: closure keeps every
-tool exchange whole and every kept turn's opening message, fixed rows are
-always kept, and over budget whole atoms are dropped earliest-first (never a
-refusal on the automatic path).
+The harness runs that decision into a legal selection: closure keeps every
+tool exchange whole (harness pairs included), fixed rows are always kept, and
+over budget whole atoms are dropped earliest-first (never a refusal on the
+automatic path).
 
 **Nothing here does I/O** — a reply is parsed into a `Kept`, rows are closed
 and trimmed, and a report is built from the result.  The store rows, the model
@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from slife.helpers.timeutil import BOUND_GRAMMAR, can_place
+from slife.libs.agent.context import normalise_mids
+from slife.libs.agent.tools import with_failure_state
 from slife.libs.live_context.kinds.message_granularity.document import (
     Row,
     exchange_members,
@@ -29,8 +31,6 @@ from slife.libs.live_context.kinds.message_granularity.tools import (
     CONTEXT_SELECT,
     CONTEXT_TRIM,
 )
-from slife.libs.turn.context import normalise_mids
-from slife.libs.turn.tools import with_failure_state
 
 #: The recall condition's fields, in the order they are read.
 RECALL_KEYS = ("query", "sentences", "since", "until", "anchor")
@@ -128,17 +128,13 @@ def parse_decision(text: str, *, allow_recall: bool) -> tuple[Kept | None, str]:
 
 
 def fixed_ids(rows: Sequence[Row]) -> set[str]:
-    """The rows the harness always keeps: the fixed ones (running opening/frontier)."""
+    """The rows the harness always keeps: the fixed ones (run opening/frontier)."""
     return {row.id for row in rows if row.fixed}
 
 
-def selectable_ids(view: Sequence[Any]) -> list[str]:
-    """The visible ids a selection may drop: all rows but the fixed ones.
-
-    The view is a message list (`Message`); its system prompt is not a row and
-    the running turn's opening and frontier are fixed.
-    """
-    rows = rows_of_view(view)
+def selectable_ids(view: Sequence[Any], opening: int = 0) -> list[str]:
+    """The visible ids a selection may drop: all rows but the fixed ones."""
+    rows = rows_of_view(view, opening)
     fixed = {row.id for row in rows if row.fixed}
     return [row.id for row in rows if row.id and row.id not in fixed]
 
@@ -152,13 +148,11 @@ def close(
     """The minimal legal keep set containing *keep* and the fixed rows.
 
     **Legality is the harness's, not the model's.**  Every tool exchange stays
-    whole when any member is kept; any kept message of a turn keeps that turn's
-    opening message (index 0); the fixed rows are always kept.  Ids not in
+    whole when any member is kept; the fixed rows are always kept.  Ids not in
     *rows* are ignored.
     """
     by_id = {row.id: row for row in rows}
     wanted = {mid for mid in [*keep, *fixed] if mid in by_id}
-    openings = {row.turn: row.id for row in rows if row.index == 0}
     groups = exchange_members(rows)
     changed = True
     while changed:
@@ -170,22 +164,14 @@ def close(
                     if mid not in wanted:
                         wanted.add(mid)
                         changed = True
-        turns = {row.turn for row in rows if row.id in wanted}
-        for turn in turns:
-            opening = openings.get(turn)
-            if opening is not None and opening not in wanted:
-                wanted.add(opening)
-                changed = True
     return wanted
 
 
 def atoms(rows: Sequence[Row], keep: Collection[str]) -> list[list[str]]:
     """The closure components of a keep set, in time order.
 
-    Two kept rows are coupled when they belong to one tool exchange, or when
-    they share a turn's opening (any kept message of a turn keeps its opening,
-    so a turn's kept block is one atom).  An atom is the unit the budget trim
-    drops whole.
+    Two kept rows are coupled when they belong to one tool exchange; an atom is
+    the unit the budget trim drops whole.
     """
     kept = set(keep)
     order = {row.id: index for index, row in enumerate(rows)}
@@ -206,16 +192,6 @@ def atoms(rows: Sequence[Row], keep: Collection[str]) -> list[list[str]]:
         present = [mid for mid in group if mid in kept]
         for other in present[1:]:
             union(present[0], other)
-    openings = {row.turn: row.id for row in rows if row.index == 0}
-    by_turn: dict[str, list[str]] = {}
-    for row in rows:
-        if row.id in kept:
-            by_turn.setdefault(row.turn, []).append(row.id)
-    for turn, ids in by_turn.items():
-        opening = openings.get(turn)
-        if opening is not None and opening in kept:
-            for mid in ids:
-                union(opening, mid)
     components: dict[str, list[str]] = {}
     for row in rows:
         if row.id in kept:
@@ -239,8 +215,7 @@ def trim_to_budget(
     atoms (`atoms`); while the kept rows' estimated tokens exceed *budget* the
     earliest atom that holds no fixed row is dropped whole.  An atom holding a
     fixed row is never dropped; if the fixed atoms alone exceed the budget the
-    trim stops there rather than refusing the selection.  Returns the final
-    keep ids in time order and the ids the trim dropped.
+    trim stops there rather than refusing the selection.
     """
     by_id = {row.id: row for row in rows}
     order = [row.id for row in rows]
@@ -266,19 +241,11 @@ def trim_to_budget(
 
 @dataclass(frozen=True)
 class RebuildReport:
-    """The counts the durable rebuild's model-facing report prints.
-
-    Every count names its unit: `kept`/`in_hand` are in-hand messages,
-    `running` is the running-turn rows carried outside that count,
-    `recalled_turns`/`outside` are turns and `recalled_messages` are the
-    recalled turns' messages, `screen_dropped` is the messages the screen left
-    out, and `final_keep` is every non-system message in the rebuilt view.
-    """
+    """The counts the durable rebuild's model-facing report prints."""
 
     kept: int
     in_hand: int
     running: int
-    recalled_turns: int
     recalled_messages: int
     outside: int
     final_keep: int
@@ -292,15 +259,7 @@ class RebuildReport:
 
 
 def rebuild_report(report: RebuildReport) -> str:
-    """What `_context_select` answers on success, in one line.
-
-    The counts run in the order the decision ran and each carries its unit:
-    in-hand messages kept (the running rows are fixed and counted apart),
-    turns and messages recalled from the log outside the context, messages the
-    screen dropped, the final keep the screen and the budget settled on, and
-    the rebuilt list's estimated size.  Notes name a lost cross-encoder, a
-    failed screen, a budget trim and a decision that did not answer.
-    """
+    """What `_context_select` answers on success, in one line."""
     notes = ""
     if report.rerank:
         notes += f" (rerank {report.rerank})"
@@ -313,10 +272,10 @@ def rebuild_report(report: RebuildReport) -> str:
     running = f" (+{report.running} running fixed)" if report.running else ""
     return (
         f"kept {report.kept}/{report.in_hand} message(s) in hand"
-        f"{running}, recalled {report.recalled_turns}/{report.outside} turn(s) "
-        f"({report.recalled_messages} message(s)), screen dropped "
-        f"{report.screen_dropped} message(s), final keep {report.final_keep} "
-        f"message(s){notes}, estimated message tokens ~{report.tokens}."
+        f"{running}, recalled {report.recalled_messages} message(s) from "
+        f"{report.outside} outside, screen dropped {report.screen_dropped} "
+        f"message(s), final keep {report.final_keep} message(s){notes}, "
+        f"estimated message tokens ~{report.tokens}."
     )
 
 
@@ -343,8 +302,8 @@ def trim_failure(reason: str) -> str:
 
 
 def trim_report(result: Trimmed, *, recorded: bool = True) -> str:
-    """What `_context_trim` tells the model, in the transcript and the row."""
-    subject = "turn" if recorded else "task"
+    """What `_context_trim` tells the model, in the transcript and the record."""
+    subject = "run" if recorded else "task"
     usage = f" Estimated message tokens ~{result.tokens}." if result.tokens else ""
     if result.refused:
         return (
@@ -368,7 +327,7 @@ def trim_report(result: Trimmed, *, recorded: bool = True) -> str:
             f"context.{usage}"
         )
     return (
-        f"Dropped {result.dropped} message(s) from this turn's model context. "
-        f"The turn log keeps every one of them, and the next turn starts from "
+        f"Dropped {result.dropped} message(s) from this run's model context. "
+        f"The message log keeps every one of them, and the next run starts from "
         f"the full conversation.{usage}"
     )

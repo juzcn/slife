@@ -1,7 +1,7 @@
 """The one way a pydantic refusal becomes the loader's `ValueError`.
 
 `model_config` and `tool_config` validate two sections of one file, and both
-turn a `ValidationError` into the sentence a caller reads.  The rule has two
+run a `ValidationError` into the sentence a caller reads.  The rule has two
 halves — the field path is always named, and only an enum or a switch echoes the
 value it got — and the second exists because pydantic puts the whole parent
 mapping in `input` for a missing field, which can carry a literal credential.

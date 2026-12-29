@@ -2,13 +2,13 @@
 
 **A labeled evaluation needs a ground truth nobody can derive from the trace.**
 The trace records what the retriever ranked and what the policy selected, not
-which turns actually answered the current work.  A researcher writes that down
+which runs actually answered the current work.  A researcher writes that down
 in a JSONL file beside the trace — one line per rebuild event, naming the
-turns that should be in the rebuilt context — and `slife.lab.replay` scores
+runs that should be in the rebuilt context — and `slife.lab.replay` scores
 the funnel and every replayed policy against it.
 
 **Refused rather than skipped.**  A malformed line, a duplicate event, or a
-relevance list that is not positive turn ids is an error with the file, line
+relevance list that is not positive run ids is an error with the file, line
 and field named: a silently dropped label changes the denominator of a paper's
 recall figure.  A label for an event no trace file contains is not refused
 here — it may belong to another trace in a multi-home experiment — but the
@@ -18,7 +18,7 @@ The line shape is:
 
     {"event": "<event id or database@at>", "relevant": [12, 17]}
 
-`relevant` is the set of turn ids that should be in the rebuilt context for
+`relevant` is the set of run ids that should be in the rebuilt context for
 that event.  It is deduplicated; order is not meaningful.
 """
 
@@ -40,12 +40,12 @@ class LabelError(ValueError):
 
 
 def load_labels(path: Path) -> dict[str, tuple[int, ...]]:
-    """Read one JSONL labels file into `{event_key: relevant turn ids}`.
+    """Read one JSONL labels file into `{event_key: relevant run ids}`.
 
     Raises:
         LabelError: If the file is missing, a line is not a JSON object with
             exactly the label keys, the same event is labeled twice, or
-            `relevant` is not a non-empty list of positive integer turn ids.
+            `relevant` is not a non-empty list of positive integer run ids.
     """
     if not path.is_file():
         raise LabelError(f"no labels file at {path}")
@@ -78,13 +78,13 @@ def load_labels(path: Path) -> dict[str, tuple[int, ...]]:
         raw = item.get("relevant")
         if not isinstance(raw, list) or not raw:
             raise LabelError(
-                f"{path}:{number}: relevant must be a non-empty list of turn ids"
+                f"{path}:{number}: relevant must be a non-empty list of run ids"
             )
         ids: list[int] = []
         for value in raw:
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise LabelError(
-                    f"{path}:{number}: relevant contains {value!r}, not a turn id"
+                    f"{path}:{number}: relevant contains {value!r}, not a run id"
                 )
             if value not in ids:
                 ids.append(value)

@@ -1,6 +1,6 @@
 """Resolved credentials, and the masked form that keeps them out of output.
 
-The credential chain in `slife.libs.host.config` turns a ``${VAR}`` into a
+The credential chain in `slife.libs.host.config` runs a ``${VAR}`` into a
 plain string.  From that moment the only thing keeping the value out of a tool
 result or a log line is every call site remembering not to print it — and a call
 site that forgets is silent.

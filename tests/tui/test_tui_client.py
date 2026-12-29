@@ -23,8 +23,8 @@ from fastmcp.exceptions import ToolError
 
 from slife.libs.plugin import protocol as protocol_module
 from slife.libs.plugin.vocabulary import ANSWER_SIGN, ATTACH, Handover, encode
-from slife.libs.turn.watch import Closed, Snapshot, TaskBrief, TurnStarted
-from slife.libs.turn.watch import encode as encode_watch
+from slife.libs.agent.watch import Closed, Snapshot, TaskBrief, RunStarted
+from slife.libs.agent.watch import encode as encode_watch
 from slife.tui.client import (
     MCPAgentClient,
     MCPAgentTaskClient,
@@ -138,7 +138,7 @@ async def test_a_turn_names_the_client_it_speaks_for(monkeypatch) -> None:
     )
 
     await client.connect()
-    await client.run_turn("hi", lambda event: None, images=["data:image/png;base64,AA"])
+    await client.run_message("hi", lambda event: None, images=["data:image/png;base64,AA"])
 
     (arguments,) = sent(transport, "send_message")
     assert arguments == {
@@ -172,7 +172,7 @@ async def test_a_headless_window_declares_its_turns_unwatched(monkeypatch) -> No
     client = MCPAgentClient("http://test/mcp", agent="jack", watched=False)
 
     await client.connect()
-    await client.run_turn("hi", lambda event: None)
+    await client.run_message("hi", lambda event: None)
 
     (arguments,) = sent(transport, "send_message")
     assert arguments["watched"] is False
@@ -187,7 +187,7 @@ async def test_a_payload_says_nothing_it_does_not_have_to(monkeypatch) -> None:
     client = MCPAgentClient("http://test/mcp", agent="jack")
 
     await client.connect()
-    await client.run_turn("hi", lambda event: None)
+    await client.run_message("hi", lambda event: None)
 
     (arguments,) = sent(transport, "send_message")
     assert "model" not in arguments
@@ -212,7 +212,7 @@ async def test_a_turn_streams_with_no_deadline(monkeypatch) -> None:
     client = MCPAgentClient("http://test/mcp", agent="jack")
 
     await client.connect()
-    await client.run_turn("hi", lambda event: None)
+    await client.run_message("hi", lambda event: None)
 
     (options,) = transport.options
     assert options["progress_handler"] is not None
@@ -231,7 +231,7 @@ async def test_a_subagent_name_is_carried_as_part_of_the_id(monkeypatch) -> None
     client = MCPAgentClient("http://test/mcp", agent="jack", subagent="helper")
 
     await client.connect()
-    await client.run_turn("hi", lambda event: None)
+    await client.run_message("hi", lambda event: None)
 
     assert client.conversation_id == ("jack", "helper")
     assert sent(transport, "send_message")[0]["subagent"] == "helper"
@@ -256,7 +256,7 @@ async def test_switching_names_the_model_and_adopts_it(monkeypatch) -> None:
 
     assert sent(transport, "model_switch") == [{"ref": "local/small"}]
     assert answer["default"] == "local/small", "the server's own facts"
-    await client.run_turn("hi", lambda event: None)
+    await client.run_message("hi", lambda event: None)
     assert sent(transport, "send_message")[-1]["model"] == "local/small"
 
 
@@ -286,7 +286,7 @@ async def test_a_refused_switch_is_not_adopted(monkeypatch) -> None:
     with pytest.raises(ToolError):
         await client.switch_model("local/nope")
 
-    await client.run_turn("hi", lambda event: None)
+    await client.run_message("hi", lambda event: None)
     assert sent(transport, "send_message")[-1]["model"] == "local/big"
 
 
@@ -339,7 +339,7 @@ async def test_a_failed_turn_keeps_the_connection(monkeypatch) -> None:
     monkeypatch.setattr(transport, "call_tool", explode)
 
     with pytest.raises(ToolError, match="API key"):
-        await client.run_turn("hi", lambda event: None)
+        await client.run_message("hi", lambda event: None)
     assert client.conversation_id == ("jack", "")
 
 
@@ -369,7 +369,7 @@ async def test_an_answer_without_text_is_refused_rather_than_drawn_empty(
     await client.connect()
 
     with pytest.raises(ConnectionError) as raised:
-        await client.run_turn("hi", lambda event: None)
+        await client.run_message("hi", lambda event: None)
 
     assert "fake/model" in str(raised.value), "the answer is quoted, not summarised"
     assert client.connected, "the server answered; the connection stays"
@@ -397,38 +397,38 @@ async def test_an_answer_without_a_bool_injected_is_refused(monkeypatch) -> None
     await client.connect()
 
     with pytest.raises(ConnectionError) as raised:
-        await client.run_turn("hi", lambda event: None)
+        await client.run_message("hi", lambda event: None)
 
     assert "injected" in str(raised.value), "the answer is quoted"
     assert client.connected, "the server answered; the connection stays"
 
 
 @pytest.mark.asyncio
-async def test_a_transcript_without_turns_is_not_an_empty_history(monkeypatch) -> None:
+async def test_a_transcript_without_messages_is_not_an_empty_history(monkeypatch) -> None:
     """A blank history and a conversation that never ran are different answers.
 
-    A name with no history is answered with a real, empty `turns`; a reply whose
-    `turns` cannot be read is damage, and reading it as `[]` left the window
-    blank with `_restore` marked done for the rest of the session.  It raises
-    instead, so the retry path runs (SDD Appendix C: a failure is not a
+    A name with no history is answered with a real, empty `messages`; a reply
+    whose `messages` cannot be read is damage, and reading it as `[]` left the
+    window blank with `_restore` marked done for the rest of the session.  It
+    raises instead, so the retry path runs (SDD Appendix C: a failure is not a
     verdict).
     """
     transport = FakeTransport()
     install(monkeypatch, transport)
 
-    async def no_turns(name, arguments, **kwargs):
+    async def no_messages(name, arguments, **kwargs):
         if name == "transcript":
-            return SimpleNamespace(data={"messages": []})
+            return SimpleNamespace(data={"plan": []})
         return await FakeTransport.call_tool(transport, name, arguments, **kwargs)
 
-    monkeypatch.setattr(transport, "call_tool", no_turns)
+    monkeypatch.setattr(transport, "call_tool", no_messages)
     client = MCPAgentClient("http://test/mcp", agent="jack")
     await client.connect()
 
     with pytest.raises(ConnectionError) as raised:
         await client.transcript()
 
-    assert "messages" in str(raised.value), "the answer is quoted, not summarised"
+    assert "message list" in str(raised.value), "the answer is quoted, not summarised"
     assert client.connected, "the server answered; the connection stays"
 
 
@@ -446,7 +446,7 @@ async def test_a_transcript_carries_the_plan_with_the_turns(monkeypatch) -> None
         if name == "transcript":
             return SimpleNamespace(
                 data={
-                    "turns": [],
+                    "messages": [],
                     "plan": [{"text": "read the config", "status": "active"}],
                 }
             )
@@ -458,7 +458,7 @@ async def test_a_transcript_carries_the_plan_with_the_turns(monkeypatch) -> None
 
     conversation = await client.transcript()
 
-    assert conversation.turns == []
+    assert conversation.messages == []
     assert conversation.plan == [{"text": "read the config", "status": "active"}]
 
 
@@ -470,7 +470,7 @@ async def test_a_transcript_without_a_plan_is_not_an_empty_plan(monkeypatch) -> 
 
     async def no_plan(name, arguments, **kwargs):
         if name == "transcript":
-            return SimpleNamespace(data={"turns": []})
+            return SimpleNamespace(data={"messages": []})
         return await FakeTransport.call_tool(transport, name, arguments, **kwargs)
 
     monkeypatch.setattr(transport, "call_tool", no_plan)
@@ -494,7 +494,7 @@ async def test_a_plan_the_build_would_not_have_written_is_refused(monkeypatch) -
         if name == "transcript":
             return SimpleNamespace(
                 data={
-                    "turns": [],
+                    "messages": [],
                     "plan": [{"text": "one", "status": "doing"}],
                 }
             )
@@ -536,7 +536,7 @@ async def test_an_unreadable_switch_answer_is_not_a_successful_switch(
     with pytest.raises(ConnectionError):
         await client.switch_model("local/small")
 
-    await client.run_turn("hi", lambda event: None)
+    await client.run_message("hi", lambda event: None)
     assert sent(transport, "send_message")[-1]["model"] == "local/big", (
         "a ref was adopted from an answer nobody could read"
     )
@@ -723,7 +723,7 @@ async def test_a_named_server_is_accepted_without_listing_tools(monkeypatch) -> 
     client = MCPAgentClient("http://test/mcp")
 
     await client.connect()
-    await client.run_turn("hi", lambda event: None)
+    await client.run_message("hi", lambda event: None)
     assert sent(transport, "send_message")[0]["prompt"] == "hi"
 
 
@@ -817,7 +817,7 @@ async def test_watching_names_the_conversation_and_asks_for_the_stream(
     install(monkeypatch, transport)
     transport.watch_items = [
         encode_watch(Snapshot([])),
-        encode_watch(TurnStarted("hello", "subagent:jack")),
+        encode_watch(RunStarted("hello", "subagent:jack")),
     ]
     client = MCPAgentClient("http://test/mcp", agent="jack", subagent="scout")
     seen: list[Any] = []
@@ -833,7 +833,7 @@ async def test_watching_names_the_conversation_and_asks_for_the_stream(
     assert options["timeout"] is None
     assert seen == [
         Snapshot([]),
-        TurnStarted("hello", "subagent:jack"),
+        RunStarted("hello", "subagent:jack"),
     ]
 
 
@@ -922,7 +922,7 @@ async def test_a_line_that_is_not_a_handover_is_dropped(monkeypatch) -> None:
     """The stream is somebody else's too, in principle.
 
     A notification this build has no word for is a line not shown rather than a
-    window that dies on it — `slife.libs.turn.events.decode`'s rule, for its reason.
+    window that dies on it — `slife.libs.agent.events.decode`'s rule, for its reason.
     """
     transport = FakeWindowTransport()
     install(monkeypatch, transport)

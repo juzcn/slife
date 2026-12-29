@@ -18,7 +18,7 @@ moment it exists, with no runtime change.  There are two ways to reach one:
   `stream_chat` on a model backend, any plugin's own tools.  Nothing checks that
   the pair is "a capability"; the server answers whether it has the tool.
 * :func:`call_tool` — the **hub's** catalogue, by the name the model calls
-  (`turn_read`, `serper__search`, another `job__…`).  It is a convenience
+  (`message_read`, `serper__search`, another `job__…`).  It is a convenience
   over the hub's `call_tool`, and it is the path for every external MCP/REST
   tool.
 
@@ -271,7 +271,7 @@ async def call_tool(
     """Call one tool in the hub's catalogue, by the name the model calls it.
 
     This is the composed surface: everything the model may use — a plugin's own
-    tool (`turn_read`, `note_search`), an external `{server}__{tool}`, another
+    tool (`message_read`, `note_search`), an external `{server}__{tool}`, another
     `job__<name>` — and the hub route is the same one a model's call takes.  Use
     it for tools; use :func:`call` for a server's internal surface.
 

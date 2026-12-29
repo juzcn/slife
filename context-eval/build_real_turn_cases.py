@@ -15,7 +15,7 @@ from pathlib import Path
 from ruamel.yaml import YAML
 
 ROOT = Path(__file__).resolve().parents[1]
-DB = ROOT / "agents" / "slife" / "turns.db"
+DB = ROOT / "agents" / "slife" / "messages.db"
 OUT_YAML = ROOT / "context-eval" / "real-turns-cases.yaml"
 OUT_PROVENANCE = ROOT / "context-eval" / "real-turns-provenance.json"
 
@@ -150,34 +150,36 @@ def clean(text: str, limit: int) -> str:
 
 
 def load_turns(ids: set[int]) -> dict[int, dict]:
+    """Runs numbered 1..N from the message store: opening user text, answer text."""
     con = sqlite3.connect(DB)
     con.row_factory = sqlite3.Row
-    marks = ",".join("?" for _ in sorted(ids))
     rows = con.execute(
-        f"select rowid, messages, created_at, token_count from turn where rowid in ({marks})",
-        sorted(ids),
+        "select rowid, message, kind, created_at from message order by rowid"
     ).fetchall()
-    out: dict[int, dict] = {}
+    runs: list[dict] = []
+    current: dict | None = None
     for row in rows:
-        messages = json.loads(row["messages"])
-        users = [
-            text_of(m)
-            for m in messages
-            if m.get("role") == "user" and text_of(m).strip()
-        ]
-        assistants = [
-            text_of(m)
-            for m in messages
-            if m.get("role") == "assistant" and text_of(m).strip()
-        ]
-        if not users or not assistants:
+        try:
+            message = json.loads(row["message"])
+        except (TypeError, ValueError):
             continue
-        out[int(row["rowid"])] = {
-            "turn_id": int(row["rowid"]),
-            "created_at": row["created_at"],
-            "user": users[0],
-            "assistant": assistants[-1],
-        }
+        kind = str(row["kind"] or "")
+        text = text_of(message)
+        if kind == "user" and message.get("role") == "tool":
+            if current is None or current["answer"] is not None:
+                current = {
+                    "turn_id": len(runs) + 1,
+                    "created_at": str(row["created_at"] or ""),
+                    "user": text,
+                    "assistant": None,
+                }
+                runs.append(current)
+        elif kind == "answer" and current is not None and text.strip():
+            current["assistant"] = text
+    out: dict[int, dict] = {}
+    for record in runs:
+        if record["turn_id"] in ids and record["user"].strip() and record["assistant"]:
+            out[record["turn_id"]] = record
     return out
 
 
@@ -202,7 +204,7 @@ def main() -> None:
                 continue
             assistant = record["assistant"]
             if not assistant.strip() or assistant.lstrip().startswith(
-                "[TURN-INTERRUPTED"
+                "[RUN-INTERRUPTED"
             ):
                 continue
             is_target = turn_id == spec["target"]
@@ -224,7 +226,7 @@ def main() -> None:
             "id": spec["id"],
             "history": history,
             "context": [],
-            "turns": [task],
+            "messages": [task],
             "expect": spec["expect"],
             "relevant": [target_index],
             "tags": spec["tags"],

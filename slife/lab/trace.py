@@ -2,7 +2,7 @@
 
 **Research data, kept apart from the record.**  The trace lives under the home's
 `runtime/` (a checkout's `.gitignore` already keeps that out of the tree), never
-in `turns.db`: deleting a conversation's store must not delete the observations
+in `messages.db`: deleting a conversation's store must not delete the observations
 made about it, and the trace's schema is free to change without touching a
 schema the delivered system owns.
 
@@ -10,10 +10,10 @@ schema the delivered system owns.
 `trace.enabled: true`** — off in the shipped file, so an installed home writes
 nothing until somebody asks.  A line carries what the rebuild had and what it
 did — the conversation and its prompt window, the decision's `keep`/`recall`,
-the ranked candidates with their similarity and rerank scores, each turn's
+the ranked candidates with their similarity and rerank scores, each run's
 estimated cost, the budget arithmetic, the recall's kept/over-budget ids, the
 screen's outcome, the final selection, and the rendered estimate.  That is
-enough to answer what happened in a live turn and enough to replay the
+enough to answer what happened in a live run and enough to replay the
 mechanical policy offline (`slife.lab.replay`) without asking a model or the
 embedder again.
 """
@@ -28,7 +28,7 @@ from typing import Any
 from slife.libs.store.db import safe_agent_name
 
 #: The event shape this build writes.  A reader refuses a line it does not know.
-TRACE_VERSION = 1
+TRACE_VERSION = 2
 
 
 def event_key(event: Mapping[str, Any]) -> str:
@@ -78,14 +78,7 @@ def trace_files(path: Path) -> list[Path]:
 
 
 def rendered_tokens(event: Mapping[str, Any]) -> int:
-    """One event's rendered context estimate, whichever kind wrote it.
-
-    `dual_granularity` records `rendered.tokens` beside its per-turn costs;
-    `message_granularity` records the same estimate as `tokens`.
-    """
-    rendered = event.get("rendered")
-    if isinstance(rendered, Mapping):
-        return int(rendered.get("tokens") or 0)
+    """One event's rendered context estimate."""
     return int(event.get("tokens") or 0)
 
 

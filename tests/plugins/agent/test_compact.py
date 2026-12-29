@@ -21,6 +21,7 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 
+from slife.libs.agent.messages import ToolCall
 from slife.libs.harness.dumps import text_size
 from slife.libs.host.config import (
     DEFAULT_AGENT,
@@ -29,7 +30,6 @@ from slife.libs.host.config import (
 )
 from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
 from slife.libs.model.base import StreamChatResult
-from slife.libs.turn.messages import ToolCall
 from slife.plugins.agent.server import build_server
 from slife.plugins.context.server import build_server as build_context
 from slife.plugins.toolhub.server import build_server as build_hub
@@ -120,11 +120,19 @@ def answered(text: str) -> ScriptedTurn:
 
 
 def stored_messages(agent: str = DEFAULT_AGENT) -> list[dict]:
-    return json.loads(
-        sqlite3.connect(agent_dir(agent) / "turns.db")
-        .execute("SELECT messages FROM turn")
-        .fetchone()[0]
-    )
+    con = sqlite3.connect(agent_dir(agent) / "messages.db")
+    rows = con.execute("SELECT message FROM message ORDER BY rowid").fetchall()
+    con.close()
+    return [json.loads(row[0]) for row in rows]
+
+
+def tool_results(agent: str = DEFAULT_AGENT, call_id: str = "c1") -> list[dict]:
+    """The tool messages answering *call_id*, in order."""
+    return [
+        message
+        for message in stored_messages(agent)
+        if message.get("role") == "tool" and message.get("tool_call_id") == call_id
+    ]
 
 
 async def turn(
@@ -134,28 +142,24 @@ async def turn(
     *,
     path: str | None = None,
 ) -> None:
-    """One turn over the in-memory transport, with a cabinet that is a server."""
+    """One run over the in-memory transport, with a cabinet that is a server."""
     async with (
-        Client(
-            build_hub(
-                cfg,
-                transports=plugin_transports(
-                    cfg, {"fake": lambda settings: upstream_server()}
-                ),
-                embedder=StubEmbedder(),
-            )
-        ) as hub_client,
         Client(
             build_context(cfg, embedder=StubEmbedder(), ask=keep_the_context)
         ) as context_client,
         Client(cabinet_stub(kept, path=path)) as cabinet_client,
     ):
-        # **The hub's own start-up is waited for, because its bounds are not
-        # promises.**  A source still connecting while the catalogue is being
-        # written is the "not in the catalogue yet" answer, and a loaded runner
-        # can exceed the wait an ask gives it — so the turn below waits for the
-        # whole catalogue rather than for a fast machine.
-        await wait_until_settled(hub_client)
+        # **The hub's agent transport is this server itself**: the harness
+        # tools the loop writes pairs with (`_check_new_input`,
+        # `_check_new_answer`, the policy tools) are served there, and the hub
+        # learns their rows from it.
+        holder: dict[str, object] = {}
+        transports = plugin_transports(
+            cfg, {"fake": lambda settings: upstream_server()}
+        )
+        transports["agent"] = lambda _settings: holder["agent"]
+        hub_server = build_hub(cfg, transports=transports, embedder=StubEmbedder())
+        hub_client = Client(hub_server)
         server = build_server(
             cfg,
             backend=backend,
@@ -163,11 +167,16 @@ async def turn(
             hub_client=hub_client,
             cabinet_client=cabinet_client,
         )
-        async with Client(server) as client:
-            await client.call_tool(
-                "send_message",
-                {"agent": DEFAULT_AGENT, "prompt": "look something up"},
-            )
+        holder["agent"] = server
+        async with hub_client:
+            # **The hub's own start-up is waited for, because its bounds are not
+            # promises.**
+            await wait_until_settled(hub_client)
+            async with Client(server) as client:
+                await client.call_tool(
+                    "send_message",
+                    {"agent": DEFAULT_AGENT, "prompt": "look something up"},
+                )
 
 
 @pytest.mark.asyncio
@@ -193,9 +202,7 @@ async def test_a_result_past_the_window_becomes_a_head_and_a_file(
     where = "agents/jack/cabinet/dumps/c1.md"
     await turn(cfg, backend, kept, path=where)
 
-    results = [
-        message for message in stored_messages() if message.get("role") == "tool"
-    ]
+    results = tool_results()
     assert kept["c1"] == HUGE, "the whole of it was kept, keyed by the call"
     window = results[-1]["content"]
     assert window.startswith("[DUMP:")
@@ -233,9 +240,7 @@ async def test_the_head_tail_policy_keeps_both_ends_and_still_dumps_the_whole(
     where = "agents/jack/cabinet/dumps/c1.md"
     await turn(cfg, backend, kept, path=where)
 
-    results = [
-        message for message in stored_messages() if message.get("role") == "tool"
-    ]
+    results = tool_results()
     assert kept["c1"] == HUGE, "the whole output is still dumped"
     window = results[-1]["content"]
     assert window.startswith("[DUMP:")
@@ -272,16 +277,14 @@ async def test_a_result_inside_the_window_is_left_alone(tmp_path, monkeypatch) -
 
     await turn(cfg, backend, kept)
 
-    results = [
-        message for message in stored_messages() if message.get("role") == "tool"
-    ]
+    results = tool_results()
     assert results[-1]["content"] == "short", "as it came"
     assert kept == {}, "nothing was kept, and no model was asked"
     assert len(backend.calls) == 2, "the turn's two calls and no third"
 
 
 @pytest.mark.asyncio
-async def test_a_dump_that_cannot_be_kept_fails_the_turn(tmp_path, monkeypatch) -> None:
+async def test_a_dump_that_cannot_be_kept_fails_the_run(tmp_path, monkeypatch) -> None:
     """**No fallback for a step that must succeed**, and this is that line.
 
     A conversation carrying a marker whose file is not there has given up the
@@ -297,16 +300,12 @@ async def test_a_dump_that_cannot_be_kept_fails_the_turn(tmp_path, monkeypatch) 
     async def dump_save(call: str, output: str, tool: str = "") -> dict:
         raise ValueError("the cabinet is not answering")
 
+    holder: dict[str, object] = {}
+    transports = plugin_transports(cfg, {"fake": lambda settings: upstream_server()})
+    transports["agent"] = lambda _settings: holder["agent"]
+    hub_server = build_hub(cfg, transports=transports, embedder=StubEmbedder())
+    hub_client = Client(hub_server)
     async with (
-        Client(
-            build_hub(
-                cfg,
-                transports=plugin_transports(
-                    cfg, {"fake": lambda settings: upstream_server()}
-                ),
-                embedder=StubEmbedder(),
-            )
-        ) as hub_client,
         Client(
             build_context(cfg, embedder=StubEmbedder(), ask=keep_the_context)
         ) as context_client,
@@ -319,16 +318,18 @@ async def test_a_dump_that_cannot_be_kept_fails_the_turn(tmp_path, monkeypatch) 
             hub_client=hub_client,
             cabinet_client=cabinet_client,
         )
-        with pytest.raises(ToolError, match="the cabinet is not answering"):
-            async with Client(server) as client:
-                await client.call_tool(
-                    "send_message",
-                    {"agent": DEFAULT_AGENT, "prompt": "look something up"},
-                )
+        holder["agent"] = server
+        async with hub_client:
+            with pytest.raises(ToolError, match="the cabinet is not answering"):
+                async with Client(server) as client:
+                    await client.call_tool(
+                        "send_message",
+                        {"agent": DEFAULT_AGENT, "prompt": "look something up"},
+                    )
 
 
 @pytest.mark.asyncio
-async def test_a_dump_answer_without_a_path_fails_the_turn(
+async def test_a_dump_answer_without_a_path_fails_the_run(
     tmp_path, monkeypatch
 ) -> None:
     """**An answer of the wrong shape is a harness failure.**
@@ -346,16 +347,12 @@ async def test_a_dump_answer_without_a_path_fails_the_turn(
     async def dump_save(call: str, output: str, tool: str = "") -> dict:
         return {"kept": call}
 
+    holder: dict[str, object] = {}
+    transports = plugin_transports(cfg, {"fake": lambda settings: upstream_server()})
+    transports["agent"] = lambda _settings: holder["agent"]
+    hub_server = build_hub(cfg, transports=transports, embedder=StubEmbedder())
+    hub_client = Client(hub_server)
     async with (
-        Client(
-            build_hub(
-                cfg,
-                transports=plugin_transports(
-                    cfg, {"fake": lambda settings: upstream_server()}
-                ),
-                embedder=StubEmbedder(),
-            )
-        ) as hub_client,
         Client(
             build_context(cfg, embedder=StubEmbedder(), ask=keep_the_context)
         ) as context_client,
@@ -368,12 +365,14 @@ async def test_a_dump_answer_without_a_path_fails_the_turn(
             hub_client=hub_client,
             cabinet_client=cabinet_client,
         )
-        with pytest.raises(ToolError, match="dump's path and size"):
-            async with Client(server) as client:
-                await client.call_tool(
-                    "send_message",
-                    {"agent": DEFAULT_AGENT, "prompt": "look something up"},
-                )
+        holder["agent"] = server
+        async with hub_client:
+            with pytest.raises(ToolError, match="dump's path and size"):
+                async with Client(server) as client:
+                    await client.call_tool(
+                        "send_message",
+                        {"agent": DEFAULT_AGENT, "prompt": "look something up"},
+                    )
 
 
 @pytest.mark.asyncio
@@ -396,12 +395,12 @@ async def test_the_cabinet_is_closed_and_forgotten_with_the_session(
     Two sessions, one oversized result each: the cabinet is opened twice, and
     the one the first session opened is closed on the way out.
     """
+    from slife.libs.agent import runtime as runtime_module
     from slife.libs.host.config import (
         CABINET_SERVER_NAME,
         CONTEXT_SERVER_NAME,
         TOOLHUB_SERVER_NAME,
     )
-    from slife.libs.turn import runtime as runtime_module
 
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
     cfg = config_over(WINDOW)
@@ -412,6 +411,7 @@ async def test_the_cabinet_is_closed_and_forgotten_with_the_session(
     cabinets: list[Client] = []
     closed: list[Client] = []
     real_close = runtime_module.close_server
+    holder: dict[str, object] = {}
 
     async def open_ours(_url, **kwargs):
         """The server's own lazily-opened peers, in memory and by name."""
@@ -424,14 +424,12 @@ async def test_the_cabinet_is_closed_and_forgotten_with_the_session(
             )
         else:
             assert name == TOOLHUB_SERVER_NAME
+            transports = plugin_transports(
+                cfg, {"fake": lambda settings: upstream_server()}
+            )
+            transports["agent"] = lambda _settings: holder["agent"]
             client = Client(
-                build_hub(
-                    cfg,
-                    transports=plugin_transports(
-                        cfg, {"fake": lambda settings: upstream_server()}
-                    ),
-                    embedder=StubEmbedder(),
-                )
+                build_hub(cfg, transports=transports, embedder=StubEmbedder())
             )
         await client.__aenter__()
         if name == CABINET_SERVER_NAME:
@@ -447,6 +445,7 @@ async def test_the_cabinet_is_closed_and_forgotten_with_the_session(
     monkeypatch.setattr(runtime_module, "open_server", open_ours)
     monkeypatch.setattr(runtime_module, "close_server", close_ours)
     server = build_server(cfg, backend=backend)
+    holder["agent"] = server
 
     # **A session each**, which is what makes the second one a fresh start: the
     # lifespan runs once per client session over the in-memory transport, and
@@ -461,8 +460,10 @@ async def test_the_cabinet_is_closed_and_forgotten_with_the_session(
     assert len(cabinets) == 2, "a session was handed a cabinet that was closed"
     assert all(one in closed for one in cabinets), "the cabinet was never closed"
     results = [
-        message for message in stored_messages() if message.get("role") == "tool"
+        message for message in stored_messages()
+        if message.get("role") == "tool" and isinstance(message.get("content"), str)
+        and message["content"].startswith("[DUMP:")
     ]
-    assert results[-1]["content"].startswith("[DUMP:"), (
+    assert results and results[-1]["content"].startswith("[DUMP:"), (
         "both sessions ran their oversized result through a live cabinet"
     )

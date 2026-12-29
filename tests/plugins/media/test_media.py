@@ -1074,7 +1074,7 @@ async def test_an_audio_format_the_adapter_does_not_know_is_refused(tmp_path) ->
 
 @pytest.mark.asyncio
 async def test_an_image_format_the_adapter_does_not_know_is_refused(tmp_path) -> None:
-    """The same rule `slife.libs.turn.attachments` follows for the same question.
+    """The same rule `slife.libs.agent.attachments` follows for the same question.
 
     That module used to guess `image/png` for an unknown suffix while this one
     refused it — two routes to a provider disagreeing about one thing.  Both

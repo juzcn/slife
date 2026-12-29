@@ -172,12 +172,12 @@ async def test_call_tool_goes_through_the_hub_under_the_jobs_identity(
     peers: FakeClient,
 ) -> None:
     with job.running(context()):
-        result = await job.call_tool("turn_read", {"turn": 3})
+        result = await job.call_tool("message_read", {"turn": 3})
 
     assert result == job.ToolResult(ok=True, text="hub answer")
     ((name, arguments, meta),) = peers.calls
     assert name == "call_tool"
-    assert arguments == {"name": "turn_read", "arguments": {"turn": 3}}
+    assert arguments == {"name": "message_read", "arguments": {"turn": 3}}
     assert meta["slife/client"]["agent"] == "jack"
     assert peers.opened[0][1] == "slife-toolhub"
 
@@ -244,6 +244,6 @@ async def test_servers_is_read_from_the_config_table(peers: FakeClient) -> None:
 @pytest.mark.asyncio
 async def test_a_handle_outside_a_run_says_so() -> None:
     with pytest.raises(RuntimeError, match="only work while"):
-        await job.call_tool("turn_read")
+        await job.call_tool("message_read")
     with pytest.raises(RuntimeError, match="only work while"):
         job.servers()

@@ -22,7 +22,7 @@ directly from a module that had no such guard.
 The second is about a dependency rather than a directory, and it is here for the
 same reason: the token estimator will fetch a few megabytes of vocabulary over
 the network the first time it is asked for one, and a suite that claims to need
-no network must not acquire one because a test happened to size a turn.  Its
+no network must not acquire one because a test happened to size a run.  Its
 docstring below says what it pins and how a test opts back in.
 
 The third is **the same gun as the first, pointed at the addresses**.  The two
@@ -42,7 +42,7 @@ import pytest
 
 from slife.libs.host import secrets
 from slife.libs.host.paths import MACHINE_ENV_VAR
-from slife.libs.turn import tokens
+from slife.libs.agent import tokens
 
 #: Every module that dials one of *our* servers, and the names it does it
 #: through.  Named as strings because importing the plugin stack — `fastmcp`,
@@ -59,15 +59,15 @@ from slife.libs.turn import tokens
 #:     `agents/tools.db` exist.  The second writes a file, but the file it makes
 #:     is *a home's*, so a test that reached a live hub would build a live
 #:     directory's catalogue out of a `tmp_path` config — and would leave a real
-#:     `tools.db` behind for the next run to find.  `test_a_turn_over_the_real_stack`
+#:     `tools.db` behind for the next run to find.  `test_a_run_over_the_real_stack`
 #:     asks for this one back (`real_dialer`): the servers its launcher probes
 #:     are its own, started on ports it picked.
-#:   * `turn.runtime` — the hub, the context store and the model for a turn,
+#:   * `agent.runtime` — the hub, the context store and the model for a run,
 #:     for the agent server and the agent-task server alike.  A forgotten
 #:     `backend=` or client is a live, paid call.
 #:   * `schedule_server` — the agent-task plugin it dispatches a run to.
 #:   * `agent.core` / `agent.membership` — the cabinet and the subagent
-#:     network, the peers a turn of the agent's own reaches directly; the leak
+#:     network, the peers a run of the agent's own reaches directly; the leak
 #:     that would *write* to a developer's real conversation goes through the
 #:     runtime.
 #:   * `context_server` — the model its decision needs to choose a context.
@@ -82,7 +82,7 @@ from slife.libs.turn import tokens
 _DIALERS: dict[str, tuple[str, ...]] = {
     "slife.libs.harness.handover": ("open_server",),
     "slife.libs.host.launcher": ("open_server",),
-    "slife.libs.turn.runtime": ("open_server", "open_backend"),
+    "slife.libs.agent.runtime": ("open_server", "open_backend"),
     "slife.plugins.schedule.server": ("open_server",),
     "slife.plugins.agent.server": ("open_server",),
     "slife.plugins.agent.core": ("open_server",),
@@ -91,9 +91,9 @@ _DIALERS: dict[str, tuple[str, ...]] = {
     "slife.plugins.wechat.server": ("open_server",),
     "slife.clients.model": ("open_server",),
     "slife.clients.embedder": ("open_server",),
-    # The a2a plugin, which dials for one thing only: a subagent's turn.  A
-    # subagent has no window, so a message to it is run as a turn on the agent
-    # server (`slife.plugins.a2a.server.run_turn`) — a live, paid model call
+    # The a2a plugin, which dials for one thing only: a subagent's run.  A
+    # subagent has no window, so a message to it is run on the agent server
+    # (`slife.plugins.a2a.server.message_subagent`) — a live, paid model call
     # from a test that forgot `agent_client=`, which is exactly the leak this
     # list exists to make loud.
     "slife.plugins.a2a.server": ("open_server",),
@@ -117,11 +117,11 @@ def no_live_stack(monkeypatch: pytest.MonkeyPatch) -> None:
 
     That is not hypothetical.  It is what a full run of this suite did to a
     running `jack`: a `daily` schedule set in `test_schedule.py` came due against
-    the real clock and was handed to the real window, which ran a turn asking
+    the real clock and was handed to the real window, which ran a run asking
     about a task its own ledger has never held — and every `test_agent_task.py`
     answer whose test passed no `window=` arrived in the same conversation, one
     per test, each one naming a task in a registry only the test process has.
-    The model on the other end spent a turn on each, correctly reporting that
+    The model on the other end spent a run on each, correctly reporting that
     none of it was its own.
 
     **`open_server` is the seam because every one of those dials goes through
@@ -271,12 +271,12 @@ class _FakeEncoding:
 def no_tokenizer_download(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the suite off the real vocabulary: no parse per worker.
 
-    `slife.libs.turn.tokens` sizes a conversation with `tiktoken`'s `o200k_base`
+    `slife.libs.agent.tokens` sizes a conversation with `tiktoken`'s `o200k_base`
     when it can read the bundled vocabulary, and reading it is a few megabytes
     parsed per *process* — under `-n auto`, once per worker, for a question most
     tests never ask.  The resolver is pinned to a deterministic fake with the
-    old script measure's numbers, so every test that sizes a turn stays on the
-    numbers it was written against.  `tests/libs/turn/test_tokens.py` puts the
+    old script measure's numbers, so every test that sizes a run stays on the
+    numbers it was written against.  `tests/libs/agent/test_tokens.py` puts the
     real one back by asking for the `real_tokenizer` fixture, and the bundle is
     part of the package, so that fixture does not reach the network either.
     """
@@ -290,7 +290,7 @@ def english_window() -> None:
     `slife.libs.harness.i18n` resolves the language from the OS at import, and a
     contributor's Chinese Windows answers `zh` — which would flip every string
     the TUI draws and turn the suite's English assertions (`"Arguments"`,
-    `"restored 3 turns"`, `"running"`, `"Switched to "` …) red for a reason that
+    `"restored 3 messages"`, `"running"`, `"Switched to "` …) red for a reason that
     has nothing to do with the change being tested.  Pinning here keeps those
     assertions about the code, and it is autouse because the tests it protects
     are the ones that never mention a language: a widget test asserting on a
@@ -310,7 +310,7 @@ def tokenizer_resolver():
     """The real vocabulary resolver, for a test that wants to drive the load itself.
 
     Handed out rather than patched back in place, because what such a test wants
-    is usually to decide *how* the load goes — `tests/libs/turn/test_tokens.py`
+    is usually to decide *how* the load goes — `tests/libs/agent/test_tokens.py`
     makes it raise,
     to check that a failure is paid for once rather than once per message.
     """

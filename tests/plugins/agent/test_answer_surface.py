@@ -1,7 +1,7 @@
 """`answer_surface`: the call that resolves a blocking surface's future.
 
 The method is the server's half of the handshake — the window's answer arrives
-as a management call, not on the turn's one-way progress stream — so these are
+as a management call, not on the run's one-way progress stream — so these are
 the three outcomes that handshake promises: taken, a cancellation, and a race
 that is reported rather than raised.
 """

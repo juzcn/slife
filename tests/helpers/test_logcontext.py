@@ -34,7 +34,7 @@ def test_a_trace_names_the_conversation_and_resets() -> None:
 
 
 def test_a_call_that_names_nobody_leaves_the_trace_alone() -> None:
-    """A tool about the machine keeps the conversation of the turn that asked."""
+    """A tool about the machine keeps the conversation of the run that asked."""
     with logcontext.tracing("jack"):
         with logcontext.tracing(""):
             assert logcontext.current() == "jack"
@@ -54,53 +54,47 @@ def test_the_filter_marks_only_the_records_inside_a_call() -> None:
     assert inside.slife_trace == " [jack/echo]"
 
 
-def test_the_filter_prints_the_turn_beside_the_conversation() -> None:
-    """The one value every process's lines for one turn share.
-
-    The conversation is not enough: two turns of one conversation run in
-    different processes (an agent and its task), and two homes' `jack` are one
-    name.  The token is what a reader greps to read one turn across the daemon
-    logs.
-    """
+def test_the_filter_prints_the_run_beside_the_conversation() -> None:
+    """The one value every process's lines for one run share."""
 
     def record() -> logging.LogRecord:
         return logging.LogRecord("x", logging.INFO, __file__, 1, "hello", None, None)
 
-    with logcontext.tracing("jack", "echo"), logcontext.turning("t0k"):
+    with logcontext.tracing("jack", "echo"), logcontext.running("t0k"):
         named = record()
         logcontext.TraceFilter().filter(named)
-    assert named.slife_trace == " [jack/echo turn=t0k]"
+    assert named.slife_trace == " [jack/echo run=t0k]"
 
-    with logcontext.turning("t0k"):
+    with logcontext.running("t0k"):
         alone = record()
         logcontext.TraceFilter().filter(alone)
-    assert alone.slife_trace == " [turn=t0k]", (
-        "a call may carry a turn without naming a conversation"
+    assert alone.slife_trace == " [run=t0k]", (
+        "a call may carry a run without naming a conversation"
     )
 
 
-def test_an_empty_turn_leaves_the_callers_turn_alone() -> None:
-    """A call that names no turn keeps the one its caller is running."""
-    with logcontext.turning("outer"):
-        with logcontext.turning(""):
-            assert logcontext.current_turn() == "outer"
-        assert logcontext.current_turn() == "outer"
-    assert logcontext.current_turn() == ""
+def test_an_empty_run_leaves_the_callers_run_alone() -> None:
+    """A call that names no run keeps the one its caller is executing."""
+    with logcontext.running("outer"):
+        with logcontext.running(""):
+            assert logcontext.current_run() == "outer"
+        assert logcontext.current_run() == "outer"
+    assert logcontext.current_run() == ""
 
 
-def test_begin_turn_mints_a_token_and_end_turn_restores_the_previous_one() -> None:
-    """The pair form, for a turn whose scope crosses a lock boundary."""
-    with logcontext.turning("outer"):
-        token, handle = logcontext.begin_turn()
+def test_begin_run_mints_a_token_and_end_run_restores_the_previous_one() -> None:
+    """The pair form, for a run whose scope crosses an await boundary."""
+    with logcontext.running("outer"):
+        token, handle = logcontext.begin_run()
         assert token
-        assert logcontext.current_turn() == token
-        logcontext.end_turn(handle)
-        assert logcontext.current_turn() == "outer"
-    assert logcontext.current_turn() == ""
+        assert logcontext.current_run() == token
+        logcontext.end_run(handle)
+        assert logcontext.current_run() == "outer"
+    assert logcontext.current_run() == ""
 
 
-def test_every_turn_gets_its_own_token() -> None:
-    assert logcontext.new_turn() != logcontext.new_turn()
+def test_every_run_gets_its_own_token() -> None:
+    assert logcontext.new_run() != logcontext.new_run()
 
 
 @pytest.mark.asyncio
@@ -130,3 +124,19 @@ async def test_a_tool_call_reads_the_conversation_from_its_arguments() -> None:
 
     assert named.data == "jack/echo"
     assert plain.data == ""
+
+
+@pytest.mark.asyncio
+async def test_a_run_token_travels_on_the_call_meta() -> None:
+    """The ambient run is on every hop, so the far end prints the same value."""
+    server = house_server("run-test")
+
+    @server.tool
+    async def seen(agent: str = "") -> str:
+        """Say which run the logger would name."""
+        return logcontext.current_run()
+
+    async with Client(server) as client:
+        with logcontext.running("r0un"):
+            answer = await client.call_tool("seen", {"agent": "jack"})
+    assert answer.data == "r0un"

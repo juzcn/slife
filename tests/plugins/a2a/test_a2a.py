@@ -1405,7 +1405,7 @@ async def drain_until_idle(
     """Run the writer until it has delivered everything queued.
 
     The real `_drain`, on the real roads out of it — `hand_over` for an agent's
-    conversation and `run_turn` for a member's — started, given a moment to
+    conversation and `run_message` for a member's — started, given a moment to
     finish, and cancelled the way the lifespan cancels it.  The two peers are
     injected separately because which one a delivery takes is what these tests
     are about.
@@ -4034,7 +4034,7 @@ async def test_a_cancel_reads_the_owner_off_the_row_when_the_send_is_gone(
 #  for the mesh: what puts it on the network is the maker's next message, which
 #  cannot be delivered to a name nobody is listening for.  These are the three
 #  halves of that — the place (`place_for`), the road a message to it takes
-#  (`run_turn`), and the roster a maker reads (`peer_agent_list`) — and the one
+#  (`run_message`), and the roster a maker reads (`peer_agent_list`) — and the one
 #  thing deliberately absent is the wire itself: a real broker is what
 #  `test_a_window_that_goes_away_takes_the_agent_off_the_mesh` needs, and what
 #  these replace with a mesh whose `connect` is a recorder.
@@ -4047,7 +4047,7 @@ class AgentServer:
     One tool, because a turn is one tool on that server (`send_message`), and
     what a member's delivery has to be right about is *which conversation* it
     asked for and what it said.  The answer is not relayed anywhere
-    (`run_turn`), so nothing here needs to be more than an answer.
+    (`run_message`), so nothing here needs to be more than an answer.
     """
 
     client: Client | None = None
@@ -4108,7 +4108,7 @@ async def test_a_turn_answer_this_build_cannot_read_is_a_failure(answer: Any) ->
 
     async with Client(mcp) as client:
         with pytest.raises(UnreadableAnswer, match="did not answer"):
-            await a2a_server.run_turn(
+            await a2a_server.message_subagent(
                 default_config(),
                 "jack",
                 "researcher",
@@ -6212,7 +6212,7 @@ async def test_a_subagent_turn_is_submitted_while_the_previous_one_runs(
     That is what the agent server's cut-in needs: `send_message` appends to the
     conversation's inbox before taking the lock, and a running turn's
     `_check_new_input` takes the head at its next iteration.  The writer used to
-    await `run_turn`, so the inbox stayed empty and every group message became
+    await `run_message`, so the inbox stayed empty and every group message became
     its own turn — the difference between a subagent and an agent, whose window
     submits immediately.  The gate makes the first turn unmissable: both calls
     must have started before either is released, in queue order.

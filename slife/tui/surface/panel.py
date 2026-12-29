@@ -56,7 +56,7 @@ class SurfacePanel(VerticalScroll):
             super().__init__()
 
     class Cancelled(TextualMessage):
-        """The person left without submitting — `Esc`, or the turn ended."""
+        """The person left without submitting — `Esc`, or the run ended."""
 
         def __init__(self, panel: SurfacePanel) -> None:
             self.panel = panel
@@ -95,7 +95,7 @@ class SurfacePanel(VerticalScroll):
         body, self._body = self._body, None
         # **`is_mounted` is not the question.**  `show` registers the body as a
         # child immediately, but Textual sets `is_mounted` only when its mount
-        # message is processed — so a surface replaced in the same turn as it
+        # message is processed — so a surface replaced in the same run as it
         # was shown skipped this removal and both forms stayed in the panel
         # (`remove()` queues the prune, which the body processes on mounting).
         if body is not None:

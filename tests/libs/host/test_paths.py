@@ -39,7 +39,7 @@ from slife.libs.host.paths import (
     skills_dir,
     subagent_file,
     subagent_path,
-    turn_dbs,
+    message_dbs,
 )
 
 pytestmark = pytest.mark.unit
@@ -70,7 +70,7 @@ def test_a_subdirectory_of_a_checkout_is_production(
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nname = "slife"\n', encoding="utf-8"
     )
-    nested = tmp_path / "slife" / "libs" / "turn"
+    nested = tmp_path / "slife" / "libs" / "agent"
     nested.mkdir(parents=True)
     monkeypatch.chdir(nested)
     monkeypatch.delenv(DATA_ENV_VAR, raising=False)
@@ -540,11 +540,11 @@ def test_the_walks_span_every_home(tmp_path, monkeypatch: pytest.MonkeyPatch) ->
     for root in (tmp_path / "mine", other):
         jack = root / "agents" / "jack"
         jack.mkdir(parents=True)
-        (jack / "turns.db").write_bytes(b"")
+        (jack / "messages.db").write_bytes(b"")
         (jack / "schedule.db").write_bytes(b"")
     register_home(other)
 
-    assert [path.parent.parent.parent.name for path in turn_dbs()] == ["mine", "other"]
+    assert [path.parent.parent.parent.name for path in message_dbs()] == ["mine", "other"]
     # A ledger comes with the home it is in, because the walker is the only
     # thing that knows it: the file name is the same in every home, and a
     # scheduler that has to fire one must do it *in* that home.
@@ -553,13 +553,13 @@ def test_the_walks_span_every_home(tmp_path, monkeypatch: pytest.MonkeyPatch) ->
     assert [one.home.name for one in found] == ["mine", "other"]
 
 
-def test_turn_dbs_finds_the_conversations_and_not_the_ledgers(
+def test_message_dbs_finds_the_conversations_and_not_the_ledgers(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """**A suffix is not a description**, and that is the whole of the test.
 
     `slife-context`'s startup pass used to enumerate `agents/*/*.db` and hand
-    every hit to `TurnStore`, which writes the turn schema into whatever it
+    every hit to `MessageStore`, which writes the turn schema into whatever it
     opens.  `schedule.db` sits in the same directory and matches that pattern, so
     the scheduler's ledger was being opened as a conversation store — two plugins
     on one SQLite file, against the one-writer rule the layout exists to keep.
@@ -567,30 +567,30 @@ def test_turn_dbs_finds_the_conversations_and_not_the_ledgers(
 
     **The two places the layout has, and no further.**  A subagent's
     conversation is inside the container (`agents/jack/subagents/researcher/`)
-    and is found; a `turns.db` deeper than that — inside a subagent's cabinet,
+    and is found; a `messages.db` deeper than that — inside a subagent's cabinet,
     say — is not, because the walk enumerates the places the layout has rather
     than recursing into everything an agent keeps.
     """
     monkeypatch.setenv(DATA_ENV_VAR, str(tmp_path))
     jack = agents_dir() / "jack"
     jack.mkdir(parents=True)
-    for name in ("turns.db", "schedule.db"):
+    for name in ("messages.db", "schedule.db"):
         (jack / name).write_bytes(b"")
     (jack / "wechat.yaml").write_text("token: x\n", encoding="utf-8")
     researcher = jack / "subagents" / "researcher"
     (researcher / "cabinet").mkdir(parents=True)
-    (researcher / "turns.db").write_bytes(b"")
+    (researcher / "messages.db").write_bytes(b"")
     (researcher / "schedule.db").write_bytes(b"")
-    (researcher / "cabinet" / "turns.db").write_bytes(b"")
+    (researcher / "cabinet" / "messages.db").write_bytes(b"")
 
-    found = {path.relative_to(agents_dir()).as_posix() for path in turn_dbs()}
+    found = {path.relative_to(agents_dir()).as_posix() for path in message_dbs()}
 
     assert found == {
-        "jack/turns.db",
-        "jack/subagents/researcher/turns.db",
+        "jack/messages.db",
+        "jack/subagents/researcher/messages.db",
     }
     assert "jack/schedule.db" not in found, "a ledger is not a conversation"
-    assert "jack/subagents/researcher/cabinet/turns.db" not in found, (
+    assert "jack/subagents/researcher/cabinet/messages.db" not in found, (
         "and neither is a name"
     )
 

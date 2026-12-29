@@ -106,10 +106,10 @@ messages:
         kind: keep_head_dump
   live_context:
     compact_at: 0.9
-    policy: dual_granularity
+    policy: message_granularity
     policies:
-      dual_granularity:
-        kind: dual_granularity
+      message_granularity:
+        kind: message_granularity
         ceiling: 0.8
         recall_page_limit: 80
         min_similarity: 0.52
@@ -336,37 +336,36 @@ def test_the_cut_in_name_is_spelled_on_all_four_sides() -> None:
     assert CHECK_NEW_INPUT in MODEL_VISIBLE_HARNESS_TOOLS
 
 
-def test_context_compact_is_held_together_across_the_same_boundaries() -> None:
-    """`_context_compact` is written into a conversation, so the same four agree.
+def test_the_answer_pair_is_held_together_across_the_same_boundaries() -> None:
+    """`_check_new_answer` is written into a conversation, so the same sides agree.
 
-    It is the third harness pair: the server declares it and writes the call,
-    the autoload keeps it in the model's list, the store's gate lets the
-    `_`-prefixed name through, and every request that follows the pair declares
-    it.  A rename or a missing gate is a 400 one turn later, with nothing naming
-    the tool.
+    The mirror of `_check_new_input`: the server declares it and the loop
+    writes the call that ends every run, the autoload keeps it in the model's
+    list, and the store's gate lets the `_`-prefixed name through.  A rename or
+    a missing gate is a 400 one run later, with nothing naming the tool.
     """
-    from slife.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
-    from slife.libs.live_context.kinds.dual_granularity.tools import CONTEXT_COMPACT
-    from slife.libs.tool_load import required_autoload
+    from slife.libs.store.catalogue import MODEL_VISIBLE_HARNESS_TOOLS
+    from slife.libs.tool_load import REQUIRED_AUTOLOAD
+    from slife.plugins.agent.server import CHECK_NEW_ANSWER
 
-    assert CONTEXT_COMPACT == "_context_compact"
-    assert CONTEXT_COMPACT in required_autoload(DUAL_GRANULARITY)
-    assert CONTEXT_COMPACT in DUAL_GRANULARITY.model_visible_tools()
+    assert CHECK_NEW_ANSWER == "_check_new_answer"
+    assert CHECK_NEW_ANSWER in REQUIRED_AUTOLOAD
+    assert CHECK_NEW_ANSWER in MODEL_VISIBLE_HARNESS_TOOLS
 
 
 def test_context_usage_is_loaded_because_the_compaction_reads_it() -> None:
     """The status read is the only way the model sees how close it is to the
-    automatic pass.  A load step between the question and the answer is the turn
+    automatic pass.  A load step between the question and the answer is the run
     model not asking, so the reader starts in the list — and it is the same
     fixed tool for every policy, not a kind's own."""
-    from slife.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+    from slife.libs.live_context.kinds.message_granularity import MESSAGE_GRANULARITY
     from slife.libs.tool_load import REQUIRED_AUTOLOAD, required_autoload
     from slife.plugins.agent.server import CONTEXT_USAGE
 
     assert CONTEXT_USAGE == "context_usage"
     assert CONTEXT_USAGE in REQUIRED_AUTOLOAD
-    assert CONTEXT_USAGE not in DUAL_GRANULARITY.required_tools()
-    assert CONTEXT_USAGE in required_autoload(DUAL_GRANULARITY)
+    assert CONTEXT_USAGE not in MESSAGE_GRANULARITY.required_tools()
+    assert CONTEXT_USAGE in required_autoload(MESSAGE_GRANULARITY)
 
 
 def test_the_message_granularity_tools_are_held_together_too() -> None:
@@ -815,7 +814,7 @@ def test_context_engineering_sections_live_in_context_yaml(tmp_path) -> None:
     as an unknown key.
     """
     config = load(write(tmp_path, ""))
-    assert config.messages_policy.name == "dual_granularity"
+    assert config.messages_policy.name == "message_granularity"
     assert config.messages_policy.settings.ceiling == 0.8
     assert config.messages_compact_at == 0.9
     assert config.messages_decision_thinking == "enabled"
@@ -823,7 +822,7 @@ def test_context_engineering_sections_live_in_context_yaml(tmp_path) -> None:
     assert config.tool_result_policy.name == "keep_head_dump"
 
     for key, text in [
-        ("context", "context:\n  policy: dual_granularity\n"),
+        ("context", "context:\n  policy: message_granularity\n"),
         ("tool_load", "tool_load:\n  threshold: 100\n"),
         ("tool_result", "tool_result:\n  bytes: 32768\n"),
         ("agent", "agent:\n  system_prompt: x.j2\n"),

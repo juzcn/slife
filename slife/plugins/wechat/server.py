@@ -2,8 +2,8 @@
 
 WeChat opens no API to a program, only the hosted bridge `slife.plugins.wechat.ilink` speaks.
 What this module adds is the part that makes it a *plugin* here: a session per
-agent, the poll loop that watches each one, the delivery that turns an incoming
-message into a turn, and the four tools the model uses to log in and reply.
+agent, the poll loop that watches each one, the delivery that runs an incoming
+message into a run, and the four tools the model uses to log in and reply.
 
 **One process, one login per agent.**  The process is shared, so a login, a
 queue and a dedup window cannot live in module globals — they would belong to
@@ -17,7 +17,7 @@ and neither can see the other's.
 **The plugin hands each message to the window.**  The plugin delivers the
 message rather than leaving it for a harness to poll: the window showing this
 agent's conversation takes the message into the same queue the person's own
-typing goes into, and runs it as the same kind of turn — so a message sent from a
+typing goes into, and runs it as the same kind of run — so a message sent from a
 phone is *visible in the terminal*, wears the channel it came in on, and is
 answered there, with the one inbox this system has (see `slife.plugins.tui.server`).
 There is no drain tool, because there is no harness-side seam to drain across:
@@ -25,7 +25,7 @@ the terminal is where the message lands, and delivery happens here.
 
 **The reply is the model's to send.**  Nothing in this process
 auto-dispatches an answer — the model reads who wrote (the marker below), calls
-`wechat_send_message`, and a turn that says nothing sends nothing.
+`wechat_send_message`, and a run that says nothing sends nothing.
 
 The one thing this process does on its own is the typing indicator: it goes up
 when a message is handed to the agent and comes down when the reply goes out, so
@@ -35,7 +35,7 @@ the person holding the phone can see that something is happening.
 
 An incoming message arrives as model input, and the model has to be able to
 answer it: that takes the peer's id and the conversation's `context_token`, and
-neither is anything the turn's own record carries (`channel` says `wechat` and
+neither is anything the run's own record carries (`channel` says `wechat` and
 nothing more).  So the prompt is prefixed —
 
     [Wechat:{"peer_wechat_id": "…", "context_token": "…"}] 你好
@@ -47,9 +47,9 @@ habit both outlive the process that wrote them.
 
 **And the case is the tell — by convention, which is all it can be.**  A
 conversation carries two markers, and whether the name is in capitals says which
-kind of thing it is: `[TURN:{…}]` is the harness's own annotation, derived every
+kind of thing it is: `[RUN-FAILED:{…}]` is the harness's own annotation, derived every
 time a message list is built and never written down, while `[Wechat:{…}]` is
-**content** — it goes into the turn's row along with the message and comes back
+**content** — it goes into the run's row along with the message and comes back
 out of it verbatim.  So capitals read as "this is not the conversation, it is
 what this process knows about it", and a name that reads as a word reads as a
 marker that is part of what the model has in memory.  Nothing enforces it and
@@ -135,7 +135,7 @@ CONFIG_KEY = WECHAT_CHANNEL
 INSTRUCTIONS = (
     "WeChat, over the iLink bridge: a login per agent, the messages that arrive "
     "while it is up, and the tools to log in, reply and check the link. An "
-    "incoming message becomes a turn of this conversation with `channel=wechat`, "
+    "incoming message becomes a run of this conversation with `channel=wechat`, "
     "and answering it is this end's job — nothing here replies for you."
 )
 
@@ -147,7 +147,7 @@ INSTRUCTIONS = (
 #: How many hand-overs one session may have in flight before this process
 #: stops handing messages over.  A bound rather than a queue: a hand-over is
 #: the window's `submit`, which returns when the words are written to its
-#: stream — not when the turn they become is done — so these are short-lived
+#: stream — not when the run they become is done — so these are short-lived
 #: delivery calls, and sixteen at once is somebody flooding a conversation
 #: rather than talking to it.
 MAX_INFLIGHT = 16
@@ -187,11 +187,11 @@ def marker(peer_wechat_id: str, context_token: str | None = None) -> str:
 
     **The whole envelope, and nothing else** — `[Wechat:{…}]`, the payload hard
     against the colon.  The name is not in capitals, which is the half of the
-    convention that says *content*: this marker goes into the turn's row and is
-    in what the model remembers, where `slife.libs.turn.context.TURN_PREFIX`'s capitals
+    convention that says *content*: this marker goes into the run's row and is
+    in what the model remembers, where `slife.libs.agent.context.RUN_PROMPT_PREFIX`'s capitals
     read as the harness's own annotation.  The space that sets a marker off from
     what it sits beside is outside the bracket, and it is the joiner's to add —
-    `_hand_over` here, `slife.libs.turn.context.with_note` there.
+    `_hand_over` here, `slife.libs.agent.context.with_note` there.
     """
     payload: dict[str, str] = {"peer_wechat_id": peer_wechat_id}
     if context_token is not None:
@@ -332,7 +332,7 @@ class Session:
         #: same person does not start a second refresher.
         self.typing: dict[str, asyncio.Task[None]] = {}
         #: Hand-overs this session has spawned and is waiting on — delivery
-        #: calls, not the turns they become (`MAX_INFLIGHT`).
+        #: calls, not the runs they become (`MAX_INFLIGHT`).
         self.inflight: set[asyncio.Task[None]] = set()
         #: The last cursor written to the file, so it is written on change only.
         self.persisted: str = ""
@@ -523,7 +523,7 @@ def clear_session(agent: str) -> bool:
 Deliver = Callable[..., Awaitable[None]]
 
 #: How this plugin tells a window about its own link: `(agent, line)`, drawing a
-#: harness line rather than running a turn (`slife.plugins.tui.server`'s `note`).  A
+#: harness line rather than running a run (`slife.plugins.tui.server`'s `note`).  A
 #: seam for `Deliver`'s reason — the whole point of these tests is that no window
 #: and no server is anywhere — and it is a second seam rather than a use of the
 #: first because the two are different things: a message the person reads as
@@ -908,7 +908,7 @@ class Wechat:
 
         The default behind the `note` seam, and the exact call the A2A plugin
         makes for a peer's arrival: the window, and nowhere else — a line about a
-        moment has nowhere else to go, and running a turn for one would spend a
+        moment has nowhere else to go, and running a run for one would spend a
         model call telling somebody a fact they cannot act on
         (`slife.libs.harness.handover.note_to_window`).
 
@@ -1132,11 +1132,11 @@ class Wechat:
         token: str,
         media: ilink.MediaMessage,
     ) -> None:
-        """Retrieve one media item, then deliver what it became as a turn.
+        """Retrieve one media item, then deliver what it became as a run.
 
         The typing indicator goes up before the download so the sender sees
         movement while the bytes are fetched and transcribed; `_answer` keeps
-        it up while the turn runs and takes it down on its failure path too.
+        it up while the run runs and takes it down on its failure path too.
         """
         self._typing_on(session, peer, token)
         try:
@@ -1152,7 +1152,7 @@ class Wechat:
     ) -> tuple[str, tuple[str, ...]]:
         """An inbound media item as `(prompt text, image data URLs)`.
 
-        Image bytes become a data URL the window turns into image parts on the
+        Image bytes become a data URL the window runs into image parts on the
         user message; a voice note becomes a transcript (WeChat's own `text`,
         else the media plugin's transcription); a file is copied into the
         cabinet and the prompt names its path there.  A failure never drops
@@ -1310,14 +1310,14 @@ class Wechat:
         raise RuntimeError(reason)
 
     def _hand_over(self, session: Session, peer: str, token: str, text: str) -> None:
-        """Give one message to the agent as a turn of its own.
+        """Give one message to the agent as a run of its own.
 
         **A task, not an await** — and that is the difference between polling
         and not.  A hand-over returns when the window has taken the words, not
-        when the turn they become is done — but it can wait seconds for a
+        when the run they become is done — but it can wait seconds for a
         window that is attaching (`hand_over`'s retry patience), and awaiting
         it here would stop watching the login for that whole wait.  The window
-        folds a message into the turn already running at its next iteration
+        folds a message into the run already running at its next iteration
         boundary, so handing them over as they arrive is exactly what it
         expects.
         """
@@ -1333,7 +1333,7 @@ class Wechat:
             return
         # The space that sets the marker off from the message is added *here*:
         # outside the bracket is the joiner's side of the seam, which is where
-        # `slife.libs.turn.context.with_note` puts the one before a footnote.
+        # `slife.libs.agent.context.with_note` puts the one before a footnote.
         prompt = f"{marker(peer, token)} {text}"
         task = self._spawn(self._answer(session, peer, token, prompt))
         session.inflight.add(task)
@@ -1350,10 +1350,10 @@ class Wechat:
         """Hand over one prompt, with the typing indicator up while it is worked.
 
         **The stop is the reply, not this function's return.**  `_deliver`
-        answers when the words are in the window — which is when the turn
+        answers when the words are in the window — which is when the run
         *starts*, not when it ends — so an indicator taken down here would come
         down before the agent had read the message.  `wechat_send_message` is
-        the ordinary stop, and a turn that ends without a reply is bounded by
+        the ordinary stop, and a run that ends without a reply is bounded by
         the keep-alive's own lifetime (`_keep_typing`).
 
         A hand-over that failed is the exception: nothing will reply to that
@@ -1408,7 +1408,7 @@ class Wechat:
         **A cursor that did not land is not a cursor that moved, and it is said
         out loud.**  The file is the only thing that tells the next start where
         the stream had got to, so a write that failed leaves the bridge's whole
-        replay window to be re-ingested and answered again as fresh turns — the
+        replay window to be re-ingested and answered again as fresh runs — the
         same messages said twice, by a process that believed it had already
         read them.  The warning names the file, and `persisted` is left where it
         was so the next poll tries again.
@@ -1454,7 +1454,7 @@ class Wechat:
     # ── The typing indicator ─────────────────────────────────────────────
 
     def _typing_on(self, session: Session, peer: str, token: str) -> None:
-        """Show "typing…", and keep showing it while the turn runs."""
+        """Show "typing…", and keep showing it while the run runs."""
         if peer in session.typing and not session.typing[peer].done():
             return
         session.typing[peer] = self._spawn(self._keep_typing(session, peer, token))
@@ -1467,7 +1467,7 @@ class Wechat:
         """Refresh the indicator inside its own expiry, and not forever.
 
         The bound is the point: the ordinary stop is the reply going out, and a
-        turn that dies without one — a crash, a cancel — must not leave this
+        run that dies without one — a crash, a cancel — must not leave this
         refreshing until the process ends.
 
         **A failed refresh is swallowed and a *cancellation* is not**, and the
@@ -1498,25 +1498,25 @@ class Wechat:
         submits it exactly as it submits the person's own typing, so the line,
         the answer and the record are the ones that window already draws
         (`slife.tui.app`).  A message that arrives while the window is drawing
-        a turn cuts into that turn, like any other source; the agent server's
-        inbox is the one queue, and it orders the turns.
+        a run cuts into that run, like any other source; the agent server's
+        inbox is the one queue, and it orders the runs.
 
         **The agent is named, and that is what makes this work with more than one
         window open.**  The plugin keeps a session per agent, and this says which
         one (`slife.plugins.tui.server`).
 
         `images` are the data URLs an inbound image became; they ride the
-        hand-over and the window hands them to `run_turn(images=…)`.
+        hand-over and the window hands them to `run_message(images=…)`.
 
         **The retry and the classification are `slife.libs.harness.handover.hand_over`'s** —
         one copy of "the window may be attaching right now" for every caller, and
         one copy of the rule that a call which did not come back may not be
         repeated.  What is left here is the naming: a message off a phone is
-        handed over as `wechat`, which is the channel its turn is recorded under
+        handed over as `wechat`, which is the channel its run is recorded under
         and the bubble it wears.
 
         **And a failure is a failure**: there is no fallback to the agent
-        server, which is a turn nobody is watching — the one thing a channel
+        server, which is a run nobody is watching — the one thing a channel
         whose whole point is the terminal must not do (`slife.libs.harness.handover`).
         """
         await hand_over(
@@ -1573,7 +1573,7 @@ class Wechat:
 
         The QR is fetched and then watched *in the background*: a scan is a
         person finding their phone, and a tool call that waited for one would
-        hold a turn open for a minute.
+        hold a run open for a minute.
 
         **A QR that could not be fetched is a failure and not a state**, which
         is what a caller getting nothing scannable would otherwise be handed: a
@@ -1825,7 +1825,7 @@ class Wechat:
     #:
     #: **The agent and not the conversation**, so a worker shares its agent's
     #: WeChat: a login belongs to the account that scanned the code, and a
-    #: subagent is a means to an end inside one of that agent's turns rather than
+    #: subagent is a means to an end inside one of that agent's runs rather than
     #: a second phone.  A worker asking about WeChat is asking about its parent's,
     #: which is the only answer that could be true.
     #:
@@ -1991,7 +1991,7 @@ class Wechat:
         they wrote.
 
         The one thing a model cannot work out for itself: the peer and the token
-        arrive with a message, and a model that has lost them — a new turn, a
+        arrive with a message, and a model that has lost them — a new run, a
         trimmed context — has no way to ask a person.  The login's own account
         is seeded as a contact for this reason: until somebody writes there is
         still one peer a message can reach, and it is whoever scanned the code.
@@ -2044,7 +2044,7 @@ class Wechat:
             )
 
         # The reply is going out, so the indicator comes down now rather than
-        # when the turn ends — the model may have more work to do, and a person
+        # when the run ends — the model may have more work to do, and a person
         # who has been answered should stop being told otherwise.
         self._typing_off(session, peer)
         if text.strip():
@@ -2339,7 +2339,7 @@ def build_server(
 
         An incoming message carries its peer and context token in a
         `[Wechat:{...}]` prefix: pass those back here and the reply lands in the
-        conversation it belongs to. A turn that sends nothing reaches nobody. A
+        conversation it belongs to. A run that sends nothing reaches nobody. A
         reply carries at least one of `text`, `image` or `file`; text beside an
         image or file is several messages, in the order text, image, file.
 

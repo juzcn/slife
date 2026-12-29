@@ -49,8 +49,8 @@ from slife.libs.plugin.audience import (
     conversation_meta,
     conversation_of,
     request_meta,
-    turn_of,
-    with_turn,
+    run_of,
+    with_run,
 )
 from slife.libs.plugin.family import Family, Link, Links
 from slife.libs.plugin.protocol import CALL_SOURCE, LIST_SOURCES, plugin_transport
@@ -502,12 +502,12 @@ async def test_a_plugins_tools_arrive_through_a_connection_like_anything_else() 
     appear in whatever a tool search is eventually built on.
 
     **And its tools arrive under their own names.**  A hop is not something the
-    model is told about: `turn_read` came through a connection the same way
+    model is told about: `message_read` came through a connection the same way
     `arxiv__search` does, and a name carrying the server would be the one place
     the hop leaked into what the model reads.
     """
     async with Client(
-        hub_for(autoload=("turn_list", "turn_search", "turn_summarize", "turn_read"))
+        hub_for(autoload=("message_list", "message_search", "message_summarize", "message_read"))
     ) as hub:
         listed = await hub.call_tool("list_tools", {})
         reported = await hub.call_tool("servers", {})
@@ -519,7 +519,7 @@ async def test_a_plugins_tools_arrive_through_a_connection_like_anything_else() 
     ours = {
         tool["name"] for tool in listed.data["tools"] if tool["server"] == "context"
     }
-    assert ours == {"turn_list", "turn_search", "turn_summarize", "turn_read"}
+    assert ours == {"message_list", "message_search", "message_summarize", "message_read"}
     # Which sources are in the *loaded* list is the operator's list now:
     # `context` (this test puts its four on it), `skills-server` (`skill_use` is
     # required) and the hub's own three.  The other plugins are connected and
@@ -577,10 +577,10 @@ async def test_tool_exists_answers_for_a_catalogued_name_even_unloaded() -> None
     """
     async with Client(hub_for()) as hub:
         listed = await hub.call_tool("list_tools", {})
-        unloaded = await hub.call_tool("tool_exists", {"name": "turn_search"})
+        unloaded = await hub.call_tool("tool_exists", {"name": "message_search"})
         missing = await hub.call_tool("tool_exists", {"name": "no__such_tool"})
 
-    assert "turn_search" not in {tool["name"] for tool in listed.data["tools"]}
+    assert "message_search" not in {tool["name"] for tool in listed.data["tools"]}
     assert unloaded.data["exists"] is True
     assert unloaded.data["starting"] is False, "a row is a row, whatever its state"
     assert missing.data["exists"] is False
@@ -617,10 +617,10 @@ async def test_tool_exists_carries_the_definition_the_call_is_checked_against() 
     that changed since the model saw it from being run on the old shape.
     """
     async with Client(hub_for()) as hub:
-        unloaded = await hub.call_tool("tool_exists", {"name": "turn_search"})
+        unloaded = await hub.call_tool("tool_exists", {"name": "message_search"})
 
     definition = unloaded.data["tool"]
-    assert definition["name"] == "turn_search"
+    assert definition["name"] == "message_search"
     assert definition["parameters"]["type"] == "object"
     assert definition["parameters"]["properties"], "the advertised schema, not {}"
 
@@ -634,15 +634,15 @@ async def test_tool_load_is_the_same_verdict_as_func_tool_load() -> None:
     from `func_tool_load`.
     """
     async with Client(hub_for()) as hub:
-        loaded = await hub.call_tool("tool_load", {"name": "turn_search"})
+        loaded = await hub.call_tool("tool_load", {"name": "message_search"})
         listed = await hub.call_tool("list_tools", {})
 
     assert loaded.data == {
-        "loaded": ["turn_search"],
+        "loaded": ["message_search"],
         "refused": [],
         "unloaded": [],
     }
-    assert "turn_search" in {tool["name"] for tool in listed.data["tools"]}
+    assert "message_search" in {tool["name"] for tool in listed.data["tools"]}
 
 
 @pytest.mark.asyncio
@@ -1149,11 +1149,11 @@ async def test_a_plugin_that_is_down_costs_freshness_and_nothing_else(
 def plugin_with_two_kinds_of_tool() -> FastMCP:
     """One of our own servers, offering one tool of each kind.
 
-    Which is what every one of them is: the context plugin serves `turn_list` to
+    Which is what every one of them is: the context plugin serves `message_list` to
     the model and `remember` to the agent, and the difference is not visible in
     anything but the tool itself.
 
-    The model's one is `digest` and not that `turn_list`, because our tools are
+    The model's one is `digest` and not that `message_list`, because our tools are
     one namespace: two plugins cannot offer a name between them, and the db in
     this hub is the real one.
     """
@@ -1226,10 +1226,10 @@ async def test_a_turn_rides_beside_a_call_the_hub_routes() -> None:
         await hub.call_tool(
             "call_tool",
             {"name": "digest", "arguments": {}},
-            meta=with_turn(conversation_meta("jack"), "t0k"),
+            meta=with_run(conversation_meta("jack"), "t0k"),
         )
 
-    assert turn_of(seen) == "t0k"
+    assert run_of(seen) == "t0k"
     assert conversation_of(seen) == ("jack", "")
 
 
@@ -1259,7 +1259,7 @@ async def test_a_plugins_tool_is_named_as_itself() -> None:
     """Bare, where somebody else's carries its server — in the same list.
 
     A plugin is a server slife starts, which is a fact about this system's
-    arrangement and not about the tool: `context__turn_read` told the model
+    arrangement and not about the tool: `context__message_read` told the model
     about a division it has no use for, and the plugin a tool is served by is
     reported in `servers()` to whoever is debugging.  What the prefix is *for*
     is here too: two of somebody else's servers may each offer a `search`.
@@ -1267,7 +1267,7 @@ async def test_a_plugins_tool_is_named_as_itself() -> None:
     async with Client(
         hub_for(
             connected={"fake": lambda settings: upstream_server()},
-            autoload=("turn_list", "turn_search", "turn_summarize", "turn_read"),
+            autoload=("message_list", "message_search", "message_summarize", "message_read"),
         )
     ) as hub:
         listed = await hub.call_tool("list_tools", {})
@@ -1280,10 +1280,10 @@ async def test_a_plugins_tool_is_named_as_itself() -> None:
     # The same list, the same hop, the same `_advertise`: only the category
     # differs, and it is what the name is decided by.
     assert called("context") == {
-        "turn_list",
-        "turn_search",
-        "turn_summarize",
-        "turn_read",
+        "message_list",
+        "message_search",
+        "message_summarize",
+        "message_read",
     }
     assert called("fake") == {"fake__echo", "fake__boom", "fake__read_file"}
 
@@ -1309,8 +1309,8 @@ async def test_two_plugins_cannot_offer_one_name() -> None:
     server = FastMCP(plugin("agent").name)
 
     @server.tool(meta=FOR_THE_MODEL)
-    def turn_list() -> str:
-        """A second `turn_list`, which the context store already offers."""
+    def message_list() -> str:
+        """A second `message_list`, which the context store already offers."""
         return ""
 
     async with Client(hub_for(connected={"agent": lambda settings: server})) as hub:
@@ -2811,7 +2811,7 @@ async def test_a_trim_answer_without_unloaded_is_not_a_trim_that_took_nothing(
     monkeypatch.setattr("slife.plugins.toolhub.server.unload_tools", no_answer)
 
     async with Client(hub_for()) as hub:
-        answer = await call(hub, "func_tool_unload", {"names": ["turn_search"]})
+        answer = await call(hub, "func_tool_unload", {"names": ["message_search"]})
 
     assert answer["ok"] is False, "an unreadable answer is a failure"
     assert "within its budget" not in answer["text"], "not a verdict"
@@ -2918,7 +2918,7 @@ async def test_a_broken_upstream_leaves_the_hub_working() -> None:
         raise FileNotFoundError("no such program: npx")
 
     async with Client(
-        hub_for(connected={"broken": refuses_to_start}, autoload=("turn_list",))
+        hub_for(connected={"broken": refuses_to_start}, autoload=("message_list",))
     ) as hub:
         listed = await hub.call_tool("list_tools", {})
         reported = await hub.call_tool("servers", {})
@@ -2945,7 +2945,7 @@ async def test_a_broken_upstream_leaves_the_hub_working() -> None:
         for tool in listed.data["tools"]
         if tool["server"] == "skills-server"
     }
-    assert "turn_list" in names(listed.data)
+    assert "message_list" in names(listed.data)
     assert "broken__anything" not in names(listed.data)
 
     rows = {row["name"]: row for row in reported.data["servers"]}
@@ -2998,7 +2998,7 @@ async def test_servers_can_answer_from_the_last_declaration() -> None:
 async def test_a_plugin_that_is_not_answering_fails_the_list() -> None:
     """The rule that separates a plugin from an entry in `mcp:`.
 
-    A model that has quietly lost `turn_read` is a failure nobody can see,
+    A model that has quietly lost `message_read` is a failure nobody can see,
     so the hub refuses rather than serving a shorter list.  An upstream that is
     merely down is the opposite case and is left out instead — see
     `test_a_broken_upstream_leaves_the_hub_working`, which is the same setup
@@ -3627,7 +3627,7 @@ async def test_a_catalogue_that_works_again_is_not_still_reported_broken(
     merge, state = a_catalogue_that_cannot_record("context")
     monkeypatch.setattr(ToolStore, "merge", merge)
 
-    async with Client(hub_for(autoload=("turn_read",))) as hub:
+    async with Client(hub_for(autoload=("message_read",))) as hub:
         with pytest.raises(ToolError, match="the embedding model is down"):
             await hub.call_tool("list_tools", {})
 
@@ -3637,7 +3637,7 @@ async def test_a_catalogue_that_works_again_is_not_still_reported_broken(
         listed = await hub.call_tool("list_tools", {})
         reported = await hub.call_tool("servers", {})
 
-    assert "turn_read" in names(listed.data)
+    assert "message_read" in names(listed.data)
     assert reported.data["catalogue"] == ""
 
 
@@ -3836,7 +3836,7 @@ def test_the_naming_rule_is_one_question_about_the_category() -> None:
     Stated here once because both paths ask it — the listing names a tool on the
     way in, and the row's own name is what the model reads on the way back out.
     """
-    assert model_name("context", "turn_read", PLUGIN) == "turn_read"
+    assert model_name("context", "message_read", PLUGIN) == "message_read"
     # Sanitised either way: a plugin is our code, and our code can still name a
     # tool something a provider rejects.
     assert model_name("db", "read.file", PLUGIN) == "read_file"
@@ -4208,23 +4208,23 @@ async def test_an_edited_autoload_reaches_an_open_store(
 
     catalogue = Catalogue(open_store, embedder_of_call, lambda: configs["config"])
     row = {
-        "name": "turn_read",
+        "name": "message_read",
         "description": "Reads a stored turn.",
-        "remote_name": "turn_read",
+        "remote_name": "message_read",
         "schema": "",
     }
 
     def load_status() -> str:
         with sqlite3.connect(catalogue_db()) as connection:
             return connection.execute(
-                "SELECT load_status FROM tool WHERE name = 'turn_read'"
+                "SELECT load_status FROM tool WHERE name = 'message_read'"
             ).fetchone()[0]
 
     await catalogue.merge("toolhub", PLUGIN, [row])
     assert load_status() == UNLOADED
 
     configs["config"] = with_tool_load(
-        default_config(), "turn_read", threshold=100, autoload=()
+        default_config(), "message_read", threshold=100, autoload=()
     )
     await catalogue.merge("toolhub", PLUGIN, [row])
     assert load_status() == LOADED

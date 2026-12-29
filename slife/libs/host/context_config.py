@@ -11,8 +11,8 @@ two top-level surfaces, each a container of two leaf sub-surfaces:
   dump file: `keep_head_dump` keeps the head, `keep_head_tail_dump` keeps the
   head and the tail and omits the middle) and `live_context` (each definition
   is a `kind` plus its parameters — `ceiling`, `recall_page_limit`,
-  `min_similarity`, `keyword_weight`, `rerank_min_score` — a dual-granularity
-  contract of a turn-granularity rebuild and a message-granularity compaction).
+  `min_similarity`, `keyword_weight`, `rerank_min_score` — a message-granularity
+  keep-list over the conversation's messages).
 
 Every leaf surface node has `policy:` (the selected definition name) and
 `policies:` (named definitions, each a `kind` and that surface's parameters);
@@ -21,10 +21,9 @@ parameters**: a field name two kinds happen to write is each kind's own.
 `messages.live_context` also has surface-level settings beside `policy:` and
 `policies:` — today `compact_at`, which applies to whichever policy the surface
 selects (the fixed `context_usage` tool reads that one surface parameter).  The
-same kind may be defined more than once under different names, so
-`dual_granularity` and `dual_granularity_tight` are two selectable policies the
-replay can compare — an experiment is a definition and a one-line selection,
-not a code change.
+same kind may be defined more than once under different names, so two
+parameterizations are two selectable policies the replay can compare — an
+experiment is a definition and a one-line selection, not a code change.
 
 **Delivered like `slife.yaml`.**  The installer seeds it into every home (the
 shipped copy follows the release; the replaced one is kept as
@@ -118,9 +117,9 @@ class EvalSettings:
     """What `python -m slife.lab.replay` compares by default for this home."""
 
     #: `messages.live_context` policy names to replay each event through.  Left out
-    #: of the file, load uses `dual_granularity` when defined, otherwise every
+    #: of the file, load uses the shipped policy when defined, otherwise every
     #: defined name; an explicit list is validated against the definitions.
-    policies: tuple[str, ...] = ("dual_granularity",)
+    policies: tuple[str, ...] = ("message_granularity",)
     #: Ceiling fractions to sweep in addition to the recorded one; empty means
     #: only the recorded settings are replayed.
     ceiling_sweep: tuple[float, ...] = ()
@@ -140,7 +139,7 @@ class LiveContextSettings:
     the plugin's one contract, whichever kind shapes the call.
     """
 
-    #: The fraction of the prompt budget at which a turn compacts its live
+    #: The fraction of the prompt budget at which a run compacts its live
     #: view; `0` is manual-only.  Snapshotted when a conversation starts.
     compact_at: float = 0.9
     #: How a decision call asks for model thinking: `enabled` (the shipped
@@ -584,11 +583,9 @@ def _layout(
     settings = parse_section(raw_eval, "eval", EvalSettings(), _EVAL_FIELDS)
     messages = surfaces["messages.live_context"].policies
     shipped = shipped_messages_policy()
-    # **An absent `eval.policies` follows the definitions when
-    # `dual_granularity` is not one of them.**  The default stays
-    # `dual_granularity` when the home defines it; a home that names its
-    # definitions otherwise must load without writing an `eval:` section it
-    # never asked for.
+    # **An absent `eval.policies` follows the definitions when the shipped
+    # policy is not one of them.**  A home that names its definitions must load
+    # without writing an `eval:` section it never asked for.
     if not (isinstance(raw_eval, dict) and "policies" in raw_eval):
         if shipped.name in messages:
             settings = replace(settings, policies=(shipped.name,))

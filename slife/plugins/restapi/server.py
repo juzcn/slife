@@ -185,7 +185,7 @@ def _unresolved(api_key: str) -> str:
     a `${VAR}` nothing resolves to is not an error — the config keeps the
     reference and the failure surfaces where the value is used (`slife.libs.host.config`
     says so) — but for an *API key* the place it surfaces is a 401 from somebody
-    else's server, one turn later, naming nothing.  A field here is the
+    else's server, one run later, naming nothing.  A field here is the
     difference between that and knowing now, and the model that reads it knows
     what to do: the value is a reference, so it needs storing.
 
@@ -247,7 +247,7 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
         **`api_key` and every literal in `env`.**  The key has been hidden since
         the tool existed; `env` is the same credential in another field — the
         proxy is given it — and returning it in the clear put an operator's
-        secret in the model's context and the turn record.  A reference is
+        secret in the model's context and the run record.  A reference is
         shown as written, so `set(get())` still round-trips.
         """
         return config.model_copy(

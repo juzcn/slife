@@ -327,7 +327,7 @@ def roster_stamp(
     """The snapshot's `(mtime_ns, size)`, or None when it is not there.
 
     The agent server's prompt re-render is keyed on this: the plugin rewrites
-    the file when a card changes, and the next turn renders the staffing
+    the file when a card changes, and the next run renders the staffing
     sentence again without the model asking for it.
     """
     try:

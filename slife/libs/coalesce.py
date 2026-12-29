@@ -2,7 +2,7 @@
 
 Both streaming hops push output as one `notifications/progress` message per
 increment — the model server's chunk stream (`slife.libs.model.wire`) and the
-agent servers' turn-event stream (`slife.libs.turn.events`).  A fast local
+agent servers' run-event stream (`slife.libs.agent.events`).  A fast local
 model produces hundreds of increments a second, and each one costs a
 notification, a decode and a display update for a few characters.  One buffer
 serves both: consecutive deltas of the same kind are merged, while any other

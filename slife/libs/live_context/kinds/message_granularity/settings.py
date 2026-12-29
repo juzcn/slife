@@ -1,7 +1,6 @@
 """The `message_granularity` kind's settings: what one of its definitions may write.
 
-The kind's own definition fields (a name another kind also writes is that
-kind's own, not a shared parameter); `compact_at` is the `messages.live_context`
+The kind's own definition fields; `compact_at` is the `messages.live_context`
 surface's shared parameter, not a policy's.
 """
 
@@ -15,9 +14,6 @@ from slife.libs.host.section import Field, bound, read_int, read_number
 @dataclass(frozen=True)
 class MessageGranularitySettings:
     """The `message_granularity` kind's settings.
-
-    The definition's own fields (a name the dual kind also writes is this
-    kind's own, not a shared parameter):
 
     * `ceiling` — the fraction of the prompt budget the live context may take.
     * `recall_page_limit` — how many candidates each leg of a recall retrieves.

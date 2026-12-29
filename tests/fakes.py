@@ -29,15 +29,15 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool
 
+from slife.libs.agent.events import RunEvent
+from slife.libs.agent.messages import Message, StreamChatResult, ToolSpec
+from slife.libs.agent.watch import WatchItem
 from slife.libs.host.config import Config, plugin
 from slife.libs.model.base import Chunk, Stream
 from slife.libs.plugin.vocabulary import NOTE, Handover
 from slife.libs.tool_load.kinds.autoload_unload import AutoloadUnloadPolicy
 from slife.libs.tool_result import build_tool_result_policy
-from slife.libs.turn.events import TurnEvent
-from slife.libs.turn.messages import Message, StreamChatResult, ToolSpec
-from slife.libs.turn.watch import WatchItem
-from slife.tui.client import Conversation, TurnReply
+from slife.tui.client import Conversation, RunReply
 from slife.tui.widgets import WINDOW_CHANNEL
 
 
@@ -50,9 +50,9 @@ class ListObserver:
     without a mock library.
     """
 
-    events: list[TurnEvent] = field(default_factory=list)
+    events: list[RunEvent] = field(default_factory=list)
 
-    async def on_event(self, event: TurnEvent) -> None:
+    async def on_event(self, event: RunEvent) -> None:
         self.events.append(event)
 
     def kinds(self) -> list[str]:
@@ -68,7 +68,7 @@ class RaisingObserver:
     answer while nobody is watching is the behaviour under test.
     """
 
-    async def on_event(self, event: TurnEvent) -> None:
+    async def on_event(self, event: RunEvent) -> None:
         raise RuntimeError("observer exploded")
 
 
@@ -146,7 +146,7 @@ def text_turn(
 
 
 class FakeAgentClient:
-    """An :class:`~slife.tui.client.AgentClient` that replays turn events.
+    """An :class:`~slife.tui.client.AgentClient` that replays run events.
 
     Takes a callable rather than a fixed list so a test can script a different
     response per prompt, and can raise to exercise the TUI's error path.
@@ -154,7 +154,7 @@ class FakeAgentClient:
 
     def __init__(
         self,
-        respond: Callable[[str, Callable[[TurnEvent], None]], str],
+        respond: Callable[[str, Callable[[RunEvent], None]], str],
         *,
         connect_error: Exception | None = None,
     ) -> None:
@@ -190,7 +190,7 @@ class FakeAgentClient:
         #: What `transcript` answers with — the previous conversation, as the
         #: window opened after a restart sees it.  Empty is the real answer for
         #: a name that has never run, and so is the default.
-        self.turns: list[dict[str, Any]] = []
+        self.messages: list[dict[str, Any]] = []
         #: And the plan that came with it.  Empty is a real answer — a
         #: conversation with no plan — so the strip is hidden by default.
         self.plan: list[dict[str, str]] = []
@@ -223,7 +223,7 @@ class FakeAgentClient:
         if not self.connected:
             raise ConnectionError("not connected")
         self.reads += 1
-        return Conversation(list(self.turns), [dict(item) for item in self.plan])
+        return Conversation(list(self.messages), [dict(item) for item in self.plan])
 
     async def reset(self) -> dict[str, Any]:
         """Clear the conversation, as the real client asks the agent server."""
@@ -238,7 +238,7 @@ class FakeAgentClient:
     async def switch_model(self, ref: str) -> dict[str, Any]:
         """Answer the way the server does: the facts, or a raised refusal.
 
-        It needs a connection for the same reason `run_turn` does — the real one
+        It needs a connection for the same reason `run_message` does — the real one
         reaches for a client it may no longer have, and that is the failure the
         app's lazy retry is built on.
         """
@@ -252,8 +252,8 @@ class FakeAgentClient:
     async def answer_approval(self, request_id: str, approved: bool) -> str:
         """Answer the way the server does: the sentence is empty when taken.
 
-        Empty means a waiting turn took it; a sentence means nothing was
-        waiting — the turn ended first, which is a race and not an error.
+        Empty means a waiting run took it; a sentence means nothing was
+        waiting — the run ended first, which is a race and not an error.
         """
         if not self.connected:
             raise ConnectionError("not connected")
@@ -266,7 +266,7 @@ class FakeAgentClient:
         action: dict[str, Any] | None,
         cancelled: bool = False,
     ) -> str:
-        """Answer the way the server does: empty when a waiting turn took it."""
+        """Answer the way the server does: empty when a waiting run took it."""
         if not self.connected:
             raise ConnectionError("not connected")
         self.surface_answers.append((request_id, action, cancelled))
@@ -288,27 +288,27 @@ class FakeAgentClient:
             raise ConnectionError("not connected")
         return [dict(one) for one in self.subagents_answer]
 
-    async def run_turn(
+    async def run_message(
         self,
         prompt: str,
-        on_event: Callable[[TurnEvent], None],
+        on_event: Callable[[RunEvent], None],
         *,
         channel: str = WINDOW_CHANNEL,
         images: list[str] | None = None,
         receipt: str = "",
-    ) -> TurnReply:
-        """Run one scripted turn, keeping the real client's contract.
+    ) -> RunReply:
+        """Run one scripted run, keeping the real client's contract.
 
         Two halves of that contract matter to the TUI and neither is obvious, so
-        both are modelled here: a turn needs a connection (the real one would
-        reach for a client it no longer has), and a turn that fails for any
-        reason other than a refusal drops it — which is what `run_turn`'s own
+        both are modelled here: a run needs a connection (the real one would
+        reach for a client it no longer has), and a run that fails for any
+        reason other than a refusal drops it — which is what `run_message`'s own
         `except` does, and what the app's retry is built on.
 
-        The reply is a `TurnReply`, because the app draws on whether a running
-        turn folded this message in.  A scripted turn runs its own, so the flag
+        The reply is a `RunReply`, because the app draws on whether a running
+        run folded this message in.  A scripted run runs its own, so the flag
         is false; a test that wants the other half injects the cut-in event and
-        returns `TurnReply(answer, injected=True)`.
+        returns `RunReply(answer, injected=True)`.
         """
         if not self.connected:
             raise ConnectionError("not connected")
@@ -317,9 +317,9 @@ class FakeAgentClient:
         self.images.append(images or [])
         self.receipts.append(receipt)
         try:
-            return TurnReply(self._respond(prompt, on_event))
+            return RunReply(self._respond(prompt, on_event))
         except ToolError:
-            # The server answered and refused *this* turn; the link is fine.
+            # The server answered and refused *this* run; the link is fine.
             raise
         except Exception:
             self.connected = False
@@ -572,24 +572,14 @@ class StubEmbedder:
 async def keep_the_context(
     agent: str, subagent: str, model: str, messages: list[Any], *, usage: str = ""
 ) -> str:
-    """A decision model that keeps every turn in hand and recalls nothing.
+    """A decision model that keeps every saved message in hand and recalls nothing.
 
     **The context plugin's other real seam, and the one that is easy to leave
     open.**  `build_server` takes `ask`, and an un-injected one is a *real model
-    call*; these tests take their addresses from the config, so a plugin built
-    without it reaches whatever is listening on the model server's port — which,
-    on a machine with the daemons up, is a real provider.  What the rebuild then
-    does is up to that model, and an empty keep-list empties the context: the
-    next turn runs on its own message and nothing else, so a test asserting that the
-    context survives fails for a reason that has nothing to do with the server
-    under test.  Intermittent, because the answer is.
-
-    The no-change answer and not a failure: "a decision that asks for exactly
-    what is in hand rebuilds nothing at all" is the behaviour those tests are
-    written against.  `turn_ids` names every in-hand turn, because the schema
-    requires explicit ids and both halves.
+    call*.  The document's message rows carry their ids as JSON (`"id": "..."`);
+    the running run's rows (`cur.*`) always stay and are not listed.
     """
-    ids: list[int] = []
+    ids: list[str] = []
     for message in messages:
         content = (
             message.get("content")
@@ -598,14 +588,12 @@ async def keep_the_context(
         )
         if not isinstance(content, str):
             continue
-        for match in re.finditer(r"\[TURN:(\{[^}]*\})", content):
-            try:
-                found = int(json.loads(match.group(1))["turn_id"])
-            except (ValueError, KeyError, json.JSONDecodeError):
+        for match in re.finditer(r'"id":\s*"([^"]+)"', content):
+            found = match.group(1)
+            if found.startswith("cur.") or found in ids:
                 continue
-            if found not in ids:
-                ids.append(found)
-    return json.dumps({"keep": {"turn_ids": ids}, "recall": {}})
+            ids.append(found)
+    return json.dumps({"keep": ids})
 
 
 @dataclass
@@ -698,7 +686,7 @@ embeddings:
 A_HOME_AGENTS = "# Using your tools\n\nThe stub guide to this home's tools.\n"
 
 
-#: The `context.yaml` every test home starts with: the shipped `dual_granularity`
+#: The `context.yaml` every test home starts with: the shipped `message_granularity`
 #: definition, in the same shape the installer seeds.  A home without one is
 #: refused at load (`slife.libs.host.context_config`), so a test that is about
 #: that refusal removes the file.
@@ -720,10 +708,10 @@ messages:
         kind: keep_head_tail_dump
   live_context:
     compact_at: 0.9
-    policy: dual_granularity
+    policy: message_granularity
     policies:
-      dual_granularity:
-        kind: dual_granularity
+      message_granularity:
+        kind: message_granularity
         ceiling: 0.8
         recall_page_limit: 80
         min_similarity: 0.52
@@ -733,7 +721,7 @@ trace:
   enabled: false
   path: runtime/context-trace
 eval:
-  policies: [dual_granularity]
+  policies: [message_granularity]
   ceiling_sweep: []
   out: runtime/eval-report.json
 """

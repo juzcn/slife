@@ -37,7 +37,7 @@ model's judgement at each step, write a skill instead.
 - The file stem is the job's name; the file must define a **module-level public
   function with that same name**. `_`-prefixed functions are private helpers.
 - The exposed tool is `job__<name>`. The `job__` prefix is fixed and keeps a
-  job from displacing a system tool (`job__turn_read` is not `turn_read`).
+  job from displacing a system tool (`job__message_read` is not `message_read`).
 - A file that does not load is kept as an `error` row: `job_read` shows the code,
   `job_set` replaces it. It is never silently hidden.
 
@@ -90,7 +90,7 @@ doors; every capability the home has is behind one of them.
 This is the composed surface: every tool the model may use, by the name
 `tool_search` reports.
 
-- a plugin's own tool: `turn_read`, `note_search`, `generate_image`;
+- a plugin's own tool: `message_read`, `note_search`, `generate_image`;
 - an external tool: `serper__search`, `arxiv__search_papers`;
 - another job: `job__slugify`.
 

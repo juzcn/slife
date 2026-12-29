@@ -10,12 +10,12 @@ and a model name from the config.
 own state by.  `subagent=""` is the agent's own conversation; anything else is
 one of its subagents, an agent it made and owns (`subagent_create`, SDD §3.5).  A
 caller submits a user message under that key and gets
-that turn's answer back.  The management surface a client uses is
+that run's answer back.  The management surface a client uses is
 `send_message`, `transcript` (what a window that has just opened asks
 for), `reset` (clear the context, the way out of a conversation that outgrew
 its window), `subagents` (the list a conversation switcher offers), and `watch`
 (the live read of a conversation the caller is not running).  `_check_new_input` is
-not part of that surface: it is the name a message arriving mid-turn is
+not part of that surface: it is the name a message arriving mid-run is
 delivered under, and it is declared here because the pair the harness writes
 into a conversation has to name a tool the request carries.
 
@@ -40,39 +40,38 @@ the model's whole tool list is worth one hop.  See SDD §7.1.
 The consequences of owning the history are paid for here rather than avoided,
 because they are the price of the state:
 
-* **A per-key lock**, so two turns cannot race over one list.  `send_message`
+* **A per-key lock**, so two runs cannot race over one list.  `send_message`
   takes it; a second caller waits, and that wait *is* the inbox.  Distinct keys
   hold distinct locks, so two agents' conversations run at the same time.
 * **Cut-in**, which is what waiting *for* means.  A message that arrives while a
-  turn runs is handed to that turn at its next iteration boundary — as a call to
+  run runs is handed to that run at its next iteration boundary — as a call to
   `_check_new_input` and a result carrying the message's own words — so the model
-  addresses it inside the turn it arrived in rather than one turn later.  It is
+  addresses it inside the run it arrived in rather than one run later.  It is
   always on, and it is the one place this server writes a message into a
   conversation that its own caller did not send.
-* **Interruption keeps the work.**  A turn an interruption cuts short leaves a
-  well-formed exchange: the loop completes the tool batch it was in —
-  the calls that returned keep their answers, the rest say they were interrupted
-  — and `run_turn_into` keeps the list rather than truncating it, inside the
-  lock, so a later "continue" resumes from what was done.  Its row is written
-  and its id claimed on the next turn (`settle_record`), so an interrupted turn
-  is as addressable as any other.
-* **An image is kept, not merely noted.**  When a turn is recorded every image
+* **Interruption keeps the work.**  A run an interruption cuts short leaves a
+  well-formed exchange: the loop completes the tool batch it was in — the calls
+  that returned keep their answers, the rest say they were interrupted — and
+  the list is kept rather than truncated, so a later "continue" resumes from
+  what was done.  The run's messages are written as rows before it ends, so an
+  interrupted run is as addressable as any other.
+* **An image is kept, not merely noted.**  When a run is recorded every image
   part is replaced in the row by an `[Image:{…}]` reference to a cabinet copy
   (`record`'s `keep_images`); the live conversation keeps the part.  A cabinet
   refusal is a hard failure, like a store refusal: a row that names an image
   the cabinet does not hold is a marker that can never be attached again.
-* **Repair on a failure.**  A turn that died at the provider keeps its messages —
+* **Repair on a failure.**  A run that died at the provider keeps its messages —
   a message somebody typed must not vanish because a provider answered 500 — but
-  not its pictures: an image the provider refuses is refused by every turn after
+  not its pictures: an image the provider refuses is refused by every run after
   it, so `send_message` drops them and says so in the error the caller reads.
-  Such a row is note-only by design; the cabinet save is for turns that ran.
+  Such a row is note-only by design; the cabinet save is for runs that ran.
 
 **The conversation store can grow without bound**, which is the price of
 owning the history.  See SDD §14.2 — trimming is not solved here.
 
 **This module is the assembly, and the machinery is beside it.**  `core` owns
-the loops table, the turn (`send_message`, `run_turn_into`) and the
-watch/transcript reads; `recording` writes a turn; `model_tools` edits
+the loops table, the run (`send_message`, `run_into`) and the
+watch/transcript reads; `recording` writes a run; `model_tools` edits
 the config a conversation resolves from; `membership` makes and unmakes a
 subagent.  SDD §5.1 says what each owns.
 """
@@ -85,18 +84,19 @@ from contextlib import asynccontextmanager
 
 from fastmcp import Client, FastMCP
 
-from slife.libs.host.config import AGENT_SERVER_NAME, Config, load_cached
-from slife.libs.model.base import LLMBackend
-from slife.libs.plugin.protocol import house_server, serve_plugin
-from slife.libs.turn.runtime import TurnRuntime
-from slife.libs.turn.tools import (
+from slife.libs.agent.runtime import RunRuntime
+from slife.libs.agent.tools import (
     ATTACH_IMAGE,
+    CHECK_NEW_ANSWER,
     CHECK_NEW_INPUT,
     CONTEXT_USAGE,
 )
+from slife.libs.host.config import AGENT_SERVER_NAME, Config, load_cached
+from slife.libs.model.base import LLMBackend
+from slife.libs.plugin.protocol import house_server, serve_plugin
 
 from . import membership, model_tools
-from .core import SUBAGENT_CREATE, SUBAGENT_REMOVE, AgentCore, ProgressObserver
+from .core import SUBAGENT_CREATE, SUBAGENT_REMOVE, AgentCore, RunObserverImpl
 from .membership import _remove_tree
 from .state import Pending
 
@@ -106,12 +106,13 @@ logger = logging.getLogger(__name__)
 #: the one the plugin row and the console script name.
 __all__ = [
     "ATTACH_IMAGE",
+    "CHECK_NEW_ANSWER",
     "CHECK_NEW_INPUT",
     "CONTEXT_USAGE",
     "SUBAGENT_CREATE",
     "SUBAGENT_REMOVE",
     "Pending",
-    "ProgressObserver",
+    "RunObserverImpl",
     "_remove_tree",
     "build_server",
     "main",
@@ -148,11 +149,11 @@ def build_server(
 ) -> FastMCP:
     """Build the agent MCP server.
 
-    **The middle is the turn runtime's** (`slife.libs.turn.runtime`): the model
+    **The middle is the run runtime's** (`slife.libs.agent.runtime`): the model
     clients, their per-server connections, and the context and hub
     connections all live there, opened on first use and kept for the process.
     What is this server's is the *tool list* policy: the hub's connection is
-    long-lived, and its list is asked for on every turn — see `AgentCore.turn_tools`
+    long-lived, and its list is asked for on every run — see `AgentCore.run_tools`
     for why those are not the same choice.
 
     `backend`, `context_client` and `hub_client` are injectable so the whole
@@ -162,7 +163,7 @@ def build_server(
     `cabinet_client` is the seam for the one peer this server reaches *directly*
     rather than through the hub — the cabinet, whose `dump_save` carries no
     audience mark and therefore has no row for the hub to route
-    (`TurnRuntime.compress_for` says why that is the arrangement).  The runtime
+    (`RunRuntime.compress_for` says why that is the arrangement).  The runtime
     keeps the connection, because the agent-task server reaches the same peer.
 
     `window_client` is the seam for the one thing this server *hands* rather
@@ -174,9 +175,9 @@ def build_server(
     removal rather than a tool call: `subagent_remove` tells the subagent network
     that a member is gone (`membership.leave_the_mesh`), because a place on that network
     outlives the directory it was held for.  Opened per call and closed with it —
-    once per removed subagent, not once per turn.
+    once per removed subagent, not once per run.
     """
-    runtime = TurnRuntime(
+    runtime = RunRuntime(
         config,
         backend=backend,
         context_client=context_client,

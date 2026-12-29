@@ -40,20 +40,20 @@ ATTACHED = "attached"
 SIGN = "sign"
 ANSWER_SIGN = "answer_sign"
 
-#: What a hand-over asks the window to do with the words: `TURN` is run as a
-#: turn of the conversation, `NOTE` is drawn as a harness line and nothing else,
+#: What a hand-over asks the window to do with the words: `RUN` executes the
+#: words as a run of the conversation, `NOTE` is drawn as a harness line and nothing else,
 #: and `SIGN` is a signature row whose answer goes back through `answer_sign`.
-#: `NOTE` is its own tool name because the two coincide; `TURN` is not `SUBMIT`
+#: `NOTE` is its own tool name because the two coincide; `RUN` is not `SUBMIT`
 #: because what the window does with a submitted message is *run it*, which is
 #: the fact the window branches on.
-TURN = "turn"
-KINDS: tuple[str, ...] = (TURN, NOTE, SIGN)
+RUN = "run"
+KINDS: tuple[str, ...] = (RUN, NOTE, SIGN)
 
 #: What `submit` says when there is nothing to hand a message to.  A constant
 #: because a *caller* has to be able to recognise it: see `refused`.
 NO_WINDOW = "no window is showing"
 
-#: The channel this window's own turns are sent on, and therefore the one whose
+#: The channel this window's own runs are sent on, and therefore the one whose
 #: messages are the person's own words.  It is also the tui plugin's key in the
 #: config's `servers:` table: an address is the whole of what is written down
 #: about it.
@@ -68,7 +68,7 @@ class Handover:
     *which* hand-over is being acknowledged — a number rather than the words,
     because the same words twice is an ordinary thing for somebody to send.
 
-    `kind` is what the window does with it: a **turn** is put in the queue the
+    `kind` is what the window does with it: a **run** is put in the queue the
     person's own typing goes into and run as one (`submit`), a **note** is drawn
     as a line and nothing else (`note`), and a **signature** is a row whose
     answer is the person's (`sign`/`answer_sign`).  A note needs no
@@ -76,7 +76,7 @@ class Handover:
     `""` in its place so that one dataclass and one wire shape serve both.
 
     `images` are the `data:` URLs a channel received with the message — a
-    WeChat photo, for instance — and travel with the turn the hand-over starts
+    WeChat photo, for instance — and travel with the run the hand-over starts
     (`send_message(images=…)`).  Empty for every text-only hand-over and for the
     other two kinds, so the existing wire shape is unchanged when there are none.
     """
@@ -84,21 +84,21 @@ class Handover:
     ticket: int
     text: str
     channel: str
-    kind: str = TURN
+    kind: str = RUN
     images: tuple[str, ...] = ()
 
 
 def encode(handover: Handover) -> str:
     """Encode a hand-over for an MCP progress notification's `message` field.
 
-    Same convention as a turn's events (`slife.libs.turn.events.encode`), and
+    Same convention as a run's events (`slife.libs.agent.events.encode`), and
     the same reasons: the field is a plain string, so the payload crosses as
     compact JSON, and `ensure_ascii=True` keeps it representable on a console
     whose codepage is not UTF-8.  The encode and the decode live beside each
     other so one round-trip test covers the contract.
 
-    It is deliberately **not** one of `slife.libs.turn.events`' variants: those
-    are the events a *turn* produces, and this is a control message that causes
+    It is deliberately **not** one of `slife.libs.agent.events`' variants: those
+    are the events a *run* produces, and this is a control message that causes
     one — or a line drawn without one.
     """
     payload: dict[str, Any] = {
@@ -120,16 +120,16 @@ def encode(handover: Handover) -> str:
 def decode(message: str) -> Handover | None:
     """Decode a progress notification's `message`, or None if it is not ours.
 
-    None rather than an exception for `slife.libs.turn.events.decode`'s reason:
+    None rather than an exception for `slife.libs.agent.events.decode`'s reason:
     a notification this build has no word for is a line not read, and the caller
-    is a display that should stay up rather than a turn that should die.
+    is a display that should stay up rather than a run that should die.
 
     **And a `k` that is not one of `KINDS` is such a line.**  An absent or
-    unknown kind used to read as `TURN`, argued from the older-plugin direction
-    — a hand-over before there were two kinds was always a turn.  But the
+    unknown kind used to read as `RUN`, argued from the older-plugin direction
+    — a hand-over before there were two kinds was always a run.  But the
     direction that costs something is the other one: a *newer* plugin's fourth
-    kind would be executed as a conversation turn rather than drawn as a line,
-    and a line run as a turn is a model call nobody asked for.  So the safer
+    kind would be executed as a conversation run rather than drawn as a line,
+    and a line executed as a run is a model call nobody asked for.  So the safer
     branch is the refusal (SDD Appendix C: a weaker path is not a substitute
     for a missing capability).
     """
@@ -235,7 +235,7 @@ AGENT_TASK_CHANNEL = "agent-task"
 #: What the answer wears, so the model can read the task's id back out of the
 #: row.  It is **content**, not an annotation this build derives: it goes into
 #: the stored message verbatim, which by `SDD` §5.5's convention is what
-#: the word-shaped spelling says and `[TURN:…]`'s capitals do not.
+#: the word-shaped spelling says and `[RUN-PROMPT:…]`'s capitals do not.
 #:
 #: **`AgentTaskResult`, because that is what the line is**: an agent task's
 #: result, read by the model beside `slife.libs.harness.async_tasks`'s
@@ -251,7 +251,7 @@ AGENT_TASK_MARKER = "[AgentTaskResult:"
 # ═══════════════════════════════════════════════════════════════════════
 
 #: This server's key in the config's `servers:` table, and the channel an
-#: incoming message becomes a turn on.  It owns no section of its own: the only
+#: incoming message becomes a run on.  It owns no section of its own: the only
 #: thing written down about it is an address, and a login is scanned rather than
 #: configured (`slife.plugins.wechat.ilink`).
 WECHAT_CHANNEL = "wechat"
@@ -291,7 +291,7 @@ TRANSCRIPT = "transcript"
 
 #: The clear a window presses `Ctrl+N` for: the agent server drops the
 #: conversation's live loop and has the context plugin replace its stored live
-#: state with the selected kind's fresh state.  The turns stay in the log.
+#: state with the selected kind's fresh state.  The runs stay in the log.
 RESET = "reset"
 
 
@@ -303,7 +303,7 @@ RESET = "reset"
 #: an HTTP 4xx answer other than the statuses that ask for a retry (408, 409,
 #: 429).  It is the one failure an attached image can cause and keep causing:
 #: the same request carries the same picture, so a refusal is refused again on
-#: every later turn, and the agent's `repaired_error` drops the pictures for it.
+#: every later run, and the agent's `repaired_error` drops the pictures for it.
 #: A transient failure — the provider never answered, or asked for a retry with
 #: a 408, 409, 429 or 5xx — carries no such sentence, and the pictures stay for
 #: the retry.
@@ -332,14 +332,14 @@ def provider_refused(error: BaseException) -> bool:
 
 
 # ═══════════════════════════════════════════════════════════════════════
-# The turn log (`context`)
+# The run log (`context`)
 # ═══════════════════════════════════════════════════════════════════════
 
 #: The annotation tool, named once: the context server registers it, and the
 #: agent server's in-flight scanner matches a model's call against it.  A
 #: rename on one side would silently stop the other applying annotations — the
 #: call still answers `captured`, and the save writes nothing.
-TURN_SUMMARIZE = "turn_summarize"
+MESSAGE_SUMMARIZE = "message_summarize"
 
 
 # ═══════════════════════════════════════════════════════════════════════

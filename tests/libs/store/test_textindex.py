@@ -1,4 +1,4 @@
-"""How a turn's text and a query are normalized, and what a query becomes.
+"""How a message's text and a query are normalized, and what a query becomes.
 
 The parts worth testing are the ones that are *not* obvious and that were
 measured rather than assumed: a CJK run has to keep its characters adjacent
@@ -85,7 +85,7 @@ def test_words_separated_by_a_space_are_separate_terms() -> None:
 
 
 def test_latin_words_are_independent_terms() -> None:
-    assert terms("turn list") == ["turn", "list"]
+    assert terms("message list") == ["message", "list"]
 
 
 def test_the_two_scripts_are_cut_apart_where_they_touch() -> None:
@@ -166,7 +166,7 @@ def test_a_lone_surrogate_is_repaired_before_it_reaches_sqlite() -> None:
     """**A query is UTF-8 at the bind, like the text it is matched against.**
 
     A provider's JSON can hand a lone surrogate in a tool argument, and stored
-    text already repairs one (`storable`); the query did not, so `turn_search`
+    text already repairs one (`storable`); the query did not, so `message_search`
     and `cabinet_search` raised `UnicodeEncodeError` out of the store instead
     of answering.  The repair is the same one, applied where the expression is
     built.

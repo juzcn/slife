@@ -73,7 +73,7 @@ SOURCE = JOB_SOURCE
 
 #: The category, and the prefix the model's tool name carries.  The prefix is
 #: not decoration: the jobs' names are a user's Python identifiers, and a
-#: `job__turn_read` must never be confused with the system's own `turn_read`.
+#: `job__message_read` must never be confused with the system's own `message_read`.
 CATEGORY = "job"
 
 #: What `list_sources` says this source is, for the hub and for `servers()`.

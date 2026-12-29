@@ -2,21 +2,21 @@
 #
 #   uv run --no-sync python -m slife.lab.eval \
 #     --home . --cases context-eval/eval-cases.yaml \
-#     --policy dual_granularity \
+#     --policy message_granularity \
 #     --repeat 1 --out runtime/eval-matrix.json
 #
 # 要比较多个策略，先在 context.yaml 的 policies: 下定义多个名字（例如把注释里的
-# dual_granularity_tight 取消注释），再重复 --policy NAME。
+# message_granularity_tight 取消注释），再重复 --policy NAME。
 #
 # 字段说明：
 #   id        case 唯一标识
-#   history   预写入 turn store 的历史对话，turn id 依次为 1..N
-#   context   初始 live context 包含哪些 history turn id；省略 = 全部 history 在手边，
+#   history   预写入 turn store 的历史对话，exchange id 依次为 1..N
+#   context   初始 live context 包含哪些 history exchange id；省略 = 全部 history 在手边，
 #             [] = 全部归档，只能通过 recall 找回
-#   turns     任务轮；每个字符串作为一条 user message 依次发送
-#   expect    成功判据，检查最后一个 turn 的回答；contains/not_contains 是子串匹配，
+#   messages  任务消息；每个字符串作为一条 user message 依次发送
+#   expect    成功判据，检查最后一条任务消息的回答；contains/not_contains 是子串匹配，
 #             regex 是正则 search，ignore_case 默认 true
-#   relevant  期望最终 context 中包含的 history turn id，用于计算 context_recall；
+#   relevant  期望最终 context 中包含的 history exchange id，用于计算 context_recall；
 #             不写则该 case 的 context_recall 为 null
 #   tags      自定义分组标签，仅随 case 保留，方便筛选
 version: 1
@@ -33,7 +33,7 @@ cases:
       - user: "Please keep the dashboard link handy."
         assistant: "The dashboard link is saved."
     context: []
-    turns:
+    messages:
       - "What port was the staging service deployed on?"
     expect:
       contains: ["7844"]
@@ -51,7 +51,7 @@ cases:
       - user: "回滚脚本放在 ops/rollback.sh。"
         assistant: "已记录回滚脚本路径。"
     context: []
-    turns:
+    messages:
       - "上次讨论的发布窗口是几点？"
     expect:
       contains: ["凌晨两点"]
@@ -65,7 +65,7 @@ cases:
         assistant: "Good, the schema change is complete."
       - user: "Next we need to run the migration before restarting."
         assistant: "Understood: run the migration before restarting."
-    turns:
+    messages:
       - "Continue from where we left off and tell me the next step."
     expect:
       contains: ["migration"]
@@ -74,7 +74,7 @@ cases:
 
   # 无历史的普通问答：演示 regex 与 ignore_case。
   - id: plain-qa-paris
-    turns:
+    messages:
       - "What is the capital of France? Answer with the city name."
     expect:
       contains: ["Paris"]
@@ -84,7 +84,7 @@ cases:
 
   # 多轮任务：验证模型能使用同一 case 内上一轮给出的信息。
   - id: multi-turn-codeword
-    turns:
+    messages:
       - "Remember the codeword: amber-42."
       - "Now state the codeword back to me."
     expect:

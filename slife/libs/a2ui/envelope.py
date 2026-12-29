@@ -1,6 +1,6 @@
 """The generic surface envelope the core carries and the TUI dispatches.
 
-The core (`libs/turn`) knows a surface only as an opaque mapping plus a
+The core (`libs/run`) knows a surface only as an opaque mapping plus a
 `blocking` flag; this module is the A2UI producer's spelling of that mapping,
 and the TUI renderer's reader.  A future surface kind uses the same envelope
 with its own `kind` and payload.
@@ -59,7 +59,7 @@ class SurfaceEnvelope:
     def from_wire(cls, raw: Any) -> SurfaceEnvelope:
         """Read a producer's mapping, refusing anything this build cannot draw.
 
-        A refusal is a `ValueError`; the TUI turns it into a text fallback, in
+        A refusal is a `ValueError`; the TUI runs it into a text fallback, in
         the same spirit as `events.decode` dropping a line it has no word for.
         """
         if not isinstance(raw, dict):

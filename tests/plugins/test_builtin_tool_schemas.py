@@ -127,7 +127,7 @@ async def test_representative_returns_blocks_are_visible_to_the_model() -> None:
     tools = await _builtin_tools()
 
     for name, fields in {
-        "turn_search": ("`results`", "`confidence`"),
+        "message_search": ("`results`", "`confidence`"),
         "cabinet_search": ("`matched_in`", "`similarity`"),
         "note_list": ("`entries`",),
         "file_read": ("`text`", "`next`"),

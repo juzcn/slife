@@ -17,11 +17,11 @@ The rules:
   (`Task.deliver`, bound when the call was made), because that is a fact about
   the call and nowhere else.
 * **Nothing bounds a background task.**  Not a lifetime, not any default: the
-  point of backgrounding is to leave the in-turn bounds behind, so a bound that
+  point of backgrounding is to leave the in-run bounds behind, so a bound that
   applied anyway would undo the thing that was asked for.  The only bound a
   backgrounded call ever has is the model's own `_timeout`, plus the registry
   cap below, which is about memory rather than time.
-* **A turn being cancelled does not cancel the task.**  The turn's cancellation
+* **A run being cancelled does not cancel the task.**  The run's cancellation
   reaches the calls it is waiting on; this one it is no longer waiting on.
 * **Nothing survives the process**, and nothing runs on the way out to make
   anything survive.  A task is memory, and memory is what a process exit takes.
@@ -35,7 +35,7 @@ half:
 
 * **the model**, which learns the task id from the first one and, from the last,
   which of its calls an answer belongs to.  That pairing is the whole reason the
-  id is in there: the answer arrives as a message of its own, in a later turn
+  id is in there: the answer arrives as a message of its own, in a later run
   possibly, and without the id the two are related only by the model's memory;
 * **a screen**, which draws a call that has not finished as running rather than
   as a fast one that returned a paragraph (the window registers this prefix and
@@ -55,15 +55,15 @@ So **`check_async` answers where the call is**, not what it said: running,
 finished, failed, cancelled.  The one thing it still carries is a result that
 **could not be handed back** — no window was showing that conversation — because
 the alternative to returning it there is losing it, and an answer nobody can ask
-for a second time is worse than one that arrives a turn late.
+for a second time is worse than one that arrives a run late.
 
-Why a module rather than a corner of `slife.libs.turn.tools`
+Why a module rather than a corner of `slife.libs.agent.tools`
 ---------------------------------------------------
-`slife.libs.turn.tools` is the loop's *vocabulary* — names, a spec, and the one rule that
+`slife.libs.agent.tools` is the loop's *vocabulary* — names, a spec, and the one rule that
 a failure is text.  This is machinery with state, and it has two more callers
 besides the loop: the agent server serves the two tools, and it is the one
 process that can hand a result back.  One module, three callers, and
-`slife.libs.turn.tools` stays a leaf that a task registry would have made it
+`slife.libs.agent.tools` stays a leaf that a task registry would have made it
 stop being.
 
 **The two tools are model tools and are managed like every other one.**  The
@@ -84,16 +84,16 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from slife.libs.agent.tools import ToolFailed
 from slife.libs.harness.markers import wrap
 from slife.libs.plugin.audience import ConversationKey
-from slife.libs.turn.tools import ToolFailed
 
 logger = logging.getLogger(__name__)
 
 #: The two tools the model polls and cancels with.  Bare names, no leading
 #: underscore: they are the model's tools, not the machinery's — the agent
 #: server serves them and the harness never calls them
-#: (`slife.libs.turn.tools.is_harness` is about names the *machinery* calls, and
+#: (`slife.libs.agent.tools.is_harness` is about names the *machinery* calls, and
 #: this is the opposite case).
 CHECK_ASYNC = "check_async"
 CANCEL_ASYNC = "cancel_async"
@@ -113,7 +113,7 @@ CHANNEL = "async-tool"
 #:
 #: **`AgentToolResult` rather than a name built from this process's word for
 #: backgrounding.**  The model is the reader, and what it has to recognise in a
-#: later turn is the *result of one of its own tool calls* — so the name says
+#: later run is the *result of one of its own tool calls* — so the name says
 #: that, and the `tool` and `call_id` inside say which.  It reads beside
 #: `slife.plugins.agent_task.server`'s `[AgentTaskResult:{…}]`: two results, one from a
 #: tool call and one from a task, named so that neither can be taken for the
@@ -160,7 +160,7 @@ class Task:
 
     The call id and the tool name are kept because nothing else can supply them
     later: `check_async` is given a task id and nothing else — a call the model
-    makes a step or a turn afterwards is carrying none of the arguments of the
+    makes a step or a run afterwards is carrying none of the arguments of the
     one it is asking about — and news that cannot say which call it is about is
     news somebody has to match up from memory.
     """
@@ -244,7 +244,7 @@ def started(task_id: str, call_id: str, tool: str, *, delivered: bool = True) ->
     It does not say "poll for the result": the result comes back on its own.
 
     **`delivered=False` is a loop with no hand-back** — an agent task, whose
-    turn ends before a background result could arrive.  Its result is kept for
+    run ends before a background result could arrive.  Its result is kept for
     `check_async` instead, so the sentence names that road rather than promising
     a message that will never come.
     """
@@ -254,7 +254,7 @@ def started(task_id: str, call_id: str, tool: str, *, delivered: bool = True) ->
         )
     else:
         landing = (
-            "  No later turn will receive it: read the result with "
+            "  No later run will receive it: read the result with "
             f'{CHECK_ASYNC}(task_id="{task_id}") once it is finished.\n'
         )
     return (
@@ -271,7 +271,7 @@ def started(task_id: str, call_id: str, tool: str, *, delivered: bool = True) ->
 def handed_back(task: Task, task_id: str, status: str, body: str) -> str:
     """What the conversation is given when a background call ends.
 
-    Written for a model that is reading a *later* turn: it names the call the
+    Written for a model that is reading a *later* run: it names the call the
     news is about (the marker and the sentence), and then the result itself.  The
     task id stays in it even though the work is over — a model that wants to
     check or cancel it anyway is a model this line should not lie to.
@@ -325,7 +325,7 @@ def schedule(
 ) -> str:
     """Start `coro` in the background and answer the id the model polls.
 
-    `asyncio.create_task`, so the task is not a child of the turn that started
+    `asyncio.create_task`, so the task is not a child of the run that started
     it: cancellation reaches what the loop is awaiting, and the loop has stopped
     awaiting this.
 
@@ -363,7 +363,7 @@ async def _runner(coro: Awaitable[tuple[str, bool]], task_id: str) -> str:
     one poll away instead, and a model that has moved on never asks.
 
     **A failure is a result here**, exactly as it is everywhere else in this
-    system (`slife.libs.turn.tools`): the text goes back, the marker says `failed`, and
+    system (`slife.libs.agent.tools`): the text goes back, the marker says `failed`, and
     the model reads it as a call it can retry — where an exception raised into
     the conversation would have no reader at all.
 
@@ -421,10 +421,10 @@ async def hand_back(task: Task, task_id: str, status: str, body: str) -> None:
     sees has to say which tool it was about.
 
     **And the window is applied here, to the body alone.**  A background call's
-    result reaches the conversation as a *message* — a turn of its own, later —
+    result reaches the conversation as a *message* — a run of its own, later —
     which is the one road a tool result takes that the loop's own fit does not
-    cover: `slife.libs.turn.loop._fit` runs where a result is appended to a turn,
-    and this one arrives in a turn of its own, so without this the whole output
+    cover: `slife.libs.agent.loop._fit` runs where a result is appended to a run,
+    and this one arrives in a run of its own, so without this the whole output
     entered the conversation and its log and was carried by every later request.
     The fit is over the tool's own words and not over the marker and sentence
     above them: the model has to be able to name the call this answers, and only
@@ -458,7 +458,7 @@ def _may_read(task: Task, scope: ConversationKey | None) -> bool:
     """Whether this caller may see the task it named.
 
     **An unscoped caller may.**  That is the library's own — a test, a worker,
-    a turn that named no conversation — and a task scheduled without a scope is
+    a run that named no conversation — and a task scheduled without a scope is
     one no conversation owns.  A caller that names a conversation sees only
     that conversation's tasks.
     """
@@ -565,7 +565,7 @@ async def cancel_async(
 
     **The cancellation is handed back too.**  A person watching saw the call
     start, and a cancellation nobody hears about leaves a panel on screen that is
-    running forever; the model, in a later turn, reads the same line and knows
+    running forever; the model, in a later run, reads the same line and knows
     the id it holds is done with.
 
     **A call that already finished is *not* cancelled, and its answer is not
@@ -580,9 +580,9 @@ async def cancel_async(
     it, and the call's own ending means it was already over when the call
     arrived.
 
-    The hand-back is detached rather than awaited: this runs *inside* the turn
+    The hand-back is detached rather than awaited: this runs *inside* the run
     that called it, and `slife.libs.harness.handover` reaching the agent server for that same
-    conversation means a `send_message` that queues behind the very turn these
+    conversation means a `send_message` that queues behind the very run these
     words are blocking — waiting for it here would wait for ourselves.
     """
     task_id = str(arguments.get("task_id") or "")

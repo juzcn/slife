@@ -10,10 +10,10 @@ resolved at all.  It holds no state between calls.
 "OpenAI-compatible" is doing real work in that sentence.  The same code serves
 OpenAI, DeepSeek, Ollama, vLLM, scnet, and most gateways, because they all speak
 the chat-completions wire format — which is exactly why that format was chosen
-as the neutral one in `slife.libs.turn.messages`.
+as the neutral one in `slife.libs.agent.messages`.
 
 **One field is translated rather than passed on.**  The neutral message carries
-the model's own reasoning, because a turn log stores messages and a conversation
+the model's own reasoning, because a run log stores messages and a conversation
 read back with the reasoning stripped has a hole exactly where the reader was
 looking — but the chat-completions wire has no such field.  `reasoning_content`
 is DeepSeek's name for it, and `to_provider_messages` is where it is renamed:
@@ -28,10 +28,10 @@ import logging
 from dataclasses import replace
 from typing import Any
 
+from slife.libs.agent.attachments import AUDIO_FORMATS
+from slife.libs.agent.messages import Message, ToolSpec, Usage
 from slife.libs.host.config import ModelSettings, plugin
 from slife.libs.model.base import Chunk, Finish, ProviderEvent, Streamer, ToolCallDelta
-from slife.libs.turn.attachments import AUDIO_FORMATS
-from slife.libs.turn.messages import Message, ToolSpec, Usage
 from slife.plugins.llm.server_common import (
     THINKING_BUDGET_SHARE,
     WireParts,
@@ -173,7 +173,7 @@ def to_provider_messages(
     """The messages as this wire wants them — the one place the two differ.
 
     `thinking` is carried on the neutral message for the reason it exists: a
-    turn log stores messages, and a conversation read back with the reasoning
+    run log stores messages, and a conversation read back with the reasoning
     stripped has a hole in it.  This wire has no such field, and DeepSeek's name
     for the same thing is `reasoning_content` — so here it is renamed, and this
     function is the whole of the difference between what we carry and what a
@@ -232,7 +232,7 @@ def build_request(
     tool list is refused by `server_common.forced_tool`.  `thinking` overrides
     the model's configured `compat.thinking` for this call alone — the decision
     calls pass the surface's `decision_thinking` mode (`omit`, `disabled` or
-    `enabled`) — and leaves the config's value on every ordinary turn.
+    `enabled`) — and leaves the config's value on every ordinary run.
 
     **The override applies when the model reasons natively or asks for thinking
     explicitly**, and on this wire that is either flag: `reasoning: true` asks
@@ -272,7 +272,7 @@ def build_request(
         # because whether the field is accepted is a fact about the endpoint and
         # not about this process.  Sending it stays the default: without it the
         # provider reports no token counts at all, which is what the status bar
-        # and the turn's own record are reading.
+        # and the run's own record are reading.
         request["stream_options"] = {"include_usage": True}
 
     # Only what was configured.  A gateway that rejects a temperature it did not
@@ -350,7 +350,7 @@ def translate(event: Any) -> list[ProviderEvent]:
         # dropped.**  `function_call` is what the API streamed before
         # `tool_calls` existed — one call, no index, no id — and a gateway that
         # still speaks it carries the model's *whole* tool call there.  Reading
-        # only `tool_calls` would make the call vanish: no tool ran, the turn was
+        # only `tool_calls` would make the call vanish: no tool ran, the run was
         # recorded as a plain answer, and nothing said a call had been made.
         #
         # Translated rather than named, because the field is legible: it holds
@@ -369,7 +369,7 @@ def translate(event: Any) -> list[ProviderEvent]:
     text = getattr(delta, "content", None) or ""
     # **A refusal is the model's answer here.**  The chat-completions protocol
     # carries it on `delta.refusal` with `content` null, and reading only the
-    # content made a refusal an empty answer — the loop fails the turn saying
+    # content made a refusal an empty answer — the loop fails the run saying
     # the provider said nothing, which is the confident negative SDD §6.3
     # forbids.  Appended rather than replaced: a provider that streams both
     # has spoken the answer in two channels.
