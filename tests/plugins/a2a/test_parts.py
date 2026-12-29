@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from slife2.plugins.a2a import parts as wire
-from slife2.plugins.a2a.parts import (
+from slife.plugins.a2a import parts as wire
+from slife.plugins.a2a.parts import (
     FileError,
     ReceivedFile,
     argument_files,

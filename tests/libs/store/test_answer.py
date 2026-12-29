@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from slife2.libs.store.answer import search_answer
+from slife.libs.store.answer import search_answer
 
 pytestmark = pytest.mark.unit
 

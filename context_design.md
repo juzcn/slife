@@ -2,7 +2,7 @@
 
 ## 1. 问题：长程工作与记忆
 
-智能体的基本原理是一个循环（loop）加工具调用，通用智能体的能力常常取决于它拥有哪些工具[1]。slife2 的工具集已经相当完备；从研究者的角度看，智能体能否长程工作，仍是一个难点。
+智能体的基本原理是一个循环（loop）加工具调用，通用智能体的能力常常取决于它拥有哪些工具[1]。slife 的工具集已经相当完备；从研究者的角度看，智能体能否长程工作，仍是一个难点。
 
 智能体在长程工作中（即使是单轮）会产生大量轨迹数据；用户的反馈或接续又会产生更多连续多轮的轨迹数据。对于当前工作，历史轨迹具有不可忽视的价值：有时是显性需要——明确要召回某段历史；有时则近乎自发——好比人在解决问题时，会凭直觉觉得“该搜索一下”，还是在已有知识里找答案。
 
@@ -65,7 +65,7 @@
 3. **持久化。** 为保证系统重启后行为不变，View 需要跨启动持久化。
 4. **可配置、可评测。** 策略可配置，并建立 eval lane（评测通道）。
 
-与已有工作相比，我们的重点不在于再增加一种记忆检索算法，而在于把“模型实际看到的消息序列”本身当作一个可重建、可持久化、可重放、可评测的一等对象：它从完整轨迹中派生，受合法性与预算约束，并由可配置的策略生成[2,26]。评测上，除了基于真实任务的端到端成功率，还需要覆盖跨轮、跨会话的记忆召回能力，可参考长程对话记忆基准 LoCoMo 的设计[27]以及 slife2 的 context-eval 用例。
+与已有工作相比，我们的重点不在于再增加一种记忆检索算法，而在于把“模型实际看到的消息序列”本身当作一个可重建、可持久化、可重放、可评测的一等对象：它从完整轨迹中派生，受合法性与预算约束，并由可配置的策略生成[2,26]。评测上，除了基于真实任务的端到端成功率，还需要覆盖跨轮、跨会话的记忆召回能力，可参考长程对话记忆基准 LoCoMo 的设计[27]以及 slife 的 context-eval 用例。
 
 ## 5. 当前实现：消息粒度策略 message_granularity
 
@@ -103,7 +103,7 @@ messages:
 | `compact_at`（surface 共享） | 0.9 | 最近一次调用的总 token 达到 prompt_window 的 90% 时触发自动压缩；0 表示关闭自动压缩 |
 | `decision_thinking`（surface 共享） | enabled | 决策调用是否请求模型思考：`enabled` 请求模型配置的 thinking，`omit` 不发 thinking 字段（用模型默认），`disabled` 显式关闭。决策调用是 one-shot 结构化调用，只输出 JSON、无 prose；thinking 既不读取也不回放 |
 
-`compact_at` 与 `decision_thinking` 是 `messages.live_context` 这一层的共享参数，不属于任何一个策略定义；`decision_output` 则是 `message_granularity` 自己的字段。修改 `context.yaml` 后需要重启 slife2 才生效。
+`compact_at` 与 `decision_thinking` 是 `messages.live_context` 这一层的共享参数，不属于任何一个策略定义；`decision_output` 则是 `message_granularity` 自己的字段。修改 `context.yaml` 后需要重启 slife 才生效。
 
 ### 5.2 状态：消息保留表与消息地址
 
@@ -187,7 +187,7 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存轮�
 
 `dual_granularity` 与 `message_granularity` 在同一份 `context.yaml` 中定义，共享同一个 `compact_at`（位于 `messages.live_context` 层），默认也同时列入 `eval.policies`。二者可以放进同一个评测矩阵，用同一批用例比较；同一 `kind` 定义多份不同参数的命名策略也同样可以对比。
 
-两者的状态是互通的。`message_granularity` 的 `decode_state` 可以读取 `dual_granularity` 写下的 `{"turn_ids": [...]}` 或裸的轮次列表，先记为 `whole_turns`，在恢复时展开为这些轮次的全部消息地址；尚未重建时保存也保持轮次形式，让任一种 kind 都还能再读。因此把 `live_context.policy` 从一种切到另一种，已有对话的轮次仍能带过来；切换在下次启动 slife2 时生效。
+两者的状态是互通的。`message_granularity` 的 `decode_state` 可以读取 `dual_granularity` 写下的 `{"turn_ids": [...]}` 或裸的轮次列表，先记为 `whole_turns`，在恢复时展开为这些轮次的全部消息地址；尚未重建时保存也保持轮次形式，让任一种 kind 都还能再读。因此把 `live_context.policy` 从一种切到另一种，已有对话的轮次仍能带过来；切换在下次启动 slife 时生效。
 
 `live_context` 的 `message_granularity` 定义里也可以改 `ceiling`、`min_similarity` 等参数，或把 `kind: dual_granularity` 的另一种参数化定义并列出来——策略的差异由具名定义表达，而不必改代码。
 
@@ -195,9 +195,9 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存轮�
 
 打开 `trace.enabled` 后，每一次重建都向独立于对话存储的 JSONL 写入一条事件：策略名与 kind、设置、prompt_window 与最近用量、`in_hand` 与 `outside`（手中的行与库中其余轮次）、`pages`/`screen_pages`、`head_tokens`/`carried_tokens`/`base_cost`/`budget`、第一次选择的保留 `keep`、召回条件 `recall` 与其漏斗 `recall_funnel`（状态、问句、嵌入与重排模型、排名、门控、重排与最终顺序）、召回的结果 `recalled`、筛选状态 `screen` 与 `screen_offered`/`screen_kept`、预算裁剪前的 `pre_trim`、最终 `final` 与被裁掉的 `trimmed`、渲染后的 `tokens` 以及是否 `changed`。即使不打开 trace，运行日志也会记录 `message_select_decided`（保留 id 与召回条件）、`message_recall_funnel`（ranked/gated/reranked 的轮 id 与分数）、`message_screen_decided`（保留/丢弃计数与 id）和 `recall_rebuilt` 的最终计数，便于在线排查。
 
-离线重放（`slife2.lab.replay`）对 `message_granularity` 事件重算的是策略负责的那部分算术：召回顺序由记录的漏斗按新策略的 `min_similarity`、`rerank_min_score` 重新门控；第一次选择与筛选的 keep 结果取自记录（模型输入不重问）；闭合、消息预算（可由 `--ceiling` 覆盖）与预算裁剪根据轮次库中的原始行重新计算。改变 `keyword_weight` 或 `recall_page_limit` 会影响线上检索本身，无法离线重算，报告把它们标为「继承」并指出定义改了什么。`matches_recorded` 给出重放得到的结果是否与记录的 `final` 一致。
+离线重放（`slife.lab.replay`）对 `message_granularity` 事件重算的是策略负责的那部分算术：召回顺序由记录的漏斗按新策略的 `min_similarity`、`rerank_min_score` 重新门控；第一次选择与筛选的 keep 结果取自记录（模型输入不重问）；闭合、消息预算（可由 `--ceiling` 覆盖）与预算裁剪根据轮次库中的原始行重新计算。改变 `keyword_weight` 或 `recall_page_limit` 会影响线上检索本身，无法离线重算，报告把它们标为「继承」并指出定义改了什么。`matches_recorded` 给出重放得到的结果是否与记录的 `final` 一致。
 
-在真实流水线的评测（`slife2.lab.eval`）中，`message_granularity` 作为实验条件之一，与 `dual_granularity` 共用上下文与工具流水线；每个条件产出成功率、context recall、token 成本、模型调用次数、上下文大小与重建次数等指标，并可做条件间的配对比较。这样，5.3 与 5.4 描述的重建与压缩行为，就能在带标准答案的用例上直接度量。
+在真实流水线的评测（`slife.lab.eval`）中，`message_granularity` 作为实验条件之一，与 `dual_granularity` 共用上下文与工具流水线；每个条件产出成功率、context recall、token 成本、模型调用次数、上下文大小与重建次数等指标，并可做条件间的配对比较。这样，5.3 与 5.4 描述的重建与压缩行为，就能在带标准答案的用例上直接度量。
 
 ### 5.7 小结：与设计方向的对应
 
@@ -205,15 +205,15 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存轮�
 
 ## 6. 初步实证：真实轮次上的 eval lane 数据
 
-第 5 节说明了 `message_granularity` 的实现。这一节用当前仓库的 `slife2.lab.eval` 在**真实轮次**上做一次小规模实证：检验 `message_granularity` 能否从真实的历史轨迹中找回并保留回答所需的轮次，并在同一批用例上与 `dual_granularity` 对照。这是 13 个用例、单次重复的 pilot，目的是打通「真实数据 → 当前策略 → 评测与重放」的闭环并暴露问题，而不是给出最终的性能排序。
+第 5 节说明了 `message_granularity` 的实现。这一节用当前仓库的 `slife.lab.eval` 在**真实轮次**上做一次小规模实证：检验 `message_granularity` 能否从真实的历史轨迹中找回并保留回答所需的轮次，并在同一批用例上与 `dual_granularity` 对照。这是 13 个用例、单次重复的 pilot，目的是打通「真实数据 → 当前策略 → 评测与重放」的闭环并暴露问题，而不是给出最终的性能排序。
 
 ### 6.1 数据与用例
 
-- **数据源**：当前 home 的 `agents/slife2/turns.db`，截至 2026-12-27 共 413 个已保存轮次。
+- **数据源**：当前 home 的 `agents/slife/turns.db`，截至 2026-12-27 共 413 个已保存轮次。
 - **历史窗口**：取 4 段连续的 TUI 对话窗口——337–351（15 轮，12-15：cua-driver 安装、DeepSeek 1214、agent benchmark）、353–369（16 轮，12-15/17：DeepSeek 官方 MCP、deepseek-tools、MCP registry）、373–388（16 轮，12-19/20：EPS、浙江/安徽人口、百炼 decision-model、MIT 协议）、389–407（17 轮，12-21/27：论文评审、盲文调研报告、x 视频、SCI 排版、cxdc 链接）。没有最终 assistant 文本的第 366、394 轮以及被中断的第 406 轮不进入 history。
 - **探针构造**：每个窗口取 3–4 个源轮次，共 13 个探针。每条 `history` 由窗口内各真实轮次的「首条 user 文本 + 最后一条非空 assistant 文本」组成（去掉图片引用；非目标轮次的 user/assistant 截断至 500/2200 字符，目标轮次放宽至 700/4000 字符）。13 条用例都设 `context: []`，即全部历史初始归档，只能靠召回进入上下文。`turns` 是一句针对目标轮次答案事实的提问（如“之前你帮我安装 cua-driver 时，装的版本号是多少？”），并附“请只根据我们之前的对话回答，不要调用工具或重新检索”；`expect` 用 `contains` 或 `regex` 检查该事实；`relevant` 指向目标轮次在 history 中的下标。
 - **产物**：用例 `context-eval/real-turns-cases.yaml`（sha256 `8cc6bec6…`），来源映射 `context-eval/real-turns-provenance.json`，生成脚本 `context-eval/build_real_turn_cases.py`。
-- **运行**：2026-12-27 在仓库根目录执行 `python -m slife2.lab.eval --home . --cases context-eval/real-turns-cases.yaml --policy message_granularity --repeat 1 --no-start --out runtime/eval-real-turns-mg.json`；同一批用例再跑一次 `--policy dual_granularity`（输出 `runtime/eval-real-turns-dual.json`）。模型为 `bailian/deepseek-v4.1-flash-1214`，嵌入 `BAAI/bge-m3`，重排 `BAAI/bge-reranker-v2-m3`；`compact_at` 0.9，其余策略参数同 5.1。
+- **运行**：2026-12-27 在仓库根目录执行 `python -m slife.lab.eval --home . --cases context-eval/real-turns-cases.yaml --policy message_granularity --repeat 1 --no-start --out runtime/eval-real-turns-mg.json`；同一批用例再跑一次 `--policy dual_granularity`（输出 `runtime/eval-real-turns-dual.json`）。模型为 `bailian/deepseek-v4.1-flash-1214`，嵌入 `BAAI/bge-m3`，重排 `BAAI/bge-reranker-v2-m3`；`compact_at` 0.9，其余策略参数同 5.1。
 
 ### 6.2 汇总结果
 
@@ -229,7 +229,7 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存轮�
 | 平均重建次数 | 1.00 | 1.00 |
 | 平均墙钟秒 | 10.42 | 10.53 |
 
-按同一 `(case, repeat)` 配对（`slife2.lab.analysis`，seed 0，1000 次重采样）：
+按同一 `(case, repeat)` 配对（`slife.lab.analysis`，seed 0，1000 次重采样）：
 
 - 成功与 context recall 完全相同（配对检验 p = 1.0）。
 - 策略直接控制的重建后上下文大小：`message_granularity` 平均 2,791.7 tokens，比 `dual_granularity` 低 141.6 tokens（bootstrap 95% CI −301.9 至 +1.0；符号翻转 p = 0.25），差异不显著。
@@ -244,7 +244,7 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存轮�
 - 融合召回每条用例产出 15–17 个候选轮；过 `min_similarity`（0.52）后平均剩 4.1 轮，经交叉编码器重排（`rerank_min_score` 0.3）后平均 2.7 轮送入筛选；筛选与闭合后最终保留的已保存消息平均 2.0 条。
 - 预算裁剪在 13/13 中都没有触发（`trimmed` = 0，溢出 0）。本轮次窗口只有 15–17 轮，重建后上下文平均约 2.8k tokens（约占 `prompt_window` 606,784 的 0.46%），而消息预算约 483k tokens；所以这批数据检验的是「召回 → 筛选 → 闭合」以及决策模型的取舍，没有检验到预算压力分支。
 
-离线重放（`slife2.lab.replay --home . --trace runtime/eval-trace/34ee5a41 --policy message_granularity --labels runtime/eval-runs/34ee5a41/labels.jsonl --out runtime/replay-real-turns-mg.json`）对这 13 条 trace 重新计算：13/13 事件可重放且 `matches_recorded` = 13/13（重放得到的 final 与记录完全一致）；重放 token 均值 2,791.7、p90 3,453；带标签的 context recall 仍为 0.923；融合召回的 Recall@1 为 0.692、Recall@3 为 0.923，重排后的 Recall@1 为 0.833，最终选中的 Recall@1 为 0.769、MRR 为 0.833（标签 13/13 匹配）。
+离线重放（`slife.lab.replay --home . --trace runtime/eval-trace/34ee5a41 --policy message_granularity --labels runtime/eval-runs/34ee5a41/labels.jsonl --out runtime/replay-real-turns-mg.json`）对这 13 条 trace 重新计算：13/13 事件可重放且 `matches_recorded` = 13/13（重放得到的 final 与记录完全一致）；重放 token 均值 2,791.7、p90 3,453；带标签的 context recall 仍为 0.923；融合召回的 Recall@1 为 0.692、Recall@3 为 0.923，重排后的 Recall@1 为 0.833，最终选中的 Recall@1 为 0.769、MRR 为 0.833（标签 13/13 匹配）。
 
 唯一一次 context recall 失败是 `real-cxdc-platform`：决策模型生成了中英混合的召回条件，融合召回把正确的第 17 轮排在第 1，但相似度 0.449 低于 `min_similarity` 0.52，`gated` 为空（`no_candidates`），最终上下文没有保留任何历史轮；智能体随后自己调用 `turn_search`、`turn_read`（共 3 次迭代）找回了答案，所以端到端成功仍为 13/13，但 context recall 为 0。这个案例说明两点：其一，`min_similarity` 的绝对值阈值对跨语言或措辞距离较远的提问很敏感，是召回漏斗的真实瓶颈；其二，成功率和 context recall 必须分开报告，因为智能体可以用历史查询工具绕过上下文召回。
 
@@ -273,18 +273,18 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存轮�
 1. **规模小**：13 个用例、单次重复、单个模型、单个日期；bootstrap 区间较宽，策略间差异大多不显著。
 2. **历史是文本化的真实轮次**：`history` 只取每轮的首条 user 与最后一条 assistant 文本（有截断），不含中间的工具调用与工具输出；因此它测的是「真实语言内容上的记忆召回」，而不是完整消息数组的 token 压力。
 3. **探针问题是为人写的**：任务问题与期望事实来自对真实轮次的阅读，不是真实用户原话；「只根据对话回答」的指令也未能完全阻止 `real-cxdc-platform` 的一次工具回退。
-4. **预算分支未覆盖**：如 6.3 所述，`ceiling` 0.8 对应约 483k tokens 的消息预算，而重建上下文只有约 2.8k tokens，自动压缩（`compact_at` 0.9）也没有触发；要检验预算裁剪与轮内压缩，需要更长的真实历史或更小的 `ceiling`（可用 `slife2.lab.replay --ceiling` 先做离线 sweep）。
+4. **预算分支未覆盖**：如 6.3 所述，`ceiling` 0.8 对应约 483k tokens 的消息预算，而重建上下文只有约 2.8k tokens，自动压缩（`compact_at` 0.9）也没有触发；要检验预算裁剪与轮内压缩，需要更长的真实历史或更小的 `ceiling`（可用 `slife.lab.replay --ceiling` 先做离线 sweep）。
 5. **结论**：在当前真实轮次样本上，`message_granularity` 与 `dual_granularity` 的成功率与 context recall 相同（13/13、12/13），`message_granularity` 保留的轮次与重建上下文略少；现有数据不足以证明哪个策略更优，下一步应扩大真实窗口与重复次数，并结合离线重放比较不同 `ceiling` 与 `min_similarity`。
 
 复现命令（仓库根目录，2026-12-27 的产物路径）：
 
 ```bash
-python -m slife2.lab.eval --home . --cases context-eval/real-turns-cases.yaml \
+python -m slife.lab.eval --home . --cases context-eval/real-turns-cases.yaml \
   --policy message_granularity --repeat 1 --no-start \
   --out runtime/eval-real-turns-mg.json \
   --csv runtime/eval-real-turns-mg-summary.csv \
   --rows runtime/eval-real-turns-mg-rows.csv
-python -m slife2.lab.eval --home . --cases context-eval/real-turns-cases.yaml \
+python -m slife.lab.eval --home . --cases context-eval/real-turns-cases.yaml \
   --policy dual_granularity --repeat 1 --no-start \
   --out runtime/eval-real-turns-dual.json \
   --csv runtime/eval-real-turns-dual-summary.csv \

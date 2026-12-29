@@ -29,16 +29,16 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool
 
-from slife2.libs.host.config import Config, plugin
-from slife2.libs.model.base import Chunk, Stream
-from slife2.libs.plugin.vocabulary import NOTE, Handover
-from slife2.libs.tool_load.kinds.autoload_unload import AutoloadUnloadPolicy
-from slife2.libs.tool_result import build_tool_result_policy
-from slife2.libs.turn.events import TurnEvent
-from slife2.libs.turn.messages import Message, StreamChatResult, ToolSpec
-from slife2.libs.turn.watch import WatchItem
-from slife2.tui.client import Conversation, TurnReply
-from slife2.tui.widgets import WINDOW_CHANNEL
+from slife.libs.host.config import Config, plugin
+from slife.libs.model.base import Chunk, Stream
+from slife.libs.plugin.vocabulary import NOTE, Handover
+from slife.libs.tool_load.kinds.autoload_unload import AutoloadUnloadPolicy
+from slife.libs.tool_result import build_tool_result_policy
+from slife.libs.turn.events import TurnEvent
+from slife.libs.turn.messages import Message, StreamChatResult, ToolSpec
+from slife.libs.turn.watch import WatchItem
+from slife.tui.client import Conversation, TurnReply
+from slife.tui.widgets import WINDOW_CHANNEL
 
 
 @dataclass
@@ -88,7 +88,7 @@ class ScriptedTurn:
 
 
 class FakeBackend:
-    """An :class:`~slife2.libs.model.base.LLMBackend` that replays a script.
+    """An :class:`~slife.libs.model.base.LLMBackend` that replays a script.
 
     Each call to :meth:`stream` consumes the next scripted turn.  Running off
     the end raises rather than looping or returning empty: a test that makes
@@ -146,7 +146,7 @@ def text_turn(
 
 
 class FakeAgentClient:
-    """An :class:`~slife2.tui.client.AgentClient` that replays turn events.
+    """An :class:`~slife.tui.client.AgentClient` that replays turn events.
 
     Takes a callable rather than a fixed list so a test can script a different
     response per prompt, and can raise to exercise the TUI's error path.
@@ -201,7 +201,7 @@ class FakeAgentClient:
         #: the server rather than only emptying the window.
         self.resets = 0
         #: What `answer_approval` was called with, in order — the half of the
-        #: `_approve` handshake that leaves the window (`slife2.tui.app`).
+        #: `_approve` handshake that leaves the window (`slife.tui.app`).
         self.answers: list[tuple[str, bool]] = []
         #: What `answer_surface` was called with, in order — the blocking
         #: surface's half of the same handshake.
@@ -327,7 +327,7 @@ class FakeAgentClient:
 
 
 class FakeWatchClient:
-    """A :class:`~slife2.tui.client.WatchClient` that plays a scripted stream.
+    """A :class:`~slife.tui.client.WatchClient` that plays a scripted stream.
 
     `watch` hands every scripted item to the callback and then **holds the call
     open**, like the real one — a fake that returned would let the screen's
@@ -384,7 +384,7 @@ class FakeWatchClient:
 
 
 class FakeAgentTaskClient:
-    """An :class:`~slife2.tui.client.AgentTaskClient` with a scripted list.
+    """An :class:`~slife.tui.client.AgentTaskClient` with a scripted list.
 
     The list is what the picker reads; the watch screen is handed a
     `FakeWatchClient` separately, because the app opens a connection of its own
@@ -418,7 +418,7 @@ class FakeAgentTaskClient:
 
 
 class FakeWindowClient:
-    """A :class:`~slife2.tui.client.WindowClient` that pushes on demand.
+    """A :class:`~slife.tui.client.WindowClient` that pushes on demand.
 
     The *other* direction from `FakeAgentClient`: this one is how a test plays
     the plugin, handing the window a message over the call it holds open.  What
@@ -476,7 +476,7 @@ class FakeWindowClient:
 
 
 class FakeMeshClient:
-    """A :class:`~slife2.tui.client.MeshClient` that joins on demand.
+    """A :class:`~slife.tui.client.MeshClient` that joins on demand.
 
     The third direction again: this one is how a test plays the A2A mesh, holding
     the window's agent online for as long as the window holds the call.  What it
@@ -663,7 +663,7 @@ def upstream_server() -> FastMCP:
     return server
 
 
-#: The `slife2.yaml` every test home starts with.  **`providers:` and
+#: The `slife.yaml` every test home starts with.  **`providers:` and
 #: `embeddings:` are the sections a file does not inherit** (SDD §4.1), so a
 #: home needs at least these; everything else is left out and takes its built-in
 #: default.  Both rows are `default_config()`'s, so a test that reads this file
@@ -692,7 +692,7 @@ embeddings:
 """
 
 
-#: The guide a home must have beside its config (`slife2.libs.host.paths.agents_doc`).
+#: The guide a home must have beside its config (`slife.libs.host.paths.agents_doc`).
 #: A stub rather than the checkout's `AGENTS.md`: what a test asserts about a
 #: prompt should be the test's own text, not prose somebody edits later.
 A_HOME_AGENTS = "# Using your tools\n\nThe stub guide to this home's tools.\n"
@@ -700,7 +700,7 @@ A_HOME_AGENTS = "# Using your tools\n\nThe stub guide to this home's tools.\n"
 
 #: The `context.yaml` every test home starts with: the shipped `dual_granularity`
 #: definition, in the same shape the installer seeds.  A home without one is
-#: refused at load (`slife2.libs.host.context_config`), so a test that is about
+#: refused at load (`slife.libs.host.context_config`), so a test that is about
 #: that refusal removes the file.
 A_HOME_CONTEXT = """\
 version: 2
@@ -812,10 +812,10 @@ def home_config(data_dir: Path) -> Path:
     """Write the files a home must have, and answer the config's path.
 
     **The required documents**, because a home without any of them is refused
-    where it is used: `slife2.yaml` and `context.yaml` at load, and `AGENTS.md`
+    where it is used: `slife.yaml` and `context.yaml` at load, and `AGENTS.md`
     when the first system prompt is rendered.  A test that is about one of
     those refusals removes the file; every other test starts from the same home
-    a running slife2 has.
+    a running slife has.
     """
     return config_file(data_dir, A_HOME_CONFIG)
 
@@ -824,8 +824,8 @@ def a_home(directory: Path) -> Path:
     """Make *directory* a home a conversation can open in, and answer it.
 
     `AGENTS.md` is the one document a prompt render needs from the home
-    (`slife2.libs.host.paths.agents_doc`), and it is what a test that points
-    `SLIFE2_DATA_DIR` at a directory of its own — for the conversation store,
+    (`slife.libs.host.paths.agents_doc`), and it is what a test that points
+    `SLIFE_DATA_DIR` at a directory of its own — for the conversation store,
     not the configuration — would otherwise be missing.
     """
     directory.mkdir(parents=True, exist_ok=True)
@@ -837,7 +837,7 @@ def config_file(data_dir: Path, text: str) -> Path:
     """Write one config file where the loader will look for it, in a home.
 
     **One copy, because four modules had one each.**  Four test modules write a
-    `slife2.yaml` into the isolated data directory before building a server over
+    `slife.yaml` into the isolated data directory before building a server over
     it, and each had grown its own four-line function to do it (three called
     `write_config`, one `config_on_disk`).  What each of those really owns is its
     own `CONFIG` text, so each keeps one line — a `partial` binding that default
@@ -848,7 +848,7 @@ def config_file(data_dir: Path, text: str) -> Path:
     other would fail the first prompt for a reason the test is not about.
     """
     a_home(data_dir)
-    path = data_dir / "slife2.yaml"
+    path = data_dir / "slife.yaml"
     path.write_text(text, encoding="utf-8")
     context = data_dir / "context.yaml"
     if not context.exists():
@@ -864,7 +864,7 @@ def plugin_transports(
     """What a toolhub built from `config` needs to reach its own plugins.
 
     **A hub with no plugins is a hub that lists nothing.**  It asks every
-    server slife2 starts — that is where its tools come from, alongside the
+    server slife starts — that is where its tools come from, alongside the
     entries under `mcp:` — and it refuses to hand out a list when one of them
     does not answer, because a plugin that is not there is a system that has
     come apart rather than a model with fewer tools.
@@ -888,11 +888,11 @@ def plugin_transports(
     `overrides` replaces or adds a transport by name — a plugin the test
     wants to misbehave, or an entry under `mcp:` it wants wired.
     """
-    from slife2.plugins.cli.server import build_server as build_cli
-    from slife2.plugins.context.server import build_server as build_context
-    from slife2.plugins.mcp_tools.server import build_server as build_mcp_tools
-    from slife2.plugins.restapi.server import build_server as build_restapi_tools
-    from slife2.plugins.skills.server import build_server as build_skills
+    from slife.plugins.cli.server import build_server as build_cli
+    from slife.plugins.context.server import build_server as build_context
+    from slife.plugins.mcp_tools.server import build_server as build_mcp_tools
+    from slife.plugins.restapi.server import build_server as build_restapi_tools
+    from slife.plugins.skills.server import build_server as build_skills
 
     def for_plugin(name: str) -> Any:
         if name == "context":
@@ -1004,7 +1004,7 @@ _OPERATORS = {
 def evaluate(expression: str) -> int | float:
     """The four operations, for tests that want *a* tool and not a calculator.
 
-    `calc` used to be served by `slife2.builtins`, and two test modules used its
+    `calc` used to be served by `slife.builtins`, and two test modules used its
     evaluator to build a local tool whose result they can assert (`2+2` is `4`)
     and whose failure they can provoke (`1/0` raises `ZeroDivisionError`).  The
     plugin is gone and the evaluator went with it; this is the little of it those

@@ -16,13 +16,13 @@ from typing import Any
 
 import pytest
 
-from slife2.libs.live_context.contract import AgentContext, ToolRefusal
-from slife2.libs.live_context.kinds.message_granularity import (
+from slife.libs.live_context.contract import AgentContext, ToolRefusal
+from slife.libs.live_context.kinds.message_granularity import (
     MESSAGE_GRANULARITY,
     MessageGranularityPolicy,
     MessageGranularitySettings,
 )
-from slife2.libs.live_context.kinds.message_granularity.document import (
+from slife.libs.live_context.kinds.message_granularity.document import (
     MESSAGES_MARKER,
     Row,
     header_text,
@@ -35,11 +35,11 @@ from slife2.libs.live_context.kinds.message_granularity.document import (
     rows_from_wire,
     rows_of_view,
 )
-from slife2.libs.live_context.kinds.message_granularity.runtime import (
+from slife.libs.live_context.kinds.message_granularity.runtime import (
     MessageGranularityRuntime,
     MGState,
 )
-from slife2.libs.live_context.kinds.message_granularity.selection import (
+from slife.libs.live_context.kinds.message_granularity.selection import (
     Kept,
     RebuildReport,
     Trimmed,
@@ -50,9 +50,9 @@ from slife2.libs.live_context.kinds.message_granularity.selection import (
     trim_report,
     trim_to_budget,
 )
-from slife2.libs.live_context.registry import kind_runtime
-from slife2.libs.turn.messages import Message
-from slife2.libs.turn.tokens import estimate_message_tokens, estimate_text_tokens
+from slife.libs.live_context.registry import kind_runtime
+from slife.libs.turn.messages import Message
+from slife.libs.turn.tokens import estimate_message_tokens, estimate_text_tokens
 
 pytestmark = pytest.mark.unit
 
@@ -284,7 +284,7 @@ def test_message_text_and_kind_agree_on_prose_thinking_and_tool_calls() -> None:
 
 
 def test_the_decision_page_budget_charges_the_header_once() -> None:
-    from slife2.libs.live_context.contract import DecisionMaterial
+    from slife.libs.live_context.contract import DecisionMaterial
 
     runtime = kind_runtime(MESSAGE_GRANULARITY)
     rows = rows_for_turn(
@@ -568,7 +568,7 @@ def test_a_recall_of_all_null_fields_is_no_recall() -> None:
 
 def test_the_decision_instructions_ask_for_structured_data_not_tools() -> None:
     """The decision model answers one JSON object; the harness applies it."""
-    from slife2.libs.live_context.contract import DecisionMaterial
+    from slife.libs.live_context.contract import DecisionMaterial
 
     runtime = MessageGranularityRuntime(MESSAGE_GRANULARITY)
     material = DecisionMaterial(

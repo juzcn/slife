@@ -12,9 +12,9 @@ from typing import Any
 
 import pytest
 
-from slife2.helpers.timeutil import BOUND_GRAMMAR
-from slife2.libs.live_context.kinds.dual_granularity.compact import live_schema
-from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+from slife.helpers.timeutil import BOUND_GRAMMAR
+from slife.libs.live_context.kinds.dual_granularity.compact import live_schema
+from slife.libs.live_context.kinds.dual_granularity.decisions import (
     RECALL_REPLY,
     conversation_text,
     decision_instruction,
@@ -24,7 +24,7 @@ from slife2.libs.live_context.kinds.dual_granularity.decisions import (
     rebuild_report,
     without_decision_pairs,
 )
-from slife2.libs.live_context.kinds.dual_granularity.tools import (
+from slife.libs.live_context.kinds.dual_granularity.tools import (
     CONTEXT_COMPACT,
     CONTEXT_COMPACT_TEXT,
     CONTEXT_REBUILD,
@@ -32,7 +32,7 @@ from slife2.libs.live_context.kinds.dual_granularity.tools import (
     RECALL_SCREEN,
     RECALL_SCREEN_TEXT,
 )
-from slife2.libs.turn.context import (
+from slife.libs.turn.context import (
     turn_failed_error,
     turn_failed_note,
     turn_interrupted_note,
@@ -145,7 +145,7 @@ def test_the_decision_schemas_are_strict_compatible() -> None:
 def test_a_recall_of_all_null_fields_is_no_recall() -> None:
     """The strict schema makes every recall field always present; all of them
     null (or empty) is the answer "nothing outside is needed"."""
-    from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+    from slife.libs.live_context.kinds.dual_granularity.decisions import (
         rebuild_selection,
     )
 
@@ -172,7 +172,7 @@ def test_the_paired_rebuild_arguments_map_to_the_internal_selection() -> None:
     first order); an action word (`clear`/`keep`/`ids`), a missing `turn_ids`,
     an unknown key in `keep`, or a missing half is a refusal the tool reports.
     """
-    from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+    from slife.libs.live_context.kinds.dual_granularity.decisions import (
         rebuild_selection,
     )
 
@@ -227,7 +227,7 @@ def test_an_assembly_failure_names_its_reason_and_the_outcome() -> None:
     The failure is attributed to the tool the agent knows — not to the
     agent-invisible helper — and says what the fallback left the turn with.
     """
-    from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+    from slife.libs.live_context.kinds.dual_granularity.decisions import (
         assembly_failure,
     )
 

@@ -1,17 +1,17 @@
 """The facts the installer needs from inside the project.
 
 `seed` puts the shipped configuration, the machine-level `machine.yaml`, the
-model's guide (`AGENTS.md`) and the bundled `skills/` and `jobs/` where slife2
-will read them, with **three update rules**: `slife2.yaml` follows the release —
+model's guide (`AGENTS.md`) and the bundled `skills/` and `jobs/` where slife
+will read them, with **three update rules**: `slife.yaml` follows the release —
 a changed shipped copy replaces the live one, which is renamed to
-`slife2-deprecated.yaml` — and `machine.yaml` follows the release the same way,
+`slife-deprecated.yaml` — and `machine.yaml` follows the release the same way,
 its previous copy kept as `machine-deprecated.yaml` — while `AGENTS.md`,
 `skills/` and `jobs/` are the system's delivery and a reinstall replaces them.
 `AGENTS.md` is the model's guide: a person may read it in the home, but editing
 it is not supported and there is no reference copy to merge.
 `require` reads the *shipped* configuration with the project's own loader
 and prints every external program it names, with the place that names it — and,
-for a `cli:` entry, the line that installs it.  The home's `slife2.yaml` is the
+for a `cli:` entry, the line that installs it.  The home's `slife.yaml` is the
 server's file and may lag a release; it is never the installer's source of
 requirements.  The installer maps those names to packages and installs them;
 nothing here installs anything.  `secrets` reads the *shipped* configuration
@@ -19,12 +19,12 @@ for the credentials it references, so the installer can say which
 `credstore set` commands would make it work — the same source as `require`, so
 a credential the release dropped stops being suggested.
 
-    python install_helper.py seed --source <repo>/slife2.yaml --home <dir> [--dry-run]
+    python install_helper.py seed --source <repo>/slife.yaml --home <dir> [--dry-run]
     python install_helper.py require --source <repo> --home <dir>
     python install_helper.py secrets --source <repo>
 
 `seed` is stdlib-only and can run on any Python 3.  `require` and `secrets`
-import slife2, so they run with the project virtualenv's interpreter after
+import slife, so they run with the project virtualenv's interpreter after
 `uv sync`.
 """
 
@@ -38,28 +38,28 @@ import shutil
 import sys
 from pathlib import Path
 
-CONFIG_NAME = "slife2.yaml"
-#: The context surfaces and their policies, delivered beside `slife2.yaml`
-#: (`slife2.libs.host.context_config`).
+CONFIG_NAME = "slife.yaml"
+#: The context surfaces and their policies, delivered beside `slife.yaml`
+#: (`slife.libs.host.context_config`).
 CONTEXT_NAME = "context.yaml"
 #: The machine-level configuration: one file for every home on the machine.
-#: A home's `slife2.yaml` must not carry its sections, so the installer seeds it
+#: A home's `slife.yaml` must not carry its sections, so the installer seeds it
 #: beside the machine's own root rather than into the (possibly separate) home.
 MACHINE_NAME = "machine.yaml"
 #: Where the live machine file is kept when the shipped one replaces it.  Like
-#: `slife2-deprecated.yaml`, a name slife2 never reads.
+#: `slife-deprecated.yaml`, a name slife never reads.
 MACHINE_DEPRECATED_NAME = "machine-deprecated.yaml"
-#: `slife2.libs.host.paths.MACHINE_ENV_VAR`, repeated because `seed` is
+#: `slife.libs.host.paths.MACHINE_ENV_VAR`, repeated because `seed` is
 #: stdlib-only and runs before the package is importable.
-MACHINE_ENV_VAR = "SLIFE2_MACHINE_CONFIG"
+MACHINE_ENV_VAR = "SLIFE_MACHINE_CONFIG"
 #: Where the live configuration is kept when the shipped one replaces it.  A
-#: name slife2 never reads: `find_config_path` looks for `slife2.yaml` only.
-DEPRECATED_NAME = "slife2-deprecated.yaml"
+#: name slife never reads: `find_config_path` looks for `slife.yaml` only.
+DEPRECATED_NAME = "slife-deprecated.yaml"
 #: Where the live context policies are kept when the shipped copy replaces them.
 CONTEXT_DEPRECATED_NAME = "context-deprecated.yaml"
 
 #: The model's guide to its tools, delivered beside the configuration.  The
-#: name is `slife2.libs.host.paths.AGENTS_DOC`, repeated because `seed` is
+#: name is `slife.libs.host.paths.AGENTS_DOC`, repeated because `seed` is
 #: stdlib-only and runs before the package is importable; the two spellings must
 #: stay one name, or the installer writes a file the prompt never finds.
 #:
@@ -91,7 +91,7 @@ def _seed_file(
     so seeding it beside itself is a no-op; any other home gets the shipped
     file under its own name when it has none, and when it has a differing one,
     that file is renamed to *deprecated_name* and the shipped file takes its
-    place.  The deprecated name is one slife2 never reads: it keeps the old
+    place.  The deprecated name is one slife never reads: it keeps the old
     configuration for the person to consult.
 
     The new file is staged beside the live one first, so a failed write leaves
@@ -101,7 +101,7 @@ def _seed_file(
     if not source.is_file():
         _warn(
             f"no shipped {name} at {source}; the home gets no {name}, and "
-            f"slife2 requires one.",
+            f"slife requires one.",
             label,
         )
         return 0
@@ -183,7 +183,7 @@ def _seed_over(
     if not source.is_file():
         _warn(
             f"no shipped {name} at {source}; the home gets no {name}, and "
-            f"slife2 requires one.",
+            f"slife requires one.",
             label,
         )
         return 0
@@ -236,7 +236,7 @@ def seed_trees(source: Path, home: Path, dry_run: bool) -> int:
 
     **A copy that fails is a warning, not a fatal install.**  The configuration
     is in place and the install continues; a file held open by an editor or
-    another slife2 is the common failure on Windows, and the fix is to close it
+    another slife is the common failure on Windows, and the fix is to close it
     and run the installer again.  Aborting the whole install over retryable
     content is exactly how a self-healing problem becomes a dead end.
 
@@ -273,7 +273,7 @@ def seed_trees(source: Path, home: Path, dry_run: bool) -> int:
             f"skills/jobs: {exc}\n"
             "  the configuration is in place and the install continues; only "
             "the bundled skills/jobs could not be copied. Close whatever holds "
-            "the file (an editor, another slife2) and run the installer again "
+            "the file (an editor, another slife) and run the installer again "
             "to finish seeding.",
             file=sys.stderr,
         )
@@ -283,25 +283,25 @@ def seed_trees(source: Path, home: Path, dry_run: bool) -> int:
 def machine_config_path() -> Path:
     """Where the machine-level configuration lives, as the package names it."""
     override = os.environ.get(MACHINE_ENV_VAR)
-    return Path(override) if override else Path.home() / ".slife2" / MACHINE_NAME
+    return Path(override) if override else Path.home() / ".slife" / MACHINE_NAME
 
 
 def _seed_machine(source: Path, dry_run: bool) -> int:
     """Place the shipped `machine.yaml`, keeping the previous one beside it.
 
-    **The machine file follows the release like `slife2.yaml`.**  It is the
+    **The machine file follows the release like `slife.yaml`.**  It is the
     machine-level declaration, and the release is its source: a changed live
     file is renamed to `machine-deprecated.yaml` and the shipped one takes its
-    place.  The deprecated name is one slife2 never reads, so the operator can
+    place.  The deprecated name is one slife never reads, so the operator can
     consult what the previous release said.  The file is seeded beside the
-    machine root (`~/.slife2`, or wherever `SLIFE2_MACHINE_CONFIG` points), not
+    machine root (`~/.slife`, or wherever `SLIFE_MACHINE_CONFIG` points), not
     into the home — one machine has one such file.
     """
     shipped = source.parent / MACHINE_NAME
     if not shipped.is_file():
         _warn(
             f"no shipped {MACHINE_NAME} at {shipped}; the machine config is "
-            f"not seeded, so slife2 runs on the built-in endpoints",
+            f"not seeded, so slife runs on the built-in endpoints",
             MACHINE_NAME,
         )
         return 0
@@ -320,13 +320,13 @@ def seed(source: Path, home: Path, dry_run: bool) -> int:
     """Place the shipped documents, the machine config, and the bundled trees.
 
     One step, the same source root, and **three update rules in it**:
-    `slife2.yaml` and its `context.yaml` follow the release — the shipped copy
-    replaces a differing live one, which is renamed to `slife2-deprecated.yaml`
+    `slife.yaml` and its `context.yaml` follow the release — the shipped copy
+    replaces a differing live one, which is renamed to `slife-deprecated.yaml`
     or `context-deprecated.yaml` — `machine.yaml` follows the same way, with
     the previous copy kept as `machine-deprecated.yaml`, while `AGENTS.md`,
     `skills/` and `jobs/` are the system's delivery and are copied over the
     home with files of the same name replaced.  A checkout whose home is the checkout itself is a no-op for the
-    home's files; the machine file is still seeded beside `~/.slife2`.
+    home's files; the machine file is still seeded beside `~/.slife`.
     """
     code = _seed_file(
         source,
@@ -362,7 +362,7 @@ def seed(source: Path, home: Path, dry_run: bool) -> int:
 def _first_word(command: str) -> str:
     """The program a configured command line names.
 
-    The same split `slife2.plugins.cli.server._missing_program` makes, because
+    The same split `slife.plugins.cli.server._missing_program` makes, because
     both answer the same question: what has to be on PATH for this entry to
     run.  A line that cannot be split names nothing here; the config loader
     refuses those before an entry exists.
@@ -397,7 +397,7 @@ def _add(
         hints.setdefault(executable, " ".join(hint.split()))
 
 
-#: The reference syntax `slife2.libs.host.config` resolves.  Kept here rather
+#: The reference syntax `slife.libs.host.config` resolves.  Kept here rather
 #: than imported: this reads the file before the project decides whether it is
 #: valid, and the loader's pattern is private.
 _REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -428,7 +428,7 @@ def secrets(source: Path) -> int:
     **The shipped configuration, not the home's**, for the reason `require`
     reads it: the hints describe what the release being placed needs, and the
     home's file may still name a credential this release dropped.  It reads both
-    shipped files — `slife2.yaml` and `machine.yaml` — because the machine
+    shipped files — `slife.yaml` and `machine.yaml` — because the machine
     template names the tunnel's `${NGROK_AUTHTOKEN}`.
 
     **A hint, not a check.**  Whether a key is already in the environment or
@@ -464,7 +464,7 @@ def require(source: Path, home: Path) -> int:
     """Print `<executable><TAB><origin>[<TAB><install>]` for every program.
 
     **The shipped configuration, not the home's.**  The installer installs what
-    the release it is placing needs, so it reads the `slife2.yaml` and
+    the release it is placing needs, so it reads the `slife.yaml` and
     `machine.yaml` in *source* — the same files `seed` places.  The home's file
     belongs to the server: before
     `seed` runs it may still be the last release's, and the operator may have
@@ -481,7 +481,7 @@ def require(source: Path, home: Path) -> int:
     required — a hint beside it would read as permission to leave it missing —
     so the third column is left off as soon as one such origin is present.
     """
-    from slife2.libs.host.config import ConfigError, load
+    from slife.libs.host.config import ConfigError, load
 
     # **The release's machine template, not the operator's machine file.**
     # Requirements are what this release needs; the live machine config may
@@ -509,7 +509,7 @@ def require(source: Path, home: Path) -> int:
 
     # The provider classes own the default binary names; reading them here is
     # what keeps this helper from spelling `ssh`/`cloudflared` a second time.
-    from slife2.plugins.file_tunnel.providers import (
+    from slife.plugins.file_tunnel.providers import (
         CloudflareQuickTunnel,
         LocalhostRunTunnel,
     )
@@ -541,7 +541,7 @@ def require(source: Path, home: Path) -> int:
     # is any skill the person wrote.
     skills = home / "skills"
     if skills.is_dir():
-        from slife2.plugins.skills.playbooks import scan
+        from slife.plugins.skills.playbooks import scan
 
         for skill in scan(skills):
             for executable in skill.requires.bins:

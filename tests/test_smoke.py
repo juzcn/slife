@@ -16,10 +16,10 @@ from typing import Any
 
 import pytest
 
-import slife2
-from slife2 import _parse_args, main, mesh_url, task_url, tui_model, tui_url
-from slife2.clients.toolclient import ToolCounts
-from slife2.libs.host.config import (
+import slife
+from slife import _parse_args, main, mesh_url, task_url, tui_model, tui_url
+from slife.clients.toolclient import ToolCounts
+from slife.libs.host.config import (
     A2A_SERVER_NAME,
     AGENT_TASK_SERVER_NAME,
     REMOTE,
@@ -36,7 +36,7 @@ pytestmark = pytest.mark.unit
 def _home_context(tmp_path) -> None:
     """Give every test's home the `context.yaml` a shipped home has.
 
-    These modules build `slife2.yaml` files by hand in `tmp_path`; a home
+    These modules build `slife.yaml` files by hand in `tmp_path`; a home
     without `context.yaml` is refused at load, and a test about something else
     is not meant to be a test about that refusal.
     """
@@ -48,7 +48,7 @@ def _home_context(tmp_path) -> None:
 
 
 def a_home(path: Path) -> None:
-    """Give a directory the `slife2.yaml` every home must have (SDD §4.1).
+    """Give a directory the `slife.yaml` every home must have (SDD §4.1).
 
     These tests drive `--data-dir` at a directory of their own, which the
     autouse fixture's home is not, so they make it a home themselves.
@@ -60,11 +60,11 @@ def a_home(path: Path) -> None:
 
 
 def test_version_is_exposed() -> None:
-    assert slife2.__version__ == "0.9.1"
+    assert slife.__version__ == "0.9.1"
 
 
 def test_package_import_does_not_pull_in_textual() -> None:
-    """`slife2.libs.host.config` and the servers must be importable without a TUI stack.
+    """`slife.libs.host.config` and the servers must be importable without a TUI stack.
 
     The import is deferred inside `main` for exactly this reason: a server
     process should not pay for Textual, and CI installs the wheel with no
@@ -78,7 +78,7 @@ def test_package_import_does_not_pull_in_textual() -> None:
             sys.executable,
             "-I",
             "-c",
-            "import slife2, sys; print('textual' in sys.modules)",
+            "import slife, sys; print('textual' in sys.modules)",
         ],
         capture_output=True,
         text=True,
@@ -104,11 +104,11 @@ def test_the_terminal_and_the_agent_loop_do_not_load_plugins() -> None:
             sys.executable,
             "-I",
             "-c",
-            "import slife2.clients.tui, slife2.libs.host.config,"
-            " slife2.libs.harness.handover, slife2.tui.client,"
-            " slife2.tui.widgets, sys;"
+            "import slife.clients.tui, slife.libs.host.config,"
+            " slife.libs.harness.handover, slife.tui.client,"
+            " slife.tui.widgets, sys;"
             " print([m for m in sys.modules"
-            " if m == 'slife2.plugins' or m.startswith('slife2.plugins.')])",
+            " if m == 'slife.plugins' or m.startswith('slife.plugins.')])",
         ],
         capture_output=True,
         text=True,
@@ -119,7 +119,7 @@ def test_the_terminal_and_the_agent_loop_do_not_load_plugins() -> None:
 
 def test_a_malformed_config_is_reported_not_raised(tmp_path) -> None:
     """A file the user wrote and got wrong is worth naming once."""
-    (tmp_path / "slife2.yaml").write_text("agent: [unclosed\n", encoding="utf-8")
+    (tmp_path / "slife.yaml").write_text("agent: [unclosed\n", encoding="utf-8")
     code = main(["--data-dir", str(tmp_path)])
     assert code == 2
 
@@ -135,7 +135,7 @@ def test_a_missing_config_is_reported_not_raised(tmp_path, capsys) -> None:
 
     assert code == 2
     told = capsys.readouterr().out
-    assert "no slife2.yaml" in told
+    assert "no slife.yaml" in told
     assert str(tmp_path) in told
 
 
@@ -171,7 +171,7 @@ def test_a_run_naming_a_post_the_profile_lacks_is_refused(tmp_path, capsys) -> N
     Nothing is claimed and no server is ensured for a post the named profile
     does not have: the sentence names the profile and the posts it does have.
     """
-    (tmp_path / "slife2.yaml").write_text(ORG_WITH_ONE_POST, encoding="utf-8")
+    (tmp_path / "slife.yaml").write_text(ORG_WITH_ONE_POST, encoding="utf-8")
 
     code = main(["--data-dir", str(tmp_path), "--agent", "nope", "--post", "nope"])
 
@@ -187,9 +187,9 @@ def test_a_window_crash_is_written_beside_the_agent(isolated_runtime) -> None:
     The traceback goes beside the agent's data, so the next occurrence of the
     hard-to-reproduce exit has evidence even when the terminal was flooded.
     """
-    from slife2.libs.host.paths import agent_path
+    from slife.libs.host.paths import agent_path
 
-    slife2._write_tui_crash("jack", "Traceback: boom")
+    slife._write_tui_crash("jack", "Traceback: boom")
     written = (agent_path("jack") / "tui-crash.log").read_text(encoding="utf-8")
 
     assert "jack window crashed" in written
@@ -212,7 +212,7 @@ def test_version_prints_the_version(capsys) -> None:
     with pytest.raises(SystemExit) as exit_info:
         main(["--version"])
     assert exit_info.value.code == 0
-    assert "slife2 0.9.1" in capsys.readouterr().out
+    assert "slife 0.9.1" in capsys.readouterr().out
 
 
 #: A config the loader accepts whose `default:` names a provider that is not
@@ -252,7 +252,7 @@ def test_a_recovery_command_does_not_resolve_the_default_model(
     config_file(isolated_runtime, STALE_DEFAULT)
     ran: list[str] = []
     monkeypatch.setattr(
-        slife2, f"_{command}", lambda *args, **kwargs: ran.append(command) or 0
+        slife, f"_{command}", lambda *args, **kwargs: ran.append(command) or 0
     )
 
     assert main([command]) == 0
@@ -267,10 +267,10 @@ def test_the_org_post_gate_is_run_only(
     Only `run` takes a post at all; a gate applied to every command would
     refuse the operator command that inspects the stack.
     """
-    (tmp_path / "slife2.yaml").write_text(ORG_WITH_ONE_POST, encoding="utf-8")
+    (tmp_path / "slife.yaml").write_text(ORG_WITH_ONE_POST, encoding="utf-8")
     ran: list[str] = []
     monkeypatch.setattr(
-        slife2, "_status", lambda *args, **kwargs: ran.append("status") or 0
+        slife, "_status", lambda *args, **kwargs: ran.append("status") or 0
     )
 
     assert main(["status", "--data-dir", str(tmp_path)]) == 0
@@ -280,7 +280,7 @@ def test_the_org_post_gate_is_run_only(
 def test_probe_prints_the_task_reply_and_names_the_task(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from slife2.clients import a2a
+    from slife.clients import a2a
 
     async def fake_probe(config, agent, prompt, *, timeout):
         assert (agent, prompt, timeout) == ("tb-1", "do it", 30.0)
@@ -288,7 +288,7 @@ def test_probe_prints_the_task_reply_and_names_the_task(
 
     monkeypatch.setattr(a2a, "probe", fake_probe)
 
-    assert slife2._probe(default_config(), "do it", "tb-1", 30.0, None) == 0
+    assert slife._probe(default_config(), "do it", "tb-1", 30.0, None) == 0
     out, err = capsys.readouterr()
     assert out == "42\n"
     assert "agent=tb-1 task=task-1" in err
@@ -297,7 +297,7 @@ def test_probe_prints_the_task_reply_and_names_the_task(
 def test_probe_dispatches_the_agent_task_channel(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from slife2.clients import agent_task
+    from slife.clients import agent_task
 
     async def fake_probe(config, agent, prompt, *, timeout):
         assert (agent, prompt, timeout) == ("tb-1", "do it", 30.0)
@@ -305,7 +305,7 @@ def test_probe_dispatches_the_agent_task_channel(
 
     monkeypatch.setattr(agent_task, "probe_agent_task", fake_probe)
 
-    assert slife2._probe(default_config(), "do it", "tb-1", 30.0, "agent-task") == 0
+    assert slife._probe(default_config(), "do it", "tb-1", 30.0, "agent-task") == 0
     out, err = capsys.readouterr()
     assert out == "task answer\n"
     assert "agent=tb-1 task=agent-task:probe-1" in err
@@ -314,7 +314,7 @@ def test_probe_dispatches_the_agent_task_channel(
 def test_probe_dispatches_the_tui_channel(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from slife2.clients import tui
+    from slife.clients import tui
 
     async def fake_probe(config, agent, prompt, *, timeout):
         assert (agent, prompt, timeout) == ("tb-1", "do it", 30.0)
@@ -322,7 +322,7 @@ def test_probe_dispatches_the_tui_channel(
 
     monkeypatch.setattr(tui, "probe_tui", fake_probe)
 
-    assert slife2._probe(default_config(), "do it", "tb-1", 30.0, "tui") == 0
+    assert slife._probe(default_config(), "do it", "tb-1", 30.0, "tui") == 0
     out, err = capsys.readouterr()
     assert out == "the turn's answer\n"
     assert "agent=tb-1 task=1" in err
@@ -339,7 +339,7 @@ def test_the_a2a_probe_runs_on_a_loop_aiomqtt_can_drive(
     import asyncio
     import socket
 
-    from slife2.clients import a2a
+    from slife.clients import a2a
 
     async def fake_probe(config, agent, prompt, *, timeout):
         loop = asyncio.get_running_loop()
@@ -356,12 +356,12 @@ def test_the_a2a_probe_runs_on_a_loop_aiomqtt_can_drive(
 
     monkeypatch.setattr(a2a, "probe", fake_probe)
 
-    assert slife2._probe(default_config(), "do it", "tb-1", 30.0, None) == 0
+    assert slife._probe(default_config(), "do it", "tb-1", 30.0, None) == 0
     assert capsys.readouterr().out == "42\n"
 
 
 def test_a_probe_with_no_prompt_is_a_usage_error() -> None:
-    assert slife2._probe(default_config(), None, "slife2", None, None) == 2
+    assert slife._probe(default_config(), None, "slife", None, None) == 2
 
 
 def test_a_flag_for_another_command_is_a_usage_error() -> None:
@@ -392,7 +392,7 @@ def test_the_run_only_flags_are_refused_on_other_commands() -> None:
     """`--url`, `--headless` and `--keep-servers` are the window's.
 
     Carried by another command they would do nothing, and a flag that does
-    nothing reads as an instruction the command carried out — `slife2 probe
+    nothing reads as an instruction the command carried out — `slife probe
     --url X` silently ignoring X is the case that was live.
     """
     for command in ("status", "down", "logs", "probe"):
@@ -414,7 +414,7 @@ def test_agent_is_the_runs_and_the_probes() -> None:
     """
     assert _parse_args(["--agent", "jack"]).agent == "jack"
     assert _parse_args(["probe", "--prompt", "hi", "--agent", "jack"]).agent == "jack"
-    assert _parse_args(["status"]).agent == "slife2"
+    assert _parse_args(["status"]).agent == "slife"
     for command in ("status", "down", "logs"):
         with pytest.raises(SystemExit) as exit_info:
             _parse_args([command, "--agent", "jack"])
@@ -424,7 +424,7 @@ def test_agent_is_the_runs_and_the_probes() -> None:
 def test_status_exits_nonzero_when_a_server_is_not_usable(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from slife2.libs.host import launcher
+    from slife.libs.host import launcher
 
     config = default_config()
     first, second = launcher.specs(config)[:2]
@@ -439,14 +439,14 @@ def test_status_exits_nonzero_when_a_server_is_not_usable(
         ),
     )
 
-    assert slife2._status(config) == 2
+    assert slife._status(config) == 2
     assert "1 of 2 server(s) are not usable" in capsys.readouterr().err
 
 
 def test_status_json_names_each_server_and_its_log(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from slife2.libs.host import launcher, runtime
+    from slife.libs.host import launcher, runtime
 
     config = default_config()
     spec = launcher.specs(config)[0]
@@ -456,7 +456,7 @@ def test_status_json_names_each_server_and_its_log(
         lambda _config: iter([launcher.Outcome(spec, launcher.Status.NOT_RUNNING)]),
     )
 
-    assert slife2._status(config, as_json=True) == 2
+    assert slife._status(config, as_json=True) == 2
     answer = json.loads(capsys.readouterr().out)
     assert answer["ok"] is False
     assert answer["servers"][0]["name"] == spec.name
@@ -468,7 +468,7 @@ def test_status_json_names_each_server_and_its_log(
 def test_down_refuses_while_another_client_is_live(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from slife2.libs.host import launcher, runtime
+    from slife.libs.host import launcher, runtime
 
     config = default_config()
     monkeypatch.setattr(
@@ -481,7 +481,7 @@ def test_down_refuses_while_another_client_is_live(
         launcher, "stop", lambda _config, **_kwargs: called.append(True) or iter(())
     )
 
-    assert slife2._down(config) == 2
+    assert slife._down(config) == 2
     assert called == [], "the stop was never asked for"
     err = capsys.readouterr().err
     assert "jack" in err
@@ -491,7 +491,7 @@ def test_down_refuses_while_another_client_is_live(
 def test_down_force_stops_while_another_client_is_live(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from slife2.libs.host import launcher, runtime
+    from slife.libs.host import launcher, runtime
 
     config = default_config()
     spec = launcher.specs(config)[0]
@@ -508,13 +508,13 @@ def test_down_force_stops_while_another_client_is_live(
         ),
     )
 
-    assert slife2._down(config, force=True) == 0
+    assert slife._down(config, force=True) == 0
 
 
 def test_down_exits_nonzero_when_a_server_did_not_stop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from slife2.libs.host import launcher
+    from slife.libs.host import launcher
 
     config = default_config()
     spec = launcher.specs(config)[0]
@@ -531,7 +531,7 @@ def test_down_exits_nonzero_when_a_server_did_not_stop(
         ),
     )
 
-    assert slife2._down(config) == 2
+    assert slife._down(config) == 2
 
 
 def test_a_second_ctrl_c_cannot_abort_the_stop(
@@ -545,10 +545,10 @@ def test_a_second_ctrl_c_cannot_abort_the_stop(
     `except KeyboardInterrupt` does not reach, and answered with a traceback
     over an exit already asked for.  The stop must run to its end instead, so
     what is asserted here is the ignored handler for as long as `stop` runs and
-    the previous one back afterwards — `slife2 down` is a caller that returns
+    the previous one back afterwards — `slife down` is a caller that returns
     and must not leave the process deaf to Ctrl+C.
     """
-    from slife2.libs.host import launcher
+    from slife.libs.host import launcher
 
     config = default_config()
     spec = launcher.specs(config)[0]
@@ -561,21 +561,21 @@ def test_a_second_ctrl_c_cannot_abort_the_stop(
     monkeypatch.setattr(launcher, "stop", stop)
     before = signal.getsignal(signal.SIGINT)
 
-    assert slife2._down(config) == 0
+    assert slife._down(config) == 0
 
     assert seen == [signal.SIG_IGN]
     assert signal.getsignal(signal.SIGINT) is before
 
 
 def test_logs_lists_the_configured_logs(capsys) -> None:
-    from slife2.libs.host import launcher, runtime
+    from slife.libs.host import launcher, runtime
 
     config = default_config()
     spec = launcher.specs(config)[0]
     path = runtime.log_path(spec.url)
     path.write_text("one\ntwo\nthree\n", encoding="utf-8")
 
-    assert slife2._logs(config, "", 50, False) == 0
+    assert slife._logs(config, "", 50, False) == 0
     out = capsys.readouterr().out
     assert spec.name in out
     assert str(path) in out
@@ -594,7 +594,7 @@ def test_logs_names_a_log_it_cannot_read(
     """
     from pathlib import Path
 
-    from slife2.libs.host import launcher, runtime
+    from slife.libs.host import launcher, runtime
 
     config = default_config()
     spec = launcher.specs(config)[0]
@@ -608,7 +608,7 @@ def test_logs_names_a_log_it_cannot_read(
 
     monkeypatch.setattr(Path, "stat", stat)
 
-    assert slife2._logs(config, "", 50, False) == 0
+    assert slife._logs(config, "", 50, False) == 0
     line = next(one for one in capsys.readouterr().out.splitlines() if str(path) in one)
     assert "the log could not be read" in line
     assert "no log yet" not in line
@@ -625,7 +625,7 @@ def test_logs_all_and_one_name_a_log_they_cannot_open(
     """
     from pathlib import Path
 
-    from slife2.libs.host import launcher, runtime
+    from slife.libs.host import launcher, runtime
 
     config = default_config()
     spec = launcher.specs(config)[0]
@@ -639,19 +639,19 @@ def test_logs_all_and_one_name_a_log_they_cannot_open(
 
     monkeypatch.setattr(Path, "read_text", read_text)
 
-    assert slife2._logs(config, "", 50, True) == 0
+    assert slife._logs(config, "", 50, True) == 0
     every = capsys.readouterr().out
     assert f"== {spec.name} <{path}> ==" in every
     assert "(the log could not be read:" in every
 
-    assert slife2._logs(config, spec.name, 50, False) == 2
+    assert slife._logs(config, spec.name, 50, False) == 2
     err = capsys.readouterr().err
     assert "could not be read" in err
     assert "has no log at" not in err
 
 
 def test_logs_prints_the_tail(capsys) -> None:
-    from slife2.libs.host import launcher, runtime
+    from slife.libs.host import launcher, runtime
 
     config = default_config()
     spec = launcher.specs(config)[0]
@@ -661,56 +661,56 @@ def test_logs_prints_the_tail(capsys) -> None:
         encoding="utf-8",
     )
 
-    assert slife2._logs(config, spec.name, 3, False) == 0
+    assert slife._logs(config, spec.name, 3, False) == 0
     assert capsys.readouterr().out.rstrip().endswith("line 7\nline 8\nline 9")
 
 
 def test_logs_names_an_unknown_server(capsys) -> None:
     config = default_config()
-    assert slife2._logs(config, "nowhere", 50, False) == 2
+    assert slife._logs(config, "nowhere", 50, False) == 2
     assert "no server called 'nowhere'" in capsys.readouterr().err
 
 
 def test_logs_all_prints_each_header(capsys) -> None:
-    from slife2.libs.host import launcher, runtime
+    from slife.libs.host import launcher, runtime
 
     config = default_config()
     spec = launcher.specs(config)[0]
     path = runtime.log_path(spec.url)
     path.write_text("hello\n", encoding="utf-8")
 
-    assert slife2._logs(config, "", 1, True) == 0
+    assert slife._logs(config, "", 1, True) == 0
     out = capsys.readouterr().out
     assert f"== {spec.name} <{path}> ==" in out
     assert "hello" in out
 
 
 def test_logs_zero_lines_reads_the_whole_file(capsys) -> None:
-    from slife2.libs.host import launcher, runtime
+    from slife.libs.host import launcher, runtime
 
     config = default_config()
     spec = launcher.specs(config)[0]
     path = runtime.log_path(spec.url)
     path.write_text("first\nmiddle\nlast\n", encoding="utf-8")
 
-    assert slife2._logs(config, spec.name, 0, False) == 0
+    assert slife._logs(config, spec.name, 0, False) == 0
     assert capsys.readouterr().out.rstrip().endswith("first\nmiddle\nlast")
 
 
 def test_logs_says_when_a_server_has_no_log(capsys) -> None:
-    from slife2.libs.host import launcher
+    from slife.libs.host import launcher
 
     config = default_config()
     spec = launcher.specs(config)[0]
 
-    assert slife2._logs(config, spec.name, 50, False) == 2
+    assert slife._logs(config, spec.name, 50, False) == 2
     assert "has no log at" in capsys.readouterr().err
 
 
 def test_status_json_reports_the_broker(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from slife2.libs.host import launcher, runtime
+    from slife.libs.host import launcher, runtime
 
     config = default_config()
     object.__setattr__(config, "peer_agent", A2ASettings(configured=True))
@@ -718,7 +718,7 @@ def test_status_json_reports_the_broker(
     monkeypatch.setattr(runtime, "tcp_listening", lambda _host, _port: True)
     monkeypatch.setattr(runtime, "read_record", lambda _url: None)
 
-    assert slife2._status(config, as_json=True) == 0
+    assert slife._status(config, as_json=True) == 0
     answer = json.loads(capsys.readouterr().out)
     assert answer["brokers"][0]["name"] == "a2a-broker"
     assert answer["brokers"][0]["state"] == "running"
@@ -728,7 +728,7 @@ def test_status_json_reports_the_broker(
 def test_status_exits_nonzero_when_the_broker_is_down(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from slife2.libs.host import launcher, runtime
+    from slife.libs.host import launcher, runtime
 
     config = default_config()
     object.__setattr__(config, "peer_agent", A2ASettings(configured=True))
@@ -736,7 +736,7 @@ def test_status_exits_nonzero_when_the_broker_is_down(
     monkeypatch.setattr(runtime, "tcp_listening", lambda _host, _port: False)
     monkeypatch.setattr(runtime, "read_record", lambda _url: None)
 
-    assert slife2._status(config) == 2
+    assert slife._status(config) == 2
     out = capsys.readouterr().out
     assert "a2a-broker" in out
     assert "not running" in out
@@ -751,8 +751,8 @@ def test_status_reports_every_broker_the_config_names(
     and the exit code all read that same list, so a dead second broker is
     visible and fails the command however it is asked.
     """
-    from slife2.libs.host import launcher, runtime
-    from slife2.libs.host.config import SubagentSettings
+    from slife.libs.host import launcher, runtime
+    from slife.libs.host.config import SubagentSettings
 
     config = default_config()
     object.__setattr__(config, "peer_agent", A2ASettings(configured=True))
@@ -765,14 +765,14 @@ def test_status_reports_every_broker_the_config_names(
     monkeypatch.setattr(runtime, "tcp_listening", lambda _host, port: port == 1883)
     monkeypatch.setattr(runtime, "read_record", lambda _url: None)
 
-    assert slife2._status(config) == 2
+    assert slife._status(config) == 2
     out, err = capsys.readouterr()
     assert "mqtt://localhost:1883" in out
     assert "mqtt://localhost:2883" in out, "the second broker was invisible"
     assert "not running" in out
     assert "1 of 2 server(s) are not usable" in err
 
-    assert slife2._status(config, as_json=True) == 2
+    assert slife._status(config, as_json=True) == 2
     answer = json.loads(capsys.readouterr().out)
     assert answer["ok"] is False, "the exit code's truth is the JSON's too"
     assert [row["url"] for row in answer["brokers"]] == [
@@ -788,7 +788,7 @@ def test_the_tui_connects_to_the_agent_server() -> None:
     """Not to a model server — the two are one word apart in the config.
 
     `servers.agent` and a provider's `server` are both "the server", and swapping
-    them fails at startup with "not slife2-agent": a model server answers
+    them fails at startup with "not slife-agent": a model server answers
     `stream_chat` and has never heard of `send_message`.
     """
     config = default_config()
@@ -801,11 +801,11 @@ def test_the_tui_url_can_be_overridden() -> None:
 
 
 def test_the_mesh_url_is_the_key_the_address_is_filed_under() -> None:
-    """`peer-agent`, and not `slife2-a2a` — two names a layer apart.
+    """`peer-agent`, and not `slife-a2a` — two names a layer apart.
 
     `servers:` is keyed by the short name every plugin's module calls its
     `CONFIG_KEY` — a `PLUGINS` row's `key`, which for the mesh is
-    `REMOTE.plugin_key` — and `slife2-a2a` is what the *server* answers to, the
+    `REMOTE.plugin_key` — and `slife-a2a` is what the *server* answers to, the
     `name` of that same row (the identity `open_server(name=…)` checks).  The
     section a person writes (`a2a_peer_agent:`) is a third word and is not a key in
     that table.  Looking up the identity in the key table is a `ConfigError`
@@ -828,7 +828,7 @@ def test_a_machine_with_no_mesh_section_has_no_mesh_url() -> None:
 
 
 def test_the_task_url_is_the_agent_task_servers_row() -> None:
-    """`agent-task` is the `servers:` key; `slife2-agent-task` is the identity.
+    """`agent-task` is the `servers:` key; `slife-agent-task` is the identity.
 
     Two names a layer apart, the same pair `mesh_url` documents: the first is
     where the config files the address, the second is what `open_server(name=…)`
@@ -867,15 +867,15 @@ def test_the_take_down_is_what_stops_the_broker(
     brings one up when the mesh is wanted, and records what it started — so it is
     not in `specs` and `launcher.stop` never sees it.  This is where its lifetime
     is tied to the stack's instead, and it is the same place for both ways a
-    stack goes away: `slife2 down`, and the last client exiting.
+    stack goes away: `slife down`, and the last client exiting.
 
     The broker's own half is stubbed (`tests/plugins/a2a/test_a2a.py` has it:
     the record, and the refusal to signal anything the record does not prove is
     ours).  What is asserted here is that the take-down *asks*, and repeats the
     answer.
     """
-    import slife2.plugins.a2a.broker as broker
-    from slife2.libs.host import launcher
+    import slife.plugins.a2a.broker as broker
+    from slife.libs.host import launcher
 
     config = default_config()
     object.__setattr__(config, "peer_agent", A2ASettings(configured=True))
@@ -884,7 +884,7 @@ def test_the_take_down_is_what_stops_the_broker(
         broker, "stop", lambda _settings: "stopped mosquitto on localhost:1883"
     )
 
-    assert slife2._down(config) == 0
+    assert slife._down(config) == 0
 
     out = capsys.readouterr().out
     assert "a2a-broker" in out
@@ -894,8 +894,8 @@ def test_the_take_down_is_what_stops_the_broker(
 def test_a_broker_that_did_not_stop_is_a_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import slife2.plugins.a2a.broker as broker
-    from slife2.libs.host import launcher
+    import slife.plugins.a2a.broker as broker
+    from slife.libs.host import launcher
 
     config = default_config()
     object.__setattr__(config, "peer_agent", A2ASettings(configured=True))
@@ -907,7 +907,7 @@ def test_a_broker_that_did_not_stop_is_a_failure(
         lambda _settings: "pid 1 did not exit; the record is kept",
     )
 
-    assert slife2._down(config) == 2
+    assert slife._down(config) == 2
 
 
 def test_a_take_down_says_nothing_about_a_broker_there_is_none_of(
@@ -919,32 +919,32 @@ def test_a_take_down_says_nothing_about_a_broker_there_is_none_of(
     use the mesh, and a take-down that announced the absence of a daemon nobody
     asked for would be reporting a non-event on every exit.
     """
-    import slife2.plugins.a2a.broker as broker
-    from slife2.libs.host import launcher
+    import slife.plugins.a2a.broker as broker
+    from slife.libs.host import launcher
 
     config = default_config()
     object.__setattr__(config, "peer_agent", A2ASettings(configured=True))
     monkeypatch.setattr(launcher, "stop", lambda _config, **_kwargs: iter(()))
     monkeypatch.setattr(broker, "stop", lambda _settings: "")
 
-    assert slife2._down(config) == 0
+    assert slife._down(config) == 0
 
     out = capsys.readouterr().out
     assert "a2a-broker" not in out
     assert "nothing running" in out, "and it still says the servers were not either"
 
 
-def test_agent_defaults_to_slife2() -> None:
-    assert _parse_args([]).agent == "slife2"
+def test_agent_defaults_to_slife() -> None:
+    assert _parse_args([]).agent == "slife"
     assert _parse_args(["--agent", "jack"]).agent == "jack"
 
 
 def test_a_subcommand_is_recognised_wherever_it_is_written() -> None:
-    """`slife2 status` is a command; `slife2 --agent jack` is the TUI.
+    """`slife status` is a command; `slife --agent jack` is the TUI.
 
     The command is an ordinary positional, so the flags and the command can be
     written in either order.  It used to be taken only from the first position,
-    which made `slife2 --data-dir D status` a usage error — and `--data-dir`
+    which made `slife --data-dir D status` a usage error — and `--data-dir`
     matters most on `status` and `down`, which are what you run when the data
     directory is not the default one.
     """
@@ -981,7 +981,7 @@ def test_headless_reaches_the_driver_and_the_claim(
     nothing — and the window is told one thing about itself: `watched=False`,
     because nobody can press an approval row or fill a surface it would draw.
     The other reader is the servers: they render the system prompt
-    (`slife2.plugins.agent.opening_messages`), they are a different process from the one
+    (`slife.plugins.agent.opening_messages`), they are a different process from the one
     that was told `--headless`, and a prompt is exactly where a model finds out
     that there is nobody to ask.  That is why the flag is written into the claim:
     `AgentClaim.headless` is the shared record of who is running under a name,
@@ -991,18 +991,18 @@ def test_headless_reaches_the_driver_and_the_claim(
     it is cleared on the way out, exactly as a window's is.
 
     **Under a name of its own**, because the claim is a *machine-wide* lock on
-    the name rather than one scoped to the data directory: `slife2` running in
+    the name rather than one scoped to the data directory: `slife` running in
     somebody's terminal — the ordinary case while this feature is being used —
     holds that mutex, and a test that claimed the default name would fail as
-    `agent 'slife2' is already running` for a reason that has nothing to do with
+    `agent 'slife' is already running` for a reason that has nothing to do with
     what it asserts.  `tests/libs/host/test_launcher.py` names its claims `alpha`,
     `beta`
     and so on for exactly this.
     """
     from uuid import uuid4
 
-    from slife2.libs.host.runtime import read_claim
-    from slife2.tui import app as app_module
+    from slife.libs.host.runtime import read_claim
+    from slife.tui import app as app_module
 
     agent = f"smoke-{uuid4().hex[:8]}"
     seen: dict[str, Any] = {}
@@ -1019,13 +1019,13 @@ def test_headless_reaches_the_driver_and_the_claim(
             seen["mouse"] = mouse
             seen["claim"] = read_claim(agent)
 
-    monkeypatch.setattr(slife2, "_ensure", lambda config, config_path: 0)
+    monkeypatch.setattr(slife, "_ensure", lambda config, config_path: 0)
     # And the catalogue step, which is one call to the hub.  `_ensure` is stubbed
     # here, so no hub is up to answer it — and the conftest guard would refuse the
     # dial rather than let this reach a live one.  What it does, and where it sits,
     # is `test_the_home_is_made_before_the_window_opens`.
     monkeypatch.setattr(
-        slife2, "_open_catalogue", lambda config: ToolCounts(loaded=0, total=0)
+        slife, "_open_catalogue", lambda config: ToolCounts(loaded=0, total=0)
     )
     monkeypatch.setattr(app_module, "SlifeApp", RecordingApp)
 
@@ -1063,7 +1063,7 @@ def test_the_home_is_made_before_the_window_opens(
     window, because a window is a conversation and the file is what its first turn
     is served from.
     """
-    from slife2.tui import app as app_module
+    from slife.tui import app as app_module
 
     order: list[str] = []
 
@@ -1083,10 +1083,10 @@ def test_the_home_is_made_before_the_window_opens(
         def run(self, *, headless: bool = False, mouse: bool = True) -> None:
             pass
 
-    monkeypatch.setattr(slife2, "_open_home", step("home"))
-    monkeypatch.setattr(slife2, "_ensure", step("servers"))
+    monkeypatch.setattr(slife, "_open_home", step("home"))
+    monkeypatch.setattr(slife, "_ensure", step("servers"))
     monkeypatch.setattr(
-        slife2, "_open_catalogue", step("catalogue", ToolCounts(loaded=0, total=0))
+        slife, "_open_catalogue", step("catalogue", ToolCounts(loaded=0, total=0))
     )
     monkeypatch.setattr(app_module, "SlifeApp", RecordingApp)
 
@@ -1117,13 +1117,13 @@ def test_a_catalogue_that_cannot_be_built_does_not_open_a_window(
     `_ensure`'s and deliberately not a degraded start, which would be a window
     nobody can use reported as success.
     """
-    from slife2.libs.host import launcher
-    from slife2.tui import app as app_module
+    from slife.libs.host import launcher
+    from slife.tui import app as app_module
 
     opened: list[str] = []
 
     def refuse(config: object) -> int:
-        raise ConnectionError("slife2-toolhub is not answering (no answer)")
+        raise ConnectionError("slife-toolhub is not answering (no answer)")
 
     class RecordingApp:
         def __init__(self, url: str, **kwargs: object) -> None:
@@ -1132,9 +1132,9 @@ def test_a_catalogue_that_cannot_be_built_does_not_open_a_window(
         def run(self, *, headless: bool = False, mouse: bool = True) -> None:
             pass
 
-    monkeypatch.setattr(slife2, "_open_home", lambda: None)
-    monkeypatch.setattr(slife2, "_ensure", lambda config, config_path: 0)
-    # The dial, not the step: `slife2._open_catalogue` is what turns this into a
+    monkeypatch.setattr(slife, "_open_home", lambda: None)
+    monkeypatch.setattr(slife, "_ensure", lambda config, config_path: 0)
+    # The dial, not the step: `slife._open_catalogue` is what turns this into a
     # start-up message and exit 2, so patching it instead would skip the whole
     # thing under test.
     monkeypatch.setattr(launcher, "open_catalogue", refuse)
@@ -1153,7 +1153,7 @@ def test_a_catalogue_that_cannot_be_built_does_not_open_a_window(
 
     assert code == 2
     assert not opened, "a window was opened against a hub that cannot list"
-    assert "slife2-toolhub is not answering" in capsys.readouterr().err
+    assert "slife-toolhub is not answering" in capsys.readouterr().err
 
 
 def test_an_abbreviated_flag_is_a_usage_error() -> None:
@@ -1212,7 +1212,7 @@ def test_the_flag_picks_that_models_own_window(tmp_path) -> None:
     different model must carry a different window — otherwise the bar would
     divide by the default model's, which is the kind of wrong that looks right.
     """
-    path = tmp_path / "slife2.yaml"
+    path = tmp_path / "slife.yaml"
     path.write_text(
         """
 providers:
@@ -1248,7 +1248,7 @@ def test_a_model_with_no_window_is_refused_before_the_window_opens(tmp_path) -> 
     the file is refused at load — before the TUI is built — rather than a bar
     quietly missing its percentage for good.
     """
-    path = tmp_path / "slife2.yaml"
+    path = tmp_path / "slife.yaml"
     path.write_text(
         """
 providers:

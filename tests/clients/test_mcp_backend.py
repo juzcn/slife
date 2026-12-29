@@ -14,12 +14,12 @@ import pytest
 from fakes import evaluate
 from fastmcp import Client
 
-from slife2.clients.model import MCPBackend
-from slife2.libs.model.base import Chunk, Finish, Streamer, ToolCallDelta
-from slife2.libs.turn.loop import AgentLoop
-from slife2.libs.turn.messages import Message, ToolCall, ToolSpec
-from slife2.libs.turn.tools import Tool, ToolRegistry
-from slife2.plugins.llm.server_common import build_llm_server
+from slife.clients.model import MCPBackend
+from slife.libs.model.base import Chunk, Finish, Streamer, ToolCallDelta
+from slife.libs.turn.loop import AgentLoop
+from slife.libs.turn.messages import Message, ToolCall, ToolSpec
+from slife.libs.turn.tools import Tool, ToolRegistry
+from slife.plugins.llm.server_common import build_llm_server
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 

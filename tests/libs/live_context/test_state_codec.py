@@ -14,15 +14,15 @@ from __future__ import annotations
 
 import pytest
 
-from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
-from slife2.libs.live_context.kinds.dual_granularity.runtime import (
+from slife.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+from slife.libs.live_context.kinds.dual_granularity.runtime import (
     DualLiveState,
 )
-from slife2.libs.live_context.kinds.message_granularity import (
+from slife.libs.live_context.kinds.message_granularity import (
     MESSAGE_GRANULARITY,
 )
-from slife2.libs.live_context.kinds.message_granularity.runtime import MGState
-from slife2.libs.live_context.registry import kind_runtime
+from slife.libs.live_context.kinds.message_granularity.runtime import MGState
+from slife.libs.live_context.registry import kind_runtime
 
 pytestmark = pytest.mark.unit
 

@@ -9,8 +9,8 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
-from slife2.libs.harness.signature import SignatureVerdict
-from slife2.libs.host.config import (
+from slife.libs.harness.signature import SignatureVerdict
+from slife.libs.host.config import (
     APPROVAL_HUMAN,
     A2ASettings,
     OrganizationSettings,
@@ -18,19 +18,19 @@ from slife2.libs.host.config import (
     ProfileSettings,
     default_config,
 )
-from slife2.libs.host.paths import in_home
-from slife2.libs.host.runtime import (
+from slife.libs.host.paths import in_home
+from slife.libs.host.runtime import (
     STAFFING_ATTENDED,
     AgentClaim,
     write_claim,
 )
-from slife2.libs.plugin.audience import conversation_meta
-from slife2.plugins.a2a import server as a2a_server
-from slife2.plugins.a2a.approval import ApprovalInfo
-from slife2.plugins.a2a.inbound_store import InboundStore
-from slife2.plugins.a2a.mesh import A2AMesh, AgentCard
-from slife2.plugins.a2a.server import Session, _approval, _reoffer, build_server
-from slife2.plugins.a2a.states import COMPLETED, REJECTED
+from slife.libs.plugin.audience import conversation_meta
+from slife.plugins.a2a import server as a2a_server
+from slife.plugins.a2a.approval import ApprovalInfo
+from slife.plugins.a2a.inbound_store import InboundStore
+from slife.plugins.a2a.mesh import A2AMesh, AgentCard
+from slife.plugins.a2a.server import Session, _approval, _reoffer, build_server
+from slife.plugins.a2a.states import COMPLETED, REJECTED
 
 pytestmark = pytest.mark.unit
 
@@ -206,7 +206,7 @@ def _org_config(*, approvals: dict[str, str]) -> Any:
 
 
 def _an_approval_session() -> Session:
-    from slife2.libs.host.config import REMOTE
+    from slife.libs.host.config import REMOTE
 
     write_claim(AgentClaim.now(AGENT, post=AGENT_POST, post_profile="acme"))
     session = Session(
@@ -286,10 +286,10 @@ async def test_an_attended_human_class_signs_and_settles(monkeypatch) -> None:
 async def test_a_persistent_waiter_keeps_waiting_through_unreachable() -> None:
     """**`unreachable` is the ladder's verdict, not the peer's.**  The broker
     may still hold the request, so a persistent waiter stays open."""
-    from slife2.libs.host.config import REMOTE
-    from slife2.plugins.a2a.approval import ApprovalWait
-    from slife2.plugins.a2a.mesh import UNREACHABLE
-    from slife2.plugins.a2a.server import _wire
+    from slife.libs.host.config import REMOTE
+    from slife.plugins.a2a.approval import ApprovalWait
+    from slife.plugins.a2a.mesh import UNREACHABLE
+    from slife.plugins.a2a.server import _wire
 
     mesh = A2AMesh(A2ASettings(configured=True), AGENT, persistent=True)
     session = Session(agent=AGENT, net=REMOTE, mesh=mesh)

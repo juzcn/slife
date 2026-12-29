@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from slife2.libs.store.textindex import (
+from slife.libs.store.textindex import (
     RULES_VERSION,
     EmptyQuery,
     match_expression,

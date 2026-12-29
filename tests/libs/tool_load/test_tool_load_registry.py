@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from slife2.libs.tool_load import (
+from slife.libs.tool_load import (
     DEFAULT_TOOL_LOAD,
     REQUIRED_AUTOLOAD,
     SHIPPED_TOOL_LOAD_KIND,
@@ -19,12 +19,12 @@ from slife2.libs.tool_load import (
     shipped_tool_load_policy,
     tool_load_policy_kinds,
 )
-from slife2.libs.tool_load.kinds.autoload_unload import (
+from slife.libs.tool_load.kinds.autoload_unload import (
     AUTOLOAD_UNLOAD,
     AutoloadUnloadPolicy,
     AutoloadUnloadSettings,
 )
-from slife2.libs.tool_load.registry import kind_spec
+from slife.libs.tool_load.registry import kind_spec
 
 pytestmark = pytest.mark.unit
 
@@ -41,12 +41,12 @@ def _fresh_python(code: str) -> subprocess.CompletedProcess[str]:
 def test_the_kind_package_is_imported_only_when_a_definition_selects_it() -> None:
     """**A home running one kind never imports another kind's package.**
 
-    Importing `slife2.libs.tool_load` alone must stay free of any `kinds`
+    Importing `slife.libs.tool_load` alone must stay free of any `kinds`
     package; the registry imports one only when a definition selects it.
     """
     result = _fresh_python(
-        "import sys, slife2.libs.tool_load as tl; "
-        "print(any(m.startswith('slife2.libs.tool_load.kinds') for m in sys.modules))"
+        "import sys, slife.libs.tool_load as tl; "
+        "print(any(m.startswith('slife.libs.tool_load.kinds') for m in sys.modules))"
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "False"
@@ -76,7 +76,7 @@ def test_a_named_definition_keeps_its_name_over_the_kind() -> None:
 
 def test_the_kind_owns_its_load_and_unload_tools() -> None:
     """Names, descriptions and parameter schemas come from the policy's `tools()`."""
-    from slife2.libs.turn.tools import FUNC_TOOL_LOAD, FUNC_TOOL_UNLOAD
+    from slife.libs.turn.tools import FUNC_TOOL_LOAD, FUNC_TOOL_UNLOAD
 
     policy = shipped_tool_load_policy()
     by_role = {tool.role: tool for tool in policy.tools()}
@@ -86,7 +86,7 @@ def test_the_kind_owns_its_load_and_unload_tools() -> None:
     assert unload.name == FUNC_TOOL_UNLOAD == "func_tool_unload"
     assert load.parameters["required"] == ["names"]
     assert unload.parameters["required"] == ["names"]
-    from slife2.libs.tool_load.contract import MAX_LOAD_NAMES
+    from slife.libs.tool_load.contract import MAX_LOAD_NAMES
 
     names = load.parameters["properties"]["names"]
     assert names["minItems"] == 1
@@ -115,7 +115,7 @@ def test_the_kind_owns_its_settings_class_and_definition_fields() -> None:
 
 
 def test_the_required_autoload_set_is_the_base_plus_the_policy_tools() -> None:
-    from slife2.libs.live_context import shipped_messages_policy
+    from slife.libs.live_context import shipped_messages_policy
 
     policy = shipped_messages_policy()
     required = required_autoload(policy)
@@ -127,10 +127,10 @@ def test_the_required_autoload_set_is_the_base_plus_the_policy_tools() -> None:
 
 def test_no_shared_module_or_kind_imports_another_kind_package() -> None:
     """The boundary is an import rule, walked over the source tree."""
-    root = Path(__file__).resolve().parents[3] / "slife2"
+    root = Path(__file__).resolve().parents[3] / "slife"
     kinds_root = root / "libs" / "tool_load" / "kinds"
     registry = root / "libs" / "tool_load" / "registry.py"
-    prefix = "slife2.libs.tool_load.kinds."
+    prefix = "slife.libs.tool_load.kinds."
     violations: list[str] = []
     for path in sorted(root.rglob("*.py")):
         if path == registry:

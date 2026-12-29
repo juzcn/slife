@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from slife2.plugins.skills.playbooks import (
+from slife.plugins.skills.playbooks import (
     SkillHeaderError,
     document,
     draft,

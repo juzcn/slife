@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from slife2.libs.paging import MAX_SQLITE_INT, page_window
+from slife.libs.paging import MAX_SQLITE_INT, page_window
 
 pytestmark = pytest.mark.unit
 

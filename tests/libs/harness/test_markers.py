@@ -4,9 +4,9 @@ screen takes one back off.
 Two exist — WeChat's and an agent task's — and the point of these is that they
 are *one mechanism*: `strip` takes the prefixes the caller knows about and
 removes whichever one it finds, so a third channel is a line in
-`slife2.tui.widgets.MARKERS` and nothing here at all.
+`slife.tui.widgets.MARKERS` and nothing here at all.
 
-The names live in `slife2.libs.plugin.vocabulary`, which is where a writer and
+The names live in `slife.libs.plugin.vocabulary`, which is where a writer and
 a reader meet without either loading the other.  Each server imports its
 constant from there, and these tests pin the writer, the window and the
 vocabulary together — so each constant is asserted **against its own writer**,
@@ -17,10 +17,10 @@ from __future__ import annotations
 
 import pytest
 
-from slife2.libs.harness import markers
-from slife2.libs.plugin import vocabulary
-from slife2.plugins.wechat import server as wechat
-from slife2.tui.widgets import MARKERS, channel_prefix
+from slife.libs.harness import markers
+from slife.libs.plugin import vocabulary
+from slife.plugins.wechat import server as wechat
+from slife.tui.widgets import MARKERS, channel_prefix
 
 CHANNEL = vocabulary.AGENT_TASK_CHANNEL
 MARKER_PREFIX = vocabulary.AGENT_TASK_MARKER
@@ -73,13 +73,13 @@ def test_a_payload_with_a_bracket_in_it_does_not_end_the_marker_early() -> None:
     """**The payload is JSON, and `json.dumps` does not escape `]`.**
 
     An agent task's name is model-chosen free text and goes into the payload
-    verbatim (`slife2.plugins.agent_task.server.marker`), so a task named
+    verbatim (`slife.plugins.agent_task.server.marker`), so a task named
     `parse [draft] config` produced a marker whose own payload bracket ended it:
     the raw JSON tail was drawn over the message.  Both callers are display
     paths, so this was a wrong line rather than lost data — which is exactly the
     kind nobody reports.
     """
-    from slife2.plugins.agent_task import server as agent_task
+    from slife.plugins.agent_task import server as agent_task
 
     task = agent_task.AgentTask(
         agent="jack",
@@ -120,7 +120,7 @@ def test_the_window_takes_off_exactly_what_the_plugins_write() -> None:
     `tests/plugins/wechat/test_wechat.py` asserts for its own marker.  The two
     ends meet in `libs.plugin.vocabulary`, so the writers are checked against
     the same constants the window reads."""
-    from slife2.plugins.agent_task import server as agent_task
+    from slife.plugins.agent_task import server as agent_task
 
     assert agent_task.CHANNEL == CHANNEL
     assert agent_task.MARKER_PREFIX == MARKER_PREFIX
@@ -143,10 +143,10 @@ def test_an_agent_tasks_answer_wears_the_task_it_came_from() -> None:
 
 def test_a_background_calls_result_wears_the_tool_that_produced_it() -> None:
     """The other half of the pair above, and built the same way: several calls of
-    one conversation can be in the background at once (`slife2.libs.harness.async_tasks`), so
+    one conversation can be in the background at once (`slife.libs.harness.async_tasks`), so
     the tool's name is what the channel has to carry."""
-    from slife2.libs.harness.async_tasks import CHANNEL as ASYNC_TOOL_CHANNEL
-    from slife2.libs.harness.async_tasks import channel_for
+    from slife.libs.harness.async_tasks import CHANNEL as ASYNC_TOOL_CHANNEL
+    from slife.libs.harness.async_tasks import channel_for
 
     assert channel_for("pdf_to_md") == f"{ASYNC_TOOL_CHANNEL}:pdf_to_md"
     assert channel_prefix(channel_for("pdf_to_md")) == "AsyncTool(pdf_to_md)> "
@@ -158,10 +158,10 @@ def test_one_of_the_agents_own_subagents_is_drawn_as_a_subagent() -> None:
     A bubble is read by the agent that made the subagent, so the relationship is
     what a person needs; and the envelope beside the same message says
     `[Subagent:` because it names the network the message came over, which is the
-    same word for the same reason (`slife2.plugins.a2a.server.describe_tool` is
+    same word for the same reason (`slife.plugins.a2a.server.describe_tool` is
     the other half of this pair).
     """
-    from slife2.libs.host.config import LOCAL
+    from slife.libs.host.config import LOCAL
 
     assert channel_prefix(f"{LOCAL.channel}:researcher") == "Subagent(researcher)> "
     assert channel_prefix(LOCAL.channel) == f"{LOCAL.channel}> "
@@ -172,11 +172,11 @@ def test_the_agent_speaking_in_a_subagents_conversation_is_drawn_as_an_agent() -
 
     A subagent's conversation is entered by its maker and by a sibling, and the
     channel carries the sender's kind so the two can be told apart: `agent:` for
-    the maker, `subagent:` for a sibling (`slife2.libs.host.config.LOCAL_AGENT`).
+    the maker, `subagent:` for a sibling (`slife.libs.host.config.LOCAL_AGENT`).
     The envelope on the same message opens with the matching word, and the
     window has to know both to take either back off.
     """
-    from slife2.libs.host.config import LOCAL_AGENT
+    from slife.libs.host.config import LOCAL_AGENT
 
     assert channel_prefix(f"{LOCAL_AGENT.channel}:jack") == "Agent(jack)> "
     assert channel_prefix(LOCAL_AGENT.channel) == f"{LOCAL_AGENT.channel}> "
@@ -192,7 +192,7 @@ def test_a_group_message_names_its_sender_and_its_group() -> None:
     recover who in the group spoke.  The sender is `@`-named inside the word
     the *network* owns: a maker and its subagents both read `SubagentGroup`.
     """
-    from slife2.libs.host.config import LOCAL, REMOTE
+    from slife.libs.host.config import LOCAL, REMOTE
 
     assert (
         channel_prefix("peer_agent_group:builders:alice")

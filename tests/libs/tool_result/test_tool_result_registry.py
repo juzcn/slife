@@ -9,26 +9,26 @@ from pathlib import Path
 
 import pytest
 
-from slife2.libs.tool_result import (
+from slife.libs.tool_result import (
     DEFAULT_TOOL_RESULT_BYTES,
     SHIPPED_TOOL_RESULT_KIND,
     build_tool_result_policy,
     shipped_tool_result_policies,
     tool_result_policy_kinds,
 )
-from slife2.libs.tool_result.kinds.keep_head_dump import (
+from slife.libs.tool_result.kinds.keep_head_dump import (
     KEEP_HEAD_DUMP,
     KeepHeadDumpPolicy,
     KeepHeadDumpSettings,
 )
-from slife2.libs.tool_result.kinds.keep_head_dump.fit import window
-from slife2.libs.tool_result.kinds.keep_head_tail_dump import (
+from slife.libs.tool_result.kinds.keep_head_dump.fit import window
+from slife.libs.tool_result.kinds.keep_head_tail_dump import (
     KEEP_HEAD_TAIL_DUMP,
     KeepHeadTailDumpPolicy,
     KeepHeadTailDumpSettings,
 )
-from slife2.libs.tool_result.kinds.keep_head_tail_dump.fit import head_tail
-from slife2.libs.tool_result.registry import kind_spec
+from slife.libs.tool_result.kinds.keep_head_tail_dump.fit import head_tail
+from slife.libs.tool_result.registry import kind_spec
 
 pytestmark = pytest.mark.unit
 
@@ -45,12 +45,12 @@ def _fresh_python(code: str) -> subprocess.CompletedProcess[str]:
 def test_the_kind_package_is_imported_only_when_a_definition_selects_it() -> None:
     """**A home running one kind never imports another kind's package.**
 
-    Importing `slife2.libs.tool_result` alone must stay free of any `kinds`
+    Importing `slife.libs.tool_result` alone must stay free of any `kinds`
     package; the registry imports one only when a definition selects it.
     """
     result = _fresh_python(
-        "import sys, slife2.libs.tool_result as tr; "
-        "print(any(m.startswith('slife2.libs.tool_result.kinds') for m in sys.modules))"
+        "import sys, slife.libs.tool_result as tr; "
+        "print(any(m.startswith('slife.libs.tool_result.kinds') for m in sys.modules))"
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "False"
@@ -138,10 +138,10 @@ def test_the_tool_result_kinds_own_the_fitting() -> None:
 
 def test_no_shared_module_or_kind_imports_another_kind_package() -> None:
     """The boundary is an import rule, walked over the source tree."""
-    root = Path(__file__).resolve().parents[3] / "slife2"
+    root = Path(__file__).resolve().parents[3] / "slife"
     kinds_root = root / "libs" / "tool_result" / "kinds"
     registry = root / "libs" / "tool_result" / "registry.py"
-    prefix = "slife2.libs.tool_result.kinds."
+    prefix = "slife.libs.tool_result.kinds."
     violations: list[str] = []
     for path in sorted(root.rglob("*.py")):
         if path == registry:

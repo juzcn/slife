@@ -13,7 +13,7 @@ import logging
 
 import pytest
 
-from slife2.libs.harness import degrade, notes
+from slife.libs.harness import degrade, notes
 
 pytestmark = pytest.mark.unit
 

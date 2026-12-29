@@ -12,15 +12,15 @@ from typing import Any
 import pytest
 from fastmcp import Client
 
-from slife2.lab.trace import read_events, trace_file
-from slife2.libs.host.config import default_config
-from slife2.libs.host.context_config import ContextConfigError, TraceSettings
-from slife2.libs.live_context.kinds.dual_granularity import (
+from slife.lab.trace import read_events, trace_file
+from slife.libs.host.config import default_config
+from slife.libs.host.context_config import ContextConfigError, TraceSettings
+from slife.libs.live_context.kinds.dual_granularity import (
     DUAL_GRANULARITY,
     DualGranularityPolicy,
     DualGranularitySettings,
 )
-from slife2.plugins.context.server import build_server
+from slife.plugins.context.server import build_server
 from tests.fakes import StubEmbedder
 
 pytestmark = pytest.mark.unit
@@ -232,7 +232,7 @@ async def test_a_traced_rebuild_writes_one_event(isolated_runtime: Path) -> None
     event = events[0]
     assert event["v"] == 1
     assert isinstance(event["id"], str) and event["id"]
-    assert event["slife2_version"]
+    assert event["slife_version"]
     assert event["agent"] == "jack"
     assert event["policy"] == "dual_granularity"
     assert event["policy_kind"] == "dual_granularity"

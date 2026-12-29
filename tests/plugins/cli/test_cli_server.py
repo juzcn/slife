@@ -1,4 +1,4 @@
-"""slife2-cli: the `cli:` section — the rows a search reads, and the tools that write it.
+"""slife-cli: the `cli:` section — the rows a search reads, and the tools that write it.
 
 The rows half is the smallest plugin in the system and the shape that is easiest
 to get wrong, so what is tested there is mostly what it *refuses* to be: not a
@@ -24,10 +24,10 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
-from slife2.libs.host.config import default_config, load
-from slife2.libs.host.configfile import read_section
-from slife2.libs.plugin.protocol import LIST_SOURCES
-from slife2.plugins.cli.server import (
+from slife.libs.host.config import default_config, load
+from slife.libs.host.configfile import read_section
+from slife.libs.plugin.protocol import LIST_SOURCES
+from slife.plugins.cli.server import (
     CONFIG_KEY,
     SERVER_NAME,
     SOURCE,
@@ -61,15 +61,15 @@ cli:
 
 
 def config_for(data_dir: Path):
-    """The config where slife2 looks for it, and loaded the way a start loads it.
+    """The config where slife looks for it, and loaded the way a start loads it.
 
     **In the data directory and not in `tmp_path`**, because two of these tools
-    write the file: `slife2.libs.host.configfile` resolves it through the same
+    write the file: `slife.libs.host.configfile` resolves it through the same
     `find_config_path` every process uses, so a config somewhere else is one the
     loader can read by path and the writer cannot see at all.
     """
     data_dir.mkdir(parents=True, exist_ok=True)
-    path = data_dir / "slife2.yaml"
+    path = data_dir / "slife.yaml"
     path.write_text(CLI, encoding="utf-8")
     return load()
 
@@ -82,7 +82,7 @@ async def ask(client: Client, tool: str, **arguments: Any) -> dict[str, Any]:
 
 
 def section(data_dir: Path) -> dict[str, Any]:
-    return read_section("cli", path=data_dir / "slife2.yaml")
+    return read_section("cli", path=data_dir / "slife.yaml")
 
 
 def cli_config(
@@ -104,7 +104,7 @@ def cli_config(
 
 
 def test_the_server_is_named_where_a_client_can_find_it() -> None:
-    assert SERVER_NAME == "slife2-cli"
+    assert SERVER_NAME == "slife-cli"
 
 
 def test_the_source_is_not_the_servers_own_name() -> None:
@@ -295,7 +295,7 @@ async def test_a_quoted_command_is_taken_apart_into_the_program_it_names(
         asked.append(program)
         return None
 
-    monkeypatch.setattr("slife2.plugins.cli.server.shutil.which", which)
+    monkeypatch.setattr("slife.plugins.cli.server.shutil.which", which)
 
     command = r'"C:\Program Files\tool\tool.exe" --json'
     async with Client(build_server(config_for(isolated_runtime))) as client:
@@ -424,7 +424,7 @@ def test_the_dead_config_parameter_has_not_come_back() -> None:
     `load()` on every call for a value nobody read; it is gone, and this is what
     stops it growing back unnoticed.
     """
-    from slife2.plugins.cli.server import _prepare
+    from slife.plugins.cli.server import _prepare
 
     assert list(inspect.signature(_prepare).parameters) == ["name", "config"]
 
@@ -439,10 +439,10 @@ async def test_an_entry_with_no_command_is_refused_before_anything_is_written(
     work — and the refusal has to come before the write, or the next start is
     what finds out.  It is raised rather than returned, so the call is a failure
     the caller can see (`ok` false), the contract `skill_use` keeps and the one
-    `slife2.clients.gateway` and `slife2.plugins.toolhub.server` read.
+    `slife.clients.gateway` and `slife.plugins.toolhub.server` read.
     """
     config = config_for(isolated_runtime)
-    before = (isolated_runtime / "slife2.yaml").read_text(encoding="utf-8")
+    before = (isolated_runtime / "slife.yaml").read_text(encoding="utf-8")
 
     async with Client(build_server(config)) as client:
         with pytest.raises(ToolError) as raised:
@@ -455,7 +455,7 @@ async def test_an_entry_with_no_command_is_refused_before_anything_is_written(
             )
 
     assert "needs `command`" in str(raised.value)
-    assert (isolated_runtime / "slife2.yaml").read_text(encoding="utf-8") == before
+    assert (isolated_runtime / "slife.yaml").read_text(encoding="utf-8") == before
 
 
 @pytest.mark.asyncio
@@ -470,7 +470,7 @@ async def test_a_cli_write_hops_off_the_loop(
     """
     import threading
 
-    from slife2.plugins.cli import server as cli_server
+    from slife.plugins.cli import server as cli_server
 
     seen: list[threading.Thread] = []
     for attribute in ("remove", "set_enabled"):
@@ -550,7 +550,7 @@ async def test_switching_a_name_that_is_not_recorded_is_refused(
     caller reading `ok` true would take it for a switch that was set.
     """
     config = config_for(isolated_runtime)
-    before = (isolated_runtime / "slife2.yaml").read_text(encoding="utf-8")
+    before = (isolated_runtime / "slife.yaml").read_text(encoding="utf-8")
 
     async with Client(build_server(config)) as client:
         with pytest.raises(ToolError) as raised:
@@ -559,7 +559,7 @@ async def test_switching_a_name_that_is_not_recorded_is_refused(
             )
 
     assert "is not recorded" in str(raised.value)
-    assert (isolated_runtime / "slife2.yaml").read_text(encoding="utf-8") == before
+    assert (isolated_runtime / "slife.yaml").read_text(encoding="utf-8") == before
 
 
 @pytest.mark.asyncio
@@ -575,7 +575,7 @@ async def test_a_command_line_that_cannot_be_split_is_refused_before_the_write(
     line.
     """
     config = config_for(isolated_runtime)
-    before = (isolated_runtime / "slife2.yaml").read_text(encoding="utf-8")
+    before = (isolated_runtime / "slife.yaml").read_text(encoding="utf-8")
 
     async with Client(build_server(config)) as client:
         with pytest.raises(ToolError) as raised:
@@ -588,7 +588,7 @@ async def test_a_command_line_that_cannot_be_split_is_refused_before_the_write(
             )
 
     assert "cannot be split" in str(raised.value)
-    assert (isolated_runtime / "slife2.yaml").read_text(encoding="utf-8") == before
+    assert (isolated_runtime / "slife.yaml").read_text(encoding="utf-8") == before
 
 
 @pytest.mark.asyncio
@@ -621,7 +621,7 @@ async def test_an_empty_section_is_an_empty_page(isolated_runtime: Path) -> None
     every listing here answers with.
     """
     isolated_runtime.mkdir(parents=True, exist_ok=True)
-    (isolated_runtime / "slife2.yaml").write_text(
+    (isolated_runtime / "slife.yaml").write_text(
         "providers: {}\ndefault: ''\n", encoding="utf-8"
     )
 

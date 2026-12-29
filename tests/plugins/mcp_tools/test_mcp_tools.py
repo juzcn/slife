@@ -1,4 +1,4 @@
-"""`slife2-mcp-tools`' own five tools: the model editing `mcp:`.
+"""`slife-mcp-tools`' own five tools: the model editing `mcp:`.
 
 The family used to hold a section and declare it; now it can be *changed*, by
 the model, through the `mcp_*` names.  What these tests are about is the
@@ -18,12 +18,12 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 
-from slife2.libs.host.config import Config, load, load_cached
-from slife2.libs.host.configfile import read_section
-from slife2.libs.host.paths import in_home
-from slife2.libs.plugin.audience import conversation_meta
-from slife2.plugins.mcp_tools.server import build_server
-from slife2.plugins.toolhub.server import build_server as build_hub
+from slife.libs.host.config import Config, load, load_cached
+from slife.libs.host.configfile import read_section
+from slife.libs.host.paths import in_home
+from slife.libs.plugin.audience import conversation_meta
+from slife.plugins.mcp_tools.server import build_server
+from slife.plugins.toolhub.server import build_server as build_hub
 from tests.fakes import (
     StubEmbedder,
     answering,
@@ -106,12 +106,12 @@ async def ask(client: Client, tool: str, **arguments: Any) -> dict[str, Any]:
 
 
 def written(isolated_runtime: Path) -> str:
-    return (isolated_runtime / "slife2.yaml").read_text(encoding="utf-8")
+    return (isolated_runtime / "slife.yaml").read_text(encoding="utf-8")
 
 
 def section(isolated_runtime: Path) -> dict[str, Any]:
     """The `mcp:` section as the file has it."""
-    return read_section("mcp", path=isolated_runtime / "slife2.yaml")
+    return read_section("mcp", path=isolated_runtime / "slife.yaml")
 
 
 def mcp_config(
@@ -528,7 +528,7 @@ async def test_an_entry_the_config_refuses_is_refused_before_anything_is_written
 ) -> None:
     """The parser the loader uses, used here — a restart later is too late.
 
-    An entry naming no transport is one `slife2.libs.host.config` refuses at every start,
+    An entry naming no transport is one `slife.libs.host.config` refuses at every start,
     so writing it would be an edit that reports success and takes the next start
     down; one naming *both* is the same shape, from the other side.
 
@@ -564,7 +564,7 @@ async def test_an_entry_the_config_refuses_is_refused_before_anything_is_written
 async def test_a_name_the_hub_is_already_using_is_refused(isolated_runtime) -> None:
     """**The collision that would otherwise be silent.**
 
-    `agent` is a server slife2 itself runs, so the hub is already connected under
+    `agent` is a server slife itself runs, so the hub is already connected under
     that name — it drops a declaration that takes one, with a log line nobody
     reads.  The entry would be written, reported as added, and have no tools,
     and the model would have no way to find that out.
@@ -576,7 +576,7 @@ async def test_a_name_the_hub_is_already_using_is_refused(isolated_runtime) -> N
                 {"name": "agent", "config": mcp_config(command="in-memory")},
             )
 
-    assert "slife2 itself runs" in str(raised.value)
+    assert "slife itself runs" in str(raised.value)
     assert "agent" not in section(isolated_runtime)
 
 
@@ -697,7 +697,7 @@ async def test_two_homes_naming_one_entry_run_one_server(
     An `mcp:` entry is a process, and a machine is where processes live — so two
     data directories that both configure `existing` are two homes naming one
     server rather than two servers.  What that cost without the rule is not
-    hypothetical: `slife2 --agent jack --data-dir D` over a *copy* of a config has
+    hypothetical: `slife --agent jack --data-dir D` over a *copy* of a config has
     the same eighteen `mcp:` entries and the same two `rest-api:` ones, and every
     one of them was started a second time — twenty `npx`/`uvx` processes for the
     twenty servers the first home was already running.
@@ -753,7 +753,7 @@ async def test_a_second_home_naming_one_entry_differently_is_told(
 
     The name wins, so the second home gets the running server rather than a
     second process — and the warning is the whole of what keeps that from being
-    silent: a reader looking at the second `slife2.yaml` would otherwise have no
+    silent: a reader looking at the second `slife.yaml` would otherwise have no
     way to learn that its `command` is not the one in use.  Both homes are named,
     because the first one's directory is where the entry that *is* running lives.
     """
@@ -808,7 +808,7 @@ async def test_a_listing_says_how_many_tools_it_held(
     """
     server = family(isolated_runtime)
 
-    with caplog.at_level("INFO", logger="slife2.libs.plugin.family"):
+    with caplog.at_level("INFO", logger="slife.libs.plugin.family"):
         async with Client(server) as client:
             await client.call_tool("list_sources", {})
 

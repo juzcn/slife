@@ -13,8 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from slife2.libs.plugin.audience import conversation_key
-from slife2.plugins.agent.core import AgentCore
+from slife.libs.plugin.audience import conversation_key
+from slife.plugins.agent.core import AgentCore
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 

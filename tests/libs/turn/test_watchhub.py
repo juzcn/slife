@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import pytest
 
-from slife2.libs.turn.events import TextDelta
-from slife2.libs.turn.watch import Closed, TurnStarted
-from slife2.libs.turn.watchhub import WatchHub
+from slife.libs.turn.events import TextDelta
+from slife.libs.turn.watch import Closed, TurnStarted
+from slife.libs.turn.watchhub import WatchHub
 
 pytestmark = pytest.mark.unit
 

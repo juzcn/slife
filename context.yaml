@@ -12,9 +12,9 @@
 # settings, they sit beside those and apply to whichever policy is selected
 # (`messages.live_context` has `compact_at` and `decision_thinking`).  **Editing
 # `context.yaml` takes a restart, not a hot reload**: the file is read when
-# slife2 starts, and the
+# slife starts, and the
 # selected policy owns the harness tools, endpoints and live state a running
-# stack fixes at start; edit it and restart slife2.  The installer seeds this
+# stack fixes at start; edit it and restart slife.  The installer seeds this
 # file, and on upgrade the shipped copy replaces a changed one (the previous
 # file is kept as context-deprecated.yaml).
 version: 2
@@ -28,7 +28,7 @@ tool_schema:
   # The selected `messages.live_context` policy's harness tools are added to
   # `autoload` by the config loader from the policy's own `required_tools()`,
   # so this list names no policy's tools and switching `live_context.policy`
-  # alone needs no edit here (then restart slife2); `context_usage` is shared.
+  # alone needs no edit here (then restart slife); `context_usage` is shared.
   tool_load:
     policy: default
     policies:
@@ -66,7 +66,7 @@ messages:
   # head; `keep_head_tail_dump` keeps the head and the tail and omits the middle.
   # Each definition's `bytes` is its own value — the two are independent.
   # Define the kind under `policies:` and select it under `policy:` to switch
-  # (then restart slife2).
+  # (then restart slife).
   tool_result:
     policy: keep_head_tail_dump
     policies:
@@ -108,7 +108,7 @@ messages:
       # message as the selection unit.  Defined beside dual_granularity so
       # `live_context.policy` selects either one; the selected policy's harness
       # tools are added to `autoload` above automatically.  A switch takes
-      # effect on the next slife2 start, not in a running stack; an existing
+      # effect on the next slife start, not in a running stack; an existing
       # conversation keeps its turns across the switch because each kind's
       # codec reads the other kind's live state.
       message_granularity:
@@ -136,7 +136,7 @@ trace:
   enabled: false
   path: runtime/context-trace
 
-# Defaults for `python -m slife2.lab.replay` and the eval lane's `live_context`
+# Defaults for `python -m slife.lab.replay` and the eval lane's `live_context`
 # policy list.
 eval:
   policies: [dual_granularity, message_granularity]

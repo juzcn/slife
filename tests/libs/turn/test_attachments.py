@@ -15,8 +15,8 @@ import base64
 
 import pytest
 
-from slife2.libs.turn import attachments
-from slife2.libs.turn.messages import Message
+from slife.libs.turn import attachments
+from slife.libs.turn.messages import Message
 
 pytestmark = pytest.mark.unit
 
@@ -167,7 +167,7 @@ async def test_the_split_runs_off_the_loop(tmp_path, monkeypatch) -> None:
     """**The read is blocking work, and the loop is shared.**  `split` reads
     files — up to `MAX_BYTES` each — and base64-encodes them; on the one loop
     every conversation of a server shares, that stalls turns attaching nothing
-    (`slife2.helpers.threads`).  The hop is asserted where the work happens: the
+    (`slife.helpers.threads`).  The hop is asserted where the work happens: the
     encoder runs on a worker thread, not the loop's.
     """
     import threading

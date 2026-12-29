@@ -1,4 +1,4 @@
-"""`slife2-skills`' tools that author and change the folder: draft, install,
+"""`slife-skills`' tools that author and change the folder: draft, install,
 edit, remove, switch.
 
 The one family whose install is *files* rather than a config line, and the only
@@ -18,11 +18,11 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
-from slife2.libs.host.config import load
-from slife2.libs.plugin.protocol import LIST_SOURCES
-from slife2.plugins.skills import playbooks
-from slife2.plugins.skills.playbooks import USE_TOOL
-from slife2.plugins.skills.server import build_server
+from slife.libs.host.config import load
+from slife.libs.plugin.protocol import LIST_SOURCES
+from slife.plugins.skills import playbooks
+from slife.plugins.skills.playbooks import USE_TOOL
+from slife.plugins.skills.server import build_server
 from tests.fakes import config_file
 
 pytestmark = pytest.mark.unit
@@ -160,7 +160,7 @@ async def test_a_file_that_leaves_the_skill_directory_is_refused(
     leaves nothing at all behind.
     """
     config_on_disk(isolated_runtime)
-    before = (isolated_runtime / "slife2.yaml").read_text(encoding="utf-8")
+    before = (isolated_runtime / "slife.yaml").read_text(encoding="utf-8")
 
     async with Client(build_server(load())) as client:
         with pytest.raises(ToolError) as raised:
@@ -175,7 +175,7 @@ async def test_a_file_that_leaves_the_skill_directory_is_refused(
     assert "outside" in str(raised.value)
     assert not (isolated_runtime / "escape.txt").exists()
     assert not (isolated_runtime / "skills" / "sneaky").exists()
-    assert (isolated_runtime / "slife2.yaml").read_text(encoding="utf-8") == before
+    assert (isolated_runtime / "slife.yaml").read_text(encoding="utf-8") == before
 
 
 @pytest.mark.asyncio
@@ -190,10 +190,10 @@ async def test_a_name_that_is_a_path_is_refused(isolated_runtime: Path) -> None:
                 "skill_set", {"name": "../outside", "files": files(manifest("x"))}
             )
         with pytest.raises(ToolError):
-            await client.call_tool("skill_remove", {"name": "../slife2.yaml"})
+            await client.call_tool("skill_remove", {"name": "../slife.yaml"})
 
     assert "outside" in str(set_raised.value)
-    assert (isolated_runtime / "slife2.yaml").is_file()
+    assert (isolated_runtime / "slife.yaml").is_file()
 
 
 @pytest.mark.asyncio
@@ -418,7 +418,7 @@ async def test_removing_a_skill_takes_the_folder_and_its_entry(
 
     assert answer == {"name": "one", "removed": True}
     assert not (isolated_runtime / "skills" / "one").exists()
-    assert "SOME_KEY" not in (isolated_runtime / "slife2.yaml").read_text(
+    assert "SOME_KEY" not in (isolated_runtime / "slife.yaml").read_text(
         encoding="utf-8"
     ), "the entry went with the folder"
     assert "is not installed" in str(missing.value)
@@ -447,7 +447,7 @@ async def test_removing_by_the_header_name_removes_its_directory(
 
     assert answer == {"name": "the-name", "removed": True}
     assert not folder.exists()
-    assert "the-name" not in (isolated_runtime / "slife2.yaml").read_text(
+    assert "the-name" not in (isolated_runtime / "slife.yaml").read_text(
         encoding="utf-8"
     ), "the entry went with the folder"
 
@@ -465,7 +465,7 @@ async def test_a_removal_whose_folder_cannot_be_deleted_is_a_tool_error(
     """
     config_on_disk(isolated_runtime, CONFIG + "skills:\n  one: {}\n")
     skill(isolated_runtime, "one")
-    from slife2.plugins.skills import playbooks
+    from slife.plugins.skills import playbooks
 
     def deny(_name: str) -> bool:
         raise PermissionError("the folder is held open")
@@ -511,12 +511,12 @@ async def test_installing_a_skill_writes_the_env_it_is_given(
             files=files(needy),
             env={"SOME_KEY": "${SOME_KEY}"},
         )
-        written = (isolated_runtime / "slife2.yaml").read_text(encoding="utf-8")
+        written = (isolated_runtime / "slife.yaml").read_text(encoding="utf-8")
         listed = await ask(client, "skill_list")
 
         # Omitted: the entry the operator has is left alone.
         await ask(client, "skill_set", name="one", files=files(needy))
-        kept = (isolated_runtime / "slife2.yaml").read_text(encoding="utf-8")
+        kept = (isolated_runtime / "slife.yaml").read_text(encoding="utf-8")
 
         # Empty: the explicit clear, and the switch still survives.
         await ask(
@@ -526,7 +526,7 @@ async def test_installing_a_skill_writes_the_env_it_is_given(
             files=files(needy),
             env={},
         )
-        cleared = (isolated_runtime / "slife2.yaml").read_text(encoding="utf-8")
+        cleared = (isolated_runtime / "slife.yaml").read_text(encoding="utf-8")
 
     assert first == {"name": "one", "state": "off", "files": 1}
     assert "SOME_KEY" in written and "a-real-key" not in written, (
@@ -573,7 +573,7 @@ async def test_switching_a_skill_off_keeps_it_installed_and_unreadable(
         "files untouched"
     )
     assert on["state"] == "on" and on["enabled"] is True
-    assert "enabled" not in (isolated_runtime / "slife2.yaml").read_text(
+    assert "enabled" not in (isolated_runtime / "slife.yaml").read_text(
         encoding="utf-8"
     )
 
@@ -596,7 +596,7 @@ async def test_the_switch_is_written_for_a_skill_with_no_entry_yet(
         await ask(client, "skill_set_enabled", name="one", enabled=False)
         declared = await client.call_tool(LIST_SOURCES, {})
 
-    assert "enabled: false" in (isolated_runtime / "slife2.yaml").read_text(
+    assert "enabled: false" in (isolated_runtime / "slife.yaml").read_text(
         encoding="utf-8"
     )
     rows = {row["name"]: row for row in declared.data["sources"][0]["rows"]}

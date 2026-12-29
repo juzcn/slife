@@ -19,7 +19,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
-from slife2.libs.plugin.vocabulary import (
+from slife.libs.plugin.vocabulary import (
     ATTACH,
     ATTACHED,
     NOTE,
@@ -27,7 +27,7 @@ from slife2.libs.plugin.vocabulary import (
     Handover,
     decode,
 )
-from slife2.plugins.tui import server as control
+from slife.plugins.tui import server as control
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 

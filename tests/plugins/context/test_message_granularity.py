@@ -18,27 +18,27 @@ from typing import Any
 import pytest
 from fastmcp import Client
 
-from slife2.libs.host.config import (
+from slife.libs.host.config import (
     DEFAULT_AGENT,
     ToolServerSettings,
     default_config,
 )
-from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
-from slife2.libs.live_context.kinds.message_granularity import MESSAGE_GRANULARITY
-from slife2.libs.live_context.kinds.message_granularity.document import (
+from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
+from slife.libs.live_context.kinds.message_granularity import MESSAGE_GRANULARITY
+from slife.libs.live_context.kinds.message_granularity.document import (
     CURRENT_PREFIX,
 )
-from slife2.libs.plugin.audience import conversation_meta
-from slife2.libs.store.db import TurnStore
-from slife2.libs.turn.events import ViewCompacted, decode
-from slife2.libs.turn.messages import StreamChatResult, ToolCall
-from slife2.libs.turn.tokens import (
+from slife.libs.plugin.audience import conversation_meta
+from slife.libs.store.db import TurnStore
+from slife.libs.turn.events import ViewCompacted, decode
+from slife.libs.turn.messages import StreamChatResult, ToolCall
+from slife.libs.turn.tokens import (
     estimate_text_tokens,
     estimate_turn_tokens,
 )
-from slife2.plugins.agent.server import build_server as build_agent
-from slife2.plugins.context.server import build_server as build_context
-from slife2.plugins.toolhub.server import build_server as build_hub
+from slife.plugins.agent.server import build_server as build_agent
+from slife.plugins.context.server import build_server as build_context
+from slife.plugins.toolhub.server import build_server as build_hub
 from tests.fakes import (
     FakeBackend,
     ScriptedTurn,

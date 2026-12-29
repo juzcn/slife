@@ -15,8 +15,8 @@ from dataclasses import replace
 import pytest
 from fastmcp import Client
 
-from slife2.libs.host import configfile, organization_doc
-from slife2.libs.host.config import (
+from slife.libs.host import configfile, organization_doc
+from slife.libs.host.config import (
     ORGANIZATION_CREATE,
     ORGANIZATION_REMOVE,
     ORGANIZATION_SET,
@@ -27,11 +27,11 @@ from slife2.libs.host.config import (
     load,
     post_for,
 )
-from slife2.libs.host.paths import home
-from slife2.libs.host.runtime import AgentClaim, read_claim, write_claim
-from slife2.libs.plugin.audience import conversation_meta
-from slife2.plugins.a2a.mesh import A2AMesh
-from slife2.plugins.a2a.server import build_server
+from slife.libs.host.paths import home
+from slife.libs.host.runtime import AgentClaim, read_claim, write_claim
+from slife.libs.plugin.audience import conversation_meta
+from slife.plugins.a2a.mesh import A2AMesh
+from slife.plugins.a2a.server import build_server
 from tests.e2e.edges import MqttBroker
 from tests.fakes import A_HOME_CONFIG, config_file
 
@@ -63,7 +63,7 @@ def broker():
 
 @pytest.mark.asyncio
 async def test_a_retained_document_is_read_and_absence_is_none(broker) -> None:
-    """The first read a consumer's `slife2 run` makes, before any plugin starts.
+    """The first read a consumer's `slife run` makes, before any plugin starts.
 
     A document that was published retained reaches a subscriber that was not
     there when it was published; a topic nobody retained answers None, and that

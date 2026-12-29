@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import pytest
 
-from slife2.libs.turn.messages import Message, ToolCall
-from slife2.libs.turn.tools import split_meta
+from slife.libs.turn.messages import Message, ToolCall
+from slife.libs.turn.tools import split_meta
 
 pytestmark = pytest.mark.unit
 

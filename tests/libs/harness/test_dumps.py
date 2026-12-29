@@ -13,10 +13,10 @@ import re
 
 import pytest
 
-from slife2.libs.harness import dumps
-from slife2.libs.tool_result import DEFAULT_TOOL_RESULT_BYTES
-from slife2.libs.tool_result.kinds.keep_head_dump.fit import window
-from slife2.libs.tool_result.kinds.keep_head_tail_dump.fit import head_tail
+from slife.libs.harness import dumps
+from slife.libs.tool_result import DEFAULT_TOOL_RESULT_BYTES
+from slife.libs.tool_result.kinds.keep_head_dump.fit import window
+from slife.libs.tool_result.kinds.keep_head_tail_dump.fit import head_tail
 
 #: The window the shipped config states.
 WINDOW = DEFAULT_TOOL_RESULT_BYTES

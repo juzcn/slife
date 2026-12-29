@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from slife2.libs.host import subagents
+from slife.libs.host import subagents
 
 pytestmark = pytest.mark.unit
 

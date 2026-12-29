@@ -40,29 +40,29 @@ import pytest_asyncio
 from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
 
-import slife2.helpers.timeouts as _T
-import slife2.plugins.schedule.server as schedule_server
-from slife2.helpers.clock import at, now
-from slife2.libs.host import paths
-from slife2.libs.host.config import ServerSettings, default_config
-from slife2.libs.plugin.audience import (
+import slife.helpers.timeouts as _T
+import slife.plugins.schedule.server as schedule_server
+from slife.helpers.clock import at, now
+from slife.libs.host import paths
+from slife.libs.host.config import ServerSettings, default_config
+from slife.libs.plugin.audience import (
     conversation_meta,
     for_the_model,
     request_conversation,
 )
-from slife2.libs.plugin.vocabulary import AGENT_TASK_LIST
-from slife2.libs.plugin.vocabulary import (
+from slife.libs.plugin.vocabulary import AGENT_TASK_LIST
+from slife.libs.plugin.vocabulary import (
     FAILED as TASK_FAILED,
 )
-from slife2.libs.plugin.vocabulary import (
+from slife.libs.plugin.vocabulary import (
     FINISHED as TASK_FINISHED,
 )
-from slife2.libs.plugin.vocabulary import (
+from slife.libs.plugin.vocabulary import (
     RUNNING as TASK_RUNNING,
 )
-from slife2.libs.store.db import StaleSchema
-from slife2.plugins.schedule.expressions import latest_fire, next_run
-from slife2.plugins.schedule.server import (
+from slife.libs.store.db import StaleSchema
+from slife.plugins.schedule.expressions import latest_fire, next_run
+from slife.plugins.schedule.server import (
     SCHEDULE_LIST,
     SCHEDULE_REMOVE,
     SCHEDULE_RUN_NOW,
@@ -79,7 +79,7 @@ from slife2.plugins.schedule.server import (
     retry_stale_dispatches,
     sweep_once,
 )
-from slife2.plugins.schedule.store import (
+from slife.plugins.schedule.store import (
     FAILED,
     MISSED,
     PENDING,
@@ -111,7 +111,7 @@ FINISHED_AT = "2026-10-12T22:31:07+08:00"
 
 @dataclass
 class Window:
-    """A recorder standing in for `slife2-tui`, and the questions it was asked."""
+    """A recorder standing in for `slife-tui`, and the questions it was asked."""
 
     client: Client | None = None
     #: Whether a window is showing the conversation — the one fact a fire asks.
@@ -138,7 +138,7 @@ class Window:
 
 @dataclass
 class Tasks:
-    """A recorder standing in for `slife2-agent-task`.
+    """A recorder standing in for `slife-agent-task`.
 
     **What is under test is what this plugin hands that peer and what it makes of
     the answer**, so the recorder is the peer's whole surface: `agent_task_start`,
@@ -271,7 +271,7 @@ def a_quick_ladder(monkeypatch: pytest.MonkeyPatch) -> None:
     *ends* in a refusal spends four seconds on a fact it is not asserting.  What
     it asserts is the ledger: the run is `missed` and the reason travels with
     it.  The pace is a registry value and patching one is what
-    `slife2.helpers.timeouts` exists for; the ladder's *length* is the design
+    `slife.helpers.timeouts` exists for; the ladder's *length* is the design
     and is left alone.
     """
     monkeypatch.setattr(_T.timeouts.pacing, "reconnect", 0.01)
@@ -437,7 +437,7 @@ async def test_a_task_is_written_read_back_and_listed() -> None:
     anything this system wrote down, so it is computed when the task is read —
     which is what makes it right after an edit rather than stale.
 
-    **And it goes out through `slife2.helpers.clock.at`**, like every stamp this system
+    **And it goes out through `slife.helpers.clock.at`**, like every stamp this system
     hands to a person: local time with an explicit offset.  So the offset here is
     *this machine's*, and asserting `+08:00` was asserting the runner's clock —
     it passed on a machine set to it and failed on the other three, which is the
@@ -709,7 +709,7 @@ async def test_the_window_and_the_task_are_addressed_to_the_ledgers_own_agent(
 async def test_a_fire_older_than_the_grace_window_is_missed_rather_than_run(
     window: Window,
 ) -> None:
-    """Slife2 was not running when this came due, and yesterday's work at
+    """Slife was not running when this came due, and yesterday's work at
     today's prices is not what the person asked for."""
     async with Client(build(window)) as client:
         await write(client, cron=ONCE_A_YEAR)
@@ -907,7 +907,7 @@ async def test_a_ledger_that_cannot_be_opened_is_an_error_not_a_quiet_skip(
     dead.parent.mkdir(parents=True, exist_ok=True)
     dead.write_text("this file is not a database\n", encoding="utf-8")
 
-    with caplog.at_level(logging.ERROR, logger="slife2.plugins.schedule.server"):
+    with caplog.at_level(logging.ERROR, logger="slife.plugins.schedule.server"):
         did = await poll_once(
             default_config(),
             window_client=window.client,
@@ -1280,7 +1280,7 @@ async def test_run_now_does_not_start_work_for_a_settled_run_at_this_instant(
     the work, and the compare-and-sets in `record`/`attach` silently no-opped —
     so the answer stayed "missed" about work that was really running.
     """
-    from slife2.plugins.schedule import server as schedule_server
+    from slife.plugins.schedule import server as schedule_server
 
     async with Client(build(tasks=tasks)) as client:
         await write(client)
@@ -1372,10 +1372,10 @@ async def test_skipping_a_run_that_is_being_done_is_refused(tasks: Tasks) -> Non
 async def test_a_run_is_found_by_the_moment_rather_than_its_spelling() -> None:
     """**A run's key is a moment, and a model hands the moment back its own way.**
 
-    The row is keyed by the string `slife2.helpers.clock` wrote, so the same instant
+    The row is keyed by the string `slife.helpers.clock` wrote, so the same instant
     spelled in UTC — or as a bare `Z`, or `20261013T060012` — equals no row at
     all, and the answer was "there is no run due at …", which is what a *real*
-    no-match answers.  `slife2.helpers.timeutil` is the module that exists to stop a
+    no-match answers.  `slife.helpers.timeutil` is the module that exists to stop a
     model-written bound doing that, and this is the schedule plugin asking it the
     same question the turn log asks.
 
@@ -1452,7 +1452,7 @@ async def test_a_due_at_in_no_grammar_is_told_apart_from_a_run_that_is_gone(
 ) -> None:
     """**"That is not a moment" and "there is no such run" are two sentences.**
 
-    `slife2.helpers.timeutil`'s own rule, and the reason it raises rather than passing an
+    `slife.helpers.timeutil`'s own rule, and the reason it raises rather than passing an
     unreadable bound through: a string nobody understood must not produce the
     same answer as a real no-match.  Before this, prose for a `due_at` answered
     "there is no run due at 'the day it was due'" — which reads as *the run is
@@ -2085,11 +2085,11 @@ async def test_a_dispatch_whose_peer_cannot_be_reached_closes_the_run(
     `no_live_stack` guard refuses every dial a test did not inject, and the
     refusal would stand in for the dead port this test is built around.
     """
-    real_dialer("slife2.plugins.schedule.server")
+    real_dialer("slife.plugins.schedule.server")
     config = default_config()
     config.servers["agent-task"] = ServerSettings(port=free_port())
     # **The tool reads `live()`, not the built config.**  Without this source a
-    # machine with slife2 running dials its real agent-task server on the
+    # machine with slife running dials its real agent-task server on the
     # configured port and the dispatch *succeeds* — the test passes only where
     # no stack is up, which is the opposite of what it says it proves.
     async with Client(build_server(polling=False, source=lambda: config)) as client:
@@ -2472,7 +2472,7 @@ async def test_a_background_task_ending_is_read_one_way() -> None:
     task row; they each had their own copy of this mapping."""
     from types import SimpleNamespace
 
-    from slife2.plugins.schedule.server import _settle_from_task
+    from slife.plugins.schedule.server import _settle_from_task
 
     run = SimpleNamespace(name="daily", due_at="2026-10-12T09:00:00+08:00")
     calls: list[tuple[tuple, dict]] = []

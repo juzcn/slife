@@ -1,4 +1,4 @@
-# Build the slife2 image through mainland-China package mirrors.
+# Build the slife image through mainland-China package mirrors.
 #
 # The Dockerfile's defaults are the public indexes.  This script passes the
 # four build args for a network that reaches the domestic mirrors better; any
@@ -6,7 +6,7 @@
 $ErrorActionPreference = "Stop"
 
 Set-Location (Split-Path -Parent $PSScriptRoot)
-$image = if ($env:SLIFE2_IMAGE) { $env:SLIFE2_IMAGE } else { "slife2:local" }
+$image = if ($env:SLIFE_IMAGE) { $env:SLIFE_IMAGE } else { "slife:local" }
 
 $command = @(
     "build",

@@ -1,0 +1,166 @@
+"""Task store — shared A2A task-lifecycle tracking.
+
+Every A2A operation (send, result, cancel, continuation) records metadata here
+so the mesh can attribute results to their send and answer cancel/status
+lookups.  Internal bookkeeping only — the wire is the official
+``a2a-over-mqtt`` SDK.
+
+**A terminal status never flips.**  The four terminal words are the profile's
+``completed``/``failed``/``cancelled``/``rejected``; once one is written, a
+late result, error, rejection or withdrawal leaves it alone.  `interrupted`
+is the one non-terminal word beyond `pending`: the peer paused the task and a
+continuation can resume it.
+
+The same in-memory store serves every agent's mesh in this process.  That is
+right for a reason rather than by inheritance: a task id is a `uuid4` string,
+so two agents cannot collide in the table, and the agent a record
+names is written into the record and read from it rather than taken from
+whichever mesh is asking.  What the sharing costs is one prune cap instead of
+one per agent, which is a bound on memory and not a fact about any task.
+"""
+
+from __future__ import annotations
+
+import time as _time
+from dataclasses import dataclass, field
+
+from slife.plugins.a2a.capacity import prune_to_cap
+from slife.plugins.a2a.states import (
+    CANCELLED,
+    COMPLETED,
+    FAILED,
+    INTERRUPTED,
+    PENDING,
+    REJECTED,
+    TERMINAL_STATUSES,
+)
+
+# ── Task record ─────────────────────────────────────────────────────────
+
+
+@dataclass
+class TaskRecord:
+    """Lifecycle metadata for one A2A task — what the mesh routes on.
+
+    Deliberately narrow: the mesh reads ``agent_name`` to attribute a terminal
+    reply and ``status`` to answer cancel/status lookups, so those (plus the id
+    and the prune clock) are the whole record.  The task text and the result
+    body live on the wire and in the conversation, not here.
+    """
+
+    task_id: str
+    """Unique correlation / rpc id."""
+
+    agent_name: str
+    """Target agent this task was sent to."""
+
+    status: str
+    """One of ``PENDING``, ``INTERRUPTED``, or `TERMINAL_STATUSES`."""
+
+    created_at: float = field(default_factory=_time.monotonic)
+
+
+# ── Task store ──────────────────────────────────────────────────────────
+
+
+class TaskStore:
+    """Task-lifecycle store shared by every mesh in this process."""
+
+    MAX_RECORDS = 500  # soft cap — oldest terminal entries pruned first
+
+    def __init__(self) -> None:
+        self._records: dict[str, TaskRecord] = {}
+
+    # ── Write ─────────────────────────────────────────────────────────
+
+    def record_send(self, task_id: str, agent_name: str) -> TaskRecord:
+        """Record a newly-sent task (status = pending)."""
+        rec = TaskRecord(
+            task_id=task_id,
+            agent_name=agent_name,
+            status=PENDING,
+        )
+        self._records[task_id] = rec
+        self._maybe_prune()
+        return rec
+
+    def record_resume(self, task_id: str) -> TaskRecord | None:
+        """A continuation went out: the task is running again, not waiting."""
+        rec = self._records.get(task_id)
+        if rec is None:
+            return None
+        if rec.status == INTERRUPTED:
+            rec.status = PENDING
+        return rec
+
+    def _transition(self, task_id: str, status: str) -> TaskRecord | None:
+        """Set one task's status unless it is already terminal.
+
+        **A terminal status is never rewritten.**  An answer that arrives after
+        the caller was told about a cancel, a rejection or a failure must not
+        flip the record and contradict what the caller saw.
+        """
+        rec = self._records.get(task_id)
+        if rec is None or rec.status in TERMINAL_STATUSES:
+            return rec
+        rec.status = status
+        return rec
+
+    def record_interrupt(self, task_id: str) -> TaskRecord | None:
+        """The peer paused the task; it is not terminal and can be continued."""
+        return self._transition(task_id, INTERRUPTED)
+
+    def record_result(self, task_id: str) -> TaskRecord | None:
+        """Mark a task as completed."""
+        return self._transition(task_id, COMPLETED)
+
+    def record_error(self, task_id: str) -> TaskRecord | None:
+        """Mark a task as failed.  A terminal status is never rewritten."""
+        return self._transition(task_id, FAILED)
+
+    def record_reject(self, task_id: str) -> TaskRecord | None:
+        """The peer declined the task.  It is terminal, and not a failure."""
+        return self._transition(task_id, REJECTED)
+
+    def record_cancel(self, task_id: str) -> TaskRecord | None:
+        """Mark a task as cancelled.  A terminal status is never rewritten."""
+        return self._transition(task_id, CANCELLED)
+
+    # ── Read ──────────────────────────────────────────────────────────
+
+    def get(self, task_id: str) -> TaskRecord | None:
+        """Return a task record by id, or ``None``."""
+        return self._records.get(task_id)
+
+    # ── Maintenance ───────────────────────────────────────────────────
+
+    def _maybe_prune(self) -> None:
+        """Apply the soft cap: terminal records first, a paused task last.
+
+        The order and the batch are `capacity.prune_to_cap`'s, shared with the
+        inbound table — the two are one policy about which record a peer is
+        most likely to still want.
+        """
+        prune_to_cap(
+            self._records,
+            self.MAX_RECORDS,
+            key=lambda record: record.task_id,
+            status=lambda record: record.status,
+            age=lambda record: record.created_at,
+        )
+
+
+# ── Module-level singleton ──────────────────────────────────────────────
+
+_store: TaskStore | None = None
+
+
+def get_store() -> TaskStore:
+    """Return the module-level :class:`TaskStore` singleton.
+
+    Created on first access if not already set by the plugin.
+    """
+    global _store
+    if _store is None:
+        _store = TaskStore()
+    return _store

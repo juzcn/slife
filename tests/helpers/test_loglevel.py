@@ -1,4 +1,4 @@
-"""`SLIFE2_LOG_LEVEL`: one decoder for the daemons and for `slife2 status`."""
+"""`SLIFE_LOG_LEVEL`: one decoder for the daemons and for `slife status`."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ import logging
 
 import pytest
 
-import slife2.helpers.loglevel as loglevel
-from slife2.libs.plugin.protocol import _log_level
+import slife.helpers.loglevel as loglevel
+from slife.libs.plugin.protocol import _log_level
 
 
 def test_unset_or_empty_is_info(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,4 +1,4 @@
-"""`slife2-jobs` — code the model wrote, turned into tools.
+"""`slife-jobs` — code the model wrote, turned into tools.
 
 A job is one file in `<data>/jobs/`; the file's function is the tool.  What
 these tests are about is the loop the whole idea rests on: write → it is a row
@@ -18,9 +18,9 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
-from slife2.libs.host.config import load
-from slife2.libs.plugin.protocol import CALL_SOURCE, LIST_SOURCES
-from slife2.plugins.jobs.server import (
+from slife.libs.host.config import load
+from slife.libs.plugin.protocol import CALL_SOURCE, LIST_SOURCES
+from slife.plugins.jobs.server import (
     CATEGORY,
     SERVER_NAME,
     SOURCE,
@@ -385,7 +385,7 @@ async def test_a_missing_job_is_a_refusal_not_an_empty_answer(
 
 
 def test_the_plugin_is_named_where_a_client_can_find_it() -> None:
-    assert SERVER_NAME == "slife2-jobs"
+    assert SERVER_NAME == "slife-jobs"
 
 
 @pytest.mark.asyncio

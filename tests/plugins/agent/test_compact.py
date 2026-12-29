@@ -1,7 +1,7 @@
 """A tool result too large for the conversation: what the turn carries instead.
 
 The mechanism's halves live in three places — the fitting rule and its rendering
-in the selected `messages.tool_result` kind (`slife2.libs.tool_result.kinds`),
+in the selected `messages.tool_result` kind (`slife.libs.tool_result.kinds`),
 the seam in the loop, and the two calls in this
 server — and what these tests are about is the third: that the harness reaches
 the cabinet directly (it must, because `dump_save` carries no audience mark and
@@ -21,18 +21,18 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 
-from slife2.libs.harness.dumps import text_size
-from slife2.libs.host.config import (
+from slife.libs.harness.dumps import text_size
+from slife.libs.host.config import (
     DEFAULT_AGENT,
     ToolServerSettings,
     default_config,
 )
-from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
-from slife2.libs.model.base import StreamChatResult
-from slife2.libs.turn.messages import ToolCall
-from slife2.plugins.agent.server import build_server
-from slife2.plugins.context.server import build_server as build_context
-from slife2.plugins.toolhub.server import build_server as build_hub
+from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
+from slife.libs.model.base import StreamChatResult
+from slife.libs.turn.messages import ToolCall
+from slife.plugins.agent.server import build_server
+from slife.plugins.context.server import build_server as build_context
+from slife.plugins.toolhub.server import build_server as build_hub
 from tests.fakes import (
     FakeBackend,
     ScriptedTurn,
@@ -396,12 +396,12 @@ async def test_the_cabinet_is_closed_and_forgotten_with_the_session(
     Two sessions, one oversized result each: the cabinet is opened twice, and
     the one the first session opened is closed on the way out.
     """
-    from slife2.libs.host.config import (
+    from slife.libs.host.config import (
         CABINET_SERVER_NAME,
         CONTEXT_SERVER_NAME,
         TOOLHUB_SERVER_NAME,
     )
-    from slife2.libs.turn import runtime as runtime_module
+    from slife.libs.turn import runtime as runtime_module
 
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
     cfg = config_over(WINDOW)

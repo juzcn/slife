@@ -20,7 +20,7 @@ draws, and a component outside it is refused.
 A surface is one `createSurface` plus optional `updateComponents` /
 `updateDataModel` in the same call. The `catalogId` must be the one
 `ui_catalog` returned (the shipped terminal catalog is
-`https://slife2.local/a2ui/terminal/catalog.json`).
+`https://slife.local/a2ui/terminal/catalog.json`).
 
 ## Components
 
@@ -51,7 +51,7 @@ A surface is one `createSurface` plus optional `updateComponents` /
     "version": "1.0",
     "createSurface": {
       "surfaceId": "confirm",
-      "catalogId": "https://slife2.local/a2ui/terminal/catalog.json",
+      "catalogId": "https://slife.local/a2ui/terminal/catalog.json",
       "dataModel": {},
       "components": [
         {"id": "root", "component": "Column", "children": ["message", "ok"]},
@@ -83,7 +83,7 @@ The tool result is the renderer's action:
     "version": "1.0",
     "createSurface": {
       "surfaceId": "profile",
-      "catalogId": "https://slife2.local/a2ui/terminal/catalog.json",
+      "catalogId": "https://slife.local/a2ui/terminal/catalog.json",
       "dataModel": {"name": "Ada"},
       "components": [
         {"id": "root", "component": "Column", "children": ["title", "name", "save"]},

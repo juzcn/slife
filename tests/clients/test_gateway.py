@@ -1,4 +1,4 @@
-"""slife2-gateway: the link to a server somebody else runs.
+"""slife-gateway: the link to a server somebody else runs.
 
 What is tested here is the connection as a thing in itself — connect, list, call,
 report health — because that is the whole of what the module claims to be.  The
@@ -30,16 +30,16 @@ from mcp.types import (
     TextContent,
 )
 
-import slife2.helpers.timeouts as _T
-from slife2.clients import gateway
-from slife2.clients.gateway import (
+import slife.helpers.timeouts as _T
+from slife.clients import gateway
+from slife.clients.gateway import (
     Connection,
     mcp_config,
     proxied_name,
     sanitise,
     transport_for,
 )
-from slife2.libs.host.config import ToolServerSettings, defer_secret
+from slife.libs.host.config import ToolServerSettings, defer_secret
 
 pytestmark = pytest.mark.unit
 
@@ -305,7 +305,7 @@ async def test_a_teardown_that_fails_is_named_and_does_not_raise(
     link = Connection(settings(), transport=lambda _settings: server())
     link._client = Broken()  # type: ignore[assignment]
 
-    with caplog.at_level(logging.DEBUG, logger="slife2.clients.gateway"):
+    with caplog.at_level(logging.DEBUG, logger="slife.clients.gateway"):
         await link.disconnect()
 
     assert "the link did not tear down" in caplog.text
@@ -661,7 +661,7 @@ async def test_a_listing_that_was_recorded_clears_the_pause(
 async def test_a_link_that_does_not_pace_itself_is_retried_by_the_next_ask() -> None:
     """`retry=False` is the hub's own upstreams: their caller is the retry.
 
-    Those links are slife2's plugins, and the required gate asks a failed one
+    Those links are slife's plugins, and the required gate asks a failed one
     again itself.  A pause under that path would delay the start-up build's own
     retry, so the next ask must still start one.
     """
@@ -860,7 +860,7 @@ async def test_a_timeout_is_neither_rebuilt_nor_retried() -> None:
     render, a second message sent.
 
     **The sentence is no longer this module's to write**, and that is the change
-    the assertion records: there is no clock here any more (`slife2.clients.gateway`'s
+    the assertion records: there is no clock here any more (`slife.clients.gateway`'s
     docstring argues why), so a timeout that arrives at this layer is the far
     end's own — the caller's `_timeout` is what produces the "did not answer
     within" sentence, at the layer that owns it.
@@ -1034,11 +1034,11 @@ def test_a_reference_becomes_a_value_only_when_the_entry_is_built(
     it here is the whole point: every server process loads the config, and only
     the one that dials this upstream should pay the lookup.
     """
-    monkeypatch.setenv("SLIFE2_TEST_KEY", "resolved")
+    monkeypatch.setenv("SLIFE_TEST_KEY", "resolved")
 
     stdio = mcp_config(
         ToolServerSettings(
-            name="one", command="npx", env={"K": defer_secret("${SLIFE2_TEST_KEY}")}
+            name="one", command="npx", env={"K": defer_secret("${SLIFE_TEST_KEY}")}
         ),
         cwd="/data",
     )
@@ -1048,7 +1048,7 @@ def test_a_reference_becomes_a_value_only_when_the_entry_is_built(
         ToolServerSettings(
             name="two",
             url="https://x.test/mcp",
-            headers={"Authorization": defer_secret("Bearer ${SLIFE2_TEST_KEY}")},
+            headers={"Authorization": defer_secret("Bearer ${SLIFE_TEST_KEY}")},
         ),
         cwd="/data",
     )
@@ -1067,7 +1067,7 @@ def test_the_gateway_holds_no_catalogue_and_no_database() -> None:
     held = vars(gateway)
 
     assert "sqlite3" not in held
-    assert "slife2" not in held, "nor the package the db and its catalogue sit in"
+    assert "slife" not in held, "nor the package the db and its catalogue sit in"
     assert not [name for name in held if "Catalogue" in name]
 
 

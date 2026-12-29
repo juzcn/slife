@@ -17,8 +17,8 @@ from pathlib import Path
 
 import pytest
 
-from slife2.libs.host.paths import DATA_ENV_VAR, in_home
-from slife2.libs.plugin.audience import (
+from slife.libs.host.paths import DATA_ENV_VAR, in_home
+from slife.libs.plugin.audience import (
     TURN,
     conversation_key,
     conversation_meta,
@@ -42,9 +42,9 @@ def test_a_call_says_which_conversation_and_which_home(
     A client, a launcher and a test are one home from start to finish; a plugin
     making a call for somebody else's conversation is inside a call of its own,
     where this already answers with the caller's
-    (`slife2.libs.plugin.protocol.serve`).
+    (`slife.libs.plugin.protocol.serve`).
     """
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(tmp_path / "mine"))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(tmp_path / "mine"))
 
     assert home_of(conversation_meta("jack", "worker")) == str(tmp_path / "mine")
     assert conversation_of(conversation_meta("jack", "worker")) == ("jack", "worker")
@@ -80,13 +80,13 @@ def test_a_call_that_names_no_home_is_not_a_call_about_nothing(
     A `status`, a model server's listing, a probe: none of them is about a
     directory, and none of them may be read as naming one.
     """
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(tmp_path))
 
     assert home_of(None) == ""
     assert home_of({}) == ""
-    assert home_of({"slife2/client": {"agent": "jack"}}) == ""
-    assert home_of({"slife2/client": {"agent": "jack", "data_dir": 7}}) == ""
-    assert conversation_of({"slife2/client": {"data_dir": "/somewhere"}}) is None
+    assert home_of({"slife/client": {"agent": "jack"}}) == ""
+    assert home_of({"slife/client": {"agent": "jack", "data_dir": 7}}) == ""
+    assert conversation_of({"slife/client": {"data_dir": "/somewhere"}}) is None
 
 
 def test_the_home_goes_out_with_every_call_a_server_makes(
@@ -100,8 +100,8 @@ def test_the_home_goes_out_with_every_call_a_server_makes(
     wrong directory.
     """
     mine = tmp_path / "mine"
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
-    theirs = {"slife2/client": {"agent": "jack", "data_dir": str(tmp_path / "theirs")}}
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
+    theirs = {"slife/client": {"agent": "jack", "data_dir": str(tmp_path / "theirs")}}
 
     assert home_of(with_home(None)) == str(mine)
     assert conversation_of(with_home({"protocol": "keys"})) is None, (
@@ -119,7 +119,7 @@ def test_a_relative_home_is_made_absolute_before_it_travels(
     """**The far end resolves the home it is handed, and not from this directory.**
 
     Every daemon here is spawned with its working directory set to the machine's
-    runtime directory (`slife2.libs.host.launcher._argv`), so a `--data-dir
+    runtime directory (`slife.libs.host.launcher._argv`), so a `--data-dir
     rel/chk` that travelled as it was typed would mean `<runtime>/rel/chk` at the
     other end: the client reads the config from the directory it named, the
     daemon writes `agents/jack` under the runtime directory, and nothing fails —
@@ -150,7 +150,7 @@ def test_a_home_spelled_on_another_platform_is_foreign(tmp_path: Path) -> None:
     assert foreign_home(str(tmp_path)) == "", "this machine's own absolute path"
 
     foreign = (
-        "/home/jack/.slife2" if sys.platform == "win32" else r"D:\Dev\Workspace\slife2"
+        "/home/jack/.slife" if sys.platform == "win32" else r"D:\Dev\Workspace\slife"
     )
     assert foreign_home(foreign) == foreign
 
@@ -165,7 +165,7 @@ def test_one_conversation_is_keyed_by_the_three_things_that_identify_it(
     there are two agents called `jack`, and a table keyed by the name answers the
     second one with the first one's conversation.
     """
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(tmp_path / "mine"))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(tmp_path / "mine"))
 
     # The key is the **directory**, not the spelling the call carried: the two
     # assertions below are the same path written two ways and must be one key.
@@ -189,9 +189,9 @@ def test_two_spellings_of_one_home_are_one_key(
     one conversation.  `paths.home_key` resolves, and `conversation_key` is what uses
     it; this is the assertion that keeps the two from drifting apart.
     """
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(tmp_path))
     canonical = conversation_key("jack")[0]
 
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(tmp_path / ".." / tmp_path.name))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(tmp_path / ".." / tmp_path.name))
     assert conversation_key("jack")[0] == canonical
     assert canonical == str(tmp_path.resolve())

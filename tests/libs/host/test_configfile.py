@@ -1,6 +1,6 @@
-"""Writing `slife2.yaml`: the four properties an edit has to have.
+"""Writing `slife.yaml`: the four properties an edit has to have.
 
-It is the first thing in slife2 that writes the config, so each of them is a new
+It is the first thing in slife that writes the config, so each of them is a new
 promise rather than a regression guard: comments and the rest of the file
 survive, a `set` replaces the whole entry rather than patching a field, an edit
 that changes nothing does not touch the file, and a file the loader would refuse
@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from slife2.libs.host.config import ConfigError, load, post_for
-from slife2.libs.host.configfile import (
+from slife.libs.host.config import ConfigError, load, post_for
+from slife.libs.host.configfile import (
     config_path,
     read_default,
     read_section,
@@ -27,13 +27,13 @@ from slife2.libs.host.configfile import (
     update_entry,
     upsert,
 )
-from slife2.libs.host.paths import DATA_ENV_VAR
+from slife.libs.host.paths import DATA_ENV_VAR
 
 #: A config with everything an edit must not disturb: comments above, beside and
 #: between entries, a long single-line value, Chinese text, and quote styles that
 #: differ from line to line.
 CONFIG = """\
-# slife2.yaml — the explanation lives here, and a write must not eat it.
+# slife.yaml — the explanation lives here, and a write must not eat it.
 providers:
   default: local/big
   local:
@@ -78,7 +78,7 @@ cli:
 def _home_context(tmp_path) -> None:
     """Give every test's home the `context.yaml` a shipped home has.
 
-    These modules build `slife2.yaml` files by hand in `tmp_path`; a home
+    These modules build `slife.yaml` files by hand in `tmp_path`; a home
     without `context.yaml` is refused at load, and a test about something else
     is not meant to be a test about that refusal.
     """
@@ -125,7 +125,7 @@ def write(tmp_path, text: str = CONFIG):
     autouse fixture also gives a config; a test that writes a file of its own
     there must still be able to before anything has resolved the path.
     """
-    path = tmp_path / "slife2.yaml"
+    path = tmp_path / "slife.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
@@ -137,7 +137,7 @@ def write(tmp_path, text: str = CONFIG):
 def test_a_write_keeps_the_whole_file_around_it(tmp_path) -> None:
     """**The reason the writer is a document editor and not a dict dump.**
 
-    `slife2.yaml` is mostly explanation: the file the operator reads is the
+    `slife.yaml` is mostly explanation: the file the operator reads is the
     comments, and a rewrite that reflows the entries around the one being
     changed is a rewrite of a file they wrote.  So what is asserted is not "the
     comments are still there" but the stronger thing — every line that was there
@@ -196,7 +196,7 @@ def test_a_write_leaves_the_entry_below_it_its_comment(tmp_path) -> None:
     that one belongs to the section and to a replacement, and only the block
     introducing the *next* entry is at stake.
     """
-    path = tmp_path / "slife2.yaml"
+    path = tmp_path / "slife.yaml"
     path.write_text(
         REQUIRED + "mcp:\n"
         "  # Describes slow-one, which is written again.\n"
@@ -318,7 +318,7 @@ def test_an_edit_whose_judge_raises_a_non_config_error_is_rolled_back(tmp_path) 
     any failure of its own.  Whatever the refusal, an edit that did not validate
     is not an edit that happened — the file is restored, not left holding the
     write while the tool reports failure."""
-    path = tmp_path / "slife2.yaml"
+    path = tmp_path / "slife.yaml"
     path.write_text(REQUIRED, encoding="utf-8")
     before = path.read_text(encoding="utf-8")
 
@@ -342,7 +342,7 @@ def test_removing_the_last_entry_empties_the_section_and_keeps_its_explanation(
     it: ruamel renders a block mapping that has become empty with a comment still
     hanging off it as the key, that comment, then `{}` at column zero — which is
     not YAML, so the write was refused and rolled back.  And the obvious fix —
-    drop the section — is the wrong one here, because `slife2.yaml` explains each
+    drop the section — is the wrong one here, because `slife.yaml` explains each
     section in a comment block *above* its key: a `mcp:` that disappeared would
     take the paragraph with it, and come back at the bottom of the file the next
     time an entry was added.
@@ -353,7 +353,7 @@ def test_removing_the_last_entry_empties_the_section_and_keeps_its_explanation(
     with the entry — a comment about something that no longer exists is the one
     thing a comment must not be.
     """
-    path = tmp_path / "slife2.yaml"
+    path = tmp_path / "slife.yaml"
     path.write_text(
         REQUIRED + "# ── REST APIs ──\n"
         "rest-api:\n"
@@ -399,7 +399,7 @@ def test_a_removal_leaves_every_other_entry_its_comment(tmp_path) -> None:
     the first key's comment lives on the mapping, every later one on its
     predecessor — and a fix for one leaves the other wrong.
     """
-    path = tmp_path / "slife2.yaml"
+    path = tmp_path / "slife.yaml"
     path.write_text(
         REQUIRED + "mcp:\n"
         "  # Describes slow-one, and slow-one is going.\n"
@@ -452,7 +452,7 @@ def test_a_removal_of_the_first_entry_keeps_the_sections_own_explanation(
     the block inside the section belongs to the entry, the block above the key
     belongs to the section.
     """
-    path = tmp_path / "slife2.yaml"
+    path = tmp_path / "slife.yaml"
     path.write_text(
         REQUIRED + "# ── External servers ──\n"
         "mcp:\n"
@@ -486,7 +486,7 @@ def test_the_shipped_config_puts_each_sections_explanation_above_its_key() -> No
     """
     from ruamel.yaml import YAML
 
-    shipped = Path(__file__).parents[3] / "slife2.yaml"
+    shipped = Path(__file__).parents[3] / "slife.yaml"
     document = YAML(typ="rt").load(shipped.read_text(encoding="utf-8"))
     for section in (
         "providers",
@@ -506,7 +506,7 @@ def test_the_shipped_config_puts_each_sections_explanation_above_its_key() -> No
 
 
 def test_an_entry_that_ends_on_a_sequence_keeps_the_next_comment(tmp_path) -> None:
-    """**The shape every entry in `slife2.yaml` actually has, and the walk that
+    """**The shape every entry in `slife.yaml` actually has, and the walk that
     stopped one node too early.**
 
     `_tail_of` used to descend only while a value was a mapping, and the
@@ -525,7 +525,7 @@ def test_an_entry_that_ends_on_a_sequence_keeps_the_next_comment(tmp_path) -> No
     before writing a fresh mapping, `update_entry` writes through that same
     caller, and `_drop_entry` takes it before the `del` that would free it.
     """
-    path = tmp_path / "slife2.yaml"
+    path = tmp_path / "slife.yaml"
     sequence_ending = (
         REQUIRED + "mcp:\n"
         "  # Describes slow-one, which is written again.\n"
@@ -584,7 +584,7 @@ def test_an_entry_that_ends_on_a_sequence_keeps_the_next_comment(tmp_path) -> No
 
 
 def test_the_switch_is_written_where_the_entry_is(tmp_path) -> None:
-    """`slife2.libs.host.config` reads `enabled` off the entry, so that is where it goes."""
+    """`slife.libs.host.config` reads `enabled` off the entry, so that is where it goes."""
     path = write(tmp_path)
 
     assert set_enabled("mcp", "chinese", False, path=path) is True
@@ -628,7 +628,7 @@ def test_a_rewrite_does_not_strand_the_next_comment_inside_the_entry(tmp_path) -
     onto the edited entry's last key then rendered it at the head of that list,
     and a later `remove` took it out with the container.
     """
-    path = tmp_path / "slife2.yaml"
+    path = tmp_path / "slife.yaml"
     path.write_text(COMMENTED_TAIL, encoding="utf-8")
 
     upsert("mcp", "slow-one", {"command": "uvx", "args": ["other"]}, path=path)
@@ -653,7 +653,7 @@ def test_the_switch_does_not_strand_the_next_comment_inside_the_entry(tmp_path) 
     """`enabled: false` is appended after an `args:`-ending entry, and removing
     it takes the new last key with it.  The block introducing the next entry has
     to move with the entry's end both ways."""
-    path = tmp_path / "slife2.yaml"
+    path = tmp_path / "slife.yaml"
     path.write_text(COMMENTED_TAIL, encoding="utf-8")
 
     assert set_enabled("mcp", "slow-one", False, path=path) is True
@@ -673,7 +673,7 @@ def test_the_switch_does_not_strand_the_next_comment_inside_the_entry(tmp_path) 
 def test_a_file_the_loader_refuses_is_not_left_on_disk(tmp_path) -> None:
     """**The write is validated by the reader, and rolled back if it fails.**
 
-    An entry with neither `command` nor `url` is one `slife2.libs.host.config` refuses —
+    An entry with neither `command` nor `url` is one `slife.libs.host.config` refuses —
     so the alternative to this test is an edit that reports success and takes
     the system down at the *next* start, in a process that never saw the edit.
     What must survive is not only "the call raised" but "the file is the file it
@@ -700,21 +700,21 @@ def test_a_section_edit_refuses_when_there_is_no_config_to_edit(
     its operator never described.  The message has to say what to do instead,
     and it is the loader's own sentence.
     """
-    missing = isolated_runtime / "slife2.yaml"
+    missing = isolated_runtime / "slife.yaml"
     missing.unlink()
     assert not missing.exists()
 
     with pytest.raises(ConfigError) as raised:
         upsert("mcp", "newcomer", {"url": "https://new.test/mcp"})
 
-    assert "no slife2.yaml" in str(raised.value)
+    assert "no slife.yaml" in str(raised.value)
     assert not missing.exists(), "the refusal must not be a file it created"
 
 
 def test_the_path_is_the_one_the_loader_reads(
     isolated_runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`config_path` and `slife2.libs.host.config` must not disagree about the file.
+    """`config_path` and `slife.libs.host.config` must not disagree about the file.
 
     `--data-dir` is the knob for where an installation lives, and a writer that
     resolved it differently would edit a file nothing reads.
@@ -722,7 +722,7 @@ def test_the_path_is_the_one_the_loader_reads(
     monkeypatch.setenv(DATA_ENV_VAR, str(isolated_runtime))
     write(isolated_runtime)
 
-    assert config_path() == isolated_runtime / "slife2.yaml"
+    assert config_path() == isolated_runtime / "slife.yaml"
 
 
 # --- the default model, and the locked update --------------------------------
@@ -741,7 +741,7 @@ def test_the_default_is_written_and_still_judged_by_the_caller(tmp_path) -> None
     assert read_default(path=path) == "local/big"
     assert load(path).default == "local/big"
     # Everything the one assignment had nothing to do with is untouched.
-    assert "# slife2.yaml — the explanation lives here" in path.read_text(
+    assert "# slife.yaml — the explanation lives here" in path.read_text(
         encoding="utf-8"
     )
 
@@ -765,7 +765,7 @@ def test_the_tui_display_mode_is_written_and_read_back(tmp_path) -> None:
     path = write(tmp_path)
     set_tui_display("live", path=path)
     assert load(path).tui.display == "live"
-    assert "# slife2.yaml — the explanation lives here" in path.read_text(
+    assert "# slife.yaml — the explanation lives here" in path.read_text(
         encoding="utf-8"
     )
     set_tui_display("classic", path=path)
@@ -858,7 +858,7 @@ mcp:
 def test_a_section_that_is_not_a_mapping_is_refused_not_answered_empty(tmp_path):
     """`mcp: "oops"` is a mistake, and a listing that answers `{}` buries it.
 
-    `slife2.libs.host.config._mapping` refuses the same shape at load, so answering empty
+    `slife.libs.host.config._mapping` refuses the same shape at load, so answering empty
     here was this reader disagreeing with the one that decides whether the
     system starts — and disagreeing quietly, until the next start.
     """
@@ -883,7 +883,7 @@ def test_a_falsy_file_that_is_not_a_mapping_is_refused(tmp_path, text: str):
 def test_the_loader_the_reader_and_the_editor_refuse_a_broken_file_alike(tmp_path):
     """One broken file, one sentence — whichever reader reports it.
 
-    The loader judges `slife2.yaml` at start and on every reload; the readers
+    The loader judges `slife.yaml` at start and on every reload; the readers
     here judge it for a listing or an edit.  A person who saw one refusal must
     recognise the next one as the same problem.
     """
@@ -980,7 +980,7 @@ def test_a_removal_keeps_the_survivors_inline_comment(tmp_path) -> None:
     introduction to move at all.  The head stays; only the block remainder is
     replaced.
     """
-    path = tmp_path / "slife2.yaml"
+    path = tmp_path / "slife.yaml"
     path.write_text(
         REQUIRED + "mcp:\n"
         "  first:\n"
@@ -1020,7 +1020,7 @@ def test_removing_the_first_entry_takes_its_inline_comment_with_it(tmp_path) -> 
     carried into the mapping's pending comment — the survivor's introduction
     moves, and nothing of the doomed line does.
     """
-    path = tmp_path / "slife2.yaml"
+    path = tmp_path / "slife.yaml"
     path.write_text(
         REQUIRED + "mcp:\n"
         "  first:\n"
@@ -1051,7 +1051,7 @@ def test_organization_creation_is_one_write_and_switches_the_source(tmp_path) ->
     rather than merged, and the file the loader reads is the one that was
     written.
     """
-    path = tmp_path / "slife2.yaml"
+    path = tmp_path / "slife.yaml"
     path.write_text(
         REQUIRED
         + "a2a_peer_agent: {provider: mosquitto, host: localhost, port: 1883, org: acme, unit: eng}\n"

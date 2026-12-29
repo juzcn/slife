@@ -1,18 +1,18 @@
-# slife2
+# slife
 
 [中文](README.zh-CN.md) · [Changelog](CHANGELOG.md)
 
-**slife2 is a terminal-based general-purpose AI agent.** It runs a conversation
+**slife is a terminal-based general-purpose AI agent.** It runs a conversation
 with a language model, exposes tools to that model over the Model Context
 Protocol (MCP), and reaches the outside world through local plugin processes.
 The terminal window is only a client: the agent loop, the tool hub, the model
-backends, memory, and every capability are MCP servers that slife2 starts and
+backends, memory, and every capability are MCP servers that slife starts and
 shares.
 
 It doubles as a **context-engineering research and experimentation platform**.
 Context engineering is a tree of surfaces in `context.yaml` — each surface
 defining and selecting its own policy, with no overall context policy — and
-the `slife2.lab.*` tools make it observable and measurable: rebuild traces,
+the `slife.lab.*` tools make it observable and measurable: rebuild traces,
 offline counterfactual replay, relevance-labeled recall metrics, paired
 statistics, and a live eval matrix over named policies running through the real
 turn pipeline. The lab is the same agent, not a separate mode: experiments use
@@ -42,7 +42,7 @@ a reader does belongs in the design document.
 
 | Term | Meaning |
 |---|---|
-| **Plugin** | One of slife2's own MCP servers, started and shared by the launcher. An external MCP server is not a plugin. |
+| **Plugin** | One of slife's own MCP servers, started and shared by the launcher. An external MCP server is not a plugin. |
 | **Agent** | An identity named by `--agent NAME`. One name has one live holder per machine. |
 | **Conversation id** | `(agent, subagent)`: the identity a call is for. |
 | **Conversation** | One agent's own history, or one of its subagents'. |
@@ -54,7 +54,7 @@ a reader does belongs in the design document.
 | **Catalogue** | Every tool, playbook, job, and command the model may discover. |
 | **Job** | One Python function in `jobs/`, exposed as the tool `job__<name>`. |
 | **Dump** | A tool output stored whole in the cabinet because it was too large for the conversation. |
-| **Home** | A data directory: configuration (`slife2.yaml`, `context.yaml`), `AGENTS.md`, skills, jobs, agents. |
+| **Home** | A data directory: configuration (`slife.yaml`, `context.yaml`), `AGENTS.md`, skills, jobs, agents. |
 | **Runtime directory** | The machine-wide records, locks, and logs of the shared servers. |
 
 ## Requirements
@@ -62,7 +62,7 @@ a reader does belongs in the design document.
 - **Python 3.13 or newer**
 - **[uv](https://docs.astral.sh/uv/)** for dependency management and execution
 
-slife2 is tested on Windows, macOS, and Linux.
+slife is tested on Windows, macOS, and Linux.
 
 ### SQLite extension support
 
@@ -93,9 +93,9 @@ the run prints that line at the end and still succeeds. A `cli:` entry with no
 | Program | Named by | Provided by the installer |
 |---|---|---|
 | `mosquitto` | `a2a_peer_agent:` / `a2a_subagent:` broker | A broker already on `127.0.0.1:1883` is used; otherwise Debian/Ubuntu packages unpack under `~/.local`, macOS uses Homebrew, and Windows uses a running broker or prints the manual command. |
-| `cloudflared` | `file-tunnel.providers.cloudflare` | The official binary in `~/.local/bin` (or `%LOCALAPPDATA%\slife2\tools`); Homebrew on macOS |
+| `cloudflared` | `file-tunnel.providers.cloudflare` | The official binary in `~/.local/bin` (or `%LOCALAPPDATA%\slife\tools`); Homebrew on macOS |
 | `ssh` | `file-tunnel.providers.localhost.run` | The system OpenSSH client |
-| `npx` | `mcp:` entries with `command: npx` | The official Node.js LTS archive under `~/.local/lib/nodejs` (or `%LOCALAPPDATA%\slife2\tools\node`); its packages download on first use |
+| `npx` | `mcp:` entries with `command: npx` | The official Node.js LTS archive under `~/.local/lib/nodejs` (or `%LOCALAPPDATA%\slife\tools\node`); its packages download on first use |
 | `uvx` | `mcp:` entries with `command: uvx`, and `rest-api:` entries | uv |
 | `yt-dlp` | `cli:yt-dlp` | `uv tool install yt-dlp` |
 | `browser-harness` | `cli:browser-harness` | `uv tool install --python 3.12 browser-harness` |
@@ -112,19 +112,19 @@ required as well. The included `baidu-search` skill, for example, declares
 macOS or Linux:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/juzcn/slife2/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/juzcn/slife/main/scripts/install.sh | bash
 ```
 
 Windows 10/11 (PowerShell):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/juzcn/slife2/main/scripts/install.ps1 | iex"
+powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/juzcn/slife/main/scripts/install.ps1 | iex"
 ```
 
-The command downloads the latest `main`, installs slife2 into an isolated
+The command downloads the latest `main`, installs slife into an isolated
 environment, and installs the external programs the **shipped** configuration
-requires. Data and configuration live in `~/.slife2`; binaries and libraries in
-`~/.local` (`%LOCALAPPDATA%\slife2` on Windows). Running it again upgrades.
+requires. Data and configuration live in `~/.slife`; binaries and libraries in
+`~/.local` (`%LOCALAPPDATA%\slife` on Windows). Running it again upgrades.
 
 An already-open shell keeps the `PATH` it started with; the installer's last
 lines print the `source` line to run, or open a new terminal.
@@ -133,11 +133,11 @@ Python 3.13 is installed only when the machine has none; `uv python upgrade 3.13
 moves it to a newer patch. The installer seeds the bundled `skills/` and `jobs/`
 into the data directory, **overwriting files of the same name**; a skill or job
 you added under another name stays untouched. `AGENTS.md` is overwritten too —
-it is the system's guide to the model's tools, not a file to edit. `slife2.yaml`
+it is the system's guide to the model's tools, not a file to edit. `slife.yaml`
 and `context.yaml` follow the release: when the shipped copy changes, your
-current file is renamed to `slife2-deprecated.yaml` or `context-deprecated.yaml`
+current file is renamed to `slife-deprecated.yaml` or `context-deprecated.yaml`
 and the shipped one takes its place. What the installer installs is read from
-the **shipped** `slife2.yaml` (with its `context.yaml`) and `machine.yaml`,
+the **shipped** `slife.yaml` (with its `context.yaml`) and `machine.yaml`,
 never your home's file: an upgrade does not depend on your edits. The machine
 config follows the release too: when the shipped copy changes, your current
 file is renamed to `machine-deprecated.yaml` and the shipped one takes its
@@ -154,7 +154,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
 ```
 
 `scripts\install.cmd` also starts the installer. A source directory uses its own
-`slife2.yaml` and `.venv`.
+`slife.yaml` and `.venv`.
 
 | Option | Meaning |
 |---|---|
@@ -164,11 +164,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
 To uninstall:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/juzcn/slife2/main/scripts/install.sh | bash -s -- uninstall
+curl -fsSL https://raw.githubusercontent.com/juzcn/slife/main/scripts/install.sh | bash -s -- uninstall
 ```
 
 ```powershell
-powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/juzcn/slife2/main/scripts/install.ps1))) uninstall"
+powershell -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/juzcn/slife/main/scripts/install.ps1))) uninstall"
 ```
 
 `uninstall` removes the components the installer added; components that were
@@ -178,8 +178,8 @@ recorded, and a later `uninstall` retries it.
 ### Manual installation
 
 ```bash
-git clone https://github.com/juzcn/slife2.git
-cd slife2
+git clone https://github.com/juzcn/slife.git
+cd slife
 uv sync
 ```
 
@@ -192,26 +192,26 @@ uv run credstore set DEEPSEEK_API_KEY
 export DEEPSEEK_API_KEY=...
 ```
 
-`slife2.yaml` and `context.yaml` beside it are required — there is no built-in
+`slife.yaml` and `context.yaml` beside it are required — there is no built-in
 configuration or context policy. The installer seeds both shipped files into a
-new home; a checkout uses the `slife2.yaml` and `context.yaml` beside its code.
+new home; a checkout uses the `slife.yaml` and `context.yaml` beside its code.
 `AGENTS.md` is required too; the installer writes it, and a reinstall replaces
 it. The machine-level file `machine.yaml` is seeded beside the default home
-(`~/.slife2/machine.yaml`) only when absent; a checkout reads its own
+(`~/.slife/machine.yaml`) only when absent; a checkout reads its own
 `machine.yaml`.
 
 ### Docker
 
 A container distribution is built from a checkout. It runs the project's own
-installer and uses the shipped `slife2.yaml` unchanged.
+installer and uses the shipped `slife.yaml` unchanged.
 
 ```bash
-docker build -f docker/Dockerfile -t slife2:local .
+docker build -f docker/Dockerfile -t slife:local .
 ```
 
-The image runs as the non-root user `slife2`; its checkout and data directory
-are `/opt/slife2`, and its runtime directory is
-`/home/slife2/.slife2/runtime`. It is about 3 GB because it contains the
+The image runs as the non-root user `slife`; its checkout and data directory
+are `/opt/slife`, and its runtime directory is
+`/home/slife/.slife/runtime`. It is about 3 GB because it contains the
 programs the full configuration names.
 
 The image has no OS keyring, so its keys are environment variables. The build
@@ -221,19 +221,19 @@ pass it with `--env-file` (not `-e KEY=...`, which puts the value in the process
 table). Run one prompt and exit:
 
 ```bash
-docker run --rm -it --env-file slife2.env \
-  slife2:local 'Use the shell tool to run pwd and report the output.'
+docker run --rm -it --env-file slife.env \
+  slife:local 'Use the shell tool to run pwd and report the output.'
 ```
 
 Or start the agent headless and keep it running:
 
 ```bash
-docker run --rm -it --env-file slife2.env slife2:local
+docker run --rm -it --env-file slife.env slife:local
 ```
 
 Keys are environment variables, not command-line arguments. A mounted
-`slife2.yaml` whose values are literals is the other supported source. Mount
-`/opt/slife2/agents` and `/home/slife2/.slife2` if conversations and logs
+`slife.yaml` whose values are literals is the other supported source. Mount
+`/opt/slife/agents` and `/home/slife/.slife` if conversations and logs
 should outlive the container. See [docker/README.md](docker/README.md) for the
 credential setup, the one-shot prompt, and the container-specific notes.
 
@@ -244,31 +244,31 @@ installed. Set the key and start the window:
 
 ```bash
 credstore set DEEPSEEK_API_KEY
-slife2
+slife
 ```
 
-From a source checkout, start it with `uv run slife2`. A manual installation
+From a source checkout, start it with `uv run slife`. A manual installation
 starts one step earlier:
 
 ```bash
 uv sync
 uv run credstore set DEEPSEEK_API_KEY
-uv run slife2
+uv run slife
 ```
 
-`slife2` starts the MCP servers the configuration needs, reuses any already
+`slife` starts the MCP servers the configuration needs, reuses any already
 running, opens the terminal UI, and stops the servers when the last instance
 exits.
 
 ```bash
-slife2 status    # what this configuration's servers are doing
-slife2 down      # stop them
+slife status    # what this configuration's servers are doing
+slife down      # stop them
 ```
 
 ## Command-line interface
 
 ```text
-slife2 [COMMAND] [OPTIONS]
+slife [COMMAND] [OPTIONS]
 
 Commands:
   run       Ensure the servers are available, then run the TUI (default).
@@ -289,8 +289,8 @@ Options:
 
 | Option | Meaning |
 |---|---|
-| `--data-dir DIR` | Use `DIR` as the data directory. Overrides `SLIFE2_DATA_DIR`. |
-| `--agent NAME` | Run as `NAME`, or ask `NAME` with `probe`. Default: `slife2`. One live instance per name per machine. |
+| `--data-dir DIR` | Use `DIR` as the data directory. Overrides `SLIFE_DATA_DIR`. |
+| `--agent NAME` | Run as `NAME`, or ask `NAME` with `probe`. Default: `slife`. One live instance per name per machine. |
 | `--model PROVIDER/MODEL` | Start on this model. A bare provider selects its first model. Default: the configuration's `default`. `run` only. |
 | `--url URL` | Connect the window to an agent server at `URL`. |
 | `--post POST.PROFILE` | Clock this run into a post — `coder.dev` is post `coder` in profile `dev`. Without it the run is classic. The post must exist in the profile; a bare post uses the home's only profile. `run` only. |
@@ -316,7 +316,7 @@ The system prompt is told that nobody is watching, and because nobody can answer
 there, its turns are unattended: `_approve` follows the no-person rule and a
 blocking surface is refused at once.
 
-`slife2 probe --agent NAME --prompt '…'` asks a running agent — headless or an
+`slife probe --agent NAME --prompt '…'` asks a running agent — headless or an
 open window — one task. `--channel a2a` (the default) is a mock peer: it sends a
 `task_request` on the peer network, the target runs the turn, and the model's
 `task_response` is the answer; it requires a `a2a_peer_agent:` section. `--channel
@@ -340,29 +340,29 @@ one server.
 
 | Executable | Server | Default port |
 |---|---|---|
-| `slife2-agent` | Agent loop and conversations | 24000 |
-| `slife2-llm-openai` | OpenAI-compatible chat completions | 24001 |
-| `slife2-llm-anthropic` | Anthropic Messages | 24002 |
-| `slife2-llm-openai-responses` | OpenAI Responses | 24003 |
-| `slife2-llm-embeddings` | Embeddings | 24004 |
-| `slife2-tui` | Terminal inbox, one session per agent | 24005 |
-| `slife2-context` | Turn log and context decisions | 24010 |
-| `slife2-toolhub` | Tool catalogue and model tool list | 24020 |
-| `slife2-wechat` | WeChat login and messaging | 24030 |
-| `slife2-skills` | Playbooks and `skill_use` | 24031 |
-| `slife2-cli` | The `cli:` section | 24032 |
-| `slife2-jobs` | Code-defined tools (`job__<name>`) | 24042 |
-| `slife2-mcp-tools` | The `mcp:` section | 24033 |
-| `slife2-restapi-tools` | The `rest-api:` section | 24034 |
-| `slife2-cabinet` | Notes, diary, files, reports; a turn's dumps and images | 24035 |
-| `slife2-media` | Image, video, speech, transcription | 24036 |
-| `slife2-agent-task` | Background agent tasks | 24037 |
-| `slife2-file-tunnel` | Public HTTPS URL for a local file | 24038 |
-| `slife2-schedule` | Scheduled tasks and their ledger | 24039 |
-| `slife2-a2a` | Peer-agent network over MQTT | 24040 |
+| `slife-agent` | Agent loop and conversations | 24000 |
+| `slife-llm-openai` | OpenAI-compatible chat completions | 24001 |
+| `slife-llm-anthropic` | Anthropic Messages | 24002 |
+| `slife-llm-openai-responses` | OpenAI Responses | 24003 |
+| `slife-llm-embeddings` | Embeddings | 24004 |
+| `slife-tui` | Terminal inbox, one session per agent | 24005 |
+| `slife-context` | Turn log and context decisions | 24010 |
+| `slife-toolhub` | Tool catalogue and model tool list | 24020 |
+| `slife-wechat` | WeChat login and messaging | 24030 |
+| `slife-skills` | Playbooks and `skill_use` | 24031 |
+| `slife-cli` | The `cli:` section | 24032 |
+| `slife-jobs` | Code-defined tools (`job__<name>`) | 24042 |
+| `slife-mcp-tools` | The `mcp:` section | 24033 |
+| `slife-restapi-tools` | The `rest-api:` section | 24034 |
+| `slife-cabinet` | Notes, diary, files, reports; a turn's dumps and images | 24035 |
+| `slife-media` | Image, video, speech, transcription | 24036 |
+| `slife-agent-task` | Background agent tasks | 24037 |
+| `slife-file-tunnel` | Public HTTPS URL for a local file | 24038 |
+| `slife-schedule` | Scheduled tasks and their ledger | 24039 |
+| `slife-a2a` | Peer-agent network over MQTT | 24040 |
 
 The subagent network runs the same implementation through its own entry module,
-`python -m slife2.plugins.a2a.local_server`, on port 24041; it has no separate
+`python -m slife.plugins.a2a.local_server`, on port 24041; it has no separate
 console script.
 
 **On WSL2 with `networkingMode=mirrored`, the WSL instance shifts these ports by
@@ -475,7 +475,7 @@ the tools of a server that is down; the loaded half is what the next request
 carries. Both come from the same ask.
 
 Beside them, `servers 18/19` is the MCP and REST servers you configured: how
-many answered (`ready`) out of how many are switched on. slife2's own plugins
+many answered (`ready`) out of how many are switched on. slife's own plugins
 and the jobs folder are not counted — a broken plugin is a failed turn, not a
 missing server. A single failing server is named (`✗desk`); several are
 counted. A switched-off entry (`enabled: false`) is left out of the denominator.
@@ -527,7 +527,7 @@ JSON and drawn with native terminal widgets; the user's submission returns to
 the model as the tool result.
 
 - **Catalog**: `a2ui.catalog` defaults to `terminal`, the shipped
-  `https://slife2.local/a2ui/terminal/catalog.json`; a path names a custom JSON
+  `https://slife.local/a2ui/terminal/catalog.json`; a path names a custom JSON
   document. The supported components are Text, Row, Column, Card, Divider,
   Button, TextField, CheckBox, ChoicePicker, and Slider.
 - **Who can see it**: only the terminal window showing the conversation
@@ -545,12 +545,12 @@ the model as the tool result.
 
 ### Location
 
-The configuration files are `slife2.yaml` and `context.yaml` inside the data
+The configuration files are `slife.yaml` and `context.yaml` inside the data
 directory. The data directory is the working directory when it is this checkout
-— its `pyproject.toml` names the project — otherwise `~/.slife2`. Use
-`--data-dir DIR` or `SLIFE2_DATA_DIR` to override it.
+— its `pyproject.toml` names the project — otherwise `~/.slife`. Use
+`--data-dir DIR` or `SLIFE_DATA_DIR` to override it.
 
-`slife2.yaml` is required, and it must name at least one provider under
+`slife.yaml` is required, and it must name at least one provider under
 `providers:` and one embedding provider under `embeddings:`. A missing file
 stops the start with a one-line error naming the directory or file; a file that
 cannot be loaded stops it naming the file and the mistake.
@@ -563,32 +563,32 @@ oversized tool result keeps its window — head, or head and tail — and is
 dumped to a file) and `live_context`
 (the dual-granularity contract: a turn-granularity rebuild and a
 message-granularity compaction, used together). Each definition is
-a `kind` (an implementation package under that surface's `slife2.libs.<surface>.kinds/`,
+a `kind` (an implementation package under that surface's `slife.libs.<surface>.kinds/`,
 loaded on demand by its registry) plus that surface's parameters; the same kind may be defined twice under different names
 to compare two settings. `context.yaml` is required, seeded by the installer,
-and loaded with `slife2.yaml`; a surface, a selection or a parameter it cannot
+and loaded with `slife.yaml`; a surface, a selection or a parameter it cannot
 read is refused at load. **Editing `context.yaml` takes a restart**: the file
-is read when slife2 starts, so a policy switch or edit is applied by restarting
-slife2; a running stack keeps the policies it started with (the selected
+is read when slife starts, so a policy switch or edit is applied by restarting
+slife; a running stack keeps the policies it started with (the selected
 policy owns the harness tools and endpoints the servers register, and each
 conversation snapshots its policy when it starts). A leftover `agent:`,
 `agent-task:`, `context:`,
-`tool_load:` or `tool_result:` in `slife2.yaml` is refused as an unknown key. Its optional
+`tool_load:` or `tool_result:` in `slife.yaml` is refused as an unknown key. Its optional
 `trace:` (off by default) and `eval:` sections configure the context lab
 described below.
 
 **A machine has one more configuration file**: `machine.yaml` at
-`~/.slife2/machine.yaml` (or the file `SLIFE2_MACHINE_CONFIG` names); in the
+`~/.slife/machine.yaml` (or the file `SLIFE_MACHINE_CONFIG` names); in the
 development environment — the working directory is this checkout — the
 checkout's own `machine.yaml` is the one read. It holds
 the machine-singleton settings — `servers:`, `file-tunnel:` and
 `wsl_port_offset:` — one set of plugin endpoints, one tunnel, and the port shift
 for every home on the machine, because the plugins are shared by design. A home
-`slife2.yaml` that writes one of those keys is refused by name. The file is
+`slife.yaml` that writes one of those keys is refused by name. The file is
 optional; its absent sections are the built-in defaults.
 
-When an upgrade brings a changed `slife2.yaml`, the installer renames the old
-one to `slife2-deprecated.yaml` and installs the shipped one; `context.yaml`
+When an upgrade brings a changed `slife.yaml`, the installer renames the old
+one to `slife-deprecated.yaml` and installs the shipped one; `context.yaml`
 follows the same rule, the replaced file kept as `context-deprecated.yaml`.
 `machine.yaml` follows the release the same way: a changed shipped copy replaces
 the live one, which is kept as `machine-deprecated.yaml`.
@@ -598,7 +598,7 @@ model's guide to its tools, included in the system prompt every conversation
 opens with. It is the system's deliverable, not a file to edit: a reinstall
 replaces it, and there is no `AGENTS-default.md`.
 
-`slife2.yaml` and `context.yaml` are safe to check in. They should contain no
+`slife.yaml` and `context.yaml` are safe to check in. They should contain no
 secrets; every credential is a `${VAR}` reference resolved at runtime.
 
 ### Sections
@@ -632,11 +632,11 @@ the shell environment, then [credstore](https://pypi.org/project/credstore/)'s
 OS keyring.
 
 **Only credstore-managed secrets are protected from output.** A credential
-slife2 resolves from credstore is shown masked — first four and last four
+slife resolves from credstore is shown masked — first four and last four
 characters when at least as many stay hidden, otherwise `***` — in tool results,
 tool listings, and log lines. A value shorter than eight characters is not
 registered. An environment variable or a literal is the operator's own. Keep
-every secret in credstore: it is the one store whose values slife2 masks
+every secret in credstore: it is the one store whose values slife masks
 everywhere.
 
 Resolution is lazy and lenient. A provider or media call refuses before use when
@@ -713,12 +713,12 @@ trace:
   enabled: false             # true writes one JSONL event per rebuild
   path: runtime/context-trace
 eval:
-  policies: [dual_granularity, message_granularity] # defaults for slife2.lab.replay and the eval lane
+  policies: [dual_granularity, message_granularity] # defaults for slife.lab.replay and the eval lane
   ceiling_sweep: []
   out: runtime/eval-report.json
 ```
 
-The shipped `slife2.yaml`, `context.yaml` and `machine.yaml` are annotated in
+The shipped `slife.yaml`, `context.yaml` and `machine.yaml` are annotated in
 place and are the reference for every key.
 
 ### Context engineering lab
@@ -727,12 +727,12 @@ place and are the reference for every key.
 unless you turn it on. Production is the general agent and the lab shares its
 config surface rather than a separate mode, so a policy definition measured
 here is the one the agent runs. With `trace.enabled: true`, the context plugin
-writes one JSONL event per rebuild under the trace path — event id, slife2
+writes one JSONL event per rebuild under the trace path — event id, slife
 version, policy name, kind and settings, the decision, embedding and reranker
 model facts, ranked candidates with similarity and rerank scores, per-turn
 costs, budget arithmetic, selection and rendered estimate — outside `turns.db`.
 
-`python -m slife2.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...]
+`python -m slife.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...]
 [--labels FILE]` replays those events offline through the named `messages`
 definitions — ceiling, `min_similarity`, `rerank_min_score`, cost, fit and
 render (or, for `message_granularity`, the recalled funnel re-gate, closure,
@@ -745,7 +745,7 @@ definition that changes them is flagged; an event is replayed only by its own
 kind. `--labels` adds relevance-labeled recall metrics, `--csv` and `--outcomes`
 export summary and per-event tables.
 
-`python -m slife2.lab.eval --home <data> --cases <file> [--policy NAME ...]
+`python -m slife.lab.eval --home <data> --cases <file> [--policy NAME ...]
 [--repeat N] [--tag TAG ...]` runs the eval lane: every case goes through the
 real turn pipeline under each named `messages.live_context` policy, with
 recorded model calls, per-policy rebuild traces and labels, and per-policy
@@ -789,7 +789,7 @@ its own tools:
 | `jobs/` (a folder) | `job_set`, `job_list`, `job_read`, `job_run`, `job_remove` |
 | `providers:` (including its `default:`) | `model_get`, `model_set`, `model_list`, `model_remove`, `model_switch` |
 
-All writes go through one module (`slife2.libs.host.configfile`) under a
+All writes go through one module (`slife.libs.host.configfile`) under a
 cross-process lock. The write preserves comments, and the result is validated by
 the same loader used at startup. An entry the loader refuses is put back and the
 caller is told why.
@@ -835,8 +835,8 @@ Capitalized markers are harness annotations; a word-shaped marker such as
 
 ### Tools
 
-`slife2-toolhub` owns the model's tool list. `slife2-mcp-tools` holds the `mcp:`
-connections and `slife2-restapi-tools` the `rest-api:` connections; the hub
+`slife-toolhub` owns the model's tool list. `slife-mcp-tools` holds the `mcp:`
+connections and `slife-restapi-tools` the `rest-api:` connections; the hub
 merges what they declare, names the tools, gates them, and routes calls back.
 
 The hub serves four set-level tools:
@@ -885,7 +885,7 @@ schema and stripped before dispatch.
 
 Playbooks live in `<data>/skills/<name>/SKILL.md`. `skill_use` returns the
 playbook's text preceded by its directory. A skill is instructions, not code;
-nothing in slife2 executes it. Its header may declare environment requirements,
+nothing in slife executes it. Its header may declare environment requirements,
 resolved from the `skills:` section; `skill_use` reports a missing key before
 the model depends on it. `skill_draft` turns a workflow into a `SKILL.md`
 without writing anything; `skill_set` installs a skill, and `skill_edit` writes
@@ -909,7 +909,7 @@ same call replaces a job, restoring the previous version if the new file does no
 load. `job_remove` deletes it; `job_list`, `job_read` and `job_run` list, read
 and test one.
 
-A job reaches the system through `slife2.job`: `call_tool(name, arguments)`
+A job reaches the system through `slife.job`: `call_tool(name, arguments)`
 reaches the hub's catalogue by the name the model calls, and `call(server, tool,
 arguments)` reaches any server in `servers:` by its key. The code runs in the
 jobs plugin with the caller's identity, is not sandboxed, and the top-level tool
@@ -960,7 +960,7 @@ than its result.
 
 ### File tunnel
 
-`slife2-file-tunnel` publishes a local file at a public HTTPS URL:
+`slife-file-tunnel` publishes a local file at a public HTTPS URL:
 
 ```text
 expose_local_file(path)      -> https://<tunnel>/share/<token>
@@ -1044,7 +1044,7 @@ non-globally-routable literal addresses are refused — and is capped at 50 MiB.
 
 ### WeChat
 
-`slife2-wechat` connects one WeChat account per agent through iLink's hosted
+`slife-wechat` connects one WeChat account per agent through iLink's hosted
 bridge. A login is scanned rather than configured. `wechat_login` returns a QR
 code; scanning it saves a token to `agents/<agent>/wechat.yaml`, where the next
 start reads it. A login lasts about a day; `wechat_check_status` reports the
@@ -1112,7 +1112,7 @@ and is not kept — and the log says why.
 ### Scheduled tasks
 
 A scheduled task is a name, a description, and a cron expression written by the
-model. `slife2-schedule` fires it while slife2 is running. When a task comes due,
+model. `slife-schedule` fires it while slife is running. When a task comes due,
 the scheduler asks whether a window is showing that agent: a window that is not
 there ends the run as `missed` — the answer would have nowhere to go — and a
 window that is there starts the work directly as an agent task. Each run's work
@@ -1138,7 +1138,7 @@ a fire cannot repeat on the next poll. The clock is a poll: a fire can start up
 to 30 seconds after its due moment, and a finished run closes on the next pass;
 `ran_at` is the task's own finish time.
 
-Tasks fire only while slife2 is running. On startup, the sweep closes runs left
+Tasks fire only while slife is running. On startup, the sweep closes runs left
 open by a stopped process — a run that never started is `missed`, one that names
 a task is `failed` — and the poll records the newest missed fire for each task.
 `schedule_runs(status="missed")` and `status="failed"` list them; either can be
@@ -1183,7 +1183,7 @@ remove posts; a home that publishes is the domain's single writer. A file with
 no section has no posts, and every run is classic unless it names one.
 
 An agent's peers are other agents, reached over the published A2A-over-MQTT
-profile (0.1, over A2A v1.0.0). A person writes `a2a_peer_agent:` in `slife2.yaml`;
+profile (0.1, over A2A v1.0.0). A person writes `a2a_peer_agent:` in `slife.yaml`;
 the model sees `peer_agent_*` tools, and the protocol name appears in nothing it
 reads.
 
@@ -1243,7 +1243,7 @@ the direct send tool when you need an answer. A member offline when a message is
 sent misses it.
 
 The broker is started when the configured one is local and absent, and stopped
-with the stack only if slife2 started it. `provider: mosquitto` is the only
+with the stack only if slife started it. `provider: mosquitto` is the only
 supported value.
 
 ```yaml
@@ -1312,12 +1312,12 @@ a2a_subagent:
 ## Data locations
 
 A machine's one `machine.yaml` sits beside the default home, not inside one:
-`~/.slife2/machine.yaml`, or the path `SLIFE2_MACHINE_CONFIG` names; a checkout
+`~/.slife/machine.yaml`, or the path `SLIFE_MACHINE_CONFIG` names; a checkout
 reads its own `machine.yaml` instead. A data directory (a **home**) contains:
 
 ```text
 <data>/
-  slife2.yaml                  configuration; required
+  slife.yaml                  configuration; required
   context.yaml                 context surfaces and their policies; required
   AGENTS.md                    the model's guide to its tools; required
   skills/                      <name>/SKILL.md playbooks
@@ -1340,7 +1340,7 @@ whole home, not to one agent.
 
 ### The runtime directory
 
-The machine's shared-server bookkeeping is kept in `~/.slife2/runtime`:
+The machine's shared-server bookkeeping is kept in `~/.slife/runtime`:
 
 ```text
 <runtime>/
@@ -1352,10 +1352,10 @@ The machine's shared-server bookkeeping is kept in `~/.slife2/runtime`:
   homes/          data directories this machine has used
 ```
 
-`SLIFE2_RUNTIME_DIR` overrides the location. The runtime directory is
+`SLIFE_RUNTIME_DIR` overrides the location. The runtime directory is
 reconstructible: deleting it causes the next start to rebuild what it needs.
 
-Each server logs at INFO by default. `SLIFE2_LOG_LEVEL=DEBUG` raises the level for
+Each server logs at INFO by default. `SLIFE_LOG_LEVEL=DEBUG` raises the level for
 every server started with it; per-call durations, tool calls and connection
 detail live there, and a value that is not a level falls back to INFO with a line
 saying so. A log that outgrows its ceiling is rotated to `<log>.1` at the next
@@ -1363,7 +1363,7 @@ start. An external `mcp:` entry's stdio child writes its own file under `logs/`.
 
 ### Multiple data directories
 
-A data directory may hold several agents. They share its `slife2.yaml`, its
+A data directory may hold several agents. They share its `slife.yaml`, its
 `context.yaml`, its `skills/`, and its `agents/tools.db`, so they run on the
 same tool set. A tool loaded by one is loaded for the other.
 
@@ -1393,7 +1393,7 @@ uv run pyright
 
 On Windows, `uv run pytest` cannot run beside a live stack: `uv` rewrites the
 entry points in `.venv\Scripts\` on every run, and a running instance holds
-`slife2.exe` open (`os error 32`). Use the environment's interpreter instead:
+`slife.exe` open (`os error 32`). Use the environment's interpreter instead:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest
@@ -1404,13 +1404,13 @@ The test lanes, CI matrix, project structure, and the plugin registry are in
 
 ## Known limitations
 
-- A skill is instructions and a `cli:` entry is a command: slife2 serves no
+- A skill is instructions and a `cli:` entry is a command: slife serves no
   runner for either. The model reads the playbook and runs commands through the
   shell its tool set provides.
-- Jobs are code: they run in `slife2-jobs` with the caller's identity and are
+- Jobs are code: they run in `slife-jobs` with the caller's identity and are
   not sandboxed. The top-level tool call is the approval point.
 - There is no approval gate before a configuration edit, including `mcp_set`
-  with a `command:` that records a program slife2 will start.
+  with a `command:` that records a program slife will start.
 
 ## License
 

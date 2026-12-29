@@ -1,0 +1,387 @@
+# slife.yaml — one home's configuration.
+#
+# The machine-level sections — `servers:`, `file-tunnel:`, `wsl_port_offset:`
+# and the local `broker:` — live in `~/.slife/machine.yaml` (or the file
+# `SLIFE_MACHINE_CONFIG` names), because the plugins are one set per machine.
+# Everything here is read by the launcher and every server. `${VAR}` resolves
+# from the environment, then credstore.
+
+# Chat providers and their models; `default` picks one, every model states
+# `context_window`.
+providers:
+  default: bailian/deepseek-v4.1-flash-1214
+  deepseek:
+    api: openai-completions
+    base_url: https://api.deepseek.com
+    api_key: ${DEEPSEEK_API_KEY}
+    models:
+      - model: deepseek-flash
+        name: DeepSeek Flash
+        reasoning: true
+        input:
+          - text
+          - image
+        context_window: 1000000
+        max_tokens: 384000
+        temperature: 0.7
+        top_p: 1.0
+  bailian:
+    api: anthropic-messages
+    base_url: https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic
+    api_key: ${QWEN_TOKEN_PLAN_PERSONAL}
+    models:
+      - model: qwen4-max
+        name: Qwen4 Max
+        reasoning: true
+        input:
+          - text
+          - image
+        context_window: 1000000
+        max_tokens: 262144
+      - model: glm-5.4
+        name: GLM 5.4
+        reasoning: true
+        input:
+          - text
+          - image
+        context_window: 1048576
+        max_tokens: 131072
+      - model: deepseek-v4.1-flash-1214
+        name: DeepSeek V4.1 Flash (1214)
+        reasoning: true
+        input:
+          - text
+          - image
+        context_window: 1000000
+        max_tokens: 393216
+      - model: qwen3.8-flash
+        name: Qwen3.8 Flash
+        reasoning: true
+        input:
+          - text
+          - image
+        context_window: 1000000
+        max_tokens: 131072
+
+# Embedding providers; `default` picks the one in use.
+embeddings:
+  default: siliconflow
+  providers:
+    local:
+      base_url: http://127.0.0.1:17347/v1
+      model: bge-m3
+      api_key: local
+    siliconflow:
+      base_url: https://api.siliconflow.cn/v1
+      model: BAAI/bge-m3
+      api_key: ${SILICONFLOW_API_KEY}
+      # Optional cross-encoder for the recall's rerank stage.
+      rerank_model: BAAI/bge-reranker-v2-m3
+
+# Image, video, speech and transcription providers.
+media:
+  defaults:
+    image: bailian_personal/wan2.7-image
+    video: bailian_personal/happyhorse-1.1-t2v
+  providers:
+    bailian_personal:
+      api: dashscope-aigc
+      base_url: https://token-plan.cn-beijing.maas.aliyuncs.com/api/v1
+      api_key: ${QWEN_TOKEN_PLAN_PERSONAL}
+      models:
+        - model: wan2.7-image
+          kind: image
+        - model: wan2.7-image-pro
+          kind: image
+        - model: qwen-image-3.0-pro
+          kind: image
+        - model: happyhorse-1.1-t2v
+          kind: video
+          params:
+            resolution: 720P
+            ratio: 16:9
+            duration: 5
+        - model: happyhorse-1.1-i2v
+          kind: video
+          params:
+            resolution: 720P
+            duration: 5
+        - model: happyhorse-1.1-r2v
+          kind: video
+          params:
+            resolution: 720P
+            duration: 5
+        - model: qwen-audio-3.0-tts-plus
+          kind: tts
+          voice: longanhuan_v3.6
+        - model: qwen-audio-3.0-asr-flash
+          kind: asr
+
+# External MCP servers; tools arrive as `{name}__{tool}`.
+mcp:
+  serper:
+    command: npx
+    args:
+      - -y
+      - serper-search-scrape-mcp-server
+    env:
+      SERPER_API_KEY: ${SERPER_API_KEY}
+    description: Google web search via Serper — search the web and scrape result pages.
+  fetch:
+    command: uvx
+    args:
+      - --with
+      - mcp>=1.0,<1.29
+      - mcp-server-fetch
+    description: Fetch and convert web pages to markdown. Pins mcp<1.29 for McpError compatibility.
+  tavily-mcp:
+    command: npx
+    args:
+      - -y
+      - tavily-mcp@latest
+    env:
+      TAVILY_API_KEY: ${TAVILY_API_KEY}
+    description: Tavily AI-optimized web search — designed for LLM agents, returns clean structured results.
+  duckduckgo-search:
+    command: uvx
+    args:
+      - --with
+      - duckduckgo-mcp-server[browser]
+      - duckduckgo-mcp-server
+      - --fetch-backend
+      - auto
+      - --search-backend
+      - auto
+    description: DuckDuckGo search MCP server — web search and content extraction via DuckDuckGo.
+  amap-maps:
+    command: npx
+    args:
+      - -y
+      - '@amap/amap-maps-mcp-server'
+    env:
+      AMAP_MAPS_API_KEY: ${AMAP_MAPS_API_KEY}
+    description: 高德地图官方 MCP Server，提供地理编码、逆地理编码、IP定位、天气查询、骑行/步行/驾车/公交路径规划、距离测量、关键词/周边/详情POI搜索、专属地图、输入提示、搜索提示、矩形区域交通态势、路径信息、距离测量等多种地图和位置服务。免费，需要申请 Web服务 API Key。
+  playwright:
+    command: npx
+    args:
+      - -y
+      - '@playwright/mcp@latest'
+      - --headless
+    description: Playwright MCP server (official Microsoft) — headless browser automation via accessibility snapshots. Supports navigation, clicks, typing, screenshots, form filling, file uploads, and JavaScript execution.
+  context7:
+    command: npx
+    args:
+      - -y
+      - '@upstash/context7-mcp'
+    env:
+      CONTEXT7_API_KEY: ${CONTEXT7_API_KEY}
+    description: Context7 MCP server (Upstash) — up-to-date library/framework API docs to eliminate LLM hallucinations. Resolution-based lookups for any version or commit (Unpkg-compatible projects only).
+  chrome-devtools:
+    command: npx
+    args:
+      - -y
+      - chrome-devtools-mcp@latest
+      - --no-usage-statistics
+    description: Chrome DevTools MCP (official Google) — control and inspect real Chrome browser with performance profiling, network inspection, console access, DOM manipulation, and screenshots.
+  citecheck:
+    command: npx
+    args:
+      - -y
+      - '@jhlee0619/citecheck'
+    description: citecheck MCP server — automatically validate and fix references in academic papers. Extracts references from .tex/.md/.docx/.txt/.bib, validates against databases, and fixes inconsistencies. Supports arXiv/DOI/DBLP/ACL/custom APIs.
+  mcp-pandoc:
+    command: uvx
+    args:
+      - mcp-pandoc
+    description: mcp-pandoc document format converter — use Pandoc to convert between Markdown/HTML/PDF/DOCX/RST/LaTeX/EPUB/TXT/IPYNB and more.
+  markitdown:
+    command: uvx
+    args:
+      - markitdown-mcp
+    description: MarkItDown MCP server (Microsoft) — convert various file formats (PDF, DOCX, PPTX, XLSX, images via OCR, audio transcription, HTML, CSV, JSON, XML, ZIP) to Markdown.
+  office-word-mcp:
+    command: uvx
+    args:
+      - --from
+      - office-word-mcp-server
+      - word_mcp_server
+    description: Office-Word-MCP server — create/read/edit Microsoft Word documents. Supports document management (create, merge, convert to PDF), content creation (headings, paragraphs, tables, images, page breaks), formatting (font, alignment, spacing), and comments.
+  excel-mcp:
+    command: npx
+    args:
+      - --yes
+      - '@negokaz/excel-mcp-server'
+    env:
+      EXCEL_MCP_PAGING_CELLS_LIMIT: '4000'
+    description: 'Excel MCP server — read/write MS Excel files. Supports reading/writing text values and formulas, creating worksheets/tables, copying worksheets, formatting cells (Windows: live editing + screenshots). Supports .xlsx/.xlsm/.xltx/.xltm. Free and open source.'
+  pdf-toolkit:
+    command: npx
+    args:
+      - -y
+      - '@aryanbv/pdf-toolkit-mcp'
+    description: 'PDF Toolkit MCP — 22-tool PDF suite: create PDFs from Markdown/structured data, render pages as images (for vision models to read scans), fill forms and extract values, split/merge/rotate/crop pages, add text/watermarks/annotations, extract and re-embed attachments.'
+  arxiv:
+    command: uvx
+    args:
+      - --python
+      - '3.11'
+      - --from
+      - arxiv-mcp-server[pdf]
+      - arxiv-mcp-server
+    env:
+      UV_DEFAULT_INDEX: https://pypi.tuna.tsinghua.edu.cn/simple
+    description: arXiv 论文检索与全文阅读 —— blazickjp/arxiv-mcp-server v0.8.2（Apache-2.0），本地 stdio，直接走 arXiv 公开 API，无需任何 key。19 个工具：search_papers / get_abstract / download_paper / read_paper / list_papers、LaTeX 原文分段读取、search_paper_text、export_citations(BibTeX)、watch_topic/check_alerts 主题追踪、semantic_search(需 [pro] extra)、citation_graph(走 Semantic Scholar 匿名配额，易 429；拿到 key 后再把 SEMANTIC_SCHOLAR_API_KEY 加进 env)。论文缓存在 `~/.arxiv-mcp-server/papers`，引文图缓存在其下 citation_graphs/。包只在 PyPI，npm 同名包无关。Python 必须 3.11。
+  crossref:
+    command: npx
+    args:
+      - -y
+      - '@cyanheads/crossref-mcp-server'
+    description: Search and retrieve scholarly metadata from the Crossref REST API — 150M+ academic works, journals and funders; DOI resolution and reference lookup. No API key required.
+  google-scholar:
+    command: uvx
+    args:
+      - hasdata-google-scholar-mcp
+    env:
+      HASDATA_API_KEY: ${HASDATA_API_KEY}
+    description: Google Scholar search results, citation counts and citation export formats, as structured JSON (HasData). Local stdio build; credential via HASDATA_API_KEY.
+  desktop-commander:
+    command: npx
+    args:
+      - -y
+      - '@wonderwhy-er/desktop-commander@latest'
+    description: 'Swiss-army-knife for your own machine: run terminal commands with streaming output, drive long-running and interactive processes, and read/write/search/edit files (diff-based surgical edits, ripgrep search, Excel/PDF/DOCX).'
+  baidu-search:
+    url: https://qianfan.baidubce.com/v2/ai_search/mcp
+    headers:
+      Authorization: Bearer ${BAIDU_API_KEY}
+    description: '百度智能云千帆「AI 搜索」官方 MCP Server（Streamable HTTP 远程端点）。工具 chatCompletions：实时联网搜索，可选 model（ERNIE 等）由服务端大模型直接总结。鉴权：Authorization: Bearer <千帆/AppBuilder API Key（bce-v3/ALTAK-...）>，经环境变量 BAIDU_API_KEY 注入。'
+  gitee:
+    url: https://api.gitee.com/mcp
+    headers:
+      Authorization: Bearer ${GITEE_ACCESS_TOKEN}
+    description: Gitee（码云）官方远程 MCP Server（https://api.gitee.com/mcp）— 仓库/Issue/PR/Release/通知/搜索，凭据经 GITEE_ACCESS_TOKEN 以 Bearer 注入。
+
+  # A working tree's own verbs, on this machine — the half `rest-api:` below
+  # cannot reach.  It takes no credential: git authenticates itself through the
+  # OS credential store, and this server has no `push`.
+  git:
+    command: uvx
+    args:
+      - mcp-server-git
+    description: 本地 git 语义工具——status/diff/log/add/commit/branch/checkout 等，操作本机工作区（与 github REST 的远端语义互补）。
+
+  # Computer use: the driver's own MCP server — an exe the installer puts on
+  # PATH.  Window state, screenshots, input; no admin, no key.
+  cua-driver:
+    command: cua-driver
+    args:
+      - mcp
+    description: 'Trycua Cua Driver — background computer use over MCP: window state (accessibility tree + screenshot), clicks, typing, keys.'
+
+# OpenAPI documents exposed as tools; `spec` expands, `command` proxies.
+  deepseek-tools:
+    command: npx
+    args:
+      - -y
+      - deepseek-tools-mcp
+    env:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
+    description: DeepSeek 独立工具 API（Search / Fetch / OCR / ASR / TTS）的社区 MCP 封装（非官方，npm deepseek-tools-mcp 0.1.0）。工具：deepseek_search、deepseek_fetch、deepseek_ocr（PDF/Word/PPT/图片，按页返回文本）、deepseek_asr（16-bit PCM WAV 或 Ogg Opus，≤8MiB/≤120s）、deepseek_tts（stella/tide，wav/pcm 写到本地文件）。
+  eps-data:
+    url: https://mcp.sozdata.com/mcp
+    headers:
+      Authorization: Bearer ${SOZDATA_API_KEY}
+    description: EPS 商业数据 MCP 平台（EPSHub，mcp.sozdata.com）统一远程入口 — Streamable HTTP，Bearer 认证经 SOZDATA_API_KEY 注入。工具：EPS 宏观数据目录检索 eps_macro.eps_catalog_search 等（按次计费）。
+rest-api:
+  github:
+    spec: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
+    base_url: https://api.github.com
+    api_key: ${GITHUB_TOKEN}
+    description: GitHub REST API — manage repos, issues, PRs, users, and more. Spec is the JSON build (13 ms parse) rather than the 11 MB YAML (66 s parse), so startup stays inside the connect budget.
+  mcp-registry:
+    spec: https://registry.modelcontextprotocol.io/openapi.json
+    base_url: https://registry.modelcontextprotocol.io
+    description: A community driven registry service for Model Context Protocol (MCP) servers. Provides APIs to list/search MCP servers, view server details, versions, and server.json metadata.
+
+# Installed command-line tools; each is a catalogue row.
+cli:
+  yt-dlp:
+    command: yt-dlp
+    description: 'yt-dlp is a powerful command-line video downloader supporting 1000+ sites including YouTube, Twitter/X, Bilibili, TikTok, etc. Common usage: yt-dlp <URL> to download best quality; yt-dlp -f "bestvideo+bestaudio" --merge-output-format mp4 <URL> for best quality merged MP4; yt-dlp --list-formats <URL> to list available formats; yt-dlp -f <format_id> <URL> for specific format. Supports cookies, subtitles, playlists, and more.'
+    install: uv pip install yt-dlp
+  browser-harness:
+    command: browser-harness
+    description: "Direct browser control via CDP — automation, scraping, testing, screenshots. Subcommands: browser-harness <<'PY' ... PY (run Python helpers like new_tab, page_info, capture_screenshot, click_at_xy, js, etc.), browser-harness --doctor (diagnose connection), browser-harness skill (print SKILL.md), browser-harness auth login (cloud auth), browser-harness telemetry disable."
+    install: uv tool install --python 3.12 --upgrade --force browser-harness
+    source:
+      type: pypi
+      url: https://pypi.org/project/browser-harness/
+      version: 0.1.5
+      description: Official browser-harness package
+  rg:
+    command: rg
+    description: ripgrep 14.1.0 — 快速递归文本搜索（gitignore 感知，带 PCRE2+JIT）。定字符串/行号首选，一次调用出结果，比"后台搜索会话+分页读"少绕两步。常用：rg -n "关键词" 路径 -g "*.py"（带行号并限定文件类型）；rg -l / rg -c 只列文件 / 计数；rg -uu 忽略 .gitignore 全扫（含 .venv、dist）；rg -U --pcre2 "多行模式" 跨行匹配；rg --json 供脚本消费；rg --stats 出统计；rg "FAILED|error" 某.log 定位失败行；rg -F 当纯字面量（搜 . 和 * 时用）。
+    install: choco install ripgrep（Windows）；sudo apt install ripgrep（Linux）；brew install ripgrep（macOS）
+    source:
+      type: choco
+      version: 14.1.0
+
+# Environment for playbooks under `skills/`.
+skills:
+  baidu-search:
+    env:
+      BAIDU_API_KEY: ${BAIDU_API_KEY}
+
+# How the terminal window displays the conversation: `classic` draws events as
+# they arrive and leaves rebuilds and compactions to the model's view; `live`
+# redraws the history after a rebuild and hides what a compaction hides.
+# `Ctrl+L` toggles it and writes the chosen mode back here.
+tui:
+  display: classic
+
+# The organization model.  A profile is a catalog of **posts** — roles, not
+# agent names.  A run takes one with `--post post.profile` (for example
+# `--post coder.dev`); without `--post` the run is classic: no charter, no
+# approval rules, today's behavior.  A post states what it is
+# (`description`), whom it answers to (`principal`), and which action classes
+# a machine may decide (`approvals: {class: machine|human}`, `default:` for
+# the rest).  `mesh:` optionally moves the posts' mesh to another namespace.
+organization:
+  profiles:
+    dev:
+      posts:
+        team-lead:
+          description: 工程团队负责人：负责验收、组织交叉验证、准备合并材料并提请人签署；不代替 reviewer 出审查结论
+          approvals:
+            default: human
+            dependency: machine
+            merge: human
+        coder:
+          description: 实现改动并自测；按 must-fix 修复并附证据，提交 patch 供 review
+          principal: team-lead
+        reviewer:
+          description: 独立审查 patch、测试与截图，出具 approve / approve-with-nits / reject 与 must-fix 定级
+          principal: team-lead
+
+# A2UI: the catalog the model draws interactive surfaces with.  `terminal` is
+# the shipped terminal catalog; a path names a custom JSON document (its
+# components must be among the terminal's ten).
+a2ui:
+  catalog: terminal
+  max_bytes: 32768
+
+# Subagents' local network: its broker and `org`, and this section enables it.
+a2a_subagent:
+  provider: mosquitto
+  host: localhost
+  port: 1883
+  org: subagent
+
+# The peer-agent network; its broker is its own and may be global.  Broker keys
+# left out use `a2a_subagent`'s address; `org`/`unit` name the remote mesh.
+a2a_peer_agent:
+  provider: mosquitto
+  host: localhost
+  port: 1883
+  org: default
+  unit: default

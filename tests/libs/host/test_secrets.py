@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from slife2.libs.host import secrets
+from slife.libs.host import secrets
 
 pytestmark = pytest.mark.unit
 
@@ -98,11 +98,11 @@ def test_resolving_a_credstore_reference_registers_it(
 ) -> None:
     import credstore
 
-    from slife2.libs.host.config import resolve_secret
+    from slife.libs.host.config import resolve_secret
 
-    monkeypatch.delenv("SLIFE2_TEST_KEY", raising=False)
+    monkeypatch.delenv("SLIFE_TEST_KEY", raising=False)
     monkeypatch.setattr(credstore, "get_credential", lambda _key: LONG)
-    assert resolve_secret("${SLIFE2_TEST_KEY}") == LONG
+    assert resolve_secret("${SLIFE_TEST_KEY}") == LONG
     assert secrets.masked(f"x {LONG}") == "x sk-l…7890"
 
 
@@ -114,10 +114,10 @@ def test_an_environment_value_is_not_registered(
     A `${HOST}` in a URL goes through the same resolver; protecting it would
     make ordinary text unprintable.  Only credstore's values are in scope.
     """
-    from slife2.libs.host.config import resolve_secret
+    from slife.libs.host.config import resolve_secret
 
-    monkeypatch.setenv("SLIFE2_TEST_HOST", "example.test")
-    assert resolve_secret("https://${SLIFE2_TEST_HOST}/v1") == (
+    monkeypatch.setenv("SLIFE_TEST_HOST", "example.test")
+    assert resolve_secret("https://${SLIFE_TEST_HOST}/v1") == (
         "https://example.test/v1"
     )
     assert secrets.masked("https://example.test/v1") == "https://example.test/v1"

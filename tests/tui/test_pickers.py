@@ -19,7 +19,7 @@ import asyncio
 import pytest
 from textual.app import App
 
-from slife2.tui.widgets import (
+from slife.tui.widgets import (
     ConversationPicker,
     ModelChoice,
     ModelPicker,

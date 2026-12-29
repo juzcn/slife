@@ -21,15 +21,15 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
-from slife2.libs.host.config import DEFAULT_AGENT, load, load_cached
-from slife2.libs.host.configfile import read_default, read_providers
-from slife2.libs.host.launcher import Outcome, Status
-from slife2.libs.model.base import Chunk, StreamChatResult
-from slife2.libs.plugin.audience import conversation_meta
-from slife2.libs.turn.messages import ToolCall
-from slife2.plugins.agent.server import build_server
-from slife2.plugins.context.server import build_server as build_context
-from slife2.plugins.toolhub.server import build_server as build_hub
+from slife.libs.host.config import DEFAULT_AGENT, load, load_cached
+from slife.libs.host.configfile import read_default, read_providers
+from slife.libs.host.launcher import Outcome, Status
+from slife.libs.model.base import Chunk, StreamChatResult
+from slife.libs.plugin.audience import conversation_meta
+from slife.libs.turn.messages import ToolCall
+from slife.plugins.agent.server import build_server
+from slife.plugins.context.server import build_server as build_context
+from slife.plugins.toolhub.server import build_server as build_hub
 from tests.fakes import (
     FakeBackend,
     ScriptedTurn,
@@ -121,11 +121,11 @@ def dumped(answer: Any) -> str:
 
 
 def written(isolated_runtime: Path) -> str:
-    return (isolated_runtime / "slife2.yaml").read_text(encoding="utf-8")
+    return (isolated_runtime / "slife.yaml").read_text(encoding="utf-8")
 
 
 def section(isolated_runtime: Path) -> dict[str, Any]:
-    return read_providers(path=isolated_runtime / "slife2.yaml")
+    return read_providers(path=isolated_runtime / "slife.yaml")
 
 
 def model_config(
@@ -311,7 +311,7 @@ async def test_a_provider_on_a_new_protocol_starts_its_backend(
         started.append(spec)
         return Outcome(spec, Status.STARTED)
 
-    monkeypatch.setattr("slife2.libs.host.launcher.ensure", fake_ensure)
+    monkeypatch.setattr("slife.libs.host.launcher.ensure", fake_ensure)
 
     async with Client(server_for(isolated_runtime)) as client:
         answer = await ask(
@@ -350,7 +350,7 @@ async def test_a_model_server_that_does_not_start_is_reported_not_raised(
     def fake_ensure(spec: Any, *, config_path: Any = None) -> Outcome:
         return Outcome(spec, Status.FAILED, detail="port 41873 is taken")
 
-    monkeypatch.setattr("slife2.libs.host.launcher.ensure", fake_ensure)
+    monkeypatch.setattr("slife.libs.host.launcher.ensure", fake_ensure)
 
     async with Client(server_for(isolated_runtime)) as client:
         answer = await ask(
@@ -855,7 +855,7 @@ async def test_switching_writes_the_scalar_and_refuses_a_stranger(
     """The default is one top-level scalar, and the writer's judge is `resolve`."""
     async with Client(server_for(isolated_runtime)) as client:
         answer = await ask(client, "model_switch", ref="local/small")
-        assert read_default(path=isolated_runtime / "slife2.yaml") == ("local/small")
+        assert read_default(path=isolated_runtime / "slife.yaml") == ("local/small")
         assert answer["previous"] == "local/big"
         assert answer["moved"] == 0, "nothing was running on this server"
 
@@ -874,11 +874,11 @@ async def test_the_five_tools_are_marked_for_the_model(isolated_runtime) -> None
     that a unit test can check about the hub.
 
     A plugin's own tools arrive by `tools/list` and are offered to the model only
-    if they declare themselves the model's (`slife2.libs.plugin.audience`) — `_check_new_input`
+    if they declare themselves the model's (`slife.libs.plugin.audience`) — `_check_new_input`
     is the precedent, and the agent server is one of `Config.plugins()`, so these
     five arrive by exactly the same road.
     """
-    from slife2.libs.plugin.audience import for_the_model
+    from slife.libs.plugin.audience import for_the_model
 
     async with Client(server_for(isolated_runtime)) as client:
         tools = {one.name: one for one in await client.list_tools()}
@@ -1035,8 +1035,8 @@ async def test_a_switch_before_the_turn_opens_does_not_move_its_backend(
     """
     import threading
 
-    from slife2.libs.turn.runtime import TurnRuntime
-    from slife2.plugins.agent import core as core_module
+    from slife.libs.turn.runtime import TurnRuntime
+    from slife.plugins.agent import core as core_module
 
     started = threading.Event()
     release = threading.Event()
@@ -1178,7 +1178,7 @@ async def test_a_reference_is_the_same_reference_however_it_is_spaced(
     """
     async with Client(server_for(isolated_runtime)) as client:
         answer = await ask(client, "model_switch", ref="local / small")
-        assert read_default(path=isolated_runtime / "slife2.yaml") == ("local/small")
+        assert read_default(path=isolated_runtime / "slife.yaml") == ("local/small")
         assert answer["previous"] == "local/big"
 
         # `model_get` reads the same reference, and answers about the model it

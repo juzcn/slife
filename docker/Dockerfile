@@ -1,7 +1,7 @@
 #
-# The real slife2 distribution in a container. The build context is the slife2
+# The real slife distribution in a container. The build context is the slife
 # checkout, and the project's own installer runs inside the image, exactly as it
-# does on macOS and Linux. The shipped slife2.yaml is used unchanged: this is
+# does on macOS and Linux. The shipped slife.yaml is used unchanged: this is
 # not a reduced bench configuration.
 #
 # The default base supplies Python 3.13.  A task harness whose images are
@@ -29,26 +29,26 @@ RUN apt-get update \
  && ln -sf /usr/sbin/mosquitto /usr/local/bin/mosquitto \
  && rm -rf /var/lib/apt/lists/*
 
-RUN useradd --create-home --uid 1000 --shell /bin/bash slife2
+RUN useradd --create-home --uid 1000 --shell /bin/bash slife
 
-WORKDIR /opt/slife2
-COPY --chown=slife2:slife2 . /opt/slife2
+WORKDIR /opt/slife
+COPY --chown=slife:slife . /opt/slife
 # COPY --chown sets the copied entries; the directory WORKDIR created is still
 # root's, and the installer needs to create .venv beside the sources.
-RUN chown -R slife2:slife2 /opt/slife2
+RUN chown -R slife:slife /opt/slife
 
-USER slife2
-ENV HOME=/home/slife2 \
-    PATH=/home/slife2/.local/bin:/opt/slife2/.venv/bin:/usr/local/bin:/usr/bin:/bin \
-    SLIFE2_RUNTIME_DIR=/home/slife2/.slife2/runtime \
-    PYTHONPATH=/opt/slife2-bench/py
+USER slife
+ENV HOME=/home/slife \
+    PATH=/home/slife/.local/bin:/opt/slife/.venv/bin:/usr/local/bin:/usr/bin:/bin \
+    SLIFE_RUNTIME_DIR=/home/slife/.slife/runtime \
+    PYTHONPATH=/opt/slife-bench/py
 
 # **The installer needs the shim too.**  Docker Desktop's kernel looks like
 # WSL to credstore, and the installer reads the configuration (which resolves
 # `${VAR}`) before the venv exists — so the venv copy below cannot protect it.
 # The old `PYTHONPATH` placement is kept for the build; the venv copy is what a
 # task container's filesystem inherits, because a snapshot carries no `ENV`.
-COPY --chown=slife2:slife2 docker/sitecustomize.py /opt/slife2-bench/py/sitecustomize.py
+COPY --chown=slife:slife docker/sitecustomize.py /opt/slife-bench/py/sitecustomize.py
 
 # Package indexes the build uses.  The defaults are the public ones; a build in
 # China passes the mirrors `docker/build-cn.sh` names, or the four
@@ -76,8 +76,8 @@ RUN bash scripts/install.sh
 # first credential lookup in that container died on `powershell.exe`.  A
 # `sitecustomize` in the venv's own site-packages is inherited by every
 # interpreter that uses the venv, with nothing to export.
-RUN site="$(/opt/slife2/.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
- && cp /opt/slife2/docker/sitecustomize.py "$site/sitecustomize.py"
+RUN site="$(/opt/slife/.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
+ && cp /opt/slife/docker/sitecustomize.py "$site/sitecustomize.py"
 
 # Install **every** external source's package, and the browsers.  The bench's
 # task containers unpack this image and its tool gate waits for each source to
@@ -85,23 +85,23 @@ RUN site="$(/opt/slife2/.venv/bin/python -c 'import sysconfig; print(sysconfig.g
 # budget cannot cover, and a source that misses it fails the trial.  The list is
 # the config's, not this file's — see docker/prewarm.py — and a failure fails
 # the build rather than leaving an invisible hole.
-COPY --chown=slife2:slife2 docker/prewarm.py /opt/slife2-bench/prewarm.py
-RUN /opt/slife2/.venv/bin/python /opt/slife2-bench/prewarm.py
+COPY --chown=slife:slife docker/prewarm.py /opt/slife-bench/prewarm.py
+RUN /opt/slife/.venv/bin/python /opt/slife-bench/prewarm.py
 
 # **Both browser sources drive the installed Google Chrome.**  @playwright/mcp
 # defaults to `channel: chrome` and chrome-devtools-mcp to `stable`; both look
 # for /opt/google/chrome/chrome, and a tool call against a bundled Chromium
 # fails with "Chromium distribution 'chrome' is not found".  The package
-# install needs root; its own npm cache and HOME keep the slife2 user's
+# install needs root; its own npm cache and HOME keep the slife user's
 # `_npx` tree and `~/.cache` user-owned, which is what the tar ships.
 USER root
 RUN HOME=/root npm_config_cache=/tmp/root-npm \
       npx -y playwright@latest install chrome \
  && rm -rf /tmp/root-npm /root/.cache
-USER slife2
+USER slife
 
-COPY --chown=slife2:slife2 docker/entrypoint.sh /usr/local/bin/slife2-entrypoint
-RUN chmod +x /usr/local/bin/slife2-entrypoint
+COPY --chown=slife:slife docker/entrypoint.sh /usr/local/bin/slife-entrypoint
+RUN chmod +x /usr/local/bin/slife-entrypoint
 
 EXPOSE 24000
-ENTRYPOINT ["/usr/local/bin/slife2-entrypoint"]
+ENTRYPOINT ["/usr/local/bin/slife-entrypoint"]

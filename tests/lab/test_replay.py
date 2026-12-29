@@ -11,12 +11,12 @@ from typing import Any
 import pytest
 from fastmcp import Client
 
-from slife2.lab import replay
-from slife2.lab.trace import read_events, trace_file
-from slife2.libs.host.config import default_config
-from slife2.libs.host.context_config import load_context_config
-from slife2.libs.store.db import TurnStore
-from slife2.plugins.context.server import build_server
+from slife.lab import replay
+from slife.lab.trace import read_events, trace_file
+from slife.libs.host.config import default_config
+from slife.libs.host.context_config import load_context_config
+from slife.libs.store.db import TurnStore
+from slife.plugins.context.server import build_server
 from tests.fakes import StubEmbedder
 
 pytestmark = pytest.mark.unit
@@ -776,7 +776,7 @@ async def test_the_report_records_provenance_intervals_and_comparisons(
     )
     assert report["version"] == 2
     provenance = report["provenance"]
-    assert provenance["slife2_version"]
+    assert provenance["slife_version"]
     assert provenance["trace_version"] == 1
     assert provenance["policies"]["dual_granularity"]["kind"] == "dual_granularity"
     assert provenance["policies"]["dual_granularity"]["settings"]["ceiling"] == 0.8

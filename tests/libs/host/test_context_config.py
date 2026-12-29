@@ -6,14 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from slife2.libs.host.config import ConfigError, load, load_cached
-from slife2.libs.host.context_config import (
+from slife.libs.host.config import ConfigError, load, load_cached
+from slife.libs.host.context_config import (
     CONTEXT_CONFIG_NAME,
     ContextConfigError,
     load_context_config,
 )
-from slife2.libs.tool_load import DEFAULT_TOOL_LOAD, required_autoload
-from slife2.libs.tool_result import DEFAULT_TOOL_RESULT_BYTES, MIN_TOOL_RESULT_BYTES
+from slife.libs.tool_load import DEFAULT_TOOL_LOAD, required_autoload
+from slife.libs.tool_result import DEFAULT_TOOL_RESULT_BYTES, MIN_TOOL_RESULT_BYTES
 from tests.fakes import A_HOME_CONFIG
 
 pytestmark = pytest.mark.unit
@@ -365,14 +365,14 @@ def test_tool_result_definitions_keep_their_own_bytes(tmp_path: Path) -> None:
 def test_load_resolves_the_selected_message_policy(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
-    (home / "slife2.yaml").write_text(A_HOME_CONFIG, encoding="utf-8")
+    (home / "slife.yaml").write_text(A_HOME_CONFIG, encoding="utf-8")
     _write(
         home,
         VALID.replace(
             "    policy: dual_granularity\n", "    policy: dual_granularity_tight\n"
         ),
     )
-    config = load(home / "slife2.yaml")
+    config = load(home / "slife.yaml")
     assert config.messages_policy.name == "dual_granularity_tight"
     assert config.messages_policy.settings.ceiling == 0.6
     assert config.messages_policy.settings.recall_page_limit == 120
@@ -387,18 +387,18 @@ def test_load_resolves_the_selected_message_policy(tmp_path: Path) -> None:
 def test_an_undefined_selection_is_refused_at_load(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
-    (home / "slife2.yaml").write_text(A_HOME_CONFIG, encoding="utf-8")
+    (home / "slife.yaml").write_text(A_HOME_CONFIG, encoding="utf-8")
     _write(home, VALID.replace("    policy: dual_granularity\n", "    policy: nope\n"))
     with pytest.raises(ConfigError, match="'nope'.*defined: dual_granularity"):
-        load(home / "slife2.yaml")
+        load(home / "slife.yaml")
 
 
 def test_a_home_without_context_yaml_is_refused_at_load(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
-    (home / "slife2.yaml").write_text(A_HOME_CONFIG, encoding="utf-8")
+    (home / "slife.yaml").write_text(A_HOME_CONFIG, encoding="utf-8")
     with pytest.raises(ConfigError, match="no context.yaml"):
-        load(home / "slife2.yaml")
+        load(home / "slife.yaml")
 
 
 def test_editing_context_yaml_waits_for_a_restart(tmp_path: Path) -> None:
@@ -410,15 +410,15 @@ def test_editing_context_yaml_waits_for_a_restart(tmp_path: Path) -> None:
     """
     home = tmp_path / "home"
     home.mkdir()
-    slife2 = home / "slife2.yaml"
-    slife2.write_text(A_HOME_CONFIG, encoding="utf-8")
+    slife = home / "slife.yaml"
+    slife.write_text(A_HOME_CONFIG, encoding="utf-8")
     _write(home, VALID)
-    first = load_cached(slife2)
+    first = load_cached(slife)
     assert first.messages_policy.settings.ceiling == 0.8
-    assert load_cached(slife2) is first
+    assert load_cached(slife) is first
     _write(home, VALID.replace("ceiling: 0.8", "ceiling: 0.7"))
-    assert load_cached(slife2) is first, "a running stack keeps the old policy"
-    assert load(slife2).messages_policy.settings.ceiling == 0.7
+    assert load_cached(slife) is first, "a running stack keeps the old policy"
+    assert load(slife).messages_policy.settings.ceiling == 0.7
 
 
 def test_an_absolute_trace_path_is_kept(tmp_path: Path) -> None:

@@ -1,4 +1,4 @@
-"""`slife2-media`: the four tools, the config's four steps, and two adapters.
+"""`slife-media`: the four tools, the config's four steps, and two adapters.
 
 Three halves, and each is tested where it can be driven without a network.  The
 *tools* run over the in-memory transport with a fake adapter injected, so what is
@@ -21,24 +21,24 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 
-from slife2.libs.host.config import (
+from slife.libs.host.config import (
     ConfigError,
     MediaProviderSettings,
     MediaSettings,
     _media,
     load,
 )
-from slife2.libs.host.paths import agent_dir
-from slife2.libs.plugin.audience import conversation_meta, for_the_model
-from slife2.plugins.media import adapters
-from slife2.plugins.media import server as media_server
-from slife2.plugins.media.adapters import (
+from slife.libs.host.paths import agent_dir
+from slife.libs.plugin.audience import conversation_meta, for_the_model
+from slife.plugins.media import adapters
+from slife.plugins.media import server as media_server
+from slife.plugins.media.adapters import (
     DashScopeAIGCAdapter,
     MediaAdapterError,
     OpenAICompatAdapter,
     merge_params,
 )
-from slife2.plugins.media.server import (
+from slife.plugins.media.server import (
     Media,
     _place,
     _replace_text,
@@ -600,10 +600,10 @@ def test_a_provider_entry_has_to_say_what_it_speaks_and_where() -> None:
     entry.
 
     The section readers raise `SectionError` — the loader's own vocabulary —
-    and `slife2.libs.host.config._build` is the one boundary that turns it into
+    and `slife.libs.host.config._build` is the one boundary that turns it into
     the `ConfigError` a person's command reports.
     """
-    from slife2.libs.host.section import SectionError
+    from slife.libs.host.section import SectionError
 
     with pytest.raises(SectionError, match="needs `api`"):
         _media(
@@ -1074,7 +1074,7 @@ async def test_an_audio_format_the_adapter_does_not_know_is_refused(tmp_path) ->
 
 @pytest.mark.asyncio
 async def test_an_image_format_the_adapter_does_not_know_is_refused(tmp_path) -> None:
-    """The same rule `slife2.libs.turn.attachments` follows for the same question.
+    """The same rule `slife.libs.turn.attachments` follows for the same question.
 
     That module used to guess `image/png` for an unknown suffix while this one
     refused it — two routes to a provider disagreeing about one thing.  Both
@@ -1118,7 +1118,7 @@ async def test_a_payload_that_is_not_base64_is_a_failure_not_a_traceback(
 
     `base64.b64decode` raises `binascii.Error` — a `ValueError` — for a payload
     that is not base64 and `TypeError` for a field that is not a string at all,
-    and `slife2.plugins.media.server._run` converts only `NotImplementedError`,
+    and `slife.plugins.media.server._run` converts only `NotImplementedError`,
     `MediaAdapterError` and `FileNotFoundError`.  So a vendor answering with a
     truncated `b64_json` (or an `audio.data` that is an object) reached the model
     as a raw traceback instead of the sentence SDD §12.2 promises —
@@ -1198,7 +1198,7 @@ async def test_a_poll_cuts_a_hung_request_at_the_deadline(
     hung near the boundary.  The sleep was not clipped either, so the deadline
     was overshot by a whole poll period.
     """
-    import slife2.helpers.timeouts as _T
+    import slife.helpers.timeouts as _T
 
     monkeypatch.setattr(_T.timeouts.pacing, "media_poll", 0.01)
     adapter = dashscope()

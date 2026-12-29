@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from slife2.libs.turn import tokens
+from slife.libs.turn import tokens
 
 pytestmark = pytest.mark.unit
 
@@ -229,7 +229,7 @@ def never(name):
 
 tiktoken.get_encoding = never
 
-from slife2.libs.turn import tokens
+from slife.libs.turn import tokens
 
 tokens._BUNDLED_CACHE = Path(tempfile.mkdtemp())
 try:
@@ -247,13 +247,13 @@ else:
 def test_resolving_the_vocabulary_is_not_a_cost_of_importing() -> None:
     """Importing must not parse megabytes, so a backend never pays for one.
 
-    `slife2.libs.turn.tokens` is imported by `slife2-context` — and, through it, by
+    `slife.libs.turn.tokens` is imported by `slife-context` — and, through it, by
     anything that imports the plugin — so a resolution at module scope would put
     a vocabulary parse in the start-up of a process that may never size anything.
     Asserted in a fresh interpreter, because this one has already estimated.
     """
     result = _fresh_python(
-        "import slife2.libs.turn.tokens as t; print(t._encoding, t._failure)"
+        "import slife.libs.turn.tokens as t; print(t._encoding, t._failure)"
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "None None"
@@ -284,7 +284,7 @@ def refuse(*args, **kwargs):
 
 requests.get = refuse
 
-from slife2.libs.turn import tokens
+from slife.libs.turn import tokens
 
 encoding = tokens._openai_encoding()
 assert encoding is not None, "the bundled vocabulary did not load"

@@ -8,14 +8,14 @@ from pathlib import Path
 import pytest
 from a2ui.core.basic_catalog import BasicCatalog
 
-from slife2.libs.a2ui import (
+from slife.libs.a2ui import (
     SUPPORTED_COMPONENTS,
     TERMINAL_CATALOG_ID,
     load_catalog,
     terminal_catalog,
     validate_surface,
 )
-from slife2.libs.a2ui.validate import surface_error_text
+from slife.libs.a2ui.validate import surface_error_text
 
 pytestmark = pytest.mark.unit
 

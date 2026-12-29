@@ -1,4 +1,4 @@
-"""Where slife2 keeps its files.
+"""Where slife keeps its files.
 
 The rule is short and the consequences are not: it decides which config is
 read and where a database is written, so both halves are asserted — including
@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from slife2.libs.host.paths import (
+from slife.libs.host.paths import (
     DATA_ENV_VAR,
     MACHINE_ENV_VAR,
     RUNTIME_ENV_VAR,
@@ -48,9 +48,9 @@ pytestmark = pytest.mark.unit
 def test_a_checkout_keeps_its_data_beside_itself(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """That is what makes the checked-in `slife2.yaml` the one in use."""
+    """That is what makes the checked-in `slife.yaml` the one in use."""
     (tmp_path / "pyproject.toml").write_text(
-        '[project]\nname = "slife2"\n', encoding="utf-8"
+        '[project]\nname = "slife"\n', encoding="utf-8"
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv(DATA_ENV_VAR, raising=False)
@@ -64,20 +64,20 @@ def test_a_subdirectory_of_a_checkout_is_production(
 ) -> None:
     """**The working directory decides, and a parent's marker is not yours.**
 
-    Only the directory slife2 is run from can be the development environment;
-    a subdirectory of a checkout is production, and its home is `~/.slife2`.
+    Only the directory slife is run from can be the development environment;
+    a subdirectory of a checkout is production, and its home is `~/.slife`.
     """
     (tmp_path / "pyproject.toml").write_text(
-        '[project]\nname = "slife2"\n', encoding="utf-8"
+        '[project]\nname = "slife"\n', encoding="utf-8"
     )
-    nested = tmp_path / "slife2" / "libs" / "turn"
+    nested = tmp_path / "slife" / "libs" / "turn"
     nested.mkdir(parents=True)
     monkeypatch.chdir(nested)
     monkeypatch.delenv(DATA_ENV_VAR, raising=False)
     monkeypatch.setattr("pathlib.Path.home", classmethod(lambda cls: tmp_path / "home"))
 
     assert checkout_root() is None
-    assert data_dir() == tmp_path / "home" / ".slife2"
+    assert data_dir() == tmp_path / "home" / ".slife"
 
 
 def test_an_installation_keeps_its_data_under_home(
@@ -89,7 +89,7 @@ def test_an_installation_keeps_its_data_under_home(
     monkeypatch.setattr("pathlib.Path.home", classmethod(lambda cls: tmp_path / "home"))
 
     assert checkout_root() is None
-    assert data_dir() == tmp_path / "home" / ".slife2"
+    assert data_dir() == tmp_path / "home" / ".slife"
 
 
 def test_another_projects_pyproject_is_not_a_checkout(
@@ -109,8 +109,8 @@ def test_another_projects_pyproject_is_not_a_checkout(
 def test_a_config_alone_does_not_make_a_checkout(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A production folder somebody put a `slife2.yaml` in is still production."""
-    (tmp_path / "slife2.yaml").write_text("default: ''\n", encoding="utf-8")
+    """A production folder somebody put a `slife.yaml` in is still production."""
+    (tmp_path / "slife.yaml").write_text("default: ''\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     assert checkout_root() is None
 
@@ -122,11 +122,11 @@ def test_a_marker_that_cannot_be_read_is_not_a_missing_marker(
 
     The reader swallowed every `OSError` into "not a checkout", so a
     `pyproject.toml` that was there but unreadable — permissions, a racing
-    delete — read as absent and sent the whole data directory to `~/.slife2`
+    delete — read as absent and sent the whole data directory to `~/.slife`
     with nothing said.  Only "no such file" now answers `None`.
     """
     (tmp_path / "pyproject.toml").write_text(
-        '[project]\nname = "slife2"\n', encoding="utf-8"
+        '[project]\nname = "slife"\n', encoding="utf-8"
     )
     monkeypatch.chdir(tmp_path)
 
@@ -147,7 +147,7 @@ def test_the_environment_overrides_both(
 ) -> None:
     """One knob, and it wins — which is what tests rely on."""
     (tmp_path / "pyproject.toml").write_text(
-        '[project]\nname = "slife2"\n', encoding="utf-8"
+        '[project]\nname = "slife"\n', encoding="utf-8"
     )
     monkeypatch.chdir(tmp_path)
     elsewhere = tmp_path / "elsewhere"
@@ -161,12 +161,12 @@ def test_a_checkout_reads_its_own_machine_config(
 ) -> None:
     """**The development environment reads the checkout's `machine.yaml`.**
 
-    The file beside the checked-in `slife2.yaml` moves with the code that reads
-    it; paired with `~/.slife2/machine.yaml`, a checkout that dropped a machine
+    The file beside the checked-in `slife.yaml` moves with the code that reads
+    it; paired with `~/.slife/machine.yaml`, a checkout that dropped a machine
     key would refuse the older copy an installation had seeded.
     """
     (tmp_path / "pyproject.toml").write_text(
-        '[project]\nname = "slife2"\n', encoding="utf-8"
+        '[project]\nname = "slife"\n', encoding="utf-8"
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv(DATA_ENV_VAR, raising=False)
@@ -187,9 +187,9 @@ def test_a_server_whose_home_is_a_checkout_reads_its_machine_config(
     checkout = tmp_path / "checkout"
     checkout.mkdir()
     (checkout / "pyproject.toml").write_text(
-        '[project]\nname = "slife2"\n', encoding="utf-8"
+        '[project]\nname = "slife"\n', encoding="utf-8"
     )
-    runtime = tmp_path / "home" / ".slife2" / "runtime"
+    runtime = tmp_path / "home" / ".slife" / "runtime"
     runtime.mkdir(parents=True)
     monkeypatch.chdir(runtime)
     monkeypatch.delenv(MACHINE_ENV_VAR, raising=False)
@@ -206,30 +206,30 @@ def test_an_installation_reads_the_machines_machine_config(
     monkeypatch.delenv(MACHINE_ENV_VAR, raising=False)
     monkeypatch.setattr("pathlib.Path.home", classmethod(lambda cls: tmp_path / "home"))
 
-    assert machine_config_path() == tmp_path / "home" / ".slife2" / "machine.yaml"
+    assert machine_config_path() == tmp_path / "home" / ".slife" / "machine.yaml"
 
 
 def test_a_subdirectory_of_a_checkout_reads_the_machines_machine_config(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "pyproject.toml").write_text(
-        '[project]\nname = "slife2"\n', encoding="utf-8"
+        '[project]\nname = "slife"\n', encoding="utf-8"
     )
-    nested = tmp_path / "slife2" / "libs"
+    nested = tmp_path / "slife" / "libs"
     nested.mkdir(parents=True)
     monkeypatch.chdir(nested)
     monkeypatch.delenv(DATA_ENV_VAR, raising=False)
     monkeypatch.delenv(MACHINE_ENV_VAR, raising=False)
     monkeypatch.setattr("pathlib.Path.home", classmethod(lambda cls: tmp_path / "home"))
 
-    assert machine_config_path() == tmp_path / "home" / ".slife2" / "machine.yaml"
+    assert machine_config_path() == tmp_path / "home" / ".slife" / "machine.yaml"
 
 
 def test_the_environment_overrides_the_machine_config(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "pyproject.toml").write_text(
-        '[project]\nname = "slife2"\n', encoding="utf-8"
+        '[project]\nname = "slife"\n', encoding="utf-8"
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv(DATA_ENV_VAR, raising=False)
@@ -268,7 +268,7 @@ def test_the_runtime_is_the_machines_and_not_the_homes(
     monkeypatch.delenv(RUNTIME_ENV_VAR, raising=False)
     monkeypatch.setattr("pathlib.Path.home", classmethod(lambda cls: tmp_path / "home"))
 
-    assert runtime_dir() == tmp_path / "home" / ".slife2" / "runtime"
+    assert runtime_dir() == tmp_path / "home" / ".slife" / "runtime"
     assert runtime_dir().is_dir()
     assert not (tmp_path / "runtime").exists(), "not under the data directory"
 
@@ -484,10 +484,10 @@ def test_a_home_is_registered_without_ever_truncating_the_record(
     home that is not there.  So a daemon walking the registry in that window —
     the context store's lifespan pass, the scheduler's poll, the mesh's announce
     — read an empty file and failed its own *start-up* pass: the launcher
-    reported that server FAILED and `slife2` exited 2, on a first start, over a
+    reported that server FAILED and `slife` exited 2, on a first start, over a
     file that was never damaged, only in flight.  Every other bookkeeping file
     here is written beside-and-renamed for exactly this reason
-    (`slife2.libs.host.runtime._write_json_atomic`).
+    (`slife.libs.host.runtime._write_json_atomic`).
 
     What is asserted is the window itself, from the only two sides a reader can
     meet: the record is never opened for writing in place, and at the moment it
@@ -558,7 +558,7 @@ def test_turn_dbs_finds_the_conversations_and_not_the_ledgers(
 ) -> None:
     """**A suffix is not a description**, and that is the whole of the test.
 
-    `slife2-context`'s startup pass used to enumerate `agents/*/*.db` and hand
+    `slife-context`'s startup pass used to enumerate `agents/*/*.db` and hand
     every hit to `TurnStore`, which writes the turn schema into whatever it
     opens.  `schedule.db` sits in the same directory and matches that pattern, so
     the scheduler's ledger was being opened as a conversation store — two plugins

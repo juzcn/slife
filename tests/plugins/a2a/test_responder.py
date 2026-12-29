@@ -21,9 +21,9 @@ from typing import Any
 import pytest
 from a2a_over_mqtt import make_properties
 
-from slife2.libs.host.config import A2ASettings
-from slife2.plugins.a2a.mesh import A2AMesh, MeshResponder
-from slife2.plugins.a2a.responder import Responder
+from slife.libs.host.config import A2ASettings
+from slife.plugins.a2a.mesh import A2AMesh, MeshResponder
+from slife.plugins.a2a.responder import Responder
 
 pytestmark = pytest.mark.unit
 
@@ -278,8 +278,8 @@ async def test_a_signature_the_window_cannot_take_parks_the_round(
     """**A person is not a responder slot.**  A `human` approval whose window
     cannot take the signature stays pending and is offered again by the next
     join; its round ends without a terminal so new rounds still run."""
-    from slife2.libs.harness.signature import SignatureVerdict
-    from slife2.libs.host.config import (
+    from slife.libs.harness.signature import SignatureVerdict
+    from slife.libs.host.config import (
         APPROVAL_HUMAN,
         REMOTE,
         OrganizationSettings,
@@ -287,10 +287,10 @@ async def test_a_signature_the_window_cannot_take_parks_the_round(
         ProfileSettings,
         default_config,
     )
-    from slife2.libs.host.runtime import STAFFING_ATTENDED, AgentClaim, write_claim
-    from slife2.plugins.a2a import server as a2a_server
-    from slife2.plugins.a2a.inbox_store import InboxStore
-    from slife2.plugins.a2a.server import Session, _approval, _reoffer
+    from slife.libs.host.runtime import STAFFING_ATTENDED, AgentClaim, write_claim
+    from slife.plugins.a2a import server as a2a_server
+    from slife.plugins.a2a.inbox_store import InboxStore
+    from slife.plugins.a2a.server import Session, _approval, _reoffer
 
     agent, post = "jack", "approver"
     config = default_config()

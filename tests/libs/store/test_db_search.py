@@ -2,7 +2,7 @@
 
 The parts worth testing are the ones a reader would otherwise have to take on
 faith.  That a Chinese word is found at all — FTS5's tokenizer sees a run of
-them as one token, so this only works because `slife2.libs.store.textindex` separated the
+them as one token, so this only works because `slife.libs.store.textindex` separated the
 characters, and the test that says so is the one that fails if anybody removes
 that step.  That the save is atomic, because a save that raised and stored a row
 anyway is the failure this design exists to prevent.  And that the event loop
@@ -18,14 +18,14 @@ import threading
 
 import pytest
 
-from slife2.helpers.timeutil import InvalidTimeBound
-from slife2.libs.store import db, textindex
-from slife2.libs.store.db import (
+from slife.helpers.timeutil import InvalidTimeBound
+from slife.libs.store import db, textindex
+from slife.libs.store.db import (
     TurnStore,
     embed_text,
     searchable_text,
 )
-from slife2.libs.store.index import (
+from slife.libs.store.index import (
     EMBED_CHUNK_CHARS,
     MAX_SQL_VARS,
     VectorIndexUnavailable,
@@ -33,7 +33,7 @@ from slife2.libs.store.index import (
     fuse_ranked,
     rows_in_order,
 )
-from slife2.libs.store.textindex import EmptyQuery
+from slife.libs.store.textindex import EmptyQuery
 from tests.fakes import FailingEmbedder, StubEmbedder
 
 pytestmark = pytest.mark.unit

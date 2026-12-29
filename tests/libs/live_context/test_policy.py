@@ -6,19 +6,19 @@ from typing import Any
 
 import pytest
 
-from slife2.libs.live_context import (
+from slife.libs.live_context import (
     build_messages_policy,
     messages_policy_kinds,
 )
-from slife2.libs.live_context.kinds.dual_granularity import (
+from slife.libs.live_context.kinds.dual_granularity import (
     DUAL_GRANULARITY,
     DualGranularityPolicy,
     DualGranularitySettings,
     compact,
 )
-from slife2.libs.turn.context import messages_from_turns
-from slife2.libs.turn.messages import Message, ToolCall
-from slife2.libs.turn.tokens import estimate_turn_tokens
+from slife.libs.turn.context import messages_from_turns
+from slife.libs.turn.messages import Message, ToolCall
+from slife.libs.turn.tokens import estimate_turn_tokens
 
 pytestmark = pytest.mark.unit
 

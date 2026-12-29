@@ -1,4 +1,4 @@
-"""`slife2-wechat`: the login, the loop, and the four tools the model uses.
+"""`slife-wechat`: the login, the loop, and the four tools the model uses.
 
 The bridge is faked and the agent is faked, and both are faked *as state*
 rather than as a script: what these tests vary is a message waiting, a token the
@@ -31,15 +31,15 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 
-import slife2.helpers.timeouts as _T
-from slife2.libs.harness import handover, markers
-from slife2.libs.harness.handover import DeliveryFailed
-from slife2.libs.host.config import TUI_SERVER_NAME, Config, load
-from slife2.libs.host.paths import agent_dir, in_home
-from slife2.libs.plugin.audience import conversation_meta, for_the_model
-from slife2.plugins.wechat import ilink
-from slife2.plugins.wechat import server as wechat
-from slife2.plugins.wechat.server import (
+import slife.helpers.timeouts as _T
+from slife.libs.harness import handover, markers
+from slife.libs.harness.handover import DeliveryFailed
+from slife.libs.host.config import TUI_SERVER_NAME, Config, load
+from slife.libs.host.paths import agent_dir, in_home
+from slife.libs.plugin.audience import conversation_meta, for_the_model
+from slife.plugins.wechat import ilink
+from slife.plugins.wechat import server as wechat
+from slife.plugins.wechat.server import (
     Wechat,
     build_server,
     render_qr,
@@ -188,7 +188,7 @@ class Notes:
     fact this process can assert: what is recorded is what a window would have
     put under `ChatView.add_note`, brackets and all being the widget's.
 
-    **What the call answers is not read** (`slife2.plugins.wechat.server.Note`): a line is said
+    **What the call answers is not read** (`slife.plugins.wechat.server.Note`): a line is said
     once, and whether a window took it is the window's business rather than
     something this plugin acts on.
     """
@@ -432,7 +432,7 @@ async def test_a_login_whose_save_failed_still_polls(
         return real_save(agent, saved)
 
     monkeypatch.setattr(wechat, "save_session", refuse_once)
-    with caplog.at_level(logging.WARNING, logger="slife2.plugins.wechat.server"):
+    with caplog.at_level(logging.WARNING, logger="slife.plugins.wechat.server"):
         await made.plugin.login(session)
         try:
             await until(lambda: session.qr_state == "confirmed")
@@ -894,7 +894,7 @@ async def test_a_cursor_that_could_not_be_written_is_said_out_loud(
         raise OSError("the disk is full")
 
     monkeypatch.setattr(wechat, "save_session", refuse)
-    with caplog.at_level(logging.WARNING, logger="slife2.plugins.wechat.server"):
+    with caplog.at_level(logging.WARNING, logger="slife.plugins.wechat.server"):
         await made.plugin.start()
         try:
             session = made.plugin.session("jack")
@@ -990,7 +990,7 @@ async def test_a_failed_poll_is_a_warning_naming_the_session(
             raise RuntimeError("the bridge answered with something unreadable")
 
         monkeypatch.setattr(session.client, "poll_updates", refuse)
-        with caplog.at_level(logging.WARNING, logger="slife2.plugins.wechat.server"):
+        with caplog.at_level(logging.WARNING, logger="slife.plugins.wechat.server"):
             await until(
                 lambda: any(
                     "poll failed" in record.getMessage() for record in caplog.records
@@ -1278,7 +1278,7 @@ def a_quick_ladder(monkeypatch: pytest.MonkeyPatch) -> None:
     seconds by design, because the window it is aimed at may be restarting — so
     a test that *ends* in a refusal spends four seconds on a fact it is not
     asserting: the run is over, or the answer was not delivered.  The pace is a
-    registry value and patching one is what `slife2.helpers.timeouts` exists for;
+    registry value and patching one is what `slife.helpers.timeouts` exists for;
     the ladder's length is the design and is left alone.
     """
     monkeypatch.setattr(_T.timeouts.pacing, "reconnect", 0.01)
@@ -1293,7 +1293,7 @@ async def test_a_window_that_is_not_there_fails_the_hand_over(
 
     A refusal is the one answer that proves nothing was written, so it is worth
     another attempt — but the attempts are the registry's
-    (`slife2.helpers.timeouts.timeouts.stream.handover`) rather than a second copy
+    (`slife.helpers.timeouts.timeouts.stream.handover`) rather than a second copy
     here, and when they are spent the message is *not delivered* rather than
     quietly dropped or carried somewhere else.
     """
@@ -1849,7 +1849,7 @@ async def test_a_hand_over_that_does_not_come_back_is_not_repeated(
     `submit`, which is what `transport.window` bounds — so the words may already
     be down the stream.  Retrying on *any* exception is how one WeChat message
     runs as two turns and draws two replies, the failure SDD §9.1 and §6.4 call
-    worse than a late answer.  `slife2.libs.harness.handover` classifies this as
+    worse than a late answer.  `slife.libs.harness.handover` classifies this as
     *unknown* rather than a refusal, so no retry is taken.
     """
     attempts = 0
@@ -1903,7 +1903,7 @@ async def test_a_login_is_keyed_by_the_name_the_file_states(
     try:
         # The key's first half is the home the login was found in — this
         # process serves every home, so a name alone is half an identity
-        # (`slife2.libs.plugin.audience.conversation_key`).
+        # (`slife.libs.plugin.audience.conversation_key`).
         assert [agent for _, agent in made.plugin._sessions] == ["a/b"], (
             "the session is keyed by the name in the file, not the directory"
         )
@@ -1919,7 +1919,7 @@ async def test_one_login_is_one_session_however_the_home_is_spelled(
 
     The two ends of a session's key are spelled by different parties.  A tool
     call's home is the client's own `data_dir`, which travels as a *spelling*
-    rather than as a directory — `slife2.libs.plugin.audience.conversation_meta` sends it
+    rather than as a directory — `slife.libs.plugin.audience.conversation_meta` sends it
     "exactly as written" and `_for_the_wire` deliberately leaves an absolute
     path alone — while `_resume_login` keys by the directory `known_homes`
     answered with, which is `Path.resolve()`d.  Both read the *same file*

@@ -1,7 +1,7 @@
 """The section loader: the uniformity every hand-written section inherits.
 
-`slife2.libs.host.config` declares one `Field` tuple per section; the loader
-that reads them lives in `slife2.libs.host.section`, and this is where its rules
+`slife.libs.host.config` declares one `Field` tuple per section; the loader
+that reads them lives in `slife.libs.host.section`, and this is where its rules
 are tested once — the unknown-key refusal, the typed readers, the bound, the
 required sentence, and the defaults taken from the base.  A per-section test of
 any of those would be a copy of this file, which is how the readers drifted
@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from slife2.libs.host.section import (
+from slife.libs.host.section import (
     Field,
     SectionError,
     bound,

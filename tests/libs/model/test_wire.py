@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import pytest
 
-from slife2.libs.model.base import Chunk, ToolCallDelta
-from slife2.libs.model.wire import decode_chunk, encode_chunk
-from slife2.libs.turn.events import (
+from slife.libs.model.base import Chunk, ToolCallDelta
+from slife.libs.model.wire import decode_chunk, encode_chunk
+from slife.libs.turn.events import (
     NULL_OBSERVER,
     PREVIEW_CHARS,
     MessageCutIn,
@@ -30,7 +30,7 @@ from slife2.libs.turn.events import (
     encode,
     preview,
 )
-from slife2.libs.turn.messages import (
+from slife.libs.turn.messages import (
     Message,
     StreamChatResult,
     ToolCall,

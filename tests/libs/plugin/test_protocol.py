@@ -33,13 +33,13 @@ from mcp.types import (
     TextContent,
 )
 
-from slife2 import __version__
-from slife2.libs.host import paths
-from slife2.libs.host.config import ConfigError, ServerSettings, default_config
-from slife2.libs.host.runtime import ServerRecord, read_record, write_record
-from slife2.libs.plugin import protocol as protocol_module
-from slife2.libs.plugin.audience import FOR_THE_MODEL, conversation_meta
-from slife2.libs.plugin.protocol import (
+from slife import __version__
+from slife.libs.host import paths
+from slife.libs.host.config import ConfigError, ServerSettings, default_config
+from slife.libs.host.runtime import ServerRecord, read_record, write_record
+from slife.libs.plugin import protocol as protocol_module
+from slife.libs.plugin.audience import FOR_THE_MODEL, conversation_meta
+from slife.libs.plugin.protocol import (
     UnreadableAnswer,
     close_server,
     describe,
@@ -56,7 +56,7 @@ def test_describe_is_the_trace_spelling() -> None:
     """**One sentence for one conversation**, in a log trace and in a message
     subject.  The two were copies, and a change to either could name one
     conversation two ways."""
-    from slife2.helpers import logcontext
+    from slife.helpers import logcontext
 
     for conversation in (("jack", ""), ("jack", "echo")):
         assert describe(conversation) == logcontext.describe(*conversation)
@@ -95,7 +95,7 @@ async def test_close_server_names_a_teardown_that_failed(
         async def __aexit__(self, *args: object) -> None:
             raise OSError("gone")
 
-    with caplog.at_level(logging.DEBUG, logger="slife2.libs.plugin.protocol"):
+    with caplog.at_level(logging.DEBUG, logger="slife.libs.plugin.protocol"):
         await close_server(Broken())  # type: ignore[arg-type]
 
     assert "did not tear down" in caplog.text
@@ -111,8 +111,8 @@ async def test_a_matching_name_is_enough_and_costs_no_round_trip() -> None:
     no version is this test's case on purpose: the name decides whether a build
     is reported, not whether the server is ours.
     """
-    client = CountingClient(name="slife2-context")
-    assert await identifies(client, "slife2-context", fallback_tool="remember")
+    client = CountingClient(name="slife-context")
+    assert await identifies(client, "slife-context", fallback_tool="remember")
     assert client.list_calls == 0
 
 
@@ -124,7 +124,7 @@ async def test_a_server_calling_itself_something_else_is_not_ours() -> None:
     whether it is the server we meant, and the answer costs no round trip.
     """
     client = CountingClient(name="someone-else", tools=("remember",))
-    assert not await identifies(client, "slife2-context", fallback_tool="remember")
+    assert not await identifies(client, "slife-context", fallback_tool="remember")
     assert client.list_calls == 0
 
 
@@ -136,12 +136,12 @@ async def test_a_server_from_another_build_is_still_ours() -> None:
     may be compatible — whether the tool surface fits is a question only the
     call that uses it can answer.
     """
-    client = CountingClient(name="slife2-context", version="0.3.0")
-    assert await identifies(client, "slife2-context", fallback_tool="remember")
+    client = CountingClient(name="slife-context", version="0.3.0")
+    assert await identifies(client, "slife-context", fallback_tool="remember")
     assert client.list_calls == 0
 
-    same_build = CountingClient(name="slife2-context", version=__version__)
-    assert await identifies(same_build, "slife2-context", fallback_tool="remember")
+    same_build = CountingClient(name="slife-context", version=__version__)
+    assert await identifies(same_build, "slife-context", fallback_tool="remember")
 
 
 @pytest.mark.asyncio
@@ -152,8 +152,8 @@ async def test_no_name_falls_back_to_the_tool_list() -> None:
     present = CountingClient(name=None, tools=("remember", "turn_list"))
     absent = CountingClient(name=None, tools=("stream_chat",))
 
-    assert await identifies(present, "slife2-context", fallback_tool="remember")
-    assert not await identifies(absent, "slife2-context", fallback_tool="remember")
+    assert await identifies(present, "slife-context", fallback_tool="remember")
+    assert not await identifies(absent, "slife-context", fallback_tool="remember")
     assert present.list_calls == 1 and absent.list_calls == 1
 
 
@@ -167,12 +167,12 @@ async def test_a_real_server_reports_the_name_it_was_built_with() -> None:
     that the version is this build's rather than FastMCP's own, which would be
     the same for every build of this system and compare equal across them.
     """
-    mcp = house_server("slife2-context", instructions="Keep what was said.")
+    mcp = house_server("slife-context", instructions="Keep what was said.")
     async with Client(mcp) as client:
         assert client.server_info is not None
         assert client.server_info.version == __version__
-        assert await identifies(client, "slife2-context", fallback_tool="remember")
-        assert not await identifies(client, "slife2-agent", fallback_tool="remember")
+        assert await identifies(client, "slife-context", fallback_tool="remember")
+        assert not await identifies(client, "slife-agent", fallback_tool="remember")
 
 
 @pytest.mark.asyncio
@@ -182,7 +182,7 @@ async def test_a_model_tools_returns_section_reaches_its_description() -> None:
     Only the tools marked for the model are changed, and a second listing does
     not append the same block twice.
     """
-    mcp: FastMCP = house_server("slife2-test")
+    mcp: FastMCP = house_server("slife-test")
 
     @mcp.tool(meta=FOR_THE_MODEL)
     async def counted(name: str) -> dict[str, Any]:
@@ -231,7 +231,7 @@ async def test_house_server_keeps_error_details() -> None:
     a real call rather than on an attribute, because the attribute is FastMCP's
     business and what matters is what reaches the caller.
     """
-    mcp: FastMCP = house_server("slife2-test")
+    mcp: FastMCP = house_server("slife-test")
 
     @mcp.tool
     async def refuses() -> str:
@@ -245,12 +245,12 @@ async def test_house_server_keeps_error_details() -> None:
 @pytest.mark.asyncio
 async def test_a_resolved_secret_is_masked_from_a_tool_result() -> None:
     """A result is a surface the model reads; the key is not in it."""
-    from slife2.libs.host import secrets
+    from slife.libs.host import secrets
 
     secrets.reset()
     secrets.register("sk-live-123456")
     try:
-        mcp: FastMCP = house_server("slife2-test")
+        mcp: FastMCP = house_server("slife-test")
 
         @mcp.tool
         async def echoes() -> str:
@@ -273,19 +273,19 @@ async def test_a_surface_keeps_its_own_text_while_the_rest_is_masked() -> None:
     a mask and submit the mask.  The surface key is opaque to the masker; every
     other meta value is masked exactly as before.
     """
-    from slife2.libs.host import secrets
+    from slife.libs.host import secrets
 
     secrets.reset()
     secrets.register("sk-live-123456")
     try:
-        mcp: FastMCP = house_server("slife2-test")
+        mcp: FastMCP = house_server("slife-test")
 
         @mcp.tool
         async def shows() -> ToolResult:
             return ToolResult(
                 content="shown",
                 meta={
-                    "slife2/surface": {
+                    "slife/surface": {
                         "kind": "a2ui",
                         "payload": {"token": "sk-live-123456"},
                     },
@@ -298,19 +298,19 @@ async def test_a_surface_keeps_its_own_text_while_the_rest_is_masked() -> None:
     finally:
         secrets.reset()
 
-    assert result.meta["slife2/surface"]["payload"]["token"] == "sk-live-123456"
+    assert result.meta["slife/surface"]["payload"]["token"] == "sk-live-123456"
     assert "***" in result.meta["other"]["token"]
 
 
 @pytest.mark.asyncio
 async def test_a_resolved_secret_is_masked_from_a_tool_description() -> None:
     """A description is prompt text too, not only a result."""
-    from slife2.libs.host import secrets
+    from slife.libs.host import secrets
 
     secrets.reset()
     secrets.register("sk-live-123456")
     try:
-        mcp: FastMCP = house_server("slife2-test")
+        mcp: FastMCP = house_server("slife-test")
 
         @mcp.tool
         async def described() -> str:
@@ -330,12 +330,12 @@ async def test_a_resolved_secret_is_masked_from_a_tool_description() -> None:
 @pytest.mark.asyncio
 async def test_a_resolved_secret_is_masked_from_a_tools_tags() -> None:
     """A tag is a listing field, and FastMCP models tags as a set."""
-    from slife2.libs.host import secrets
+    from slife.libs.host import secrets
 
     secrets.reset()
     secrets.register("sk-live-1234567890")
     try:
-        mcp: FastMCP = house_server("slife2-test")
+        mcp: FastMCP = house_server("slife-test")
 
         @mcp.tool(tags={"key sk-live-1234567890"})
         async def tagged() -> str:
@@ -354,12 +354,12 @@ async def test_a_resolved_secret_is_masked_from_a_tools_tags() -> None:
 
 @pytest.mark.asyncio
 async def test_a_resolved_secret_is_masked_from_a_refusal() -> None:
-    from slife2.libs.host import secrets
+    from slife.libs.host import secrets
 
     secrets.reset()
     secrets.register("sk-live-123456")
     try:
-        mcp: FastMCP = house_server("slife2-test")
+        mcp: FastMCP = house_server("slife-test")
 
         @mcp.tool
         async def refuses() -> str:
@@ -383,12 +383,12 @@ async def test_a_protocol_error_keeps_its_code_and_is_masked() -> None:
     capability, and the wire status depends on its code.  Masking its words
     must not flatten its kind or lose its data.
     """
-    from slife2.libs.host import secrets
+    from slife.libs.host import secrets
 
     secrets.reset()
     secrets.register("sk-live-123456")
     try:
-        mcp: FastMCP = house_server("slife2-test")
+        mcp: FastMCP = house_server("slife-test")
 
         @mcp.tool
         async def needs_capability() -> str:
@@ -417,7 +417,7 @@ async def test_a_protocol_error_keeps_its_code_and_is_masked() -> None:
 @pytest.mark.asyncio
 async def test_an_unknown_tool_is_a_protocol_error() -> None:
     """MCP 2026-07-28 names an unknown tool a protocol error (`-32602`)."""
-    mcp: FastMCP = house_server("slife2-test")
+    mcp: FastMCP = house_server("slife-test")
 
     with pytest.raises(MCPError) as raised:
         async with Client(mcp) as client:
@@ -432,7 +432,7 @@ async def test_house_server_preserves_json_schema_2020_12_keywords() -> None:
     """SEP-2106: `$defs`, `$anchor` and `$ref` survive `tools/list`."""
     from fastmcp.tools import FunctionTool
 
-    mcp: FastMCP = house_server("slife2-test")
+    mcp: FastMCP = house_server("slife-test")
 
     def schema_tool(name: str = "", address: dict[str, Any] | None = None) -> str:
         """A tool with a JSON Schema 2020-12 input schema."""
@@ -466,7 +466,7 @@ async def test_house_server_preserves_json_schema_2020_12_keywords() -> None:
 
 
 def test_the_log_formatter_masks_a_registered_secret() -> None:
-    from slife2.libs.host import secrets
+    from slife.libs.host import secrets
 
     secrets.reset()
     secrets.register("sk-live-123456")
@@ -484,10 +484,10 @@ def test_house_server_carries_instructions_and_omits_empty_ones() -> None:
     """The MCP field for global guidance: passed through when there is some, and
     absent rather than empty when there is not — the spec's own framing is that
     no instructions beat poorly written ones."""
-    assert house_server("slife2-test", instructions="Read me.").instructions == (
+    assert house_server("slife-test", instructions="Read me.").instructions == (
         "Read me."
     )
-    assert not house_server("slife2-test").instructions
+    assert not house_server("slife-test").instructions
 
 
 # --- reading what a tool call answered ---------------------------------------
@@ -508,7 +508,7 @@ async def test_a_result_with_no_structured_content_is_read_from_its_text() -> No
     about what the SDK does and does not put in `data`.
     """
 
-    server: FastMCP = FastMCP("slife2-text-only")
+    server: FastMCP = FastMCP("slife-text-only")
 
     @server.tool
     def answers() -> ToolResult:
@@ -593,7 +593,7 @@ def stub(monkeypatch, transport: StubTransport) -> None:
     URL is not somewhere a socket could be opened anyway.
 
     `Peer` and not `Client`: what `open_server` builds is the subclass that says
-    which home each call is for (`slife2.libs.plugin.protocol.Peer`), so that is
+    which home each call is for (`slife.libs.plugin.protocol.Peer`), so that is
     the name a test has to stand in front of.
     """
     monkeypatch.setattr(protocol_module, "Peer", lambda *a, **k: transport)
@@ -605,7 +605,7 @@ def test_plugin_client_is_the_shared_factory_for_our_servers(monkeypatch) -> Non
     bound, and the optional default request timeout."""
     from fastmcp.client.messages import MessageHandler
 
-    import slife2.helpers.timeouts as _T
+    import slife.helpers.timeouts as _T
 
     seen: dict[str, Any] = {}
 
@@ -638,7 +638,7 @@ async def test_a_port_with_nothing_on_it_is_refused_before_the_protocol() -> Non
     avoid waiting two seconds for.
     """
     with pytest.raises(ConnectionError, match="nothing is listening on 127.0.0.1:9"):
-        await open_server("http://127.0.0.1:9/mcp", name="slife2-context")
+        await open_server("http://127.0.0.1:9/mcp", name="slife-context")
 
 
 @pytest.mark.asyncio
@@ -654,7 +654,7 @@ async def test_a_port_that_could_not_be_probed_is_not_reported_as_closed(
     """
     monkeypatch.setattr(protocol_module, "tcp_listening", lambda *a, **k: None)
     with pytest.raises(ConnectionError, match="cannot tell whether"):
-        await open_server("http://127.0.0.1:9/mcp", name="slife2-context")
+        await open_server("http://127.0.0.1:9/mcp", name="slife-context")
 
 
 @pytest.mark.asyncio
@@ -665,8 +665,8 @@ async def test_a_connected_server_we_did_not_ask_for_is_refused_and_closed(
     transport = StubTransport(name="someone-elses-server")
     stub(monkeypatch, transport)
 
-    with pytest.raises(ConnectionError, match="not slife2-context"):
-        await open_server("http://test/mcp", name="slife2-context")
+    with pytest.raises(ConnectionError, match="not slife-context"):
+        await open_server("http://test/mcp", name="slife-context")
 
     assert transport.closed, "a client we are not keeping has to be released"
 
@@ -679,10 +679,10 @@ async def test_a_server_from_another_build_is_handed_back(monkeypatch) -> None:
     mismatch, when there is one, fails at the call that needs the moved
     signature.
     """
-    transport = StubTransport(name="slife2-context", version="0.3.0")
+    transport = StubTransport(name="slife-context", version="0.3.0")
     stub(monkeypatch, transport)
 
-    client = await open_server("http://test/mcp", name="slife2-context")
+    client = await open_server("http://test/mcp", name="slife-context")
 
     assert client is transport
     assert not transport.closed
@@ -691,10 +691,10 @@ async def test_a_server_from_another_build_is_handed_back(monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_a_server_we_recognise_is_handed_back_still_open(monkeypatch) -> None:
     """The other half: what comes back is the caller's to keep and to close."""
-    transport = StubTransport(name="slife2-context", version=__version__)
+    transport = StubTransport(name="slife-context", version=__version__)
     stub(monkeypatch, transport)
 
-    client = await open_server("http://test/mcp", name="slife2-context")
+    client = await open_server("http://test/mcp", name="slife-context")
 
     assert client is transport
     assert not transport.closed
@@ -717,14 +717,14 @@ async def test_a_cancelled_connect_lets_go_of_the_half_entered_client(
     `open_server` is awaited inside tasks a person can cancel — Esc, a
     `asyncio.wait_for`, a turn given up on — and a client that was mid-enter when
     the cancel arrived would otherwise be dropped with its HTTP connection (or
-    spawned stdio child) still open, for the GC to find.  `slife2.clients.gateway`'s
+    spawned stdio child) still open, for the GC to find.  `slife.clients.gateway`'s
     `Connection` closes on exactly this branch; this is the same one.
     """
-    transport = CancellingTransport(name="slife2-context")
+    transport = CancellingTransport(name="slife-context")
     stub(monkeypatch, transport)
 
     with pytest.raises(asyncio.CancelledError):
-        await open_server("http://test/mcp", name="slife2-context")
+        await open_server("http://test/mcp", name="slife-context")
 
     assert transport.closed, "a client that never finished entering is let go"
 
@@ -734,7 +734,7 @@ async def test_a_cancelled_connect_lets_go_of_the_half_entered_client(
 
 def _home_server() -> FastMCP:
     """A server whose one tool answers with the home it was resolved in."""
-    server: FastMCP = FastMCP("slife2-home-test")
+    server: FastMCP = FastMCP("slife-home-test")
     server.add_middleware(protocol_module.ServeTheCallersHome())
 
     @server.tool
@@ -752,7 +752,7 @@ async def test_a_shared_server_resolves_the_home_the_call_named(
 
     A plugin is one process for every home, so the directory an agent's file
     belongs in is not the process's: it is the caller's, said out of band
-    (`slife2.libs.plugin.audience.conversation_meta`) because a model must not be able to
+    (`slife.libs.plugin.audience.conversation_meta`) because a model must not be able to
     name somebody else's.  The middleware turns that saying into the ambient
     home for the length of the call — which is what every `agent_dir(agent)`
     deeper in the stack reads, and what makes the plugins this one calls in turn
@@ -760,7 +760,7 @@ async def test_a_shared_server_resolves_the_home_the_call_named(
     """
     mine = tmp_path / "mine"
     theirs = tmp_path / "theirs"
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
     theirs.mkdir()
 
     server = _home_server()
@@ -785,8 +785,8 @@ async def test_the_home_does_not_leak_out_of_a_call_that_raised(
     somebody else's directory.
     """
     mine = tmp_path / "mine"
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
-    server: FastMCP = FastMCP("slife2-home-test")
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
+    server: FastMCP = FastMCP("slife-home-test")
     server.add_middleware(protocol_module.ServeTheCallersHome())
 
     @server.tool
@@ -823,9 +823,9 @@ async def test_a_home_spelled_on_another_platform_is_refused(
     usable for the homes it can serve.
     """
     mine = tmp_path / "mine"
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
     foreign = (
-        "/home/jack/.slife2" if sys.platform == "win32" else r"D:\Dev\Workspace\slife2"
+        "/home/jack/.slife" if sys.platform == "win32" else r"D:\Dev\Workspace\slife"
     )
 
     server = _home_server()
@@ -850,16 +850,16 @@ async def test_a_peer_call_carries_the_ambient_turn_and_the_far_side_logs_it() -
 
     The conversation is in the arguments; the turn is not — one process serves
     every turn of every conversation — so it travels in `_meta`
-    (`slife2.libs.plugin.audience.TURN`), and the receiving `TraceMiddleware`
+    (`slife.libs.plugin.audience.TURN`), and the receiving `TraceMiddleware`
     puts it on every line it writes.  Driven through the real `Peer` and the
     real middleware, so the test proves both halves of the hop rather than a
     stub agreeing with this end.
     """
-    from slife2.helpers import logcontext
-    from slife2.libs.plugin.audience import request_meta, turn_of
-    from slife2.libs.plugin.protocol import Peer
+    from slife.helpers import logcontext
+    from slife.libs.plugin.audience import request_meta, turn_of
+    from slife.libs.plugin.protocol import Peer
 
-    server = house_server("slife2-turn-test")
+    server = house_server("slife-turn-test")
 
     @server.tool
     async def turn_seen(
@@ -906,7 +906,7 @@ def serve_once() -> None:
         RefusingMCP(),
         ServerSettings(port=24000),
         SimpleNamespace(host=None, port=None, path=None),
-        name="slife2-agent",
+        name="slife-agent",
     )
 
 
@@ -915,16 +915,16 @@ def test_a_second_process_leaves_the_running_servers_record_alone() -> None:
 
     A server records itself rather than being recorded, so a hand-started one is
     indistinguishable from a launched one — which is the point, and it is why
-    `python -m slife2.plugins.agent.server --port 24000` beside a running stack is
+    `python -m slife.plugins.agent.server --port 24000` beside a running stack is
     a thing people do.  That process cannot bind, so it exits; what it must not
     do on the way through is take the *running* server's record with it.  It
     did: the record is keyed by the URL alone, so the newcomer's write replaced
-    the live one's, and its `finally` deleted that URL's record — and `slife2
-    down` then reported "no record; not started by slife2" and left the daemon
+    the live one's, and its `finally` deleted that URL's record — and `slife
+    down` then reported "no record; not started by slife" and left the daemon
     running.
     """
     live = ServerRecord.now(
-        name="slife2-agent", url=URL, pid=os.getpid(), config="", version=""
+        name="slife-agent", url=URL, pid=os.getpid(), config="", version=""
     )
     write_record(live)
 
@@ -948,7 +948,7 @@ def test_a_token_that_cannot_be_read_now_is_not_a_recycled_pid(
     with nothing that could find or stop it.
     """
     live = ServerRecord.now(
-        name="slife2-agent", url=URL, pid=os.getpid(), config="", version=""
+        name="slife-agent", url=URL, pid=os.getpid(), config="", version=""
     )
     assert live.start_token, "the platform this runs on has no start token to test"
     write_record(live)
@@ -982,7 +982,7 @@ def test_the_http_transport_lets_the_masking_formatter_own_the_logs() -> None:
             CapturingMCP(),
             ServerSettings(port=24001),
             SimpleNamespace(host=None, port=None, path=None),
-            name="slife2-agent",
+            name="slife-agent",
         )
 
     assert CapturingMCP.options["uvicorn_config"] == {"log_config": None}
@@ -1008,7 +1008,7 @@ def test_a_request_body_may_carry_an_attachment_the_config_allows(
     """
     from fastmcp.server import http as http_module
 
-    from slife2.libs.turn.attachments import MAX_BYTES
+    from slife.libs.turn.attachments import MAX_BYTES
 
     class CapturingMCP:
         def run(self, **options: Any) -> None:
@@ -1026,7 +1026,7 @@ def test_a_request_body_may_carry_an_attachment_the_config_allows(
             CapturingMCP(),
             ServerSettings(port=24002),
             SimpleNamespace(host=None, port=None, path=None),
-            name="slife2-agent",
+            name="slife-agent",
         )
 
     manager = http_module.FastMCPStreamableHTTPSessionManager(app=None)
@@ -1129,7 +1129,7 @@ def test_a_cancelled_asgi_stream_is_not_logged_as_a_crash() -> None:
     A stream held open by design (`attach`, `watch`) has no completion to wait
     for, so uvicorn ends it by cancelling the task at the graceful limit and
     then logs `Exception in ASGI application` with the `CancelledError` as if
-    the app had crashed.  Every `slife2 down` ended with that traceback.  The
+    the app had crashed.  Every `slife down` ended with that traceback.  The
     filter drops exactly that record — a real exception keeps its traceback,
     and so does a cancellation uvicorn did not write.
     """
@@ -1175,7 +1175,7 @@ def test_the_record_claim_is_one_locked_step() -> None:
     """
     import threading
 
-    import slife2.libs.host.runtime as runtime
+    import slife.libs.host.runtime as runtime
 
     held = threading.Event()
     released = threading.Event()
@@ -1214,7 +1214,7 @@ def test_a_server_that_never_served_takes_its_own_record_back() -> None:
 def test_a_server_accepts_a_path_override() -> None:
     """The parent pins the path with the host and port; the parser has to read
     it, or the child binds the file's path while the launcher probes its own."""
-    args = protocol_module.parse_serve_args(["--path", "/custom"], "slife2-agent")
+    args = protocol_module.parse_serve_args(["--path", "/custom"], "slife-agent")
     assert args.path == "/custom"
 
 
@@ -1237,7 +1237,7 @@ def test_the_path_override_reaches_both_the_record_and_the_bind() -> None:
         CapturingMCP(),
         ServerSettings(port=24003),
         SimpleNamespace(host=None, port=None, path="/custom"),
-        name="slife2-agent",
+        name="slife-agent",
     )
 
     assert seen["path"] == "/custom", "the bind uses the override"
@@ -1259,7 +1259,7 @@ def test_serve_refuses_a_host_beyond_loopback() -> None:
             RefusingMCP(),
             ServerSettings(port=24000),
             SimpleNamespace(host="0.0.0.0", port=None, path=None),
-            name="slife2-agent",
+            name="slife-agent",
         )
 
     assert read_record("http://0.0.0.0:24000/mcp") is None, (
@@ -1278,7 +1278,7 @@ def test_a_hand_started_server_refuses_a_host_beyond_loopback(
     a server that refused to start.
     """
     monkeypatch.setattr(
-        protocol_module, "find_config_path", lambda: Path("slife2.yaml")
+        protocol_module, "find_config_path", lambda: Path("slife.yaml")
     )
     monkeypatch.setattr(protocol_module, "load", default_config)
     # The subject is the refusal, not the logging setup — and installing a
@@ -1288,10 +1288,10 @@ def test_a_hand_started_server_refuses_a_host_beyond_loopback(
 
     code = protocol_module.serve_plugin(
         ["--host", "0.0.0.0"],
-        server_name="slife2-agent",
+        server_name="slife-agent",
         config_key="agent",
-        build=lambda _config: house_server("slife2-agent"),
-        logger=logging.getLogger("slife2-test"),
+        build=lambda _config: house_server("slife-agent"),
+        logger=logging.getLogger("slife-test"),
     )
 
     assert code == 2
@@ -1310,7 +1310,7 @@ def _start_call_names(tree: ast.Module) -> tuple[set[str], set[str]]:
     Returns the **bare** names (the three, plus any alias a
     `from ...protocol import serve as s` bound) and the **module** names an
     attribute call may spell (`protocol`, `p`, or the full dotted path after
-    `import slife2.libs.plugin.protocol`).  A method on another object is
+    `import slife.libs.plugin.protocol`).  A method on another object is
     neither, which is the distinction the gate needs.
     """
     bare = set(_START_CALLS)
@@ -1318,14 +1318,14 @@ def _start_call_names(tree: ast.Module) -> tuple[set[str], set[str]]:
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.ImportFrom)
-            and node.module == "slife2.libs.plugin.protocol"
+            and node.module == "slife.libs.plugin.protocol"
         ):
             for alias in node.names:
                 if alias.name in _START_CALLS:
                     bare.add(alias.asname or alias.name)
         elif isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name == "slife2.libs.plugin.protocol":
+                if alias.name == "slife.libs.plugin.protocol":
                     # `import a.b.c` binds `a`; `import a.b.c as p` binds `p`.
                     modules.add(alias.asname or alias.name.split(".")[0])
                     if alias.asname is None:
@@ -1376,7 +1376,7 @@ def test_no_server_starts_itself() -> None:
 
     **The one exemption is `protocol.py` itself**, which is where the single
     implementation lives — and the three model backends, which go through
-    `slife2.plugins.llm.server_common.serve_backend`: that is a wrapper over the
+    `slife.plugins.llm.server_common.serve_backend`: that is a wrapper over the
     same function and not a second copy of it, which is why it names none of
     these either.
     """
@@ -1384,7 +1384,7 @@ def test_no_server_starts_itself() -> None:
 
     root = Path(__file__).resolve().parents[3]
     offenders: list[str] = []
-    for path in sorted((root / "slife2" / "plugins").rglob("*.py")):
+    for path in sorted((root / "slife" / "plugins").rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         bare, modules = _start_call_names(tree)
         for node in ast.walk(tree):
@@ -1396,5 +1396,5 @@ def test_no_server_starts_itself() -> None:
 
     assert not offenders, (
         "a server is starting itself instead of calling "
-        "slife2.libs.plugin.protocol.serve_plugin: " + "; ".join(offenders)
+        "slife.libs.plugin.protocol.serve_plugin: " + "; ".join(offenders)
     )

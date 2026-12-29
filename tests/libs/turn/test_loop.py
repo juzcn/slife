@@ -22,12 +22,12 @@ from fakes import (
     text_turn,
 )
 
-import slife2.libs.harness.async_tasks as async_tasks
-from slife2.libs.harness.async_tasks import cancel_async
-from slife2.libs.live_context.kinds.dual_granularity.compact import live_id
-from slife2.libs.model.base import Chunk, ToolCallDelta
-from slife2.libs.turn import attachments
-from slife2.libs.turn.events import (
+import slife.libs.harness.async_tasks as async_tasks
+from slife.libs.harness.async_tasks import cancel_async
+from slife.libs.live_context.kinds.dual_granularity.compact import live_id
+from slife.libs.model.base import Chunk, ToolCallDelta
+from slife.libs.turn import attachments
+from slife.libs.turn.events import (
     PREVIEW_CHARS,
     MessageCutIn,
     TextDelta,
@@ -35,15 +35,15 @@ from slife2.libs.turn.events import (
     ToolCallStarted,
     UsageReported,
 )
-from slife2.libs.turn.loop import AgentLoop, AutoCall
-from slife2.libs.turn.messages import (
+from slife.libs.turn.loop import AgentLoop, AutoCall
+from slife.libs.turn.messages import (
     Message,
     StreamChatResult,
     ToolCall,
     ToolSpec,
     Usage,
 )
-from slife2.libs.turn.tools import (
+from slife.libs.turn.tools import (
     CATALOGUE_PRESENT,
     INTERRUPTED,
     CatalogueAnswer,
@@ -856,7 +856,7 @@ async def test_an_interrupted_cut_in_keeps_the_channel_of_the_message_it_took() 
     returned — and when that answer is a message's own words, the channel has
     to ride it exactly as the success path writes it: a rebuilt transcript
     draws the line from this field, and without it the line wears the window's
-    bubble (`slife2.tui.restore`), as though the person had typed it there.
+    bubble (`slife.tui.restore`), as though the person had typed it there.
     """
     taken: list[str] = []
     committed: list[bool] = []
@@ -1143,7 +1143,7 @@ async def test_a_refresh_that_fails_ends_the_turn() -> None:
 
     A model called with the previous iteration's tool list is a silently wrong
     request; a turn that fails is a visible one.  See
-    `slife2.libs.plugin.protocol.open_server`.
+    `slife.libs.plugin.protocol.open_server`.
     """
 
     async def broken() -> ToolRegistry:

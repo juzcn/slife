@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from slife2.libs.turn import plan
+from slife.libs.turn import plan
 
 pytestmark = pytest.mark.unit
 

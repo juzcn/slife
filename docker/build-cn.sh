@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the slife2 image through mainland-China package mirrors.
+# Build the slife image through mainland-China package mirrors.
 #
 # The Dockerfile's defaults are the public indexes.  This script passes the
 # four build args for a network that reaches the domestic mirrors better; any
@@ -7,7 +7,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-image=${SLIFE2_IMAGE:-slife2:local}
+image=${SLIFE_IMAGE:-slife:local}
 
 exec docker build \
     --build-arg UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple \

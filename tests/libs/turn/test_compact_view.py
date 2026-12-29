@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from slife2.libs.live_context.kinds.dual_granularity.compact import (
+from slife.libs.live_context.kinds.dual_granularity.compact import (
     Compacted,
     due,
     opening,
@@ -23,8 +23,8 @@ from slife2.libs.live_context.kinds.dual_granularity.compact import (
     view,
     view_usage,
 )
-from slife2.libs.turn.context import context_usage_report
-from slife2.libs.turn.messages import Message, ToolCall
+from slife.libs.turn.context import context_usage_report
+from slife.libs.turn.messages import Message, ToolCall
 
 pytestmark = pytest.mark.unit
 
@@ -105,7 +105,7 @@ def test_a_message_with_no_text_is_not_given_one() -> None:
     """A tool-call-only assistant message has nothing to write an annotation in.
 
     Writing one there made the model believe it had said it, and its next
-    answer repeated it — the reported `slife2> [MESSAGE:…]` line.
+    answer repeated it — the reported `slife> [MESSAGE:…]` line.
     """
     tool_call = Message(
         role="assistant",
@@ -375,7 +375,7 @@ def test_a_task_report_claims_no_record() -> None:
 def test_the_two_compaction_refusals_are_one_sentence_each() -> None:
     """Both servers that serve `_context_compact` read these; the copies they each
     carried were model-facing text that could drift."""
-    from slife2.libs.live_context.kinds.dual_granularity import (
+    from slife.libs.live_context.kinds.dual_granularity import (
         compact as compact_module,
     )
 

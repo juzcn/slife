@@ -4,11 +4,11 @@ A family is a plugin's view of *a config section* — the entries under `mcp:`,
 the playbooks under `skills:`, the commands under `cli:` — and a section belongs
 to a home.  So a process serving two data directories holds two of them, and
 which one a call gets is the home that call named, exactly as the files it
-resolves are (`slife2.libs.host.paths.home`).
+resolves are (`slife.libs.host.paths.home`).
 
 The other half of the rule is what makes this testable at all: a server built
 with a config *handed in* keeps that one for every home
-(`slife2.libs.host.config.for_the_call`), which is how every test in this suite
+(`slife.libs.host.config.for_the_call`), which is how every test in this suite
 builds its servers.
 """
 
@@ -21,18 +21,18 @@ from typing import Any
 import pytest
 from fastmcp import Client
 
-from slife2.libs.host.config import (
+from slife.libs.host.config import (
     Config,
     ToolServerSettings,
     default_config,
     load_cached,
 )
-from slife2.libs.host.paths import in_home
-from slife2.libs.plugin.audience import conversation_meta
-from slife2.libs.plugin.family import Family, Links
-from slife2.libs.plugin.protocol import CALL_SOURCE, LIST_SOURCES
-from slife2.plugins.cli.server import build_server as build_cli
-from slife2.plugins.mcp_tools.server import build_server as build_mcp_tools
+from slife.libs.host.paths import in_home
+from slife.libs.plugin.audience import conversation_meta
+from slife.libs.plugin.family import Family, Links
+from slife.libs.plugin.protocol import CALL_SOURCE, LIST_SOURCES
+from slife.plugins.cli.server import build_server as build_cli
+from slife.plugins.mcp_tools.server import build_server as build_mcp_tools
 from tests.fakes import config_file
 
 pytestmark = pytest.mark.unit
@@ -109,7 +109,7 @@ async def test_a_call_gets_the_section_of_the_home_it_names(
     playbook is run with.
     """
     mine, theirs = tmp_path / "mine", tmp_path / "theirs"
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
     config_file(mine, MINE)
     config_file(theirs, THEIRS)
 
@@ -138,7 +138,7 @@ async def test_list_sources_follows_an_edit_made_while_the_process_runs(
     the same rule Invariant 9 states for everything a turn can see.
     """
     mine = tmp_path / "mine"
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
     config_file(mine, MINE)
 
     server = build_cli(default_config(), source=load_cached)
@@ -163,12 +163,12 @@ async def test_a_config_handed_in_is_the_config_every_home_gets(
 
     Every test in this repo builds its server with a config object, so a builder
     that went looking for a file instead would be a test reading a home's own
-    `slife2.yaml` — or the developer's — rather than the config it was handed.
+    `slife.yaml` — or the developer's — rather than the config it was handed.
     What `source=None` means is "there is nothing live here": one config, for
     every home.
     """
     mine, theirs = tmp_path / "mine", tmp_path / "theirs"
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
     config_file(mine, MINE)
     config_file(theirs, THEIRS)
     injected: Config = load_cached(str(config_file(tmp_path / "elsewhere", MINE)))
@@ -261,7 +261,7 @@ def test_a_reader_keeps_the_snapshot_it_captured() -> None:
     """**The mirror is copied, not popped.**  `list_sources` is a sync tool on a
     worker thread and the management tools run on the loop; mutating the dict it
     is iterating raised "dictionary changed size during iteration"."""
-    from slife2.libs.plugin.family import Documents
+    from slife.libs.plugin.family import Documents
 
     documents = Documents(
         source="cli",

@@ -11,7 +11,7 @@ wrote.
 
 The window and the agent server are recorders, as they are in `test_schedule.py`:
 what is under test is *what this plugin hands over* — the marker, the channel, and
-which of `slife2.libs.harness.handover`'s three answers it was handed.
+which of `slife.libs.harness.handover`'s three answers it was handed.
 
 **The inbound side is in memory, and that is the restart rule.**  A bridge dies
 with the process that held it, so a fresh mesh starts with none; a peer that is
@@ -40,9 +40,9 @@ from a2a_over_mqtt import make_properties
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 
-import slife2.helpers.timeouts as _T
-from slife2.libs.harness.handover import DeliveryFailed
-from slife2.libs.host.config import (
+import slife.helpers.timeouts as _T
+from slife.libs.harness.handover import DeliveryFailed
+from slife.libs.host.config import (
     APPROVAL_REQUEST,
     BROADCAST,
     CANCEL_TASK,
@@ -72,18 +72,18 @@ from slife2.libs.host.config import (
     default_config,
     net_settings,
 )
-from slife2.libs.host.paths import (
+from slife.libs.host.paths import (
     in_home,
     subagent_file,
 )
-from slife2.libs.host.runtime import read_record
-from slife2.libs.plugin.audience import conversation_meta, for_the_model
-from slife2.libs.plugin.protocol import UnreadableAnswer
-from slife2.plugins.a2a import broker
-from slife2.plugins.a2a import groups as group_store
-from slife2.plugins.a2a import server as a2a_server
-from slife2.plugins.a2a.inbound_store import InboundStore
-from slife2.plugins.a2a.mesh import (
+from slife.libs.host.runtime import read_record
+from slife.libs.plugin.audience import conversation_meta, for_the_model
+from slife.libs.plugin.protocol import UnreadableAnswer
+from slife.plugins.a2a import broker
+from slife.plugins.a2a import groups as group_store
+from slife.plugins.a2a import server as a2a_server
+from slife.plugins.a2a.inbound_store import InboundStore
+from slife.plugins.a2a.mesh import (
     _MAX_ATTEMPTS,
     _MAX_CORR_ENTRIES,
     _MAX_TRACKED_SENDS,
@@ -108,7 +108,7 @@ from slife2.plugins.a2a.mesh import (
     format_presence_line,
     safe_name,
 )
-from slife2.plugins.a2a.server import (
+from slife.plugins.a2a.server import (
     FORGET,
     JOIN,
     MAX_QUEUED,
@@ -121,9 +121,9 @@ from slife2.plugins.a2a.server import (
     channel_for,
     marker,
 )
-from slife2.plugins.a2a.states import WORKING
-from slife2.plugins.a2a.task_store import TaskStore, get_store
-from slife2.tui.client import MCPMeshClient
+from slife.plugins.a2a.states import WORKING
+from slife.plugins.a2a.task_store import TaskStore, get_store
+from slife.tui.client import MCPMeshClient
 
 pytestmark = pytest.mark.unit
 
@@ -256,7 +256,7 @@ def test_the_two_networks_say_the_same_things_in_their_own_words() -> None:
     **Every name is the semantic one** — `peer_agent_list` and `subagent_list`
     are one verb under two prefixes, and the prefix is what the model is taught.
     A2A is what carries both networks; it is the plugin's and the operator's word
-    (`a2a:` in the config, `slife2-a2a` in `status`), and it appears in no name a
+    (`a2a:` in the config, `slife-a2a` in `status`), and it appears in no name a
     model calls — the same line the local network has always drawn.
     """
     assert channel_for(LOCAL, PEER) == "subagent:jill"
@@ -304,7 +304,7 @@ def test_a_peer_cannot_write_a_newline_into_a_message() -> None:
 def test_a_presence_line_is_only_for_real_transitions() -> None:
     """The line reads `⚡ jill online`, without a trailing `[status]`.
 
-    The one reader is a window (`slife2.plugins.tui.server`'s `note`), not a
+    The one reader is a window (`slife.plugins.tui.server`'s `note`), not a
     model handed the wire's status verbatim, and `online` twice in one line is
     a fact the first word carries.
     """
@@ -348,7 +348,7 @@ async def test_a_member_is_not_woken_by_another_organizations_post_change(
 ) -> None:
     """**Two profiles can share one mesh namespace**, and a role change in one
     is not the other's news.  The card's profile is the filter."""
-    from slife2.libs.host.runtime import AgentClaim, write_claim
+    from slife.libs.host.runtime import AgentClaim, write_claim
 
     write_claim(AgentClaim.now(AGENT, post="reviewer", post_profile="dev"))
     session = wired(window=window)
@@ -371,7 +371,7 @@ async def test_an_org_agent_is_woken_by_a_peer_post_change(window) -> None:
     """**A turn, not a note.**  The prompt's staffing sentence is re-rendered
     at a turn boundary, so a member is handed a message — the next turn is
     where it reads the new roster."""
-    from slife2.libs.host.runtime import AgentClaim, write_claim
+    from slife.libs.host.runtime import AgentClaim, write_claim
 
     write_claim(AgentClaim.now(AGENT, post="reviewer", post_profile="dev"))
     session = wired(window=window)
@@ -433,7 +433,7 @@ def test_a_corrupt_payload_is_named_where_an_empty_one_is_not(
     corrupt one is a warning naming the topic.
     """
     topic = "a2a/v1/event/org/unit/broadcast"
-    with caplog.at_level(logging.WARNING, logger="slife2.plugins.a2a.mesh"):
+    with caplog.at_level(logging.WARNING, logger="slife.plugins.a2a.mesh"):
         assert _decode_payload(FakeMessage(topic, b"")) is None
         assert _decode_payload(FakeMessage(topic, b"not json")) is None
 
@@ -466,7 +466,7 @@ def test_presence_defaults_to_online_when_the_card_carries_none() -> None:
 
 def test_a_card_carries_the_post_description_and_staffing() -> None:
     """The card is where a peer reads what a post is and whether a person is there."""
-    from slife2.plugins.a2a.mesh import A2AMesh
+    from slife.plugins.a2a.mesh import A2AMesh
 
     mesh = A2AMesh(
         settings(),
@@ -478,18 +478,18 @@ def test_a_card_carries_the_post_description_and_staffing() -> None:
     own = mesh.list_agents()[0]
     assert own.description == "the release post"
     assert own.staffing == "attended"
-    assert {"slife2/staffing": "attended"} in mesh._card["capabilities"]["extensions"]
+    assert {"slife/staffing": "attended"} in mesh._card["capabilities"]["extensions"]
 
 
 def test_a_peer_card_is_read_for_description_and_staffing() -> None:
-    from slife2.plugins.a2a.mesh import A2AMesh
+    from slife.plugins.a2a.mesh import A2AMesh
 
     mesh = A2AMesh(settings(), AGENT)
     payload = json.dumps(
         {
             "name": PEER,
             "description": "the approval post",
-            "capabilities": {"extensions": [{"slife2/staffing": "attended"}]},
+            "capabilities": {"extensions": [{"slife/staffing": "attended"}]},
         }
     ).encode()
     topic = f"$a2a/v1/discovery/{mesh._topics.org}/{mesh._topics.unit}/{PEER}"
@@ -504,13 +504,13 @@ def test_a_peer_card_is_read_for_description_and_staffing() -> None:
 def test_a_peer_clocking_off_keeps_the_organization_on_the_event() -> None:
     """**The leave is the organization's news too.**
 
-    A leave drops `slife2/post` and `slife2/profile` together — they are one
+    A leave drops `slife/post` and `slife/profile` together — they are one
     binding — so the card no longer says which organization lost a holder.
     The event carries the profile the agent *was* in; without it the member
     filter in `on_agent_change` reads the leave as another organization's
     business and drops it.
     """
-    from slife2.plugins.a2a.mesh import A2AMesh
+    from slife.plugins.a2a.mesh import A2AMesh
 
     mesh = A2AMesh(settings(), AGENT)
     events: list[tuple[AgentCard, str]] = []
@@ -520,9 +520,9 @@ def test_a_peer_clocking_off_keeps_the_organization_on_the_event() -> None:
     def card(post: str, profile: str) -> bytes:
         extensions = []
         if post:
-            extensions.append({"slife2/post": post})
+            extensions.append({"slife/post": post})
         if profile:
-            extensions.append({"slife2/profile": profile})
+            extensions.append({"slife/profile": profile})
         return json.dumps(
             {
                 "name": PEER,
@@ -548,8 +548,8 @@ def test_a_persistent_session_keeps_subscriptions_and_the_probe_does_not() -> No
     The name probe deliberately keeps the plain config: a throwaway client id
     must not leave a session behind for every collision check.
     """
-    from slife2.helpers import timeouts as _T
-    from slife2.plugins.a2a.mesh import A2AMesh
+    from slife.helpers import timeouts as _T
+    from slife.plugins.a2a.mesh import A2AMesh
 
     mesh = A2AMesh(settings(), AGENT, persistent=True)
     assert mesh.session_persistent
@@ -565,7 +565,7 @@ def test_a_persistent_session_keeps_subscriptions_and_the_probe_does_not() -> No
 
 
 def test_the_local_broker_queues_while_a_member_is_away() -> None:
-    from slife2.plugins.a2a import broker
+    from slife.plugins.a2a import broker
 
     text = broker._CONFIG.format(port=1883, host="127.0.0.1", persistence="C:/state")
     assert "max_queued_messages 1000" in text
@@ -577,7 +577,7 @@ def test_the_local_broker_queues_while_a_member_is_away() -> None:
 
 
 def test_a_card_refresh_updates_the_roster_and_says_when_it_changed() -> None:
-    from slife2.plugins.a2a.mesh import A2AMesh
+    from slife.plugins.a2a.mesh import A2AMesh
 
     mesh = A2AMesh(settings(), AGENT, staffing="unattended", post="coder")
 
@@ -615,7 +615,7 @@ def test_the_shared_wire_readers_are_the_packages_one_copy() -> None:
     """
     from types import SimpleNamespace
 
-    from slife2.plugins.a2a import groups, mesh, responder, states
+    from slife.plugins.a2a import groups, mesh, responder, states
 
     assert mesh.CONTROL_RE is states.CONTROL_RE
     assert groups.CONTROL_RE is states.CONTROL_RE
@@ -910,7 +910,7 @@ def test_a_paused_send_is_listed_however_long_ago_it_paused(tmp_path: Path) -> N
     the one read for "what is waiting on me" stopped naming it."""
     import time
 
-    import slife2.helpers.timeouts as _T
+    import slife.helpers.timeouts as _T
 
     session = local_member(tmp_path, subagent="tester")
     send = _OutboundSend("paused-1", PEER, "session", "{}")
@@ -1210,7 +1210,7 @@ def test_the_broker_a_start_brought_up_is_stopped_by_the_record_it_wrote() -> No
     """`ensure` writes what it started, and `stop` reads exactly that.
 
     The record is the *permission*: it is written when — and only when — this
-    machine's slife2 starts a broker, so a take-down can tell the one it owns
+    machine's slife starts a broker, so a take-down can tell the one it owns
     from a system service at the same address, and from a pid that now belongs to
     somebody else.
     """
@@ -1251,8 +1251,8 @@ def test_a_broker_that_did_not_exit_keeps_the_record_that_finds_it() -> None:
 
     `stop` cleared the record and *then* read `kill`'s answer, so the one case
     that most needs the record — a mosquitto that would not exit — was the case
-    that lost it.  The next `slife2 down` reads no record, probes the port and
-    answers "not started by slife2; left alone": a sentence about somebody
+    that lost it.  The next `slife down` reads no record, probes the port and
+    answers "not started by slife; left alone": a sentence about somebody
     else's daemon, about a process this one started and could not stop.  The
     launcher's own stop keeps the record for exactly this reason, and the answer
     says so, because the operator reading it is the one who has to go and look.
@@ -1300,7 +1300,7 @@ def test_a_broker_that_was_not_ours_is_never_stopped() -> None:
         listening=lambda host, port: True,
     )
 
-    assert said == "not started by slife2; left alone"
+    assert said == "not started by slife; left alone"
     assert killed == []
 
 
@@ -1323,9 +1323,9 @@ def test_a_machine_with_no_broker_has_nothing_to_report() -> None:
 
 @dataclass
 class Window:
-    """A recorder standing in for `slife2-tui`, and what it was handed.
+    """A recorder standing in for `slife-tui`, and what it was handed.
 
-    Two tools, because the window has two kinds of arrival (`slife2.plugins.tui.server`):
+    Two tools, because the window has two kinds of arrival (`slife.plugins.tui.server`):
     a `submit` becomes a turn, and a `note` is drawn as a line and goes no
     further.  They are recorded apart so a test can say which one a thing was —
     which is the whole of what presence's delivery is now decided by.
@@ -1383,9 +1383,9 @@ def wired(window: Window | None = None) -> Session:
     `A2AMesh.__init__` builds topics, a card and the agent's ledger and dials
     nothing, so this is the genuine object and the genuine wiring — what a test
     replaces is the *messenger* on the far end, never the mesh and never
-    `slife2.libs.harness.handover`'s policy.
+    `slife.libs.harness.handover`'s policy.
     """
-    from slife2.plugins.a2a.mesh import A2AMesh
+    from slife.plugins.a2a.mesh import A2AMesh
 
     session = Session(
         agent=AGENT,
@@ -1512,7 +1512,7 @@ async def test_no_wire_peer_can_forge_a_line_in_the_channel_a_message_arrives_on
     TUI, or logs" — and only one of the four callbacks applied it.  The other
     three pass their peer into `session.post` untouched, and that string is the
     second half of `channel_for`: what the window renders verbatim as the bubble
-    prefix (`slife2.tui.widgets.channel_prefix`), what the turn row stores, and
+    prefix (`slife.tui.widgets.channel_prefix`), what the turn row stores, and
     what the writer's log lines name.  So a peer calling itself `jill` plus a
     newline and `✗ offline` forged an arrival line and a departure line in every
     window showing the agent's conversation.  The marker itself is safe —
@@ -1551,7 +1551,7 @@ async def test_the_log_line_for_an_arrival_names_the_scrubbed_peer(
     name off the wire.
     """
     monkeypatch.setattr(_T.timeouts.pacing, "reconnect", 0.01)
-    caplog.set_level(logging.ERROR, logger="slife2.plugins.a2a.server")
+    caplog.set_level(logging.ERROR, logger="slife.plugins.a2a.server")
     refusing = Window(refuse=True)
     async with Client(refusing.mcp) as refusing_client:
         refusing.client = refusing_client
@@ -1593,9 +1593,9 @@ async def test_the_line_a_presence_note_logs_is_scrubbed_too(
     The window is not the exposure here: `format_presence_line` renders the
     scrubbed name, so what is asserted is the log alone.
     """
-    from slife2.plugins.a2a.mesh import AgentCard
+    from slife.plugins.a2a.mesh import AgentCard
 
-    caplog.set_level(logging.DEBUG, logger="slife2.plugins.a2a.server")
+    caplog.set_level(logging.DEBUG, logger="slife.plugins.a2a.server")
     session = wired()  # no window: the note is drawn nowhere and said to the log
     session.mesh.on_agent_change(
         AgentCard(agent_name=AgentName(FORGED_PEER), status="online"), "online"
@@ -1843,7 +1843,7 @@ async def test_a_name_probe_that_failed_is_not_a_free_name(
             raise OSError("the broker refused the probe connection")
 
     mesh = A2AMesh(default_config().peer_agent, AGENT)
-    monkeypatch.setattr("slife2.plugins.a2a.mesh.aiomqtt.Client", Refusing)
+    monkeypatch.setattr("slife.plugins.a2a.mesh.aiomqtt.Client", Refusing)
 
     with pytest.raises(RuntimeError, match="name probe"):
         await mesh.connect()
@@ -1873,7 +1873,7 @@ async def test_the_name_probe_bounds_its_connect(
             return None
 
     mesh = A2AMesh(default_config().peer_agent, AGENT)
-    monkeypatch.setattr("slife2.plugins.a2a.mesh.aiomqtt.Client", Capturing)
+    monkeypatch.setattr("slife.plugins.a2a.mesh.aiomqtt.Client", Capturing)
 
     with pytest.raises(RuntimeError, match="name probe"):
         await mesh._probe_own_name()
@@ -1921,7 +1921,7 @@ async def test_a_failed_retry_publish_is_a_warning_naming_the_task_and_attempt(
     monkeypatch.setattr(_T.timeouts.deliver, "reply_first", 0.0)
     quick_retry(monkeypatch)
 
-    with caplog.at_level(logging.WARNING, logger="slife2.plugins.a2a.mesh"):
+    with caplog.at_level(logging.WARNING, logger="slife.plugins.a2a.mesh"):
         await mesh._deliver(send)
 
     failed = [
@@ -2131,10 +2131,10 @@ async def test_a_handler_bug_in_the_outbound_loop_is_logged_not_read_as_a_drop(
         FakeMessage("a2a/v1/reply/org/unit/jack/s1", b"{}"), mesh
     )
     monkeypatch.setattr(
-        "slife2.plugins.a2a.mesh.aiomqtt.Client", lambda **kwargs: broker
+        "slife.plugins.a2a.mesh.aiomqtt.Client", lambda **kwargs: broker
     )
 
-    with caplog.at_level(logging.ERROR, logger="slife2.plugins.a2a.mesh"):
+    with caplog.at_level(logging.ERROR, logger="slife.plugins.a2a.mesh"):
         await mesh._run_outbound()
 
     assert broker.entries == 1
@@ -2219,10 +2219,10 @@ async def test_a_malformed_reply_does_not_reconnect_the_outbound_client(
         mesh,
     )
     monkeypatch.setattr(
-        "slife2.plugins.a2a.mesh.aiomqtt.Client", lambda **kwargs: broker
+        "slife.plugins.a2a.mesh.aiomqtt.Client", lambda **kwargs: broker
     )
 
-    with caplog.at_level(logging.ERROR, logger="slife2.plugins.a2a.mesh"):
+    with caplog.at_level(logging.ERROR, logger="slife.plugins.a2a.mesh"):
         await mesh._run_outbound()
 
     assert broker.entries == 1, "the malformed reply cost a reconnect"
@@ -2257,7 +2257,7 @@ async def test_a_member_does_not_receive_its_own_broadcast(
         FakeMessage("a2a/v1/event/org/unit/broadcast", b"{}"), mesh
     )
     monkeypatch.setattr(
-        "slife2.plugins.a2a.mesh.aiomqtt.Client", lambda **kwargs: broker
+        "slife.plugins.a2a.mesh.aiomqtt.Client", lambda **kwargs: broker
     )
 
     await mesh._run_outbound()
@@ -2353,7 +2353,7 @@ async def test_a_refusing_window_is_a_failure_and_nothing_else_is_tried(
     would tell it the message never landed.
     """
     monkeypatch.setattr(_T.timeouts.pacing, "reconnect", 0.01)
-    caplog.set_level(logging.ERROR, logger="slife2.plugins.a2a.server")
+    caplog.set_level(logging.ERROR, logger="slife.plugins.a2a.server")
     settled: list[tuple[str, str, str]] = []
 
     def task_response(
@@ -2431,7 +2431,7 @@ async def test_a_bare_message_no_window_takes_is_rejected(
 ) -> None:
     """The same ending a task gets, for the same reason: the peer is owed it."""
     monkeypatch.setattr(_T.timeouts.pacing, "reconnect", 0.01)
-    caplog.set_level(logging.ERROR, logger="slife2.plugins.a2a.server")
+    caplog.set_level(logging.ERROR, logger="slife.plugins.a2a.server")
     settled: list[tuple[str, str, str]] = []
 
     def task_response(
@@ -2475,7 +2475,7 @@ async def test_one_bad_message_does_not_end_the_writer(
     looked connected, and every later arrival queued behind a writer that no
     longer existed.  One undeliverable message is dropped, logged, and the loop
     goes on to the next."""
-    caplog.set_level(logging.ERROR, logger="slife2.plugins.a2a.server")
+    caplog.set_level(logging.ERROR, logger="slife.plugins.a2a.server")
     real_hand_over = a2a_server.hand_over
     calls = {"n": 0}
 
@@ -2516,7 +2516,7 @@ async def test_a_hand_over_that_did_not_come_back_leaves_the_task_round_open(
     while a bare message, which has no later answer, is still settled so the
     peer knows whether to re-send.
     """
-    caplog.set_level(logging.ERROR, logger="slife2.plugins.a2a.server")
+    caplog.set_level(logging.ERROR, logger="slife.plugins.a2a.server")
     settled: list[tuple[str, str, str]] = []
 
     def task_response(
@@ -2708,7 +2708,7 @@ async def test_the_mesh_tools_are_the_models_and_nothing_else_is() -> None:
     `join` is here and is deliberately not one of them: it crosses a process
     boundary for a *window* (it is held open, and holding it is what keeps the
     agent on the mesh), so it carries no audience and the hub leaves it out of
-    the tool set — the arrangement `slife2.plugins.tui.server`'s `attach` has.
+    the tool set — the arrangement `slife.plugins.tui.server`'s `attach` has.
     """
     tools = await build().list_tools()
     by_name = {t.name: t for t in tools}
@@ -2987,7 +2987,7 @@ async def test_a_human_approval_cannot_be_settled_by_the_model(
     post signs it; a `task_response` for that task is refused."""
     from types import SimpleNamespace
 
-    from slife2.plugins.a2a.mesh import A2AMesh
+    from slife.plugins.a2a.mesh import A2AMesh
 
     async def connect(self: Any) -> None:
         self._connected = True
@@ -3054,12 +3054,12 @@ async def test_a_post_already_taken_cannot_be_taken_again(monkeypatch) -> None:
     """**One role, one holder.**  The roster is the domain's shared view: a peer
     whose online card names the post refuses `peer_agent_take_post`, and the
     same check refuses a `join` that was launched with `--post`."""
-    from slife2.libs.host.config import (
+    from slife.libs.host.config import (
         OrganizationSettings,
         PostSettings,
         ProfileSettings,
     )
-    from slife2.libs.host.runtime import AgentClaim, write_claim
+    from slife.libs.host.runtime import AgentClaim, write_claim
 
     write_claim(AgentClaim.now(AGENT))
     config = default_config()
@@ -3115,12 +3115,12 @@ async def test_the_roster_carries_post_facts_only_when_a_post_was_taken() -> Non
     the row a model already knows.  The binding is the claim, not the config:
     a post is a role an agent took for this run.
     """
-    from slife2.libs.host.config import (
+    from slife.libs.host.config import (
         OrganizationSettings,
         PostSettings,
         ProfileSettings,
     )
-    from slife2.libs.host.runtime import AgentClaim, write_claim
+    from slife.libs.host.runtime import AgentClaim, write_claim
 
     write_claim(
         AgentClaim.now(AGENT, headless=True, post="release", post_profile="acme")
@@ -3159,12 +3159,12 @@ async def test_a_rebind_is_built_from_the_claim_not_a_bare_mesh() -> None:
     all three (and the persistent session and durable inbox with them) until
     the next join.
     """
-    from slife2.libs.host.config import (
+    from slife.libs.host.config import (
         OrganizationSettings,
         PostSettings,
         ProfileSettings,
     )
-    from slife2.libs.host.runtime import AgentClaim, write_claim
+    from slife.libs.host.runtime import AgentClaim, write_claim
 
     write_claim(AgentClaim.now(AGENT, post="release", post_profile="acme"))
     config = default_config()
@@ -3324,7 +3324,7 @@ async def test_a_connect_that_failed_and_cannot_be_torn_down_is_named(
     object.__setattr__(config, "peer_agent", settings())
     mcp = build_server(source=lambda: config, connecting=False)
 
-    caplog.set_level(logging.ERROR, logger="slife2.plugins.a2a.server")
+    caplog.set_level(logging.ERROR, logger="slife.plugins.a2a.server")
     async with Client(mcp) as client:
         with pytest.raises(ToolError, match="could not join the mesh"):
             await client.call_tool(
@@ -3368,7 +3368,7 @@ async def test_a_mesh_that_will_not_disconnect_is_named_rather_than_swallowed(
         source=lambda: config, window_client=window.client, connecting=False
     )
 
-    caplog.set_level(logging.ERROR, logger="slife2.plugins.a2a.server")
+    caplog.set_level(logging.ERROR, logger="slife.plugins.a2a.server")
     async with Client(mcp) as client:
         holding = asyncio.create_task(client.call_tool(JOIN, {"agent": AGENT}))
         await until(lambda: joined == [AGENT], "the join never reached the mesh")
@@ -3780,7 +3780,7 @@ async def test_two_windows_showing_one_agent_are_two_holds(
 
     Two windows are the plain way in (both call `MCPMeshClient.hold`), and one
     window gets there alone — a dropped stream is retried by
-    `slife2.tui.app._hold_mesh` after `pacing.reconnect`, and the stale call is
+    `slife.tui.app._hold_mesh` after `pacing.reconnect`, and the stale call is
     not cancelled until its next `report_progress` fails, up to a
     `deliver.keepalive` later.
 
@@ -4042,7 +4042,7 @@ async def test_a_cancel_reads_the_owner_off_the_row_when_the_send_is_gone(
 
 @dataclass
 class AgentServer:
-    """A recorder standing in for `slife2-agent`, and the turns it was handed.
+    """A recorder standing in for `slife-agent`, and the turns it was handed.
 
     One tool, because a turn is one tool on that server (`send_message`), and
     what a member's delivery has to be right about is *which conversation* it
@@ -4164,7 +4164,7 @@ def local_build(**overrides: Any) -> FastMCP:
     `build`'s sibling, and the second one exists because the two networks are
     read from different places: `a2a` is a section of its own, and the local
     network is the other half of `subagent`
-    (`slife2.libs.host.config.SubagentSettings.network`) — which is also why one
+    (`slife.libs.host.config.SubagentSettings.network`) — which is also why one
     agent may be on one of them and not the other.
     """
     config = default_config()
@@ -4385,7 +4385,7 @@ async def test_a_members_turn_that_failed_is_logged_and_not_carried_on(
                 for record in caplog.records
             )
 
-        with caplog.at_level(logging.ERROR, logger="slife2.plugins.a2a.server"):
+        with caplog.at_level(logging.ERROR, logger="slife.plugins.a2a.server"):
             # The turn's failure is the thing waited for; an empty queue only
             # says the item was dequeued, and the fake agent server's round trip
             # can outlast `drain_until_idle`'s one-pass grace under load.
@@ -5753,7 +5753,7 @@ async def test_a_group_messages_files_are_stored_off_the_reader_thread(
     8 files / 16 MB on the loop's own thread delays every reply and artifact
     the reader is there for.
     """
-    from slife2.plugins.a2a import parts as wire
+    from slife.plugins.a2a import parts as wire
 
     session = wired(window=window)
     threads: list[int] = []
@@ -6261,7 +6261,7 @@ def test_the_inbound_cap_evicts_a_paused_task_last() -> None:
     `working` round and an `interrupted` one in the same class, so the older
     paused task — the one whose peer is waiting on a person — was evicted before
     a newer live round."""
-    from slife2.plugins.a2a.inbound_store import MAX_INBOUND, InboundStore
+    from slife.plugins.a2a.inbound_store import MAX_INBOUND, InboundStore
 
     store = InboundStore()
     store.add("paused", PEER)
@@ -6280,7 +6280,7 @@ def test_a_roster_is_measured_after_de_duplicating_on_both_reads() -> None:
     refused more than `MAX_MEMBERS` *raw* entries before de-duplicating while
     the loader de-duplicated first, so the same roster loaded from a file and
     was dropped as a `group_set`."""
-    from slife2.plugins.a2a.groups import MAX_MEMBERS
+    from slife.plugins.a2a.groups import MAX_MEMBERS
 
     raw = [PEER] * (MAX_MEMBERS + 1)
     assert group_store._roster(PEER, raw) == (PEER,)
@@ -6304,7 +6304,7 @@ def test_an_answer_target_falls_back_to_the_route_and_its_kind(tmp_path: Path) -
     not reported as a task line."""
     from types import SimpleNamespace
 
-    from slife2.plugins.a2a.mesh import _OutboundSend, _Route
+    from slife.plugins.a2a.mesh import _OutboundSend, _Route
 
     mesh = local_member(tmp_path, subagent="tester").mesh
     route = _Route(task_id="t", round=1, agent=PEER, kind="message")
@@ -6327,12 +6327,12 @@ async def test_a_refused_join_gives_its_window_reason_back(monkeypatch) -> None:
     ever starting the departure: the agent stayed advertised online with nobody
     at it, which is the presence lie SDD §9.2 forbids.
     """
-    from slife2.libs.host.config import (
+    from slife.libs.host.config import (
         OrganizationSettings,
         PostSettings,
         ProfileSettings,
     )
-    from slife2.libs.host.runtime import AgentClaim, write_claim
+    from slife.libs.host.runtime import AgentClaim, write_claim
 
     write_claim(AgentClaim.now(AGENT, post="coder", post_profile="acme"))
     config = default_config()

@@ -1,4 +1,4 @@
-"""`slife2-file-tunnel`: the registry, the two tools, and the one public route.
+"""`slife-file-tunnel`: the registry, the two tools, and the one public route.
 
 Three halves, each driven where it can be reached without a real tunnel.
 
@@ -26,17 +26,17 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 
-import slife2.helpers.timeouts as _T
-from slife2.libs.host.config import FileTunnelSettings, load
-from slife2.libs.host.paths import MACHINE_ENV_VAR, data_dir
-from slife2.libs.plugin.audience import conversation_meta, for_the_model
-from slife2.plugins.file_tunnel.providers import (
+import slife.helpers.timeouts as _T
+from slife.libs.host.config import FileTunnelSettings, load
+from slife.libs.host.paths import MACHINE_ENV_VAR, data_dir
+from slife.libs.plugin.audience import conversation_meta, for_the_model
+from slife.plugins.file_tunnel.providers import (
     _TUNNEL_URL_ENV,
     DEFAULT_PROVIDER,
     KNOWN_PROVIDERS,
     _TunnelProviderBase,
 )
-from slife2.plugins.file_tunnel.server import (
+from slife.plugins.file_tunnel.server import (
     Exposed,
     Exposure,
     Revoked,
@@ -91,7 +91,7 @@ class FakeTunnel:
         #: Reports a URL, then cannot build one — the tunnel dying between the
         #: reachability check and the call that hands the link over.
         self.vanishes = vanishes
-        #: Whether the URL it reports is another process's (`SLIFE2_FILE_TUNNEL_URL`).
+        #: Whether the URL it reports is another process's (`SLIFE_FILE_TUNNEL_URL`).
         self.inherited = inherited
         self.started: list[int] = []
         self.monitors: list[int] = []
@@ -200,7 +200,7 @@ async def test_a_monitor_leaves_an_inherited_tunnel_alone(
 ) -> None:
     """**An inherited URL is a tunnel this process did not start.**
 
-    `SLIFE2_FILE_TUNNEL_URL` is another process handing down a tunnel that is
+    `SLIFE_FILE_TUNNEL_URL` is another process handing down a tunnel that is
     already published; there is no child here to probe or respawn.  The monitor
     tested its own `_public_url` only, so a process with no tunnel of its own
     fell through to `start()` — minting a *second* tunnel and overwriting the
@@ -313,7 +313,7 @@ async def test_the_description_of_an_exposure_says_what_really_ends_it() -> None
 
     description = listed["expose_local_file"].description or ""
     assert "when the conversation ends" not in description
-    assert "slife2 is running" in description
+    assert "slife is running" in description
     assert "unexpose_local_file" in description
 
 
@@ -340,7 +340,7 @@ async def test_exposing_answers_with_a_public_url(tmp_path: Path) -> None:
 async def test_an_inherited_url_refuses_to_expose(tmp_path: Path) -> None:
     """**A URL another process started is served by that process.**
 
-    `SLIFE2_FILE_TUNNEL_URL` names a tunnel whose share listener is not this
+    `SLIFE_FILE_TUNNEL_URL` names a tunnel whose share listener is not this
     process's, and `Exposed` is per process: a token minted here is a link the
     far end answers 403 for.  The tool refuses rather than handing one out.
     """
@@ -1076,14 +1076,14 @@ def test_the_config_the_shipped_file_names_is_one_this_build_builds(
     """
     root = REPO
     monkeypatch.setenv(MACHINE_ENV_VAR, str(root / "machine.yaml"))
-    section = load(root / "slife2.yaml").file_tunnel
+    section = load(root / "slife.yaml").file_tunnel
     assert section.active in KNOWN_PROVIDERS
     for name in KNOWN_PROVIDERS:
         assert name in section.providers, f"{name} missing from machine.yaml"
 
 
 def test_the_default_active_provider_is_the_module_constant() -> None:
-    """Spelled out in `slife2/libs/host/config.py` rather than imported, by the rule that
+    """Spelled out in `slife/libs/host/config.py` rather than imported, by the rule that
     keeps the TUI and the agent loop from pulling in a tunnel's SDK — so the two
     ends of that fact are pinned here."""
     assert FileTunnelSettings().active == DEFAULT_PROVIDER
@@ -1096,7 +1096,7 @@ def test_the_shipped_config_reaches_the_plugin(
     to agree or the plugin starts with no address to forward to."""
     root = REPO
     monkeypatch.setenv(MACHINE_ENV_VAR, str(root / "machine.yaml"))
-    config = load(root / "slife2.yaml")
+    config = load(root / "slife.yaml")
     assert config.server("file-tunnel").port == 24038
     assert "file-tunnel" in config.plugins()
 
@@ -1106,7 +1106,7 @@ async def test_the_lifespan_does_not_start_over_an_inherited_tunnel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """**The eager attempt ran before `inherited` was ever consulted.**  A
-    process handed a live tunnel by `SLIFE2_FILE_TUNNEL_URL` started a second
+    process handed a live tunnel by `SLIFE_FILE_TUNNEL_URL` started a second
     one on load, overwrote the variable, and from then on handed out links the
     parent's listener did not serve."""
     monkeypatch.setenv(_TUNNEL_URL_ENV, "https://inherited.test")
@@ -1124,16 +1124,16 @@ def test_the_live_token_is_not_written_to_the_log(
 ) -> None:
     """**The token is the whole capability**, and its 30 hex characters are
     deliberately under what a generic redactor masks.  The debug line therefore
-    wrote a live share URL capability into a log `slife2 logs` shows."""
+    wrote a live share URL capability into a log `slife logs` shows."""
     import logging
 
-    from slife2.plugins.file_tunnel.server import Exposed
+    from slife.plugins.file_tunnel.server import Exposed
 
     path = tmp_path / "private.txt"
     path.write_text("not for everybody", encoding="utf-8")
     exposed = Exposed()
 
-    with caplog.at_level(logging.DEBUG, logger="slife2.plugins.file_tunnel.server"):
+    with caplog.at_level(logging.DEBUG, logger="slife.plugins.file_tunnel.server"):
         exposure = exposed.register(str(path), None)
 
     assert exposure.token not in caplog.text

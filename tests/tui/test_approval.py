@@ -30,17 +30,17 @@ import pytest
 from fakes import FakeAgentClient, FakeWatchClient, FakeWindowClient
 from textual.app import App
 
-from slife2.libs.harness.signature import SignatureRequest
-from slife2.libs.plugin.vocabulary import SIGN, Handover
-from slife2.libs.turn.events import (
+from slife.libs.harness.signature import SignatureRequest
+from slife.libs.plugin.vocabulary import SIGN, Handover
+from slife.libs.turn.events import (
     ApprovalDelegated,
     ToolApprovalRequested,
     TurnFinished,
 )
-from slife2.libs.turn.messages import Usage
-from slife2.tui.app import SlifeApp
-from slife2.tui.watch import WatchScreen
-from slife2.tui.widgets import (
+from slife.libs.turn.messages import Usage
+from slife.tui.app import SlifeApp
+from slife.tui.watch import WatchScreen
+from slife.tui.widgets import (
     WINDOW_CHANNEL,
     ApprovalPrompt,
     ConversationPicker,

@@ -31,17 +31,17 @@ from typing import Any
 import pytest
 from fastmcp import Context
 
-from slife2 import _ensure
-from slife2.clients.toolclient import ToolCounts
-from slife2.libs.host import launcher, runtime
-from slife2.libs.host.config import (
+from slife import _ensure
+from slife.clients.toolclient import ToolCounts
+from slife.libs.host import launcher, runtime
+from slife.libs.host.config import (
     LOCAL_SERVERS,
     PLUGINS,
     Config,
     default_config,
     load,
 )
-from slife2.libs.host.launcher import AgentInUse, ServerSpec, Status
+from slife.libs.host.launcher import AgentInUse, ServerSpec, Status
 
 pytestmark = pytest.mark.integration
 
@@ -66,7 +66,7 @@ REPO = str(
 def _home_context(tmp_path) -> None:
     """Give every test's home the `context.yaml` a shipped home has.
 
-    These modules build `slife2.yaml` files by hand in `tmp_path`; a home
+    These modules build `slife.yaml` files by hand in `tmp_path`; a home
     without `context.yaml` is refused at load, and a test about something else
     is not meant to be a test about that refusal.
     """
@@ -118,28 +118,28 @@ def test_there_is_one_plugin_per_job(tmp_path) -> None:
     ]
     modules = {spec.module for spec in launcher.specs(config)}
     assert modules == {
-        "slife2.plugins.llm.openai_server",
-        "slife2.plugins.llm.anthropic_server",
-        "slife2.plugins.llm.openai_responses_server",
-        "slife2.plugins.llm.embeddings_server",
-        "slife2.plugins.context.server",
-        "slife2.plugins.skills.server",
-        "slife2.plugins.cli.server",
-        "slife2.plugins.jobs.server",
-        "slife2.plugins.mcp_tools.server",
-        "slife2.plugins.restapi.server",
-        "slife2.plugins.wechat.server",
-        "slife2.plugins.cabinet.server",
-        "slife2.plugins.media.server",
-        "slife2.plugins.file_tunnel.server",
-        "slife2.plugins.tui.server",
-        "slife2.plugins.a2ui.server",
-        "slife2.plugins.toolhub.server",
-        "slife2.plugins.agent.server",
-        "slife2.plugins.a2a.local_server",
-        "slife2.plugins.agent_task.server",
-        "slife2.plugins.schedule.server",
-        "slife2.plugins.a2a.server",
+        "slife.plugins.llm.openai_server",
+        "slife.plugins.llm.anthropic_server",
+        "slife.plugins.llm.openai_responses_server",
+        "slife.plugins.llm.embeddings_server",
+        "slife.plugins.context.server",
+        "slife.plugins.skills.server",
+        "slife.plugins.cli.server",
+        "slife.plugins.jobs.server",
+        "slife.plugins.mcp_tools.server",
+        "slife.plugins.restapi.server",
+        "slife.plugins.wechat.server",
+        "slife.plugins.cabinet.server",
+        "slife.plugins.media.server",
+        "slife.plugins.file_tunnel.server",
+        "slife.plugins.tui.server",
+        "slife.plugins.a2ui.server",
+        "slife.plugins.toolhub.server",
+        "slife.plugins.agent.server",
+        "slife.plugins.a2a.local_server",
+        "slife.plugins.agent_task.server",
+        "slife.plugins.schedule.server",
+        "slife.plugins.a2a.server",
     }
 
 
@@ -223,7 +223,7 @@ def test_the_hub_waits_for_every_plugin_it_can() -> None:
     The hub asks *every* plugin for its tools — including the ones with nothing
     to offer the model, because what a server has is not knowable without asking
     — and `list_tools` refuses while any of them is not answering
-    (`slife2.plugins.toolhub.server`), so a plugin that comes up after the hub is a first turn
+    (`slife.plugins.toolhub.server`), so a plugin that comes up after the hub is a first turn
     that cannot run.  What it may not wait for is the plugins that wait for
     *it*, and this is the assertion that keeps that the only exception: it fails
     for a plugin nobody has decided about, which is exactly what `a2a` was — the
@@ -444,10 +444,10 @@ def test_the_api_chooses_the_module(tmp_path) -> None:
         spec.name: spec.module
         for spec in launcher.specs(load(_config_with_every_protocol(tmp_path)))
     }
-    assert modules["llm:openai-completions"] == "slife2.plugins.llm.openai_server"
-    assert modules["llm:anthropic-messages"] == "slife2.plugins.llm.anthropic_server"
+    assert modules["llm:openai-completions"] == "slife.plugins.llm.openai_server"
+    assert modules["llm:anthropic-messages"] == "slife.plugins.llm.anthropic_server"
     assert (
-        modules["llm:openai-responses"] == "slife2.plugins.llm.openai_responses_server"
+        modules["llm:openai-responses"] == "slife.plugins.llm.openai_responses_server"
     )
 
 
@@ -554,7 +554,7 @@ def test_specs_carry_where_each_server_listens() -> None:
     assert (spec.host, spec.port, spec.expected_name, spec.expected_tool) == (
         "127.0.0.1",
         24001,
-        "slife2-llm-openai",
+        "slife-llm-openai",
         "stream_chat",
     )
     assert spec.url == "http://127.0.0.1:24001/mcp"
@@ -565,11 +565,11 @@ def test_specs_carry_where_each_server_listens() -> None:
 
 SPEC = ServerSpec(
     name="llm:openai-completions",
-    module="slife2.plugins.llm.openai_server",
+    module="slife.plugins.llm.openai_server",
     url="http://127.0.0.1:24001/mcp",
     host="127.0.0.1",
     port=24001,
-    expected_name="slife2-llm-openai",
+    expected_name="slife-llm-openai",
     expected_tool="stream_chat",
 )
 
@@ -615,7 +615,7 @@ def test_a_probe_that_failed_as_code_is_a_warning(
         raise TypeError("a bug in identifies")
 
     monkeypatch.setattr(launcher, "_probe_async", broken)
-    with caplog.at_level(logging.WARNING, logger="slife2.libs.host.launcher"):
+    with caplog.at_level(logging.WARNING, logger="slife.libs.host.launcher"):
         assert launcher.probe(SPEC, timeout=0.1) is False  # timeouts: the test's own
 
     assert "probe itself failed" in caplog.text
@@ -631,7 +631,7 @@ def test_a_probe_that_could_not_reach_the_peer_stays_at_debug(
         raise ConnectionRefusedError("nothing is listening")
 
     monkeypatch.setattr(launcher, "_probe_async", refused)
-    with caplog.at_level(logging.DEBUG, logger="slife2.libs.host.launcher"):
+    with caplog.at_level(logging.DEBUG, logger="slife.libs.host.launcher"):
         assert launcher.probe(SPEC, timeout=0.1) is False  # timeouts: the test's own
 
     assert not any(one.levelno >= logging.WARNING for one in caplog.records)
@@ -645,9 +645,9 @@ def test_a_server_that_is_not_listening_is_not_a_probe_defect(
     that as a probe defect logged a warning and a traceback for every server
     that was simply down.  The probe goes through `open_server`, which asks the
     port first and raises `ConnectionError` — the debug path."""
-    real_dialer("slife2.libs.host.launcher")
+    real_dialer("slife.libs.host.launcher")
     closed = replace(SPEC, url="http://127.0.0.1:1/mcp", port=1)
-    with caplog.at_level(logging.DEBUG, logger="slife2.libs.host.launcher"):
+    with caplog.at_level(logging.DEBUG, logger="slife.libs.host.launcher"):
         assert launcher.probe(closed, timeout=0.2) is False  # timeouts: the test's own
 
     assert not any(one.levelno >= logging.WARNING for one in caplog.records)
@@ -674,7 +674,7 @@ def test_open_catalogue_asks_the_hub_for_this_homes_tools(
     process that opened it — so a home's catalogue cannot be made by writing it
     here.  What makes it is asking the hub the question a turn asks
     (`list_tools`), which is what `open_catalogue` is: the same call, the same
-    reader (`slife2.clients.toolclient.remote_catalogue`), and **the catalogue's
+    reader (`slife.clients.toolclient.remote_catalogue`), and **the catalogue's
     count** rather than the length of the list that came back — the two are
     different numbers, and the status bar shows the first.
 
@@ -686,11 +686,11 @@ def test_open_catalogue_asks_the_hub_for_this_homes_tools(
     """
     from fastmcp import FastMCP
 
-    from slife2.libs.host.paths import data_dir
-    from slife2.libs.plugin.audience import home_of, request_meta
-    from slife2.libs.plugin.protocol import Peer
+    from slife.libs.host.paths import data_dir
+    from slife.libs.plugin.audience import home_of, request_meta
+    from slife.libs.plugin.protocol import Peer
 
-    hub = FastMCP("slife2-toolhub")
+    hub = FastMCP("slife-toolhub")
     seen: dict[str, Any] = {}
 
     @hub.tool
@@ -736,11 +736,11 @@ def test_a_spawned_server_is_told_where_the_data_directory_is(
 
     The child is spawned with its working directory moved off the checkout, so
     one left to work it out for itself decides it is an installation, looks in
-    `~/.slife2`, and finds no config there — while the parent, which read the
+    `~/.slife`, and finds no config there — while the parent, which read the
     config it was pointed at, believes otherwise.  The symptom is a server that
     refuses to start over a file its parent has just read:
 
-        slife2-llm-anthropic: this config has no anthropic-messages provider
+        slife-llm-anthropic: this config has no anthropic-messages provider
 
     **What is asserted is the value, not the module that wrote it**, and the two
     are not the same test: the expectation here used to be
@@ -761,11 +761,11 @@ def test_a_spawned_server_is_told_where_the_data_directory_is(
         "the child is told this home, and told where it really is"
     )
 
-    # With no variable to read, `slife2.libs.host.paths` answers the checkout —
-    # which is where a `slife2.yaml` beside the code is looked for, and so the
+    # With no variable to read, `slife.libs.host.paths` answers the checkout —
+    # which is where a `slife.yaml` beside the code is looked for, and so the
     # directory a server has to be told about to find the config this process
     # read.
-    monkeypatch.delenv("SLIFE2_DATA_DIR", raising=False)
+    monkeypatch.delenv("SLIFE_DATA_DIR", raising=False)
     argv = launcher._argv(spec)
     assert "--data-dir" in argv, "and it is told one with nothing to read"
     assert (Path(argv[argv.index("--data-dir") + 1]) / "pyproject.toml").is_file()
@@ -834,7 +834,7 @@ def test_status_reads_the_record_the_way_down_does(
 
     `down` refuses to stop it for exactly that reason, so `status` calling the
     same process merely "running" is two commands disagreeing about one
-    process — and the "(not started by slife2)" branch in the CLI's output was
+    process — and the "(not started by slife)" branch in the CLI's output was
     unreachable, which is how the disagreement stayed invisible.
     """
     monkeypatch.setattr(launcher, "probe", lambda *a, **k: True)
@@ -842,7 +842,7 @@ def test_status_reads_the_record_the_way_down_does(
 
     (hand_started,) = launcher.statuses(default_config())
     assert hand_started.status is Status.UNMANAGED
-    assert "not started by slife2" in hand_started.detail
+    assert "not started by slife" in hand_started.detail
 
     _register(SPEC)
     (ours,) = launcher.statuses(default_config())
@@ -863,20 +863,20 @@ def test_a_server_started_by_another_config_is_still_shared(
     competing for is reported rather than left as a mystery when the model
     turns out not to be the one expected.
     """
-    _register(SPEC, config=str(Path("somewhere/else/slife2.yaml")))
+    _register(SPEC, config=str(Path("somewhere/else/slife.yaml")))
     monkeypatch.setattr(launcher, "probe", lambda *a, **k: True)
 
     def explode(*a, **k):
         raise AssertionError("should not spawn onto a port that answers")
 
     monkeypatch.setattr(launcher, "spawn", explode)
-    outcome = launcher.ensure(SPEC, config_path=Path("this/one/slife2.yaml"))
+    outcome = launcher.ensure(SPEC, config_path=Path("this/one/slife.yaml"))
     assert outcome.status is Status.RUNNING
     assert outcome.ok
     # Reported, not refused: the detail names the other config, and comparing
     # paths rather than strings keeps it honest on Windows, where the same path
     # spells itself with backslashes.
-    assert "else" in outcome.detail and "slife2.yaml" in outcome.detail
+    assert "else" in outcome.detail and "slife.yaml" in outcome.detail
 
 
 def test_a_held_port_that_is_not_ours_is_a_conflict(
@@ -946,7 +946,7 @@ def test_a_missing_server_is_spawned_and_recorded(
     monkeypatch.setattr(launcher, "tcp_listening", lambda *a, **k: False)
     monkeypatch.setattr(launcher, "spawn", fake_spawn)
 
-    outcome = launcher.ensure(SPEC, config_path=Path("slife2.yaml"))
+    outcome = launcher.ensure(SPEC, config_path=Path("slife.yaml"))
     assert outcome.status is Status.STARTED
     # The record is written by the server, not by the launcher: only the server
     # knows which config it read.  So there is none until it has started.
@@ -955,7 +955,7 @@ def test_a_missing_server_is_spawned_and_recorded(
     # And a second call reuses it rather than spawning again, once the server
     # has registered.
     _register(SPEC)
-    again = launcher.ensure(SPEC, config_path=Path("slife2.yaml"))
+    again = launcher.ensure(SPEC, config_path=Path("slife.yaml"))
     assert again.status is Status.RUNNING
 
 
@@ -1006,7 +1006,7 @@ def test_the_spawn_command_uses_this_interpreter(
     """`sys.executable -m`, not the console script: same venv, no PATH needed."""
     argv = launcher._argv(SPEC)
     assert argv[0] == sys.executable
-    assert argv[1:3] == ["-m", "slife2.plugins.llm.openai_server"]
+    assert argv[1:3] == ["-m", "slife.plugins.llm.openai_server"]
     assert "--data-dir" in argv
 
 
@@ -1049,7 +1049,7 @@ def test_two_instances_cannot_share_an_agent_name() -> None:
             sys.executable,
             "-c",
             "import time\n"
-            "from slife2.libs.host.launcher import claim_agent\n"
+            "from slife.libs.host.launcher import claim_agent\n"
             "with claim_agent('alpha'):\n"
             "    print('claimed', flush=True)\n"
             "    time.sleep(5)\n",
@@ -1077,7 +1077,7 @@ def test_the_name_is_released_when_its_holder_is_killed() -> None:
             sys.executable,
             "-c",
             "import time\n"
-            "from slife2.libs.host.launcher import claim_agent\n"
+            "from slife.libs.host.launcher import claim_agent\n"
             "with claim_agent('beta'):\n"
             "    print('claimed', flush=True)\n"
             "    time.sleep(30)\n",
@@ -1117,7 +1117,7 @@ def test_the_same_process_cannot_claim_a_name_twice() -> None:
 
 def test_a_live_client_is_visible_to_others() -> None:
     """This is what makes "the last one out" answerable at all."""
-    from slife2.libs.host import runtime
+    from slife.libs.host import runtime
 
     with launcher.claim_agent("delta"):
         live = runtime.live_clients()
@@ -1154,7 +1154,7 @@ def test_a_killed_client_stops_counting() -> None:
             sys.executable,
             "-c",
             "import time\n"
-            "from slife2.libs.host.launcher import claim_agent\n"
+            "from slife.libs.host.launcher import claim_agent\n"
             "with claim_agent('ghost'):\n"
             "    print('claimed', flush=True)\n"
             "    time.sleep(30)\n",
@@ -1174,7 +1174,7 @@ def test_a_killed_client_stops_counting() -> None:
         # Process teardown is not instantaneous — the pid can read as alive for
         # a moment after `wait()` returns.  Production has the same window, and
         # it fails in the safe direction: a lingerer means the servers stay up
-        # until the next exit or a `slife2 down`.
+        # until the next exit or a `slife down`.
         deadline = (  # timeouts: the value this test is built around, not a budget
             time.monotonic() + 5
         )  # timeouts: the value this test is built around, not a budget
@@ -1195,7 +1195,7 @@ def test_different_names_do_not_collide() -> None:
 
 
 def test_the_claim_is_cleared_on_the_way_out() -> None:
-    from slife2.libs.host import runtime
+    from slife.libs.host import runtime
 
     with launcher.claim_agent("eta"):
         assert runtime.read_claim("eta") is not None
@@ -1206,10 +1206,10 @@ def test_a_timeout_inside_the_claim_is_not_a_name_someone_holds() -> None:
     """**The claim's `except TimeoutError` used to wrap the caller's whole body.**
 
     The `try` opened before `with exclusive(...)` and closed after it, so the
-    `yield` — every line of slife2's start-up and of `app.run()` — was inside it.
+    `yield` — every line of slife's start-up and of `app.run()` — was inside it.
     A `TimeoutError` from anywhere in there (`toolclient.remote_tools` asks the
-    hub under `work.hub`) came out as `AgentInUse("slife2", …) from None`, which
-    is the one sentence a person would act on — "agent 'slife2' is already
+    hub under `work.hub`) came out as `AgentInUse("slife", …) from None`, which
+    is the one sentence a person would act on — "agent 'slife' is already
     running (pid …)" — said about a name nothing held, with the real failure
     discarded by the `from None` on top of it.  The lock's own timeout is the
     only thing that can mean that, and the name is free.
@@ -1233,7 +1233,7 @@ def test_stop_leaves_a_reused_pid_alone(monkeypatch: pytest.MonkeyPatch) -> None
     The record names our own live pid but with a token from a process that no
     longer exists, which is exactly what a recycled pid looks like.
     """
-    from slife2.libs.host import runtime
+    from slife.libs.host import runtime
 
     runtime.write_record(
         runtime.ServerRecord(
@@ -1260,7 +1260,7 @@ def test_stop_says_ownership_is_unproven_rather_than_calling_it_reuse(
     """**No token is no proof, and the line must say so.**  `same_process` fails
     closed on a missing token; reporting that as "pid reused" asserts a fact
     nobody checked.  The safe decision (leave it alone) is unchanged."""
-    from slife2.libs.host import runtime
+    from slife.libs.host import runtime
 
     runtime.write_record(
         runtime.ServerRecord(
@@ -1327,9 +1327,9 @@ def test_stop_keeps_the_record_of_a_process_that_did_not_exit(
     `terminate` answering False means the process is still there — the grace
     period ran out, or the kill was refused — and that is precisely when the
     record still has work to do: the pid and the start token in it are the whole
-    of what lets the next `slife2 down` prove the process is ours and signal it
+    of what lets the next `slife down` prove the process is ours and signal it
     again.  Clearing it forgot the daemon, so a second `down` found no record,
-    answered `UNMANAGED` — "(not started by slife2)" — and never touched it
+    answered `UNMANAGED` — "(not started by slife)" — and never touched it
     again, while `status` said the same about a port that is still held.  The
     two cases the tree already covers both leave before this line (`same_process`
     is False for a reused pid and a gone one), so neither of them reached it.
@@ -1398,7 +1398,7 @@ def test_the_last_client_stops_a_backend_another_config_started(
 
 
 def test_a_plain_stop_stays_with_this_config(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`slife2 down` is not a broadcast: only the last client's exit passes
+    """`slife down` is not a broadcast: only the last client's exit passes
     `everything`."""
     seen: list[str] = []
 

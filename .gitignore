@@ -132,7 +132,7 @@ activemq-data/
 # Environments
 .env
 # The Docker README's key file, named so it cannot be committed by accident.
-slife2.env
+slife.env
 .envrc
 .venv
 env/
@@ -189,21 +189,21 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# slife2's home, when it is the checkout itself.
+# slife's home, when it is the checkout itself.
 #
-# A checkout keeps its data beside itself, so the checked-in slife2.yaml is the
+# A checkout keeps its data beside itself, so the checked-in slife.yaml is the
 # one in use and agents/ is a directory you can open.  That puts generated
 # state in the working tree, which is exactly what this keeps out of it:
 # agents/ is where a conversation, a cabinet and a WeChat login live, and none
-# of that belongs in a commit.  slife2.yaml, skills/ and jobs/ are deliberately
+# of that belongs in a commit.  slife.yaml, skills/ and jobs/ are deliberately
 # NOT ignored: the first two are written by a person, and jobs/ carries the
 # bundled samples the installer seeds.  A job the model writes in a checkout is
 # simply an untracked file beside those samples, the same way a local playbook
 # would be.
 #
 # The machine's runtime — records, locks, logs — is no longer here at all: it
-# lives in ~/.slife2/runtime, because the servers are one set per machine and
-# their bookkeeping is theirs (`slife2/libs/host/paths.py`).  The entry is kept
+# lives in ~/.slife/runtime, because the servers are one set per machine and
+# their bookkeeping is theirs (`slife/libs/host/paths.py`).  The entry is kept
 # for a checkout that still has an old one lying around.
 runtime/
 agents/
@@ -220,9 +220,9 @@ designer_notes.md
 # Installer artifacts in a development checkout.
 #
 # The ownership record is per home, and a checkout's home is the checkout, so a
-# development install keeps its record here rather than in ~/.slife2.  The
-# deprecated copy is written only when the shipped slife2.yaml replaces a
+# development install keeps its record here rather than in ~/.slife.  The
+# deprecated copy is written only when the shipped slife.yaml replaces a
 # differing live one; in a checkout the repository's own file is live, so this
 # is normally absent.
 .install-state.tsv
-slife2-deprecated.yaml
+slife-deprecated.yaml

@@ -15,9 +15,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-import slife2.libs.host.config
-from slife2.libs.host import organization_doc
-from slife2.libs.host.config import (
+import slife.libs.host.config
+from slife.libs.host import organization_doc
+from slife.libs.host.config import (
     API_BACKENDS,
     APPROVAL_HUMAN,
     APPROVAL_MACHINE,
@@ -38,12 +38,12 @@ from slife2.libs.host.config import (
     post_refusal,
     resolve_secret,
 )
-from slife2.libs.host.paths import DATA_ENV_VAR, MACHINE_ENV_VAR, machine_config_path
+from slife.libs.host.paths import DATA_ENV_VAR, MACHINE_ENV_VAR, machine_config_path
 
 #: The real WSL mode reader, captured at import: the autouse `isolated_runtime`
 #: fixture replaces the module attribute with `lambda: False`, and the tests
 #: below are about the reader itself.
-_real_wsl_mirrored = slife2.libs.host.config._wsl_mirrored
+_real_wsl_mirrored = slife.libs.host.config._wsl_mirrored
 
 A_PROVIDER = """
 providers:
@@ -51,7 +51,7 @@ providers:
   local:
     api: openai-completions
     base_url: https://example.test/v1
-    api_key: ${SLIFE2_TEST_KEY}
+    api_key: ${SLIFE_TEST_KEY}
     models:
       - model: big
         context_window: 100000
@@ -89,7 +89,7 @@ embeddings:
       model: test-emb
 """
 
-#: The context surfaces every test home gets beside its `slife2.yaml`.
+#: The context surfaces every test home gets beside its `slife.yaml`.
 A_MINIMAL_CONTEXT = """\
 version: 2
 tool_schema:
@@ -159,7 +159,7 @@ def write(tmp_path, text: str, *, required: bool = True, machine: bool = True):
                 # A later `write` in one test is a fresh file, not a merge: an
                 # earlier case's `servers:` must not leak into this one.
                 machine_path.unlink(missing_ok=True)
-    path = tmp_path / "slife2.yaml"
+    path = tmp_path / "slife.yaml"
     path.write_text(text, encoding="utf-8")
     context = tmp_path / "context.yaml"
     if not context.exists():
@@ -175,7 +175,7 @@ def test_the_defaults_are_one_working_provider() -> None:
 
     **No file inherits it** — `providers:` is required (SDD §4.1) — but a test
     that hands `default_config()` to a server needs a model to name, and this
-    is it.  Deliberately *not* equal to the checked-in `slife2.yaml`, which
+    is it.  Deliberately *not* equal to the checked-in `slife.yaml`, which
     lists the providers this machine can reach — a config carrying somebody's
     provider table would be wrong for everybody else.
     """
@@ -197,7 +197,7 @@ def test_the_defaults_resolve() -> None:
 
 def test_every_api_has_a_backend_module() -> None:
     for api, module in API_BACKENDS.items():
-        assert module.startswith("slife2.plugins.llm."), api
+        assert module.startswith("slife.plugins.llm."), api
 
 
 def test_every_plugin_row_describes_a_real_server() -> None:
@@ -210,7 +210,7 @@ def test_every_plugin_row_describes_a_real_server() -> None:
     cannot check about itself: that the module path is a module, and that the
     module agrees about the name it puts on the wire (`FastMCP(name)`), which is
     what a client compares against to prove it reached the server it meant
-    (`slife2.libs.plugin.protocol.identifies`), and about the `servers:` key its
+    (`slife.libs.plugin.protocol.identifies`), and about the `servers:` key its
     address is filed under.
 
     Importing a server module is safe *here* and nowhere else in this file's
@@ -226,7 +226,7 @@ def test_every_plugin_row_describes_a_real_server() -> None:
         # module binds the same fact as `API` rather than `CONFIG_KEY`.
         key = getattr(module, "CONFIG_KEY", None) or getattr(module, "API", None)
         assert key == one.key, one.key
-        assert one.module.startswith("slife2.plugins."), one.key
+        assert one.module.startswith("slife.plugins."), one.key
         assert 0 < one.port < 65536, one.key
     assert len({one.key for one in PLUGINS}) == len(PLUGINS)
     assert len({one.name for one in PLUGINS}) == len(PLUGINS)
@@ -239,9 +239,9 @@ def test_every_plugin_that_starts_by_name_has_a_console_script() -> None:
     documents each one as a command a process manager or a person can run.  The
     local network is the one exception, and it is documented as one: its module
     is the second entry point into the a2a process
-    (`slife2.plugins.a2a.local_server`), started with `python -m`.  A script
+    (`slife.plugins.a2a.local_server`), started with `python -m`.  A script
     missing here is a documented command that does not exist — which is how
-    `slife2-jobs` was one until this test.
+    `slife-jobs` was one until this test.
     """
     import tomllib
 
@@ -251,7 +251,7 @@ def test_every_plugin_that_starts_by_name_has_a_console_script() -> None:
     missing = [
         one.name
         for one in PLUGINS
-        if one.module != "slife2.plugins.a2a.local_server" and one.name not in scripts
+        if one.module != "slife.plugins.a2a.local_server" and one.name not in scripts
     ]
 
     assert not missing, f"documented executables that are not installed: {missing}"
@@ -260,8 +260,8 @@ def test_every_plugin_that_starts_by_name_has_a_console_script() -> None:
 def test_a_name_the_model_may_not_unload_is_spelled_on_both_sides() -> None:
     """`skill_use` is served by a plugin and kept in the list by the config.
 
-    The name crosses a process boundary — `slife2-skills` serves the tool, and
-    `slife2.libs.tool_load.REQUIRED_AUTOLOAD` names it in the list that starts
+    The name crosses a process boundary — `slife-skills` serves the tool, and
+    `slife.libs.tool_load.REQUIRED_AUTOLOAD` names it in the list that starts
     loaded and that the model may not empty, because the playbooks are what
     every session is meant to reach for — so it is written twice.  This is what
     notices when one side is renamed and the other is not, and the failure it
@@ -269,9 +269,9 @@ def test_a_name_the_model_may_not_unload_is_spelled_on_both_sides() -> None:
     serves protects nothing, and a server renamed out from under the list hands
     the model a tool it can throw away.
     """
-    from slife2.libs.tool_load import REQUIRED_AUTOLOAD
-    from slife2.plugins.skills import playbooks as skills
-    from slife2.plugins.skills.server import CONFIG_KEY, SOURCE
+    from slife.libs.tool_load import REQUIRED_AUTOLOAD
+    from slife.plugins.skills import playbooks as skills
+    from slife.plugins.skills.server import CONFIG_KEY, SOURCE
 
     assert skills.USE_TOOL in REQUIRED_AUTOLOAD
 
@@ -293,15 +293,15 @@ def test_a_document_source_has_one_spelling() -> None:
     standing in for a language feature.  Now the copies are *aliases*, and what
     is asserted is that nothing has quietly grown a copy of its own.
     """
-    from slife2.libs.plugin.protocol import CLI_SOURCE as CONTRACT_CLI
-    from slife2.libs.plugin.protocol import JOB_SOURCE as CONTRACT_JOB
-    from slife2.libs.plugin.protocol import SKILLS_SOURCE as CONTRACT_SKILLS
-    from slife2.plugins.cli.server import SOURCE as CLI_SOURCE
-    from slife2.plugins.jobs.server import SOURCE as JOB_SOURCE
-    from slife2.plugins.skills.server import SOURCE as SKILLS_SOURCE
-    from slife2.plugins.toolhub.server import CLI_SOURCE as HUB_CLI
-    from slife2.plugins.toolhub.server import JOB_SOURCE as HUB_JOB
-    from slife2.plugins.toolhub.server import SKILLS_SOURCE as HUB_SKILLS
+    from slife.libs.plugin.protocol import CLI_SOURCE as CONTRACT_CLI
+    from slife.libs.plugin.protocol import JOB_SOURCE as CONTRACT_JOB
+    from slife.libs.plugin.protocol import SKILLS_SOURCE as CONTRACT_SKILLS
+    from slife.plugins.cli.server import SOURCE as CLI_SOURCE
+    from slife.plugins.jobs.server import SOURCE as JOB_SOURCE
+    from slife.plugins.skills.server import SOURCE as SKILLS_SOURCE
+    from slife.plugins.toolhub.server import CLI_SOURCE as HUB_CLI
+    from slife.plugins.toolhub.server import JOB_SOURCE as HUB_JOB
+    from slife.plugins.toolhub.server import SKILLS_SOURCE as HUB_SKILLS
 
     assert HUB_SKILLS is SKILLS_SOURCE is CONTRACT_SKILLS
     assert HUB_CLI is CLI_SOURCE is CONTRACT_CLI
@@ -315,10 +315,10 @@ def test_the_cut_in_name_is_spelled_on_all_four_sides() -> None:
     not merely refused to the model — it is *called by the harness* and its pair
     is read back by the model:
 
-    * `slife2.plugins.agent.server` declares it and writes the call,
-    * `slife2.libs.tool_load.REQUIRED_AUTOLOAD` keeps it on the list the model
+    * `slife.plugins.agent.server` declares it and writes the call,
+    * `slife.libs.tool_load.REQUIRED_AUTOLOAD` keeps it on the list the model
       cannot unload,
-    * `slife2.libs.store.db` is the gate that lets a `_`-prefixed name through at all, and
+    * `slife.libs.store.db` is the gate that lets a `_`-prefixed name through at all, and
     * the request's `tools` array has to carry it, or the Responses and Messages
       backends reject every turn that follows the delivery.
 
@@ -327,9 +327,9 @@ def test_the_cut_in_name_is_spelled_on_all_four_sides() -> None:
     one turn later — so the spellings are held together here rather than left to
     a comment.
     """
-    from slife2.libs.store.catalogue import MODEL_VISIBLE_HARNESS_TOOLS
-    from slife2.libs.tool_load import REQUIRED_AUTOLOAD
-    from slife2.plugins.agent.server import CHECK_NEW_INPUT
+    from slife.libs.store.catalogue import MODEL_VISIBLE_HARNESS_TOOLS
+    from slife.libs.tool_load import REQUIRED_AUTOLOAD
+    from slife.plugins.agent.server import CHECK_NEW_INPUT
 
     assert CHECK_NEW_INPUT == "_check_new_input"
     assert CHECK_NEW_INPUT in REQUIRED_AUTOLOAD
@@ -345,9 +345,9 @@ def test_context_compact_is_held_together_across_the_same_boundaries() -> None:
     it.  A rename or a missing gate is a 400 one turn later, with nothing naming
     the tool.
     """
-    from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
-    from slife2.libs.live_context.kinds.dual_granularity.tools import CONTEXT_COMPACT
-    from slife2.libs.tool_load import required_autoload
+    from slife.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+    from slife.libs.live_context.kinds.dual_granularity.tools import CONTEXT_COMPACT
+    from slife.libs.tool_load import required_autoload
 
     assert CONTEXT_COMPACT == "_context_compact"
     assert CONTEXT_COMPACT in required_autoload(DUAL_GRANULARITY)
@@ -359,9 +359,9 @@ def test_context_usage_is_loaded_because_the_compaction_reads_it() -> None:
     automatic pass.  A load step between the question and the answer is the turn
     model not asking, so the reader starts in the list — and it is the same
     fixed tool for every policy, not a kind's own."""
-    from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
-    from slife2.libs.tool_load import REQUIRED_AUTOLOAD, required_autoload
-    from slife2.plugins.agent.server import CONTEXT_USAGE
+    from slife.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+    from slife.libs.tool_load import REQUIRED_AUTOLOAD, required_autoload
+    from slife.plugins.agent.server import CONTEXT_USAGE
 
     assert CONTEXT_USAGE == "context_usage"
     assert CONTEXT_USAGE in REQUIRED_AUTOLOAD
@@ -371,8 +371,8 @@ def test_context_usage_is_loaded_because_the_compaction_reads_it() -> None:
 
 def test_the_message_granularity_tools_are_held_together_too() -> None:
     """The message-unit kind's two parameterless tools follow the same rule."""
-    from slife2.libs.live_context.kinds.message_granularity import MESSAGE_GRANULARITY
-    from slife2.libs.tool_load import required_autoload
+    from slife.libs.live_context.kinds.message_granularity import MESSAGE_GRANULARITY
+    from slife.libs.tool_load import required_autoload
 
     for name in ("_context_select", "_context_trim"):
         assert name in required_autoload(MESSAGE_GRANULARITY)
@@ -571,7 +571,7 @@ def test_the_prompt_budget_is_one_rule() -> None:
     copy of the expression); a reserve or a different clamp added to one would
     leave the picker's bar describing a window the server does not use.
     """
-    from slife2.libs.host.config import prompt_budget
+    from slife.libs.host.config import prompt_budget
 
     assert prompt_budget(1000, 400) == 600
     assert prompt_budget(1000, None) == 1000
@@ -643,7 +643,7 @@ def test_a_required_entry_key_written_empty_is_a_refusal_not_a_traceback(
     `api: ""` (or a provider entry written as a bare `p:`) used to be left out
     of the mapping the settings object was built from, so the loader raised
     `TypeError: ProviderSettings.__init__() missing 'api'` — past every
-    `ConfigError` handler, out of `slife2` as a traceback.
+    `ConfigError` handler, out of `slife` as a traceback.
     """
     path = write(tmp_path, "providers:\n  " + entry, required=False)
     with pytest.raises(ConfigError, match="needs `"):
@@ -756,7 +756,7 @@ def test_a_value_that_is_not_a_number_is_a_config_error(tmp_path) -> None:
     The numeric readers were a bare `int()`/`float()`, so `max_bytes: many`
     raised `ValueError` — which nothing above catches, since the whole load path
     reports `ConfigError` and the CLI's one handler is for that.  The user got a
-    traceback out of the `slife2` console script instead of the one line naming
+    traceback out of the `slife` console script instead of the one line naming
     the field.
     """
     for text, expected in [
@@ -809,7 +809,7 @@ providers:
 
 
 def test_context_engineering_sections_live_in_context_yaml(tmp_path) -> None:
-    """`slife2.yaml` carries no context engineering: every surface is in context.yaml.
+    """`slife.yaml` carries no context engineering: every surface is in context.yaml.
 
     A leftover `agent:`, `context:`, `tool_load:` or `tool_result:` is refused
     as an unknown key.
@@ -852,13 +852,13 @@ def test_an_embedding_provider_may_name_a_rerank_model(tmp_path) -> None:
 def test_the_terminal_is_a_server_now(tmp_path) -> None:
     """`tui` is one of ours, addressed like every other one.
 
-    It used to be a section of its own — an address slife2 never started — so
+    It used to be a section of its own — an address slife never started — so
     this asserts the shape that replaced it: the name is in `LOCAL_SERVERS`
     (which is also what makes `servers.tui` legal to write at all), the default
     address is the port it always had, and a config can move it.
     """
-    assert "tui" in slife2.libs.host.config.LOCAL_SERVERS
-    assert slife2.libs.host.config.default_config().server("tui").port == 24005
+    assert "tui" in slife.libs.host.config.LOCAL_SERVERS
+    assert slife.libs.host.config.default_config().server("tui").port == 24005
 
     moved = load(write(tmp_path, "servers:\n  tui:\n    port: 9005\n"))
     assert moved.server("tui").url == "http://127.0.0.1:9005/mcp"
@@ -883,7 +883,7 @@ def test_a_file_with_no_embeddings_is_refused(tmp_path) -> None:
 
     Leaving the section out used to run the built-in local embedder, at an
     address the file never named and on a machine that may not serve it.  A
-    store whose turns cannot be searched semantically is not a slife2 home, so
+    store whose turns cannot be searched semantically is not a slife home, so
     the section is required exactly as `providers:` is.
     """
     with pytest.raises(ConfigError, match="embeddings: is required"):
@@ -980,7 +980,7 @@ providers:
 
 def test_the_model_schema_names_every_backend() -> None:
     """The literal in the model module and the plugin table are one set."""
-    from slife2.libs.host.model_config import API_PROTOCOLS
+    from slife.libs.host.model_config import API_PROTOCOLS
 
     assert set(API_PROTOCOLS) == set(API_BACKENDS)
 
@@ -1089,7 +1089,7 @@ def test_a_missing_config_is_an_error(
     for find in (find_config_path, load, load_cached):
         with pytest.raises(ConfigError) as raised:
             find()
-        assert "no slife2.yaml" in str(raised.value)
+        assert "no slife.yaml" in str(raised.value)
         assert str(tmp_path) in str(raised.value)
 
 
@@ -1100,7 +1100,7 @@ def test_a_directory_named_like_the_config_is_not_an_absent_one(
     (SDD Appendix C): the thing is there, and it is the wrong kind of thing.
     """
     monkeypatch.setenv(DATA_ENV_VAR, str(tmp_path))
-    (tmp_path / "slife2.yaml").mkdir()
+    (tmp_path / "slife.yaml").mkdir()
 
     with pytest.raises(ConfigError, match="not a file"):
         load()
@@ -1117,7 +1117,7 @@ def test_env_var_names_the_data_directory(
     """One knob: point it at a folder and the config is looked for inside it."""
     write(tmp_path, A_PROVIDER)
     monkeypatch.setenv(DATA_ENV_VAR, str(tmp_path))
-    assert find_config_path() == tmp_path / "slife2.yaml"
+    assert find_config_path() == tmp_path / "slife.yaml"
     assert "local" in load().providers
 
 
@@ -1185,8 +1185,8 @@ def test_plaintext_passes_through() -> None:
 
 
 def test_env_var_resolves(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SLIFE2_TEST_KEY", "from-env")
-    assert resolve_secret("${SLIFE2_TEST_KEY}") == "from-env"
+    monkeypatch.setenv("SLIFE_TEST_KEY", "from-env")
+    assert resolve_secret("${SLIFE_TEST_KEY}") == "from-env"
 
 
 def test_the_environment_wins_over_the_store(
@@ -1203,14 +1203,14 @@ def test_the_environment_wins_over_the_store(
     """
     import credstore
 
-    monkeypatch.setenv("SLIFE2_TEST_KEY", "from-env")
+    monkeypatch.setenv("SLIFE_TEST_KEY", "from-env")
 
     def consulted(key: str) -> str | None:
         raise AssertionError(f"the store was consulted for a set variable: {key}")
 
     monkeypatch.setattr(credstore, "get_credential", consulted)
 
-    assert resolve_secret("${SLIFE2_TEST_KEY}") == "from-env"
+    assert resolve_secret("${SLIFE_TEST_KEY}") == "from-env"
 
 
 def test_a_plaintext_value_never_reaches_the_store(
@@ -1235,8 +1235,8 @@ def test_a_plaintext_value_never_reaches_the_store(
 
 def test_unset_without_default_stays_literal(monkeypatch: pytest.MonkeyPatch) -> None:
     """Leniency is the contract: the failure lands where the value is *used*."""
-    monkeypatch.delenv("SLIFE2_TEST_KEY", raising=False)
-    assert resolve_secret("${SLIFE2_TEST_KEY}") == "${SLIFE2_TEST_KEY}"
+    monkeypatch.delenv("SLIFE_TEST_KEY", raising=False)
+    assert resolve_secret("${SLIFE_TEST_KEY}") == "${SLIFE_TEST_KEY}"
 
 
 def test_a_keyring_that_failed_is_not_read_as_absent(
@@ -1256,9 +1256,9 @@ def test_a_keyring_that_failed_is_not_read_as_absent(
         raise RuntimeError("the keyring is locked")
 
     monkeypatch.setattr(credstore, "get_credential", locked)
-    monkeypatch.delenv("SLIFE2_TEST_KEY", raising=False)
+    monkeypatch.delenv("SLIFE_TEST_KEY", raising=False)
     with pytest.raises(RuntimeError, match="locked"):
-        resolve_secret("${SLIFE2_TEST_KEY}")
+        resolve_secret("${SLIFE_TEST_KEY}")
 
 
 def test_no_keyring_at_all_still_degrades_to_the_reference(
@@ -1269,8 +1269,8 @@ def test_no_keyring_at_all_still_degrades_to_the_reference(
     import credstore
 
     monkeypatch.setattr(credstore, "get_credential", lambda key: None)
-    monkeypatch.delenv("SLIFE2_TEST_KEY", raising=False)
-    assert resolve_secret("${SLIFE2_TEST_KEY}") == "${SLIFE2_TEST_KEY}"
+    monkeypatch.delenv("SLIFE_TEST_KEY", raising=False)
+    assert resolve_secret("${SLIFE_TEST_KEY}") == "${SLIFE_TEST_KEY}"
 
 
 def test_a_missing_credstore_is_damage_not_an_absent_keyring(
@@ -1284,14 +1284,14 @@ def test_a_missing_credstore_is_damage_not_an_absent_keyring(
     its ImportError is the resolving operation's failure (SDD Appendix C).
     """
     monkeypatch.setitem(sys.modules, "credstore", None)
-    monkeypatch.delenv("SLIFE2_TEST_KEY", raising=False)
+    monkeypatch.delenv("SLIFE_TEST_KEY", raising=False)
     with pytest.raises(ImportError):
-        resolve_secret("${SLIFE2_TEST_KEY}")
+        resolve_secret("${SLIFE_TEST_KEY}")
 
 
 def test_reference_embedded_in_a_larger_string(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SLIFE2_TEST_HOST", "example.test")
-    assert resolve_secret("https://${SLIFE2_TEST_HOST}/v1") == "https://example.test/v1"
+    monkeypatch.setenv("SLIFE_TEST_HOST", "example.test")
+    assert resolve_secret("https://${SLIFE_TEST_HOST}/v1") == "https://example.test/v1"
 
 
 def test_non_string_scalars_become_strings() -> None:
@@ -1308,9 +1308,9 @@ def test_api_key_is_resolved_lazily(tmp_path, monkeypatch: pytest.MonkeyPatch) -
     This is what keeps the TUI process — which never needs a provider key —
     from opening the OS keyring at startup.
     """
-    monkeypatch.setenv("SLIFE2_TEST_KEY", "resolved-later")
+    monkeypatch.setenv("SLIFE_TEST_KEY", "resolved-later")
     provider = load(write(tmp_path, A_PROVIDER)).provider("local")
-    assert provider.api_key_ref == "${SLIFE2_TEST_KEY}"
+    assert provider.api_key_ref == "${SLIFE_TEST_KEY}"
     assert provider.api_key == "resolved-later"
 
 
@@ -1331,11 +1331,11 @@ mcp:
     command: npx
     args: [-y, serper]
     env:
-      SERPER_API_KEY: ${SLIFE2_TEST_KEY}
+      SERPER_API_KEY: ${SLIFE_TEST_KEY}
   arxiv:
     url: https://example.test/mcp
     headers:
-      Authorization: Bearer ${SLIFE2_TEST_KEY}
+      Authorization: Bearer ${SLIFE_TEST_KEY}
   off:
     command: npx
     args: [-y, slow-thing]
@@ -1344,7 +1344,7 @@ rest-api:
   registry:
     spec: https://example.test/openapi.json
     base_url: https://api.example.test
-    api_key: ${SLIFE2_TEST_KEY}
+    api_key: ${SLIFE_TEST_KEY}
 """
 
 
@@ -1406,7 +1406,7 @@ def test_wsl_mirrored_networking_moves_every_server_port(
     every server process resolve the same addresses: a client reads its peers
     from this config, not from argv.
     """
-    monkeypatch.setattr(slife2.libs.host.config, "_wsl_mirrored", lambda: True)
+    monkeypatch.setattr(slife.libs.host.config, "_wsl_mirrored", lambda: True)
 
     config = load(write(tmp_path, NETWORKS))
 
@@ -1424,7 +1424,7 @@ def test_wsl_mirrored_networking_moves_every_server_port(
 def test_wsl_port_offset_overrides_the_default(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(slife2.libs.host.config, "_wsl_mirrored", lambda: True)
+    monkeypatch.setattr(slife.libs.host.config, "_wsl_mirrored", lambda: True)
 
     config = load(write(tmp_path, "wsl_port_offset: 250\n" + NETWORKS))
 
@@ -1436,7 +1436,7 @@ def test_wsl_port_offset_overrides_the_default(
 def test_zero_wsl_port_offset_disables_the_shift(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(slife2.libs.host.config, "_wsl_mirrored", lambda: True)
+    monkeypatch.setattr(slife.libs.host.config, "_wsl_mirrored", lambda: True)
 
     config = load(write(tmp_path, "wsl_port_offset: 0\n" + NETWORKS))
 
@@ -1458,7 +1458,7 @@ def test_the_broker_is_not_moved_by_the_offset(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The broker is the mesh's rendezvous; both stacks share it."""
-    monkeypatch.setattr(slife2.libs.host.config, "_wsl_mirrored", lambda: True)
+    monkeypatch.setattr(slife.libs.host.config, "_wsl_mirrored", lambda: True)
 
     config = load(write(tmp_path, "wsl_port_offset: 100\n" + NETWORKS))
 
@@ -1470,7 +1470,7 @@ def test_the_broker_is_not_moved_by_the_offset(
 def test_an_offset_past_the_port_range_is_refused(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(slife2.libs.host.config, "_wsl_mirrored", lambda: True)
+    monkeypatch.setattr(slife.libs.host.config, "_wsl_mirrored", lambda: True)
 
     with pytest.raises(ConfigError, match="is not a port"):
         load(write(tmp_path, "wsl_port_offset: 70000\n" + NETWORKS))
@@ -1481,7 +1481,7 @@ def test_wsl_mode_comes_from_wslinfo_when_it_answers(
     answer, expected, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The platform's own answer is used, and nothing is guessed."""
-    from slife2.libs.host import config
+    from slife.libs.host import config
 
     monkeypatch.setattr(config, "_MIRRORED", None)
     monkeypatch.setattr(config, "_WSINFO_GUESSED", False)
@@ -1515,7 +1515,7 @@ def test_a_wsl_answer_that_is_not_a_mode_is_no_answer(
     Windows servers — so each of these falls back to the interface, reported
     through `warnings()`.
     """
-    from slife2.libs.host import config
+    from slife.libs.host import config
 
     monkeypatch.setattr(config, "_MIRRORED", None)
     monkeypatch.setattr(config, "_WSINFO_GUESSED", False)
@@ -1536,7 +1536,7 @@ def test_a_wsl_answer_that_is_not_a_mode_is_no_answer(
 def test_a_missing_loopback_interface_is_not_mirrored(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from slife2.libs.host import config
+    from slife.libs.host import config
 
     real_stat = Path.stat
 
@@ -1559,7 +1559,7 @@ def test_a_loopback_interface_that_cannot_be_read_is_not_absent(
     leave a mirrored WSL instance on the Windows port set; the path is named
     as the thing to look at instead.
     """
-    from slife2.libs.host import config
+    from slife.libs.host import config
 
     real_stat = Path.stat
 
@@ -1577,10 +1577,10 @@ def test_a_loopback_interface_that_cannot_be_read_is_not_absent(
 def test_a_tool_servers_secrets_go_through_the_same_chain(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("SLIFE2_TEST_KEY", "resolved")
+    monkeypatch.setenv("SLIFE_TEST_KEY", "resolved")
     config = load(write(tmp_path, MCP))
     serper = config.mcp["serper"]
-    assert serper.env["SERPER_API_KEY"] == "${SLIFE2_TEST_KEY}", (
+    assert serper.env["SERPER_API_KEY"] == "${SLIFE_TEST_KEY}", (
         "the load keeps the reference; the connection resolves it"
     )
     assert serper.resolved_env()["SERPER_API_KEY"] == "resolved"
@@ -1600,9 +1600,9 @@ def test_a_tool_servers_reference_is_not_resolved_by_the_load(
     """
     caplog.set_level("WARNING")
     calls: list[str] = []
-    monkeypatch.delenv("SLIFE2_TEST_KEY", raising=False)
+    monkeypatch.delenv("SLIFE_TEST_KEY", raising=False)
     monkeypatch.setattr(
-        slife2.libs.host.config, "_credstore_lookup", lambda key: calls.append(key)
+        slife.libs.host.config, "_credstore_lookup", lambda key: calls.append(key)
     )
 
     config = load(write(tmp_path, MCP))
@@ -1611,7 +1611,7 @@ def test_a_tool_servers_reference_is_not_resolved_by_the_load(
     assert "SERPER_API_KEY" not in config.mcp["serper"].resolved_env(), (
         "an unresolved reference is left out, so the server sees an absent key"
     )
-    assert calls == ["SLIFE2_TEST_KEY"]
+    assert calls == ["SLIFE_TEST_KEY"]
     assert "SERPER_API_KEY" in caplog.text, (
         "the omission is warned about rather than raised"
     )
@@ -1627,29 +1627,29 @@ def test_an_unresolved_header_is_left_out_the_same_way(
     one could have sent a reference as a credential.
     """
     caplog.set_level("WARNING")
-    monkeypatch.delenv("SLIFE2_TEST_KEY", raising=False)
-    monkeypatch.setattr(slife2.libs.host.config, "_credstore_lookup", lambda key: None)
+    monkeypatch.delenv("SLIFE_TEST_KEY", raising=False)
+    monkeypatch.setattr(slife.libs.host.config, "_credstore_lookup", lambda key: None)
 
     headers = load(write(tmp_path, MCP)).mcp["arxiv"].resolved_headers()
 
     assert "Authorization" not in headers
     assert "left out of the headers" in caplog.text
-    assert "SLIFE2_TEST_KEY" in caplog.text
+    assert "SLIFE_TEST_KEY" in caplog.text
 
 
 def test_a_literal_tool_setting_is_passed_through(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Only references are withheld; a literal is the operator's value."""
-    monkeypatch.delenv("SLIFE2_TEST_KEY", raising=False)
-    monkeypatch.setattr(slife2.libs.host.config, "_credstore_lookup", lambda key: None)
+    monkeypatch.delenv("SLIFE_TEST_KEY", raising=False)
+    monkeypatch.setattr(slife.libs.host.config, "_credstore_lookup", lambda key: None)
     text = (
         "mcp:\n"
         "  one:\n"
         "    command: npx\n"
         "    env:\n"
         "      MODE: fast\n"
-        "      TOKEN: ${SLIFE2_TEST_KEY}\n"
+        "      TOKEN: ${SLIFE_TEST_KEY}\n"
     )
     server = load(write(tmp_path, text)).mcp["one"]
     assert server.resolved_env() == {"MODE": "fast"}
@@ -1660,22 +1660,22 @@ def test_a_tunnel_option_is_not_resolved_by_the_load(
 ) -> None:
     """The provider that understands an option is the one that pays for it."""
     calls: list[str] = []
-    monkeypatch.delenv("SLIFE2_TEST_BINARY", raising=False)
+    monkeypatch.delenv("SLIFE_TEST_BINARY", raising=False)
     monkeypatch.setattr(
-        slife2.libs.host.config, "_credstore_lookup", lambda key: calls.append(key)
+        slife.libs.host.config, "_credstore_lookup", lambda key: calls.append(key)
     )
 
     section = load(
         write(
             tmp_path,
             "file-tunnel:\n  providers:\n    localhost.run:\n"
-            "      binary: ${SLIFE2_TEST_BINARY}\n",
+            "      binary: ${SLIFE_TEST_BINARY}\n",
         )
     ).file_tunnel
 
     assert calls == []
-    assert section.options_for("localhost.run")["binary"] == "${SLIFE2_TEST_BINARY}"
-    assert calls == ["SLIFE2_TEST_BINARY"]
+    assert section.options_for("localhost.run")["binary"] == "${SLIFE_TEST_BINARY}"
+    assert calls == ["SLIFE_TEST_BINARY"]
 
 
 def test_an_unknown_tunnel_provider_is_a_config_error(tmp_path) -> None:
@@ -1698,11 +1698,11 @@ def test_a_rest_api_is_expanded_into_the_proxy_that_serves_it(
     """The config layer is where a declarative entry becomes a runnable command.
 
     The entry becomes an ordinary stdio upstream here, so the plugin that holds
-    it — `slife2-restapi-tools` — sees the same shape as one under `mcp:`, and
+    it — `slife-restapi-tools` — sees the same shape as one under `mcp:`, and
     the hub sees a source like any other.  Two sections and one mechanism.
     """
-    monkeypatch.delenv("SLIFE2_TEST_KEY", raising=False)
-    monkeypatch.setattr(slife2.libs.host.config, "_credstore_lookup", lambda key: None)
+    monkeypatch.delenv("SLIFE_TEST_KEY", raising=False)
+    monkeypatch.setattr(slife.libs.host.config, "_credstore_lookup", lambda key: None)
     server = load(write(tmp_path, MCP)).rest_apis["registry"]
     assert server.kind == "rest"
     assert (server.transport, server.command) == ("stdio", "uvx")
@@ -1861,10 +1861,10 @@ def test_a_cli_source_is_notes_rather_than_secrets(
     lookup the operator did not write — and a version written bare is a YAML
     float more often than anybody expects.
     """
-    monkeypatch.setenv("SLIFE2_TEST_KEY", "resolved")
-    text = "cli:\n  gh:\n    command: gh\n    source: {version: 1, url: '${SLIFE2_TEST_KEY}'}\n"
+    monkeypatch.setenv("SLIFE_TEST_KEY", "resolved")
+    text = "cli:\n  gh:\n    command: gh\n    source: {version: 1, url: '${SLIFE_TEST_KEY}'}\n"
     source = load(write(tmp_path, text)).cli["gh"].source
-    assert source == {"version": "1", "url": "${SLIFE2_TEST_KEY}"}
+    assert source == {"version": "1", "url": "${SLIFE_TEST_KEY}"}
 
 
 def test_a_cli_entry_with_no_command_is_refused(tmp_path) -> None:
@@ -1897,7 +1897,7 @@ SKILLS = """
 skills:
   baidu-search:
     env:
-      BAIDU_API_KEY: ${SLIFE2_TEST_KEY}
+      BAIDU_API_KEY: ${SLIFE_TEST_KEY}
   quiet: {}
 """
 
@@ -1910,13 +1910,13 @@ def test_a_skills_entry_resolves_through_the_same_chain(
     `load()` runs in every server of the stack.  Resolving here made every one
     of them pay a keyring lookup for a skill it may never use — and a locked
     keyring raised outside `load`'s catch, so every config load on the machine
-    died, including `slife2 down`.  `resolved_env()` is the skills plugin's,
+    died, including `slife down`.  `resolved_env()` is the skills plugin's,
     called where a playbook is handed over.
     """
-    monkeypatch.setenv("SLIFE2_TEST_KEY", "resolved")
+    monkeypatch.setenv("SLIFE_TEST_KEY", "resolved")
     config = load(write(tmp_path, SKILLS))
     entry = config.skills["baidu-search"]
-    assert entry.env["BAIDU_API_KEY"] == "${SLIFE2_TEST_KEY}"
+    assert entry.env["BAIDU_API_KEY"] == "${SLIFE_TEST_KEY}"
     assert entry.resolved_env()["BAIDU_API_KEY"] == "resolved"
 
 
@@ -1934,16 +1934,16 @@ def test_a_locked_keyring_does_not_fail_a_config_load(
 
     Resolving in the loader put the keyring inside `load`, outside its catch:
     a locked keyring made every config load on the machine die with a raw
-    keyring traceback, including `slife2 down` — a command that reads the file
+    keyring traceback, including `slife down` — a command that reads the file
     and no skill at all.  The load now keeps the reference; the failure lands
     where the skill's value is consumed.
     """
-    monkeypatch.delenv("SLIFE2_TEST_KEY", raising=False)
+    monkeypatch.delenv("SLIFE_TEST_KEY", raising=False)
 
     def refuse(key: str) -> None:
         raise RuntimeError("keyring locked")
 
-    monkeypatch.setattr(slife2.libs.host.config, "_credstore_lookup", refuse)
+    monkeypatch.setattr(slife.libs.host.config, "_credstore_lookup", refuse)
     config = load(write(tmp_path, SKILLS))
 
     with pytest.raises(RuntimeError, match="keyring locked"):
@@ -1953,16 +1953,16 @@ def test_a_locked_keyring_does_not_fail_a_config_load(
 def test_an_unresolved_skill_secret_stays_a_reference(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Which is what `slife2.plugins.skills.playbooks` reads to tell "configured" from "named".
+    """Which is what `slife.plugins.skills.playbooks` reads to tell "configured" from "named".
 
     The load does not fail — a missing key is not a config error — so the fact
     has to survive to where somebody can act on it.
     """
-    monkeypatch.delenv("SLIFE2_TEST_KEY", raising=False)
-    monkeypatch.setattr(slife2.libs.host.config, "_credstore_lookup", lambda key: None)
+    monkeypatch.delenv("SLIFE_TEST_KEY", raising=False)
+    monkeypatch.setattr(slife.libs.host.config, "_credstore_lookup", lambda key: None)
     config = load(write(tmp_path, SKILLS))
     entry = config.skills["baidu-search"]
-    assert entry.resolved_env()["BAIDU_API_KEY"] == "${SLIFE2_TEST_KEY}"
+    assert entry.resolved_env()["BAIDU_API_KEY"] == "${SLIFE_TEST_KEY}"
 
 
 def test_no_skills_section_is_no_skills(tmp_path) -> None:
@@ -2095,7 +2095,7 @@ def test_no_embedding_default_still_takes_the_first(tmp_path) -> None:
 def test_a_code_built_settings_with_an_unknown_active_is_refused() -> None:
     """The same rule for a `Config` assembled in code rather than read: an
     `active` nobody defined must not quietly select `next(iter(...))`."""
-    from slife2.libs.host.config import EmbeddingProviderSettings, EmbeddingsSettings
+    from slife.libs.host.config import EmbeddingProviderSettings, EmbeddingsSettings
 
     settings = EmbeddingsSettings(
         providers={
@@ -2142,7 +2142,7 @@ def test_a_media_default_of_the_wrong_kind_is_refused_at_load(tmp_path) -> None:
     The loader names the section, so the operator is looking at the line that
     has to change rather than at a provider call that cost money.
     """
-    path = tmp_path / "slife2.yaml"
+    path = tmp_path / "slife.yaml"
     path.write_text(
         A_MINIMAL_PROVIDER
         + A_MINIMAL_EMBEDDINGS
@@ -2212,13 +2212,13 @@ def test_load_cached_keys_by_the_canonical_path(tmp_path) -> None:
     """**One file, two spellings, one cached object.**
 
     A symlink, a junction, a `..` or a different case reaches the same
-    `slife2.yaml`, and the readers of this cache test it by identity.  Keyed by
+    `slife.yaml`, and the readers of this cache test it by identity.  Keyed by
     the spelling, one home alternating spellings would hand back a new object
     every call, which `LiveProviders` reads as an edit and answers by rebuilding
     and retiring its SDK client pool.
     """
     path = write(tmp_path, A_PROVIDER)
-    alias = tmp_path / ".." / tmp_path.name / "slife2.yaml"
+    alias = tmp_path / ".." / tmp_path.name / "slife.yaml"
 
     first = load_cached(str(path))
     assert load_cached(str(alias)) is first, "one file, one cached object"
@@ -2226,7 +2226,7 @@ def test_load_cached_keys_by_the_canonical_path(tmp_path) -> None:
 
 def test_load_cached_does_not_answer_one_file_for_another(tmp_path) -> None:
     first = write(tmp_path, A_PROVIDER)
-    second = tmp_path / "elsewhere" / "slife2.yaml"
+    second = tmp_path / "elsewhere" / "slife.yaml"
     second.parent.mkdir()
     second.write_text(A_PROVIDER.replace("local/small", "local/big"), encoding="utf-8")
     (second.parent / "context.yaml").write_text(A_MINIMAL_CONTEXT, encoding="utf-8")
@@ -2248,16 +2248,16 @@ def test_two_homes_keep_two_cached_configs(
     between turns — the provider table, its cached SDK clients and the model a
     new conversation starts on, rebuilt every time.
     """
-    from slife2.libs.host.paths import in_home
+    from slife.libs.host.paths import in_home
 
     mine, theirs = tmp_path / "mine", tmp_path / "theirs"
     for root, model in ((mine, "local/small"), (theirs, "local/big")):
         root.mkdir()
-        (root / "slife2.yaml").write_text(
+        (root / "slife.yaml").write_text(
             A_PROVIDER.replace("local/small", model), encoding="utf-8"
         )
         (root / "context.yaml").write_text(A_MINIMAL_CONTEXT, encoding="utf-8")
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
 
     with in_home(theirs):
         assert load_cached().default == "local/big"
@@ -2284,7 +2284,7 @@ def test_a_stat_failure_is_not_read_as_a_fresh_load(
     about would look like it never happened, with nothing reported.
     """
     path = write(tmp_path, A_PROVIDER)
-    monkeypatch.setattr(slife2.libs.host.config, "_latest", None)
+    monkeypatch.setattr(slife.libs.host.config, "_latest", None)
 
     real_is_file = Path.is_file
     real_stat = Path.stat
@@ -2500,7 +2500,7 @@ def test_a_checkout_reads_its_own_machine_file_not_the_machines_stale_copy(
 ) -> None:
     """**A checkout is never paired with an installation's stale machine file.**
 
-    Reading `~/.slife2/machine.yaml` from a checkout refused the next
+    Reading `~/.slife/machine.yaml` from a checkout refused the next
     checkout's keys at startup when an older installation had seeded a section
     the code had since dropped (`broker:`, for one); the development
     environment reads the checkout's own `machine.yaml` instead.
@@ -2508,13 +2508,13 @@ def test_a_checkout_reads_its_own_machine_file_not_the_machines_stale_copy(
     checkout = tmp_path / "checkout"
     checkout.mkdir()
     (checkout / "pyproject.toml").write_text(
-        '[project]\nname = "slife2"\n', encoding="utf-8"
+        '[project]\nname = "slife"\n', encoding="utf-8"
     )
     path = write(checkout, A_PROVIDER, machine=False)
     (checkout / "machine.yaml").write_text(
         "servers:\n  context:\n    port: 24111\n", encoding="utf-8"
     )
-    stale = tmp_path / "home" / ".slife2"
+    stale = tmp_path / "home" / ".slife"
     stale.mkdir(parents=True)
     (stale / "machine.yaml").write_text("broker: {}\n", encoding="utf-8")
     monkeypatch.chdir(checkout)
@@ -2584,7 +2584,7 @@ def test_an_ipv6_broker_address_is_split_from_the_right(tmp_path) -> None:
     """`:1883` is the port even when the host is full of colons.
 
     `::1` is one of the three addresses this machine answers to
-    (`slife2.plugins.a2a.broker.LOCAL_HOSTS`), and the URL every record, log
+    (`slife.plugins.a2a.broker.LOCAL_HOSTS`), and the URL every record, log
     and lock is named by must be one `urlsplit` can read.
     """
     settings = load(
@@ -2601,8 +2601,8 @@ a2a_peer_agent:
     ).peer_agent
 
     assert settings.address == "::1:2883"
-    from slife2.libs.host.runtime import endpoint_key
-    from slife2.plugins.a2a.broker import log_url
+    from slife.libs.host.runtime import endpoint_key
+    from slife.plugins.a2a.broker import log_url
 
     assert log_url(settings) == "mqtt://[::1]:2883"
     assert endpoint_key(log_url(settings))
@@ -2614,11 +2614,11 @@ def test_a_hand_written_section_refuses_a_key_it_does_not_read(tmp_path) -> None
     The hand-written sections refused unknown keys in some readers and not
     others; a misspelt `embeddings.active` silently selected the first provider
     and changed the index's vector identity with nothing said.  Every section
-    now reads through one loader (`slife2.libs.host.section`), whose key list is
+    now reads through one loader (`slife.libs.host.section`), whose key list is
     the same tuple that reads the values — so this is one case per section
     rather than one implementation per section.
     """
-    from slife2.libs.host.config import ConfigError, load
+    from slife.libs.host.config import ConfigError, load
 
     base = (
         "providers:\n"
@@ -2663,7 +2663,7 @@ def test_a_command_or_url_that_is_not_a_string_is_refused_not_coerced() -> None:
     loaded cleanly and failed at spawn in another process.  The canonical
     objects' `str` fields refuse a non-string; the hand-written readers do too.
     """
-    from slife2.libs.host.tool_config import load_cli, load_mcp
+    from slife.libs.host.tool_config import load_cli, load_mcp
 
     with pytest.raises(ValueError, match="command"):
         load_mcp({"command": ["npx", "foo"]}, where="mcp.x")
@@ -2673,7 +2673,7 @@ def test_a_command_or_url_that_is_not_a_string_is_refused_not_coerced() -> None:
         load_cli({"command": False}, where="cli.x")
     # A scalar number in an args list is text the command line takes; a
     # container is a mistake (`read_list`'s rule).
-    from slife2.libs.host.section import read_list
+    from slife.libs.host.section import read_list
 
     assert read_list([8080, "x"], "args") == ("8080", "x")
     with pytest.raises(Exception, match="list of strings"):
@@ -2688,7 +2688,7 @@ def test_a_credential_reference_is_one_rule_across_get_and_set() -> None:
     rather than accusing the model of writing a secret).  A well-formed one
     passes both; a bare name is wrapped.
     """
-    from slife2.libs.host.model_config import (
+    from slife.libs.host.model_config import (
         API_KEY_REFUSAL,
         show_api_key,
         to_reference,
@@ -2734,23 +2734,23 @@ def test_status_warnings_name_a_bad_log_level_and_a_wsl_guess(
     """**The two configuration degrades that have no log line of their own.**
 
     A guessed WSL networking mode moves every port of the stack; a
-    `SLIFE2_LOG_LEVEL` this build cannot read loses the detail the operator
-    asked for.  Both are reported by `warnings()`, which `slife2 status`
+    `SLIFE_LOG_LEVEL` this build cannot read loses the detail the operator
+    asked for.  Both are reported by `warnings()`, which `slife status`
     prints, rather than being left in a daemon's log.
     """
-    from slife2.libs.host import config
+    from slife.libs.host import config
 
     monkeypatch.setattr(config, "_WSINFO_GUESSED", True)
-    monkeypatch.setenv("SLIFE2_LOG_LEVEL", "loud")
+    monkeypatch.setenv("SLIFE_LOG_LEVEL", "loud")
 
     found = config.warnings()
     assert any("WSL networking mode" in one for one in found)
-    assert any("SLIFE2_LOG_LEVEL" in one and "loud" in one for one in found)
+    assert any("SLIFE_LOG_LEVEL" in one and "loud" in one for one in found)
 
-    monkeypatch.setenv("SLIFE2_LOG_LEVEL", "DEBUG")
-    assert not any("SLIFE2_LOG_LEVEL" in one for one in config.warnings())
+    monkeypatch.setenv("SLIFE_LOG_LEVEL", "DEBUG")
+    assert not any("SLIFE_LOG_LEVEL" in one for one in config.warnings())
 
-    monkeypatch.delenv("SLIFE2_LOG_LEVEL")
+    monkeypatch.delenv("SLIFE_LOG_LEVEL")
     monkeypatch.setattr(config, "_WSINFO_GUESSED", False)
     assert config.warnings() == []
 

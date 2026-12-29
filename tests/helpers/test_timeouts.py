@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from slife2.helpers.timeouts import Backoff, Retry, Timeouts, validate
+from slife.helpers.timeouts import Backoff, Retry, Timeouts, validate
 
 pytestmark = pytest.mark.unit
 

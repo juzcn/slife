@@ -2062,7 +2062,7 @@ wheels = [
 ]
 
 [[package]]
-name = "slife2"
+name = "slife"
 version = "0.9.1"
 source = { editable = "." }
 dependencies = [

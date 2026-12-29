@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from slife2.libs.host.paths import a2a_inbox_db, a2a_inbox_dbs
-from slife2.libs.store.db import StaleSchema
-from slife2.plugins.a2a.approval import ApprovalInfo
-from slife2.plugins.a2a.inbound_store import InboundTask, iso_now
-from slife2.plugins.a2a.inbox_store import InboxStore
+from slife.libs.host.paths import a2a_inbox_db, a2a_inbox_dbs
+from slife.libs.store.db import StaleSchema
+from slife.plugins.a2a.approval import ApprovalInfo
+from slife.plugins.a2a.inbound_store import InboundTask, iso_now
+from slife.plugins.a2a.inbox_store import InboxStore
 
 pytestmark = pytest.mark.unit
 
@@ -130,8 +130,8 @@ def test_a_file_with_an_older_table_is_refused_by_name(tmp_path: Path) -> None:
 def test_open_tasks_names_a_restored_outbound_approval(tmp_path: Path) -> None:
     """A requester that restarted sees what it asked, and does not pretend it
     knows the answer."""
-    from slife2.libs.host.config import A2ASettings
-    from slife2.plugins.a2a.mesh import A2AMesh
+    from slife.libs.host.config import A2ASettings
+    from slife.plugins.a2a.mesh import A2AMesh
 
     store = InboxStore.open(tmp_path / "a2a-inbox.db", agent="jack")
     store.record_outbound(
@@ -168,8 +168,8 @@ def test_a_decided_outbound_approval_is_not_an_open_task(tmp_path: Path) -> None
     member (and after every restart).  Only `sent` and `timed_out` still await
     the peer's verdict.
     """
-    from slife2.libs.host.config import A2ASettings
-    from slife2.plugins.a2a.mesh import A2AMesh
+    from slife.libs.host.config import A2ASettings
+    from slife.plugins.a2a.mesh import A2AMesh
 
     store = InboxStore.open(tmp_path / "a2a-inbox.db", agent="jack")
     for task_id, state in (

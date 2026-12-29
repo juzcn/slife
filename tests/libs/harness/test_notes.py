@@ -12,7 +12,7 @@ import json
 
 import pytest
 
-from slife2.libs.harness import notes
+from slife.libs.harness import notes
 
 pytestmark = pytest.mark.unit
 

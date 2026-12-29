@@ -10,10 +10,10 @@ from __future__ import annotations
 import pytest
 from fastmcp.exceptions import ToolError
 
-from slife2.clients import tui
-from slife2.clients.a2a import ProbeError
-from slife2.libs.host.config import AGENT_SERVER_NAME, TUI_SERVER_NAME, default_config
-from slife2.libs.plugin.vocabulary import WINDOW_CHANNEL
+from slife.clients import tui
+from slife.clients.a2a import ProbeError
+from slife.libs.host.config import AGENT_SERVER_NAME, TUI_SERVER_NAME, default_config
+from slife.libs.plugin.vocabulary import WINDOW_CHANNEL
 
 pytestmark = pytest.mark.unit
 

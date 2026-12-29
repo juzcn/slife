@@ -7,13 +7,13 @@ import sys
 
 import pytest
 
-from slife2.libs.live_context import (
+from slife.libs.live_context import (
     SHIPPED_MESSAGES_KIND,
     build_messages_policy,
     messages_policy_kinds,
     shipped_messages_policy,
 )
-from slife2.libs.live_context.kinds.dual_granularity import (
+from slife.libs.live_context.kinds.dual_granularity import (
     DUAL_GRANULARITY,
     DualGranularityPolicy,
     DualGranularitySettings,
@@ -35,13 +35,13 @@ def test_the_kind_package_is_imported_only_when_a_definition_selects_it() -> Non
     """**A home running one kind never imports another kind's package.**
 
     The registry names kinds by string and imports the package inside the
-    builder; importing `slife2.libs.live_context` alone must stay free of any
+    builder; importing `slife.libs.live_context` alone must stay free of any
     `kinds` package.  Asserted in a fresh interpreter, because this one has
     already imported the kind to test it.
     """
     result = _fresh_python(
-        "import sys, slife2.libs.live_context as lc; "
-        "print(any(m.startswith('slife2.libs.live_context.kinds') for m in sys.modules))"
+        "import sys, slife.libs.live_context as lc; "
+        "print(any(m.startswith('slife.libs.live_context.kinds') for m in sys.modules))"
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "False"
@@ -67,7 +67,7 @@ def test_a_named_definition_keeps_its_name_over_the_kind() -> None:
 
 def test_the_kind_owns_its_tool_descriptors() -> None:
     """Names, descriptions, schemas and helpers come from the policy's `tools()`."""
-    from slife2.libs.live_context.contract import tool_for
+    from slife.libs.live_context.contract import tool_for
 
     policy = shipped_messages_policy()
     select = tool_for(policy, "select")
@@ -86,7 +86,7 @@ def test_the_kind_owns_its_tool_descriptors() -> None:
 
 
 def test_the_required_autoload_set_is_the_base_plus_the_policy_tools() -> None:
-    from slife2.libs.tool_load import REQUIRED_AUTOLOAD, required_autoload
+    from slife.libs.tool_load import REQUIRED_AUTOLOAD, required_autoload
 
     policy = shipped_messages_policy()
     required = required_autoload(policy)
@@ -98,7 +98,7 @@ def test_the_required_autoload_set_is_the_base_plus_the_policy_tools() -> None:
 
 def test_each_kind_owns_its_settings_class_and_definition_fields() -> None:
     """The kind, not the loader, says what its `context.yaml` definition may write."""
-    from slife2.libs.live_context.registry import kind_spec
+    from slife.libs.live_context.registry import kind_spec
 
     spec = kind_spec("dual_granularity")
     settings = spec.settings()
@@ -117,13 +117,13 @@ def test_each_kind_owns_its_settings_class_and_definition_fields() -> None:
 
 def test_the_message_granularity_kind_owns_its_parameterless_tools_and_fields() -> None:
     """`message_granularity`: two parameterless trigger tools, the shared usage read."""
-    from slife2.libs.live_context.contract import tool_for
-    from slife2.libs.live_context.kinds.message_granularity import (
+    from slife.libs.live_context.contract import tool_for
+    from slife.libs.live_context.kinds.message_granularity import (
         MESSAGE_GRANULARITY,
         MessageGranularityPolicy,
         MessageGranularitySettings,
     )
-    from slife2.libs.live_context.registry import kind_runtime, kind_spec
+    from slife.libs.live_context.registry import kind_runtime, kind_spec
 
     spec = kind_spec("message_granularity")
     assert isinstance(spec.settings(), MessageGranularitySettings)
@@ -170,18 +170,18 @@ def test_the_message_granularity_kind_owns_its_parameterless_tools_and_fields() 
 def test_no_shared_module_or_kind_imports_another_kind_package() -> None:
     """The boundary is an import rule, walked over the source tree.
 
-    `slife2.libs.live_context.contract` and `registry` are the only shared
+    `slife.libs.live_context.contract` and `registry` are the only shared
     names: `registry.py` is the one file that may import a kind package (lazily,
     in its factories), a kind may import only itself, and every other module of
-    `slife2` — the shared libs, the plugins, the lab — imports none of them.
+    `slife` — the shared libs, the plugins, the lab — imports none of them.
     """
     import ast
     from pathlib import Path
 
-    root = Path(__file__).resolve().parents[3] / "slife2"
+    root = Path(__file__).resolve().parents[3] / "slife"
     kinds_root = root / "libs" / "live_context" / "kinds"
     registry = root / "libs" / "live_context" / "registry.py"
-    prefix = "slife2.libs.live_context.kinds."
+    prefix = "slife.libs.live_context.kinds."
     violations: list[str] = []
     for path in sorted(root.rglob("*.py")):
         if path == registry:

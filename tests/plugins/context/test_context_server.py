@@ -1,4 +1,4 @@
-"""slife2-context over the wire.
+"""slife-context over the wire.
 
 Two halves, and they are tested together because they are one plugin: the **turn
 log** tools, and the **two decisions about it**, `restore` and `rebuild`,
@@ -25,34 +25,34 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
-import slife2.libs.live_context.kinds.dual_granularity.runtime as dual_runtime
-import slife2.plugins.context.server as context_server
-from slife2.clients.model import StreamStallError
-from slife2.helpers.timeutil import BOUND_GRAMMAR
-from slife2.libs.host.config import default_config, load_cached
-from slife2.libs.host.paths import agent_dir, register_home, subagent_path
-from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
-from slife2.libs.live_context.kinds.dual_granularity.tools import (
+import slife.libs.live_context.kinds.dual_granularity.runtime as dual_runtime
+import slife.plugins.context.server as context_server
+from slife.clients.model import StreamStallError
+from slife.helpers.timeutil import BOUND_GRAMMAR
+from slife.libs.host.config import default_config, load_cached
+from slife.libs.host.paths import agent_dir, register_home, subagent_path
+from slife.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+from slife.libs.live_context.kinds.dual_granularity.tools import (
     CONTEXT_COMPACT,
     CONTEXT_COMPACT_HELPER,
     CONTEXT_REBUILD,
     CONTEXT_REBUILD_HELPER,
 )
-from slife2.libs.plugin.audience import conversation_meta
-from slife2.libs.store.db import EMBED_TEXT_VERSION, TurnStore
-from slife2.libs.store.index import MAX_PAGE
-from slife2.libs.turn.context import (
+from slife.libs.plugin.audience import conversation_meta
+from slife.libs.store.db import EMBED_TEXT_VERSION, TurnStore
+from slife.libs.store.index import MAX_PAGE
+from slife.libs.turn.context import (
     turn_footnote,
     turn_note,
 )
-from slife2.libs.turn.messages import StreamChatResult, ToolCall, Usage
-from slife2.plugins.context.server import _ask_model, _ask_screen, build_server
+from slife.libs.turn.messages import StreamChatResult, ToolCall, Usage
+from slife.plugins.context.server import _ask_model, _ask_screen, build_server
 from tests.fakes import StubEmbedder, config_file
 
 pytestmark = pytest.mark.unit
 
 #: The logger every assertion about a reason below reads.
-CONTEXT_LOGGER = "slife2.plugins.context.server"
+CONTEXT_LOGGER = "slife.plugins.context.server"
 
 #: The store embeds every turn it writes, so driving it needs an embedder.  A
 #: stub rather than an endpoint: what these tests are about is the plugin's own
@@ -125,7 +125,7 @@ def _policy_settings(config, **changes):
     """*config* with its `dual_granularity` definition's parameters replaced.
 
     The parameters belong to the policy definition in `context.yaml`, not to
-    `slife2.yaml`; a test that varies one replaces the definition's settings.
+    `slife.yaml`; a test that varies one replaces the definition's settings.
     """
     current = config.context_config.messages_named("dual_granularity")
     policy = replace(current, settings=replace(current.settings, **changes))
@@ -227,7 +227,7 @@ async def _seed(client: Client, agent: str, *exchanges: tuple[str, str]) -> list
 
 def _context_turns(store: TurnStore) -> list[int]:
     """The dual live context's stored turn ids (the store holds opaque JSON)."""
-    from slife2.libs.live_context.registry import kind_runtime
+    from slife.libs.live_context.registry import kind_runtime
 
     stored = store.context()
     if stored is None:
@@ -238,8 +238,8 @@ def _context_turns(store: TurnStore) -> list[int]:
 
 def _set_context_turns(store: TurnStore, turn_ids: list[int]) -> None:
     """Write a dual live context selecting *turn_ids* into *store*."""
-    from slife2.libs.live_context.kinds.dual_granularity.runtime import DualLiveState
-    from slife2.libs.live_context.registry import kind_runtime
+    from slife.libs.live_context.kinds.dual_granularity.runtime import DualLiveState
+    from slife.libs.live_context.registry import kind_runtime
 
     runtime = kind_runtime(DUAL_GRANULARITY)
     store.set_context(
@@ -349,7 +349,7 @@ async def test_the_model_tools_name_no_agent() -> None:
     An `agent` argument would make "read my history" into "read anybody's", with
     nothing between the model and somebody else's turns but a sentence it was
     told to obey.  The identity reaches the server on the call instead
-    (`slife2.libs.plugin.audience`), so there is no argument to get wrong — and this is the
+    (`slife.libs.plugin.audience`), so there is no argument to get wrong — and this is the
     check that none comes back.
     """
 
@@ -380,7 +380,7 @@ async def test_none_of_the_harness_tools_is_the_models() -> None:
         listed = {tool.name: tool for tool in await client.list_tools()}
 
     for name in ("turn_list", "turn_search", "turn_summarize", "turn_read"):
-        assert listed[name].meta.get("slife2/audience") == "assistant"
+        assert listed[name].meta.get("slife/audience") == "assistant"
     for name in (
         "remember",
         "restore",
@@ -388,7 +388,7 @@ async def test_none_of_the_harness_tools_is_the_models() -> None:
         "__context_rebuild_helper",
         "__context_compact_helper",
     ):
-        assert "slife2/audience" not in (listed[name].meta or {})
+        assert "slife/audience" not in (listed[name].meta or {})
 
 
 @pytest.mark.asyncio
@@ -437,11 +437,11 @@ async def test_a_call_that_says_nobody_is_refused() -> None:
 
     **And the sentence is the house one**, with this plugin's own tail — a call
     that named nobody, on a process that serves every agent, is the situation
-    `slife2.libs.plugin.audience.UNADDRESSED` is one sentence with two holes for.
+    `slife.libs.plugin.audience.UNADDRESSED` is one sentence with two holes for.
     What is this server's is the *why*: the road that always carries an identity
     is the hub, so a reader who is told that knows where to look.
     """
-    from slife2.libs.plugin.audience import UNADDRESSED
+    from slife.libs.plugin.audience import UNADDRESSED
 
     async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
         with pytest.raises(ToolError) as caught:
@@ -3345,7 +3345,7 @@ async def test_an_old_schema_is_refused_where_it_is_used() -> None:
 async def test_a_start_does_not_read_another_homes_config(tmp_path) -> None:
     """Starting a daemon opens its own configuration, and no home but its own.
 
-    A recorded home from another build may have a `slife2.yaml` this build
+    A recorded home from another build may have a `slife.yaml` this build
     refuses; that is its business until a call is made for it.  The call is
     where the refusal belongs, and it names the file.
 
@@ -3375,7 +3375,7 @@ async def test_a_start_does_not_read_another_homes_config(tmp_path) -> None:
                 meta=conversation_meta("jack", home=str(old)),
             )
 
-    assert str(old / "slife2.yaml") in str(refused.value)
+    assert str(old / "slife.yaml") in str(refused.value)
 
 
 def test_a_footnote_does_not_trim_the_message_it_is_added_to() -> None:
@@ -3387,7 +3387,7 @@ def test_a_footnote_does_not_trim_the_message_it_is_added_to() -> None:
     back by the model with that whitespace gone.  The row in the transcript and
     the message in the request were not the same message.
     """
-    from slife2.libs.turn.context import with_note
+    from slife.libs.turn.context import with_note
 
     assert with_note("    indented\nsecond line", "[TURN:{}]").startswith(
         "    indented"
@@ -3405,7 +3405,7 @@ def test_the_turn_prompt_is_the_status_bar_figure_and_the_clock() -> None:
     same function `StatusBar` calls, so the marker cannot round differently from
     the bar it mirrors.
     """
-    from slife2.libs.turn.context import (
+    from slife.libs.turn.context import (
         TURN_PROMPT_PREFIX,
         context_usage,
         turn_prompt_note,
@@ -3449,7 +3449,7 @@ def test_the_turn_prompt_lead_is_one_builder_for_the_clock_and_the_plan() -> Non
     a rebuild can change the list before this turn's first call — the number
     the turn runs on is `_context_rebuild`'s report.
     """
-    from slife2.libs.turn.context import TURN_PROMPT_PREFIX, turn_prompt_lead
+    from slife.libs.turn.context import TURN_PROMPT_PREFIX, turn_prompt_lead
 
     note = turn_prompt_lead()
     assert note.startswith(TURN_PROMPT_PREFIX)
@@ -3472,7 +3472,7 @@ def test_a_turn_prompt_does_not_trim_the_message_it_is_added_to() -> None:
     opened with an indented block survives the round trip.  The pair is what
     keeps the marker out of the row without altering the words it rode in on.
     """
-    from slife2.libs.turn.context import with_lead, without_lead
+    from slife.libs.turn.context import with_lead, without_lead
 
     note = '[TURN-PROMPT:{"now":"2026-10-27T20:40:34+08:00"}]'
     content = "    indented\nsecond line"
@@ -3515,7 +3515,7 @@ def test_a_keep_list_of_stringly_ids_is_coerced_rather_than_refused() -> None:
     `recall` beside the keep-list was ignored in silence.  What an id is, is
     `normalise_ids`'s to decide, and the two now read as one rule.
     """
-    from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+    from slife.libs.live_context.kinds.dual_granularity.decisions import (
         Decision,
         parse_with_reason,
     )
@@ -3557,7 +3557,7 @@ def test_a_recall_carries_sentences_as_separate_questions() -> None:
     six-word sentence asked for exactly matches nothing.  Blank sentences are
     nothing asked, and a value that is not a list of strings is a reply the
     build does not obey."""
-    from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+    from slife.libs.live_context.kinds.dual_granularity.decisions import (
         Decision,
         parse_with_reason,
     )
@@ -3595,7 +3595,7 @@ def test_a_refusal_names_the_field_a_repair_has_to_fix() -> None:
     the field is and what shape it takes — "unparsed" would be a repair with
     nothing to act on.
     """
-    from slife2.libs.live_context.kinds.dual_granularity.decisions import (
+    from slife.libs.live_context.kinds.dual_granularity.decisions import (
         parse_with_reason,
     )
 
@@ -3762,7 +3762,7 @@ async def test_a_model_answer_carrying_nothing_is_refused_not_read_as_empty() ->
     nothing": it logged `recall_decision_unparsed` and kept the
     context, and so did every rebuild for the rest of the session — pointing
     whoever read the log at the model's output rather than at the transport.
-    `slife2.clients.model` raises for this on the loop's own hop, and this is
+    `slife.clients.model` raises for this on the loop's own hop, and this is
     the same check with the same sentence.
     """
     config = default_config()

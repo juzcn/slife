@@ -1,4 +1,4 @@
-"""`slife2-restapi-tools`' five tools: the model editing `rest-api:`.
+"""`slife-restapi-tools`' five tools: the model editing `rest-api:`.
 
 The same set as the MCP family, applied to the other section.  What these tests
 are about is the part that is *not* the same: an API is written as a spec and a
@@ -18,9 +18,9 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 
-from slife2.libs.host.config import load
-from slife2.libs.host.configfile import read_section
-from slife2.plugins.restapi.server import build_server
+from slife.libs.host.config import load
+from slife.libs.host.configfile import read_section
+from slife.plugins.restapi.server import build_server
 from tests.fakes import answering, config_file
 
 pytestmark = pytest.mark.unit
@@ -87,7 +87,7 @@ async def ask(client: Client, tool: str, **arguments: Any) -> dict[str, Any]:
 
 
 def section(isolated_runtime: Path) -> dict[str, Any]:
-    return read_section("rest-api", path=isolated_runtime / "slife2.yaml")
+    return read_section("rest-api", path=isolated_runtime / "slife.yaml")
 
 
 def rest_config(
@@ -236,13 +236,13 @@ async def test_a_credential_that_resolves_is_not_reported(
     `unresolved: ""` on every answer would be a field a model learns to skip —
     the same reason `readiness` is silent for a skill that declares nothing.
     """
-    monkeypatch.setenv("SLIFE2_TEST_KEY", "a-real-value")
+    monkeypatch.setenv("SLIFE_TEST_KEY", "a-real-value")
     async with Client(family(isolated_runtime)) as client:
         answer = await ask(
             client,
             "rest_api_set",
             name="github",
-            config=rest_config(api_key="SLIFE2_TEST_KEY"),
+            config=rest_config(api_key="SLIFE_TEST_KEY"),
         )
 
     assert "unresolved" not in answer
@@ -277,11 +277,11 @@ async def test_a_url_that_is_not_http_is_refused_before_anything_is_fetched(
     """**The proxy child fetches the spec, so this URL is a request it makes.**
 
     The check has a reason: a `file://` URL or a scheme-less string handed to
-    `spec` is a way to make a slife2 process read something nobody pointed it
+    `spec` is a way to make a slife process read something nobody pointed it
     at — and the child does the reading, in a process nobody is watching.
     """
     write_config(isolated_runtime)
-    before = (isolated_runtime / "slife2.yaml").read_text(encoding="utf-8")
+    before = (isolated_runtime / "slife.yaml").read_text(encoding="utf-8")
 
     async with Client(family(isolated_runtime)) as client:
         with pytest.raises(ToolError) as local:
@@ -302,7 +302,7 @@ async def test_a_url_that_is_not_http_is_refused_before_anything_is_fetched(
             )
 
     assert "must be an http(s) URL" in str(local.value)
-    assert (isolated_runtime / "slife2.yaml").read_text(encoding="utf-8") == before
+    assert (isolated_runtime / "slife.yaml").read_text(encoding="utf-8") == before
     assert "sneaky" not in section(isolated_runtime)
 
 
@@ -336,7 +336,7 @@ async def test_a_private_address_is_not_refused(isolated_runtime) -> None:
 async def test_a_name_under_tools_is_refused_by_the_writer(isolated_runtime) -> None:
     """**The cross-section collision, caught by the loader and rolled back.**
 
-    Both sections become `{name}__{tool}` in one tool list, so `slife2.libs.host.config`
+    Both sections become `{name}__{tool}` in one tool list, so `slife.libs.host.config`
     refuses a name in both — and it is the only place both are known.  What
     matters here is that the refusal reaches the caller *and* leaves the file
     alone: the write is validated before it counts.
@@ -350,7 +350,7 @@ mcp:
 """
     )
     write_config(isolated_runtime, text)
-    before = (isolated_runtime / "slife2.yaml").read_text(encoding="utf-8")
+    before = (isolated_runtime / "slife.yaml").read_text(encoding="utf-8")
 
     async with Client(family(isolated_runtime, text)) as client:
         with pytest.raises(ToolError) as raised:
@@ -363,7 +363,7 @@ mcp:
             )
 
     assert "already configured under `mcp:`" in str(raised.value)
-    assert (isolated_runtime / "slife2.yaml").read_text(encoding="utf-8") == before
+    assert (isolated_runtime / "slife.yaml").read_text(encoding="utf-8") == before
 
 
 # --- reading one --------------------------------------------------------------
@@ -563,7 +563,7 @@ async def test_both_entry_tools_describe_a_live_api_the_same_way(
     `rest_api_set` and `rest_api_set_enabled` reach a live API by different
     routes, and a model that got two accounts of the same connection would be
     reading two vocabularies for one mechanism — which is the failure
-    `slife2.libs.plugin.family.FamilyWords` exists to make impossible, and which had
+    `slife.libs.plugin.family.FamilyWords` exists to make impossible, and which had
     happened anyway: the `set` answer was written out by hand with `connected`,
     `tool(s)` and `` `set_enabled` `` hardcoded into it, so this family
     described an API as *connected* with two *tools* and pointed at a tool that

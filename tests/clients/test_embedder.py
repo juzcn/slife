@@ -25,9 +25,9 @@ from fastmcp import FastMCP
 from mcp import ConnectionClosedError, MCPError
 from mcp.types import CONNECTION_CLOSED, INTERNAL_ERROR
 
-from slife2.clients.embedder import EmbedderConnection, RemoteEmbedder
-from slife2.libs.host.config import EMBEDDINGS_SERVER_NAME
-from slife2.libs.plugin.protocol import house_server
+from slife.clients.embedder import EmbedderConnection, RemoteEmbedder
+from slife.libs.host.config import EMBEDDINGS_SERVER_NAME
+from slife.libs.plugin.protocol import house_server
 
 pytestmark = pytest.mark.unit
 
@@ -391,7 +391,7 @@ async def test_a_read_error_on_the_wire_is_recovered_over_http(
 
     # The dial is this test's subject, so the suite's refusal is lifted for the
     # module that makes it (tests/conftest.py::real_dialer).
-    real_dialer("slife2.clients.embedder")
+    real_dialer("slife.clients.embedder")
 
     real = shttp.stream_within_origin
     armed = {"on": False}

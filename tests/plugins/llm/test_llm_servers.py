@@ -50,12 +50,12 @@ from openai.types.responses import (
     ResponseTextDoneEvent,
 )
 
-from slife2.libs.host.config import Config, ModelSettings, ProviderSettings
-from slife2.libs.model.base import Chunk, Finish, Streamer, ToolCallDelta
-from slife2.libs.model.wire import decode_chunk
-from slife2.libs.turn.messages import Message, ToolCall, ToolSpec, Usage
-from slife2.plugins.llm import openai_server
-from slife2.plugins.llm.anthropic_server import (
+from slife.libs.host.config import Config, ModelSettings, ProviderSettings
+from slife.libs.model.base import Chunk, Finish, Streamer, ToolCallDelta
+from slife.libs.model.wire import decode_chunk
+from slife.libs.turn.messages import Message, ToolCall, ToolSpec, Usage
+from slife.plugins.llm import openai_server
+from slife.plugins.llm.anthropic_server import (
     DEFAULT_MAX_TOKENS,
     ThinkingBlocks,
     as_delta,
@@ -64,31 +64,31 @@ from slife2.plugins.llm.anthropic_server import (
     to_anthropic_messages,
     to_anthropic_tools,
 )
-from slife2.plugins.llm.anthropic_server import (
+from slife.plugins.llm.anthropic_server import (
     build_request as anthropic_build_request,
 )
-from slife2.plugins.llm.anthropic_server import translate as anthropic_translate
-from slife2.plugins.llm.openai_responses_server import (
+from slife.plugins.llm.anthropic_server import translate as anthropic_translate
+from slife.plugins.llm.openai_responses_server import (
     _plain,
     to_responses_input,
     to_responses_tools,
 )
-from slife2.plugins.llm.openai_responses_server import (
+from slife.plugins.llm.openai_responses_server import (
     build_request as responses_build_request,
 )
-from slife2.plugins.llm.openai_responses_server import (
+from slife.plugins.llm.openai_responses_server import (
     translate as responses_translate,
 )
-from slife2.plugins.llm.openai_server import (
+from slife.plugins.llm.openai_server import (
     build_request as openai_build_request,
 )
-from slife2.plugins.llm.openai_server import (
+from slife.plugins.llm.openai_server import (
     to_provider_messages as openai_provider_messages,
 )
-from slife2.plugins.llm.openai_server import (
+from slife.plugins.llm.openai_server import (
     translate as openai_translate,
 )
-from slife2.plugins.llm.server_common import (
+from slife.plugins.llm.server_common import (
     ToolCallAccumulator,
     build_llm_server,
     honor_strict,
@@ -107,7 +107,7 @@ pytestmark = pytest.mark.unit
 def _home_context(tmp_path) -> None:
     """Give every test's home the `context.yaml` a shipped home has.
 
-    These modules build `slife2.yaml` files by hand in `tmp_path`; a home
+    These modules build `slife.yaml` files by hand in `tmp_path`; a home
     without `context.yaml` is refused at load, and a test about something else
     is not meant to be a test about that refusal.
     """
@@ -450,7 +450,7 @@ def test_anthropic_usage_is_split_across_two_events_without_double_counting() ->
     assert usage_chunk.usage is not None
     assert usage_chunk.usage.prompt_tokens == 0
     assert usage_chunk.usage.completion_tokens == 22
-    # Said the way every backend says it — `slife2.plugins.llm.openai_responses_server`
+    # Said the way every backend says it — `slife.plugins.llm.openai_responses_server`
     # normalises too, and `TurnResult.stop_reason` is read by the status line
     # and by `send_message`'s result, where two backends telling one story
     # different words is a caller branching on the backend it chose.
@@ -1465,7 +1465,7 @@ def test_responses_a_system_turn_names_the_part_it_cannot_carry(
     alternative is an attachment that vanishes with nothing anywhere saying so,
     which is the failure the part converter refuses one function up."""
     caplog.set_level(
-        logging.WARNING, logger="slife2.plugins.llm.openai_responses_server"
+        logging.WARNING, logger="slife.plugins.llm.openai_responses_server"
     )
     instructions, _ = to_responses_input(
         [
@@ -1997,7 +1997,7 @@ async def test_a_resolved_credential_is_masked_from_the_result() -> None:
     The result is the tool output and is what the turn stores; the progress
     stream is display only and keeps its chunk boundaries.
     """
-    from slife2.libs.host import secrets
+    from slife.libs.host import secrets
 
     secrets.reset()
     secrets.register("sk-live-123456")
@@ -2072,7 +2072,7 @@ async def test_a_connection_failure_carries_its_transport_cause(caplog) -> None:
     error.__cause__ = cause
     server = build_llm_server(name="t", streamer=failing(error))
 
-    with caplog.at_level(logging.WARNING, logger="slife2.plugins.llm.server_common"):
+    with caplog.at_level(logging.WARNING, logger="slife.plugins.llm.server_common"):
         with pytest.raises(ToolError) as raised:
             await call_stream_chat(
                 server,
@@ -2101,7 +2101,7 @@ async def test_a_connect_timeout_names_what_never_left_the_machine(caplog) -> No
     error.__cause__ = cause
     server = build_llm_server(name="t", streamer=failing(error))
 
-    with caplog.at_level(logging.WARNING, logger="slife2.plugins.llm.server_common"):
+    with caplog.at_level(logging.WARNING, logger="slife.plugins.llm.server_common"):
         with pytest.raises(ToolError) as raised:
             await call_stream_chat(
                 server,
@@ -2133,7 +2133,7 @@ async def test_a_4xx_answer_is_named_as_the_provider_refusing_the_request() -> N
     from anthropic import BadRequestError
     from fastmcp.exceptions import ToolError
 
-    from slife2.libs.plugin.vocabulary import PROVIDER_REFUSED, provider_refused
+    from slife.libs.plugin.vocabulary import PROVIDER_REFUSED, provider_refused
 
     response = httpx2.Response(400, request=_post_request())
     error = BadRequestError("event:error", response=response, body=None)
@@ -2166,7 +2166,7 @@ async def test_a_retryable_status_is_not_marked_as_a_refusal(status: int) -> Non
     from fastmcp.exceptions import ToolError
     from openai import APIStatusError
 
-    from slife2.libs.plugin.vocabulary import PROVIDER_REFUSED, provider_refused
+    from slife.libs.plugin.vocabulary import PROVIDER_REFUSED, provider_refused
 
     response = httpx2.Response(status, request=_post_request())
     error = APIStatusError(
@@ -2273,7 +2273,7 @@ async def test_stream_chat_reassembles_a_fragmented_tool_call() -> None:
 
 @pytest.mark.asyncio
 async def test_stream_chat_accumulates_usage_across_chunks() -> None:
-    from slife2.libs.turn.messages import Usage
+    from slife.libs.turn.messages import Usage
 
     server = build_llm_server(
         name="t",
@@ -3505,7 +3505,7 @@ def _config(base_url: str) -> Config:
 
 def _pool(monkeypatch, built: list[_FakeSDKClient], current: list[Config]):
     """A `LiveProviders` whose config read is `current`, and the clients it built."""
-    from slife2.plugins.llm import server_common
+    from slife.plugins.llm import server_common
 
     def make_client(_provider: Any, _key: str) -> Any:
         built.append(_FakeSDKClient())
@@ -3635,7 +3635,7 @@ async def test_closing_a_stream_closes_the_sdk_response_and_releases_the_pool(
     `finally`; and a lease still held would keep a retired pool from closing
     its clients for ever.
     """
-    from slife2.plugins.llm import server_common
+    from slife.plugins.llm import server_common
 
     built: list[_FakeSDKClient] = []
     current = [_config("https://first.test/v1")]
@@ -3715,8 +3715,8 @@ embeddings:
 
 
 def _point_at(tmp_path, monkeypatch) -> None:
-    (tmp_path / "slife2.yaml").write_text(ONLY_OPENAI, encoding="utf-8")
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(tmp_path))
+    (tmp_path / "slife.yaml").write_text(ONLY_OPENAI, encoding="utf-8")
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(tmp_path))
 
 
 def test_a_protocol_no_provider_uses_stops_with_an_answer(
@@ -3729,12 +3729,12 @@ def test_a_protocol_no_provider_uses_stops_with_an_answer(
     while it was duplicated, which is the other reason to have one copy.
     """
     _point_at(tmp_path, monkeypatch)
-    from slife2.plugins.llm import anthropic_server
+    from slife.plugins.llm import anthropic_server
 
     assert anthropic_server.main([]) == 2
     # **On stderr, and that is the half worth asserting**: a start-up refusal is
     # a sentence about a process that did not start, and stdout in this system is
-    # reserved (see `slife2.libs.plugin.protocol.configure_logging`).
+    # reserved (see `slife.libs.plugin.protocol.configure_logging`).
     assert "no anthropic-messages provider" in capsys.readouterr().err
 
 
@@ -3746,12 +3746,12 @@ def test_the_matching_protocol_serves_every_provider_of_it(
 
     `serve` is replaced rather than run, because the real one blocks on a
     socket — what is being asserted is what reaches it.  **The seam is
-    `slife2.libs.plugin.protocol.serve`**, which is where every server in this
+    `slife.libs.plugin.protocol.serve`**, which is where every server in this
     system is started from: `server_common` used to be its own copy of that
     call, and a test that patched the copy proved something about the copy.
     """
-    from slife2.libs.plugin import protocol
-    from slife2.plugins.llm import openai_server
+    from slife.libs.plugin import protocol
+    from slife.plugins.llm import openai_server
 
     _point_at(tmp_path, monkeypatch)
     served: list[Any] = []
@@ -3790,7 +3790,7 @@ def test_responses_stops_with_an_answer_when_its_config_has_none(
     """The third backend takes the same branch as the other two, because it
     takes the same `main` — which is the point of there being one."""
     _point_at(tmp_path, monkeypatch)
-    from slife2.plugins.llm import openai_responses_server
+    from slife.plugins.llm import openai_responses_server
 
     assert openai_responses_server.main([]) == 2
     assert "no openai-responses provider" in capsys.readouterr().err
@@ -3803,11 +3803,11 @@ def test_responses_is_served_on_its_own_port(tmp_path, monkeypatch) -> None:
     catches: both are "openai", and both would be reachable at :24001 if the
     registry keyed them by anything but the protocol.
     """
-    from slife2.libs.plugin import protocol
-    from slife2.plugins.llm import openai_responses_server
+    from slife.libs.plugin import protocol
+    from slife.plugins.llm import openai_responses_server
 
-    (tmp_path / "slife2.yaml").write_text(ONLY_RESPONSES, encoding="utf-8")
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(tmp_path))
+    (tmp_path / "slife.yaml").write_text(ONLY_RESPONSES, encoding="utf-8")
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(tmp_path))
     served: list[Any] = []
     monkeypatch.setattr(protocol, "serve", lambda *a, **k: served.append(a))
 

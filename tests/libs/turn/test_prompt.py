@@ -14,15 +14,15 @@ from pathlib import Path
 
 import pytest
 
-from slife2.libs.host.config import (
+from slife.libs.host.config import (
     ConfigError,
     OrganizationSettings,
     PostSettings,
     ProfileSettings,
     default_config,
 )
-from slife2.libs.host.subagents import SubagentSpec
-from slife2.libs.turn.prompt import (
+from slife.libs.host.subagents import SubagentSpec
+from slife.libs.turn.prompt import (
     opening_messages,
     render_instruction,
     render_system_prompt,
@@ -135,7 +135,7 @@ def test_without_a_post_the_prompt_has_no_charter(isolated_runtime: Path) -> Non
 
 def _org_config(agent: str, description: str):
     """A home whose agent took the post `release` in profile `acme`."""
-    from slife2.libs.host.runtime import AgentClaim, write_claim
+    from slife.libs.host.runtime import AgentClaim, write_claim
 
     write_claim(AgentClaim.now(agent, post="release", post_profile="acme"))
     return replace(
@@ -165,7 +165,7 @@ def test_the_prompt_carries_the_organizations_staffing(isolated_runtime: Path) -
     A leader has to know whether every post has somebody on duty before it can
     distribute work; the sentence names the holders and what is still waiting.
     """
-    from slife2.libs.host import organization_doc
+    from slife.libs.host import organization_doc
 
     live = _org_config("jack", "the release post")
     organization_doc.write_roster(

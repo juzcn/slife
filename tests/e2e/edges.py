@@ -12,8 +12,8 @@ the narrowest one the real stack can be driven against:
 * :class:`MqttBroker` is a broker on a TCP port, speaking enough MQTT 5 for the
   mesh.  The alternative was requiring `mosquitto` to be installed on every CI
   runner — a native package on three operating systems — for a test whose
-  subject is slife2's traffic, not the broker's.
-* :class:`Window` is the terminal: it attaches to `slife2-tui` the way the app
+  subject is slife's traffic, not the broker's.
+* :class:`Window` is the terminal: it attaches to `slife-tui` the way the app
   does, and runs every hand-over as a turn in the conversation it is showing.
 
 :class:`Peer` is not a double: it is the SDK's own requester, in a thread so it
@@ -50,15 +50,15 @@ from urllib.parse import urlsplit
 from a2a_over_mqtt import TERMINAL_KINDS, MqttConfig, Requester, TopicSpace
 from fastmcp import Client
 
-from slife2.libs.plugin.vocabulary import Handover
-from slife2.tui.client import MCPAgentClient, MCPWindowClient, TurnReply
+from slife.libs.plugin.vocabulary import Handover
+from slife.tui.client import MCPAgentClient, MCPWindowClient, TurnReply
 
 
 def _thread_loop() -> asyncio.AbstractEventLoop:
     """An event loop for a thread that needs `add_reader`, on every platform.
 
     **Windows' Proactor loop does not implement `add_reader`**, and aiomqtt
-    drives paho through exactly that; `slife2.plugins.a2a.server` sets
+    drives paho through exactly that; `slife.plugins.a2a.server` sets
     `WindowsSelectorEventLoopPolicy` for the same reason at its own start.  A
     pytest worker's loop is the Proactor one and cannot be replaced under a
     running test, so anything in a thread here builds its own selector loop
@@ -622,7 +622,7 @@ class MqttBroker:
     of accident a test must not depend on.
 
     **No Local is honoured**, because the outbound client subscribes the event
-    topics its own publications land on.  slife2's handler also refuses an
+    topics its own publications land on.  slife's handler also refuses an
     event naming itself, but the broker's promise is the layer the design
     names, and a stub that skipped it would leave the receiver's guard as the
     only thing keeping one client from reading its own news.
@@ -918,7 +918,7 @@ class Window:
     """A terminal, as the stack sees one: it attaches, and runs what it is handed.
 
     **This is the window the design says the conversation belongs to**, and not
-    a second way to read one.  It holds `attach` open exactly as `slife2.tui.app`
+    a second way to read one.  It holds `attach` open exactly as `slife.tui.app`
     does, and each message another channel hands over is submitted to the agent
     server with the channel it came in on — so a WeChat message, a peer's task
     or an agent task's answer runs the same turn a person's typing would, and a

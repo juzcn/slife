@@ -1,4 +1,4 @@
-"""slife2-skills: reading a playbook, and declaring the folder.
+"""slife-skills: reading a playbook, and declaring the folder.
 
 The server is a plugin like any other, so what is worth testing is not that MCP
 works — `tests/plugins/mcp_tools/test_mcp_tools.py` does that for the shape —
@@ -21,11 +21,11 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
-from slife2.libs.host.config import default_config, load
-from slife2.libs.plugin.audience import for_the_model
-from slife2.libs.plugin.protocol import LIST_SOURCES
-from slife2.plugins.skills.playbooks import USE_TOOL
-from slife2.plugins.skills.server import (
+from slife.libs.host.config import default_config, load
+from slife.libs.plugin.audience import for_the_model
+from slife.libs.plugin.protocol import LIST_SOURCES
+from slife.plugins.skills.playbooks import USE_TOOL
+from slife.plugins.skills.server import (
     CATEGORY,
     CONFIG_KEY,
     SERVER_NAME,
@@ -73,7 +73,7 @@ def skill(
 
 
 def test_the_server_is_named_where_a_client_can_find_it() -> None:
-    assert SERVER_NAME == "slife2-skills"
+    assert SERVER_NAME == "slife-skills"
 
 
 @pytest.mark.asyncio
@@ -162,7 +162,7 @@ async def test_an_unreadable_skills_folder_is_an_answer(
     """**`use` promises `(text, ok)` for anything the folder can be.**  The
     server's switch lookup ran `find` before it and let the same `PermissionError`
     escape the tool, so the promise held one call too late."""
-    from slife2.plugins.skills import playbooks
+    from slife.plugins.skills import playbooks
 
     def unreadable(*_args: object, **_kwargs: object) -> object:
         raise PermissionError("the skills directory is not listable")
@@ -238,8 +238,8 @@ async def test_an_unknown_name_is_a_failure_the_model_can_see(
 ) -> None:
     """**A refusal is `ok` false, and raising is how a tool says so.**
 
-    `slife2.clients.gateway` splits a peer's refusal from a transport fault on exactly
-    that flag, and `slife2.plugins.toolhub.server` reads a raised `ToolError` as a value with
+    `slife.clients.gateway` splits a peer's refusal from a transport fault on exactly
+    that flag, and `slife.plugins.toolhub.server` reads a raised `ToolError` as a value with
     `ok` false — the tool panel renders `ok` false as a failed call, which is
     what a refusal is.  `skill_set` and `skill_remove` now answer the same way:
     they used to return a `[refused]` sentence, which arrived with `ok` true and
@@ -276,7 +276,7 @@ async def test_the_two_names_read_one_entry_and_agree(
         "---\n\nThe body.\n",
         encoding="utf-8",
     )
-    path = isolated_runtime / "slife2.yaml"
+    path = isolated_runtime / "slife.yaml"
     path.write_text(
         REQUIRED + "skills:\n"
         "  the-name:\n"
@@ -305,7 +305,7 @@ async def test_a_declared_key_is_read_here_and_reported_before_the_model_acts(
     through the same chain as a provider key.  What the model is owed is the
     *difference* — told before it acts on instructions that would fail, rather
     than finding out when the commands fail.  The key is held by this process
-    for the same reason `slife2-mcp-tools` holds a tool server's: one process
+    for the same reason `slife-mcp-tools` holds a tool server's: one process
     knows the answer, and nothing about a declared key needs an address or a
     protocol.
     """
@@ -319,7 +319,7 @@ async def test_a_declared_key_is_read_here_and_reported_before_the_model_acts(
         "---\n\nRun it.\n",
         encoding="utf-8",
     )
-    path = isolated_runtime / "slife2.yaml"
+    path = isolated_runtime / "slife.yaml"
     path.write_text(
         REQUIRED + "skills:\n  one:\n    env: {BAIDU_API_KEY: secret}\n",
         encoding="utf-8",
@@ -404,7 +404,7 @@ async def test_a_failure_in_readiness_is_not_turned_into_a_note_line(
     def explode(*args: object, **kwargs: object) -> str:
         raise OSError("nobody expected this")
 
-    monkeypatch.setattr("slife2.plugins.skills.server.skills.readiness", explode)
+    monkeypatch.setattr("slife.plugins.skills.server.skills.readiness", explode)
 
     async with Client(build_server(default_config())) as client:
         with pytest.raises(ToolError) as raised:
@@ -417,7 +417,7 @@ def test_the_source_is_not_the_servers_own_name(isolated_runtime: Path) -> None:
     """The rows are filed under the *family*, and the server under its key.
 
     A source's verdict is written across every row it owns
-    (`slife2.libs.store.catalogue.ToolStore.set_source_state`), so a source holding both this
+    (`slife.libs.store.catalogue.ToolStore.set_source_state`), so a source holding both this
     server's tool and its documents would mark every playbook broken whenever
     the connection faltered — and these rows have no connection whose state a
     verdict could come from.

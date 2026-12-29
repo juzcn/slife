@@ -1,5 +1,5 @@
 [project]
-name = "slife2"
+name = "slife"
 version = "0.9.1"
 description = "Terminal-based AI agent"
 readme = "README.md"
@@ -50,7 +50,7 @@ dependencies = [
     # a payload still arriving no longer trips the keepalive.  Both apply to
     # the mesh's long-lived connections.
     "paho-mqtt>=2.2.0",
-    # The vocabulary ships in slife2/libs/turn/tiktoken_cache; a failure to
+    # The vocabulary ships in slife/libs/turn/tiktoken_cache; a failure to
     # read it degrades to the script measure.
     "tiktoken>=0.14.0",
     "griffelib>=2.0.0",
@@ -72,39 +72,39 @@ classifiers = [
     "Topic :: Terminals",
 ]
 
-# One script per plugin process; each speaks MCP, and only `slife2` is a client.
+# One script per plugin process; each speaks MCP, and only `slife` is a client.
 [project.scripts]
-slife2 = "slife2:main"
-slife2-agent = "slife2.plugins.agent.server:main"
-slife2-agent-task = "slife2.plugins.agent_task.server:main"
-slife2-schedule = "slife2.plugins.schedule.server:main"
-slife2-a2a = "slife2.plugins.a2a.server:main"
-slife2-context = "slife2.plugins.context.server:main"
-slife2-skills = "slife2.plugins.skills.server:main"
-slife2-cli = "slife2.plugins.cli.server:main"
-slife2-jobs = "slife2.plugins.jobs.server:main"
-slife2-mcp-tools = "slife2.plugins.mcp_tools.server:main"
-slife2-restapi-tools = "slife2.plugins.restapi.server:main"
-slife2-toolhub = "slife2.plugins.toolhub.server:main"
-slife2-a2ui = "slife2.plugins.a2ui.server:main"
-slife2-wechat = "slife2.plugins.wechat.server:main"
-slife2-cabinet = "slife2.plugins.cabinet.server:main"
-slife2-media = "slife2.plugins.media.server:main"
-slife2-file-tunnel = "slife2.plugins.file_tunnel.server:main"
-slife2-tui = "slife2.plugins.tui.server:main"
-slife2-llm-openai = "slife2.plugins.llm.openai_server:main"
-slife2-llm-anthropic = "slife2.plugins.llm.anthropic_server:main"
-slife2-llm-openai-responses = "slife2.plugins.llm.openai_responses_server:main"
-slife2-llm-embeddings = "slife2.plugins.llm.embeddings_server:main"
+slife = "slife:main"
+slife-agent = "slife.plugins.agent.server:main"
+slife-agent-task = "slife.plugins.agent_task.server:main"
+slife-schedule = "slife.plugins.schedule.server:main"
+slife-a2a = "slife.plugins.a2a.server:main"
+slife-context = "slife.plugins.context.server:main"
+slife-skills = "slife.plugins.skills.server:main"
+slife-cli = "slife.plugins.cli.server:main"
+slife-jobs = "slife.plugins.jobs.server:main"
+slife-mcp-tools = "slife.plugins.mcp_tools.server:main"
+slife-restapi-tools = "slife.plugins.restapi.server:main"
+slife-toolhub = "slife.plugins.toolhub.server:main"
+slife-a2ui = "slife.plugins.a2ui.server:main"
+slife-wechat = "slife.plugins.wechat.server:main"
+slife-cabinet = "slife.plugins.cabinet.server:main"
+slife-media = "slife.plugins.media.server:main"
+slife-file-tunnel = "slife.plugins.file_tunnel.server:main"
+slife-tui = "slife.plugins.tui.server:main"
+slife-llm-openai = "slife.plugins.llm.openai_server:main"
+slife-llm-anthropic = "slife.plugins.llm.anthropic_server:main"
+slife-llm-openai-responses = "slife.plugins.llm.openai_responses_server:main"
+slife-llm-embeddings = "slife.plugins.llm.embeddings_server:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["slife2"]
+packages = ["slife"]
 
 # The package and what an installed home is seeded from — a distribution
 # without skills/, jobs/ or the two home documents could not complete a setup.
 [tool.hatch.build.targets.sdist]
 include = [
-    "/slife2",
+    "/slife",
     "/scripts",
     "/skills",
     "/jobs",
@@ -113,7 +113,7 @@ include = [
     "/SDD.md",
     "/LICENSE",
     "/pyproject.toml",
-    "/slife2.yaml",
+    "/slife.yaml",
     "/context.yaml",
     "/machine.yaml",
     "/AGENTS.md",
@@ -175,10 +175,10 @@ ignore = ["E501"]
 [tool.pyright]
 pythonVersion = "3.13"
 typeCheckingMode = "standard"
-include = ["slife2"]
+include = ["slife"]
 # tests/ use deliberate doubles.  jobs/ is not project source, but the authoring
 # skill runs `pyright <job file>` explicitly, so the path must analyse; CI runs
-# this config with no file argument and stays on `slife2`.
+# this config with no file argument and stays on `slife`.
 exclude = ["**/__pycache__/**", "**/.venv/**", ".venv/**", "tests/**", "**/node_modules", "**/.*"]
 reportMissingImports = true
 reportMissingTypeStubs = false

@@ -2,7 +2,7 @@
 
 One file for `_timeout`, `_async` and `_approve`, because they are one
 mechanism: three names the loop reads off every call and strips before dispatch
-(`slife2.libs.turn.tools`), and the behaviours they select — who enforces a deadline, where
+(`slife.libs.turn.tools`), and the behaviours they select — who enforces a deadline, where
 a result goes, who is asked before a call runs.
 
 The assertions are the mechanism's own rules: garbage `_timeout` must not kill a
@@ -20,8 +20,8 @@ from typing import Any
 import pytest
 from fakes import FakeBackend, ListObserver, ScriptedTurn, text_turn
 
-import slife2.libs.harness.async_tasks as async_tasks
-from slife2.libs.harness.async_tasks import (
+import slife.libs.harness.async_tasks as async_tasks
+from slife.libs.harness.async_tasks import (
     CANCELLED,
     CHECK_ASYNC,
     FINISHED,
@@ -32,10 +32,10 @@ from slife2.libs.harness.async_tasks import (
     check_async,
     marker,
 )
-from slife2.libs.turn.events import ToolCallFinished, ToolCallStarted
-from slife2.libs.turn.loop import DENIED, AgentLoop
-from slife2.libs.turn.messages import Message, StreamChatResult, ToolCall, ToolSpec
-from slife2.libs.turn.tools import (
+from slife.libs.turn.events import ToolCallFinished, ToolCallStarted
+from slife.libs.turn.loop import DENIED, AgentLoop
+from slife.libs.turn.messages import Message, StreamChatResult, ToolCall, ToolSpec
+from slife.libs.turn.tools import (
     APPROVE_PARAM,
     META_PROPERTIES,
     META_PROPERTIES_ORG,
@@ -62,7 +62,7 @@ def a_tool(name: str, run, **properties: Any) -> Tool:
     """One tool, with whatever `properties` its schema should declare.
 
     A `timeout` property is what makes a tool "native" to the loop
-    (`slife2.libs.turn.tools.declares_timeout`), so the tests that care say so here rather
+    (`slife.libs.turn.tools.declares_timeout`), so the tests that care say so here rather
     than in a second helper.
     """
     parameters: dict[str, Any] = {"type": "object"}
@@ -116,7 +116,7 @@ def marker_fields(text: str) -> dict[str, Any]:
 def empty_registry():
     """A process-wide registry, emptied around every test.
 
-    `slife2.libs.harness.async_tasks` is the process's — that is the design — so a test that
+    `slife.libs.harness.async_tasks` is the process's — that is the design — so a test that
     leaves a task behind would be a task the next test can see under an id it
     never made.
     """
@@ -350,7 +350,7 @@ async def test_a_background_result_is_handed_back_to_the_conversation() -> None:
 
     assert delivered, "the result was never handed back"
     # Which call it answers rides the channel as well as the marker, so the
-    # bubble a person sees names the tool (`slife2.libs.harness.async_tasks.channel_for`).
+    # bubble a person sees names the tool (`slife.libs.harness.async_tasks.channel_for`).
     assert channels == [channel_for("slow")]
     fields = marker_fields(delivered[0])
     assert fields["status"] == FINISHED
@@ -584,7 +584,7 @@ async def test_a_background_timeout_says_which_call_and_which_bound() -> None:
     """The foreground's sentence, on the road that used to say nothing.
 
     `_background` wrapped its call in `asyncio.wait_for`, whose `TimeoutError`
-    carries no message — and `slife2.libs.harness.async_tasks._runner` renders
+    carries no message — and `slife.libs.harness.async_tasks._runner` renders
     whatever escapes a task as `Error: {type}: {exc}`, so the conversation read
     literally `Error: TimeoutError: `: no tool, no bound, and nothing the model
     could act on.  A bound that fired is news it acts on, and the sentence that
@@ -947,7 +947,7 @@ def test_the_two_tools_keep_the_names_the_prompt_uses() -> None:
     """One spelling per tool, and the prompt's own sentence uses the same one.
 
     The tools themselves are declared by the agent server and catalogued like
-    every other model tool (`slife2.plugins.agent.server`); what this holds is
+    every other model tool (`slife.plugins.agent.server`); what this holds is
     the name the model is taught and the name the tool answers to.
     """
     assert CHECK_ASYNC == "check_async"

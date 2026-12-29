@@ -18,9 +18,9 @@ from pathlib import Path
 
 import pytest
 
-from slife2.libs.plugin.protocol import UnreadableAnswer
-from slife2.libs.turn.messages import ToolCall, ToolSpec
-from slife2.libs.turn.tools import (
+from slife.libs.plugin.protocol import UnreadableAnswer
+from slife.libs.turn.messages import ToolCall, ToolSpec
+from slife.libs.turn.tools import (
     CATALOGUE_MISSING,
     CATALOGUE_PRESENT,
     CATALOGUE_STARTING,
@@ -345,7 +345,7 @@ async def test_a_tool_that_knows_it_failed_is_rendered_bare() -> None:
     """`ToolFailed` is the one exception whose class name adds nothing.
 
     A hub-backed tool has already been told why it failed, and that message is
-    the whole story — see `slife2.libs.turn.tools.ToolFailed`.
+    the whole story — see `slife.libs.turn.tools.ToolFailed`.
     """
     text, ok = await registry().execute(ToolCall(id="c1", name="reports"))
     assert (text, ok) == ("Error: the peer said no", False)

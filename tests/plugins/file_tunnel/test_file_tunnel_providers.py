@@ -26,9 +26,9 @@ from collections.abc import Sequence
 
 import pytest
 
-import slife2.helpers.timeouts as _T
-from slife2.plugins.file_tunnel import providers
-from slife2.plugins.file_tunnel.providers import (
+import slife.helpers.timeouts as _T
+from slife.plugins.file_tunnel import providers
+from slife.plugins.file_tunnel.providers import (
     CloudflareQuickTunnel,
     LocalhostRunTunnel,
     NgrokTunnel,
@@ -212,11 +212,11 @@ CF_METRICS = (
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
     """The providers write os.environ directly — undo that per test."""
-    monkeypatch.delenv("SLIFE2_FILE_TUNNEL_URL", raising=False)
+    monkeypatch.delenv("SLIFE_FILE_TUNNEL_URL", raising=False)
     yield
     import os
 
-    os.environ.pop("SLIFE2_FILE_TUNNEL_URL", None)
+    os.environ.pop("SLIFE_FILE_TUNNEL_URL", None)
 
 
 # --- the factory --------------------------------------------------------------
@@ -424,7 +424,7 @@ def test_the_url_travels_through_the_environment(monkeypatch) -> None:
     probe, which is why the answer is not "no"; `tunnel_status` said `idle` with
     an empty url for the same tunnel, and says `active` with it now.
     """
-    monkeypatch.setenv("SLIFE2_FILE_TUNNEL_URL", "https://shared.test")
+    monkeypatch.setenv("SLIFE_FILE_TUNNEL_URL", "https://shared.test")
     tunnel = NgrokTunnel()
     assert tunnel.is_active is True
     assert tunnel.public_url == "https://shared.test"
@@ -719,13 +719,13 @@ def test_a_rotated_hostname_is_swapped_in_place() -> None:
     """
     tunnel = LocalhostRunTunnel()
     tunnel._public_url = "https://old.lhr.life"
-    providers.os.environ["SLIFE2_FILE_TUNNEL_URL"] = "https://old.lhr.life"
+    providers.os.environ["SLIFE_FILE_TUNNEL_URL"] = "https://old.lhr.life"
     tunnel._proc = FakeProcess(LinesStdout([lhr_line("new.lhr.life")]))
 
     tunnel._read_output(tunnel._proc)
 
     assert tunnel.public_url == "https://new.lhr.life"
-    assert providers.os.environ["SLIFE2_FILE_TUNNEL_URL"] == "https://new.lhr.life"
+    assert providers.os.environ["SLIFE_FILE_TUNNEL_URL"] == "https://new.lhr.life"
     assert tunnel.status() == {"state": "active", "url": "https://new.lhr.life"}
 
 

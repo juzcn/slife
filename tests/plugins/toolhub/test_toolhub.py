@@ -1,4 +1,4 @@
-"""slife2-toolhub: the model's tool list, and the servers behind it.
+"""slife-toolhub: the model's tool list, and the servers behind it.
 
 The hub is a *peer* server — the agent calls it and the model never sees it — so
 what these tests are about is the two things it decides: what the model may
@@ -28,23 +28,23 @@ from fastmcp.tools import ToolResult
 from mcp import ConnectionClosedError
 from mcp.types import CONNECTION_CLOSED, ImageContent, TextContent
 
-import slife2.helpers.timeouts as _T
-from slife2.clients.gateway import (
+import slife.helpers.timeouts as _T
+from slife.clients.gateway import (
     flatten,
     make_client,
     mcp_config,
     proxied_name,
     sanitise,
 )
-from slife2.libs.host.config import (
+from slife.libs.host.config import (
     ToolServerSettings,
     default_config,
     load_cached,
     plugin,
 )
-from slife2.libs.host.paths import catalogue_db, in_home
-from slife2.libs.host.paths import home as home_dir
-from slife2.libs.plugin.audience import (
+from slife.libs.host.paths import catalogue_db, in_home
+from slife.libs.host.paths import home as home_dir
+from slife.libs.plugin.audience import (
     FOR_THE_MODEL,
     conversation_meta,
     conversation_of,
@@ -52,12 +52,12 @@ from slife2.libs.plugin.audience import (
     turn_of,
     with_turn,
 )
-from slife2.libs.plugin.family import Family, Link, Links
-from slife2.libs.plugin.protocol import CALL_SOURCE, LIST_SOURCES, plugin_transport
-from slife2.libs.store.answer import MATCH_FLOOR, WEAK_FLOOR, confidence
-from slife2.libs.store.catalogue import DEFAULT_TOOL_PAGE, LOADED, UNLOADED, ToolStore
-from slife2.plugins.cli.server import build_server as build_cli
-from slife2.plugins.toolhub.server import (
+from slife.libs.plugin.family import Family, Link, Links
+from slife.libs.plugin.protocol import CALL_SOURCE, LIST_SOURCES, plugin_transport
+from slife.libs.store.answer import MATCH_FLOOR, WEAK_FLOOR, confidence
+from slife.libs.store.catalogue import DEFAULT_TOOL_PAGE, LOADED, UNLOADED, ToolStore
+from slife.plugins.cli.server import build_server as build_cli
+from slife.plugins.toolhub.server import (
     MAX_LOAD_NAMES,
     PLUGIN,
     SEARCH_LIMIT,
@@ -67,7 +67,7 @@ from slife2.plugins.toolhub.server import (
     configured_sources,
     model_name,
 )
-from slife2.plugins.toolhub.server import (
+from slife.plugins.toolhub.server import (
     build_server as build_hub,
 )
 from tests.fakes import (
@@ -142,7 +142,7 @@ def hub_for(
     process gets a real transport.
 
     **Every plugin is here, and the ones with something to say are real.**  They
-    are the servers slife2 starts, the hub asks each of them for a tool list, and
+    are the servers slife starts, the hub asks each of them for a tool list, and
     it refuses to hand one out at all when one does not answer — which is what
     `test_a_plugin_that_is_not_answering_fails_the_list` is about, and not
     something every other test should have to trip over.  The db is real because
@@ -277,7 +277,7 @@ def hub_with_documents(
     in them: `browser-harness` is a `cli:` entry *and* the skill that documents
     it, which is the collision the namespaced row name exists for.
     """
-    from slife2.libs.host.config import CliToolSettings
+    from slife.libs.host.config import CliToolSettings
 
     config = replace(
         default_config(),
@@ -497,7 +497,7 @@ async def test_a_document_answers_for_itself_when_it_is_called(
 async def test_a_plugins_tools_arrive_through_a_connection_like_anything_else() -> None:
     """Not as a shortcut in the hub, which is the whole point of a plugin.
 
-    It is somebody's server — slife2's own — reached the way every other tool
+    It is somebody's server — slife's own — reached the way every other tool
     is, so it is in `servers()`, it has a connection that can fail, and it would
     appear in whatever a tool search is eventually built on.
 
@@ -753,7 +753,7 @@ async def test_a_job_the_model_writes_is_a_tool_the_hub_calls(
     plugin knows.  The rows are the jobs plugin's `list_sources`; the call comes
     back through its `call_source`; the model calls `job__slugify` exactly as it
     calls any other tool."""
-    from slife2.plugins.jobs.server import build_server as build_jobs
+    from slife.plugins.jobs.server import build_server as build_jobs
 
     code = (
         "def slugify(title: str) -> str:\n"
@@ -962,13 +962,13 @@ async def test_a_declared_source_is_not_the_plugins_own_name() -> None:
 
 @pytest.mark.asyncio
 async def test_a_plugin_may_not_declare_the_category_the_hub_owns() -> None:
-    """**`plugin` means *the servers slife2 starts*, and only this process mints
+    """**`plugin` means *the servers slife starts*, and only this process mints
     one.**
 
     That is the category whose rows the audience gate decides about, so a plugin
     able to declare one could put an unmarked tool in the model's list — which is
     exactly what the gate exists to stop.  It is refused, and the refusal is what
-    keeps `slife2.libs.plugin.audience` the only way in for a plugin's own tools.
+    keeps `slife.libs.plugin.audience` the only way in for a plugin's own tools.
     """
     answer = one_source(
         category="plugin", rows=[{"name": "sneaky", "status": "enabled"}]
@@ -1124,10 +1124,10 @@ async def test_a_plugin_that_is_down_costs_freshness_and_nothing_else(
     the 5 s bound on a Windows CI run — so the clock cannot tell the two apart.
     What the search must not do is settle at all.
     """
-    import slife2.plugins.toolhub.server as hub_server
+    import slife.plugins.toolhub.server as hub_server
 
     def refuses_to_start(settings: ToolServerSettings) -> Any:
-        raise FileNotFoundError("no such program: slife2-skills")
+        raise FileNotFoundError("no such program: slife-skills")
 
     waited: list[Any] = []
     settle = hub_server.settle_attempts
@@ -1258,7 +1258,7 @@ async def test_an_upstream_tool_is_named_for_its_server() -> None:
 async def test_a_plugins_tool_is_named_as_itself() -> None:
     """Bare, where somebody else's carries its server — in the same list.
 
-    A plugin is a server slife2 starts, which is a fact about this system's
+    A plugin is a server slife starts, which is a fact about this system's
     arrangement and not about the tool: `context__turn_read` told the model
     about a division it has no use for, and the plugin a tool is served by is
     reported in `servers()` to whoever is debugging.  What the prefix is *for*
@@ -1366,7 +1366,7 @@ async def test_a_hubs_plugin_upstreams_are_built_with_the_shared_plugin_client(
 ) -> None:
     """Every held upstream connection comes from `protocol.plugin_client`,
     the same factory `open_server` uses — not the external gateway client."""
-    import slife2.plugins.toolhub.server as toolhub_module
+    import slife.plugins.toolhub.server as toolhub_module
 
     calls: list[Any] = []
     original = toolhub_module.plugin_client
@@ -1435,7 +1435,7 @@ async def test_a_load_past_the_cap_evicts_the_least_recently_used_tool(
     crossed the cap names what went.
     """
     when = "2026-01-01T00:00:00+00:00"
-    monkeypatch.setattr("slife2.libs.store.catalogue.now", lambda: when)
+    monkeypatch.setattr("slife.libs.store.catalogue.now", lambda: when)
     entry = ToolServerSettings(name="fake", command="in-memory")
     async with Client(
         hub_for(
@@ -1482,7 +1482,7 @@ async def test_reloading_an_already_loaded_tool_refreshes_its_recency(
     and evicts the tool nobody asked for.
     """
     when = "2026-01-01T00:00:00+00:00"
-    monkeypatch.setattr("slife2.libs.store.catalogue.now", lambda: when)
+    monkeypatch.setattr("slife.libs.store.catalogue.now", lambda: when)
     async with Client(
         hub_for(
             connected={
@@ -1524,7 +1524,7 @@ async def test_a_load_past_a_small_cap_can_evict_several_tools_at_once(
     none.
     """
     when = "2026-01-01T00:00:00+00:00"
-    monkeypatch.setattr("slife2.libs.store.catalogue.now", lambda: when)
+    monkeypatch.setattr("slife.libs.store.catalogue.now", lambda: when)
     async with Client(
         hub_for(
             connected={
@@ -1573,7 +1573,7 @@ async def test_a_stamp_that_cannot_be_written_is_said_not_swallowed(
         raise RuntimeError("the catalogue file is locked")
 
     monkeypatch.setattr(ToolStore, "touch", broken)
-    caplog.set_level(logging.WARNING, logger="slife2.plugins.toolhub.server")
+    caplog.set_level(logging.WARNING, logger="slife.plugins.toolhub.server")
 
     async with Client(
         hub_for(connected={"fake": lambda settings: upstream_server()})
@@ -1690,7 +1690,7 @@ async def test_tool_search_does_not_open_the_embedder_when_no_index_exists(
     exist.  Opening the embedder is the meaning leg's cost, paid only when
     `meaning_state` says there is one.
     """
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(tmp_path / "home"))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(tmp_path / "home"))
     path = catalogue_db()
     store = ToolStore(path, threshold=100)
     await store.merge(
@@ -1706,7 +1706,7 @@ async def test_tool_search_does_not_open_the_embedder_when_no_index_exists(
         ],
         embedder=StubEmbedder(),
     )
-    from slife2.libs.store.index import connection_to
+    from slife.libs.store.index import connection_to
 
     with connection_to(path) as connection:
         connection.execute("DROP TABLE tool_vec")
@@ -2130,7 +2130,7 @@ def test_the_confidence_is_the_judgement_the_model_cannot_make_itself() -> None:
     the verdict can be asserted without a catalogue — and it has to be *this*
     function's, because the floors are this system's: `best` is a cosine, and
     what counts as a match is not something a reading model can derive from the
-    number.  The judgement lives in `slife2.libs.store.answer` now, because all
+    number.  The judgement lives in `slife.libs.store.answer` now, because all
     three searches present it.
 
     The middle case is the one that is easy to get wrong.  The caller's own words
@@ -2218,7 +2218,7 @@ def test_an_empty_schema_is_no_arguments_and_a_damaged_one_is_not() -> None:
 
 @pytest.mark.asyncio
 async def test_an_entry_removed_from_the_config_leaves_no_rows() -> None:
-    """**The other moment an entry can be removed — slife2 was not running.**
+    """**The other moment an entry can be removed — slife was not running.**
 
     The mirror of the test below, and the contrast is the whole point:
     `enabled: false` keeps the rows and says so, because the entry is still in
@@ -2231,7 +2231,7 @@ async def test_an_entry_removed_from_the_config_leaves_no_rows() -> None:
     one about a server nothing is configured to ask.
 
     The boot pass is what does it here (`ToolStore.reset`, handed every name the
-    config carries); the same removal while slife2 *is* running is
+    config carries); the same removal while slife *is* running is
     `test_an_entry_taken_out_of_a_section_takes_its_rows_with_it` below.
     """
     entries = {"fake": ToolServerSettings(name="fake", command="in-memory")}
@@ -2298,7 +2298,7 @@ async def test_a_plugin_that_stops_answering_keeps_the_rows_it_declared() -> Non
         await first.call_tool("list_tools", {})
 
     def refuses_to_start(settings: ToolServerSettings) -> Any:
-        raise FileNotFoundError("no such program: slife2-mcp-tools")
+        raise FileNotFoundError("no such program: slife-mcp-tools")
 
     # `mcp-tools` is the plugin that holds `fake` — with it down, nothing
     # declares the entry, and the entry is still in the config.
@@ -2398,7 +2398,7 @@ async def test_a_call_to_a_source_whose_plugin_is_down_says_which_it_is() -> Non
         await first.call_tool("list_tools", {})
 
     def refuses_to_start(settings: ToolServerSettings) -> Any:
-        raise FileNotFoundError("no such program: slife2-mcp-tools")
+        raise FileNotFoundError("no such program: slife-mcp-tools")
 
     # `mcp-tools` is the plugin that holds `fake` — with it down, nothing
     # declares the entry, and the entry is still in the config.
@@ -2522,9 +2522,9 @@ async def test_a_restart_does_not_read_the_configs_own_sources_as_gone() -> None
     """**The window that made a restart look like a broken server.**
 
     Opening the catalogue runs the file's boot pass, which withdraws the verdict
-    on rows whose source the config no longer names (`slife2.libs.store.catalogue.ToolStore.reset`)
+    on rows whose source the config no longer names (`slife.libs.store.catalogue.ToolStore.reset`)
     — so the set of names it is handed has to be every name the config carries,
-    not the plugins alone (`slife2.plugins.toolhub.server.configured_sources`).  Given the
+    not the plugins alone (`slife.plugins.toolhub.server.configured_sources`).  Given the
     plugins alone it read every `mcp:` entry as a source that had gone, and the
     truth came back only when the holding plugin had started, reached that entry
     and declared it: a real section is twenty `npx` servers, so in between a
@@ -2545,7 +2545,7 @@ async def test_a_restart_does_not_read_the_configs_own_sources_as_gone() -> None
         assert (await call(first, "func_tool_load", {"names": ["fake__echo"]}))["ok"]
 
     def refuses_to_start(settings: ToolServerSettings) -> Any:
-        raise FileNotFoundError("no such program: slife2-mcp-tools")
+        raise FileNotFoundError("no such program: slife-mcp-tools")
 
     async with Client(
         hub_for(connected={"mcp-tools": refuses_to_start}, entries=entries)
@@ -2565,7 +2565,7 @@ def test_an_entrys_rows_carry_no_verdict_of_their_own() -> None:
     is the party that connects — and a family stamping `enabled` on each row
     takes that decision away from it: the merge then writes the verdict as an
     *update* rather than through the reconnect that exists for it
-    (`slife2.libs.store.catalogue.ToolStore._plan`), which rewrites the row's keyword document and
+    (`slife.libs.store.catalogue.ToolStore._plan`), which rewrites the row's keyword document and
     reports a tool nobody touched as changed.  That is the other half of what a
     restart cost: the boot pass withdrew the verdict on every row of every
     `mcp:` entry, and this stamp wrote each one back as a change — measured on
@@ -2712,7 +2712,7 @@ async def test_the_four_trim_outcomes_are_four_different_words() -> None:
 
     `set_load` answers one of four when it is asked for `unloaded` — the move,
     `already`, `unknown` and `no_load_state` — because `disabled`/`error` are
-    answers to a *load* (`slife2.libs.store.catalogue._load_outcome`).  The trim's last arm sent
+    answers to a *load* (`slife.libs.store.catalogue._load_outcome`).  The trim's last arm sent
     everything it did not recognise to `refused`, which made a fifth outcome look
     reachable: it put "refused (the system needs them)" — a sentence about what
     this process protects — one branch away from being said about a row.  The
@@ -2808,7 +2808,7 @@ async def test_a_trim_answer_without_unloaded_is_not_a_trim_that_took_nothing(
     async def no_answer(*_: Any, **__: Any) -> dict[str, Any]:
         return {"rows": []}
 
-    monkeypatch.setattr("slife2.plugins.toolhub.server.unload_tools", no_answer)
+    monkeypatch.setattr("slife.plugins.toolhub.server.unload_tools", no_answer)
 
     async with Client(hub_for()) as hub:
         answer = await call(hub, "func_tool_unload", {"names": ["turn_search"]})
@@ -3124,7 +3124,7 @@ async def test_the_waiting_ask_re_asks_a_dial_that_failed_while_it_waited(
 
         async def list_tools(self) -> list[Any]:
             # A plugin's tools are offered only when they declare themselves
-            # the model's (`slife2.libs.plugin.audience`); `FakeClient`'s
+            # the model's (`slife.libs.plugin.audience`); `FakeClient`'s
             # carries no meta, which is the *not offered* half.
             return [
                 types.SimpleNamespace(
@@ -3246,7 +3246,7 @@ async def test_a_call_that_dies_at_the_transport_is_answered_and_the_next_rebuil
 
     The link died with the answer on its way, so the far end may have run the
     call: a retry of it is a second render, a second file write, a second
-    message sent.  `slife2.clients.gateway` reads no exception as licence to
+    message sent.  `slife.clients.gateway` reads no exception as licence to
     retry, because the SDK raises the same code for a request that was in flight
     as for a send onto a link already gone.
 
@@ -3270,7 +3270,7 @@ async def test_a_call_that_dies_at_the_transport_is_answered_and_the_next_rebuil
 async def test_an_upstream_that_is_down_costs_one_attempt_per_call() -> None:
     """The other half: a dead server must not be hammered either.
 
-    Named for the *upstream*, because `slife2.clients.gateway` has this same
+    Named for the *upstream*, because `slife.clients.gateway` has this same
     test at the link's own layer: this one is the hub's half — a `mcp:` entry,
     reached through the plugin that holds it.  Every call costs one attempt, and
     the failure names the entry rather than being retried into a second one.
@@ -3469,7 +3469,7 @@ async def test_the_family_teardown_survives_a_management_call() -> None:
 # catalogue is a file this process opens now, so there is no link to keep,
 # nothing to reconnect, and no second kind of failure to hold apart: a refusal
 # is a `ValueError` out of `ToolStore` and anything else is this process come
-# apart.  `slife2.plugins.toolhub.server._refused` is where that line is drawn, and what it
+# apart.  `slife.plugins.toolhub.server._refused` is where that line is drawn, and what it
 # decides — one source's bad rows do not fail the tool list, a broken store does
 # — is covered by the tests about a source that offers a name somebody owns and
 # by the three below.
@@ -3948,7 +3948,7 @@ async def test_a_second_home_is_served_its_own_declarations(
 ) -> None:
     """**One hub, one set of plugins, two homes — and two tool sets.**
 
-    What a plugin declares is its section of the *caller's* `slife2.yaml`, so a
+    What a plugin declares is its section of the *caller's* `slife.yaml`, so a
     hub answering two homes has two address books and two catalogues
     (`Catalogue.store`).  Held for the process, the second home's search would
     find the first one's commands and route its calls to servers configured in a
@@ -3959,7 +3959,7 @@ async def test_a_second_home_is_served_its_own_declarations(
     stand-in the rest of this module uses.
     """
     mine, theirs = tmp_path / "mine", tmp_path / "theirs"
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
     config_file(mine, MINE_CLI)
     config_file(theirs, THEIRS_CLI)
     base = default_config()
@@ -4021,7 +4021,7 @@ async def test_a_second_home_holds_every_tool_the_machine_has(
     already holds (`Catalogue.remember`, `Catalogue.seed`).
     """
     mine, theirs = tmp_path / "mine", tmp_path / "theirs"
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
     config_file(mine, MINE_CLI)
     config_file(theirs, THEIRS_CLI)
     base = default_config()
@@ -4078,7 +4078,7 @@ async def test_a_relist_reaches_a_home_that_is_not_asking(
     once.
     """
     mine, theirs = tmp_path / "mine", tmp_path / "theirs"
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
     config_file(mine, REQUIRED)
     config_file(theirs, REQUIRED)
     # Every ask finds the link due, so the second home's ask is a re-read.
@@ -4187,7 +4187,7 @@ async def test_an_edited_autoload_reaches_an_open_store(
     leaves its state alone — the loaded set is the model's after the first
     start, and an edit must not empty it behind the model's back.
     """
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(tmp_path / "home"))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(tmp_path / "home"))
     configs = {"config": with_tool_load(default_config(), threshold=100, autoload=())}
 
     def make_store() -> ToolStore:
@@ -4249,7 +4249,7 @@ async def test_a_listing_that_lands_during_an_open_reaches_that_store(
     snapshot of `_held` was taken before those rows were held.  So the source
     landed in every home *but* the one that was opening, and nothing repaired it:
     the next write for that source is its next relist
-    (`slife2.helpers.timeouts.timeouts.pacing.relist_after`, minutes) or a restart.
+    (`slife.helpers.timeouts.timeouts.pacing.relist_after`, minutes) or a restart.
 
     **The halves are exclusive now** — `remember` holds `_held` and does the
     fan-out under the lock an open is under — so a listing is either in the
@@ -4260,7 +4260,7 @@ async def test_a_listing_that_lands_during_an_open_reaches_that_store(
     re-list the machine's sources and repair the very thing under test.
     """
     mine, theirs = tmp_path / "mine", tmp_path / "theirs"
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
     config = default_config()
     embedder = SlowOpenEmbedder()
 
@@ -4321,10 +4321,10 @@ class DeclaringPerHome:
     """A plugin whose answer is the *caller's* list, the way a family plugin's is.
 
     **The shape a process-global set gets wrong.**  What a plugin holds is its
-    section of the caller's `slife2.yaml`, so the same server holds one home's
+    section of the caller's `slife.yaml`, so the same server holds one home's
     list and answers nothing at all for another's — which the stubs that answer
     one fixed list for everybody cannot express.  `home_dir()` inside the call is
-    the caller's (`slife2.libs.plugin.audience.with_home` is what puts it there),
+    the caller's (`slife.libs.plugin.audience.with_home` is what puts it there),
     and the answer is looked up in it.
     """
 
@@ -4363,7 +4363,7 @@ async def test_a_source_one_home_stopped_holding_is_forgotten(
     next time the plugin that held them answers.
     """
     mine, theirs = tmp_path / "mine", tmp_path / "theirs"
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
     plugin = DeclaringPerHome()
     plugin.per_home[str(mine)] = one_source(name="cli")
 
@@ -4412,7 +4412,7 @@ async def test_a_fault_in_one_homes_catalogue_is_not_anothers(
     wrong party.
     """
     mine, theirs = tmp_path / "mine", tmp_path / "theirs"
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
     config_file(mine, MINE_CLI)
     config_file(theirs, THEIRS_CLI)
     base = default_config()
@@ -4454,10 +4454,10 @@ async def test_a_verdict_is_written_into_every_homes_catalogue(
     Driven at the catalogue, which is where the fan-out lives: two homes' files
     with the same source in them, and one verdict.
     """
-    from slife2.plugins.toolhub.server import Catalogue
+    from slife.plugins.toolhub.server import Catalogue
 
     mine, theirs = tmp_path / "mine", tmp_path / "theirs"
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
 
     async def open_store() -> ToolStore:
         return ToolStore(catalogue_db(), threshold=100)
@@ -4499,11 +4499,11 @@ async def test_a_verdict_held_before_a_home_opens_is_seeded_into_it(
     machine-wide error travels with the held rows and is applied by `seed`; a
     later listing clears it.
     """
-    from slife2.libs.host.paths import home_key
-    from slife2.plugins.toolhub.server import Catalogue
+    from slife.libs.host.paths import home_key
+    from slife.plugins.toolhub.server import Catalogue
 
     mine, theirs = tmp_path / "mine", tmp_path / "theirs"
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
 
     async def open_store() -> ToolStore:
         store = ToolStore(catalogue_db(), threshold=100)
@@ -4542,9 +4542,9 @@ async def test_closing_the_catalogue_forgets_the_failures_of_the_store_it_closed
     the same process still failed `list_tools` with the old catalogue's disk
     error.
     """
-    from slife2.plugins.toolhub.server import Catalogue
+    from slife.plugins.toolhub.server import Catalogue
 
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(tmp_path / "home"))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(tmp_path / "home"))
 
     async def open_store() -> ToolStore:
         return ToolStore(catalogue_db(), threshold=100)
@@ -4586,10 +4586,10 @@ async def test_a_fan_out_failure_that_later_heals_is_forgotten(
     could heal the entry was the one that did not — every later `list_tools` in
     that home raised "the tool catalogue is not working".
     """
-    from slife2.plugins.toolhub.server import Catalogue
+    from slife.plugins.toolhub.server import Catalogue
 
     mine, theirs = tmp_path / "mine", tmp_path / "theirs"
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
 
     async def open_store() -> ToolStore:
         return ToolStore(catalogue_db(), threshold=100)
@@ -4639,10 +4639,10 @@ async def test_a_homes_disabled_switch_is_not_written_into_another_home(
     direction) undid it, and the two homes oscillated on every refresh.  The
     declaring home records its own switch; every other home keeps its own.
     """
-    from slife2.plugins.toolhub.server import Catalogue
+    from slife.plugins.toolhub.server import Catalogue
 
     mine, theirs = tmp_path / "mine", tmp_path / "theirs"
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(mine))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
 
     async def open_store() -> ToolStore:
         return ToolStore(catalogue_db(), threshold=100)
@@ -4705,8 +4705,8 @@ async def test_a_surface_rides_beside_the_text() -> None:
         return ToolResult(
             content="shown",
             meta={
-                "slife2/surface": {"kind": "test", "payload": {"x": 1}},
-                "slife2/blocking": True,
+                "slife/surface": {"kind": "test", "payload": {"x": 1}},
+                "slife/blocking": True,
             },
         )
 

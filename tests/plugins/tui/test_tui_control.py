@@ -26,15 +26,15 @@ from fakes import FakeAgentClient
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
-from slife2.libs.harness.signature import SignatureRequest
-from slife2.libs.host.config import TUI_SERVER_NAME
-from slife2.libs.plugin.audience import for_the_model
-from slife2.libs.plugin.vocabulary import Handover, decode, encode
-from slife2.libs.turn.events import TextDelta, TurnFinished
-from slife2.libs.turn.messages import Usage
-from slife2.plugins.tui import server as control
-from slife2.tui.app import SlifeApp
-from slife2.tui.widgets import ChatView
+from slife.libs.harness.signature import SignatureRequest
+from slife.libs.host.config import TUI_SERVER_NAME
+from slife.libs.plugin.audience import for_the_model
+from slife.libs.plugin.vocabulary import Handover, decode, encode
+from slife.libs.turn.events import TextDelta, TurnFinished
+from slife.libs.turn.messages import Usage
+from slife.plugins.tui import server as control
+from slife.tui.app import SlifeApp
+from slife.tui.widgets import ChatView
 
 SIZE = (100, 30)
 
@@ -349,7 +349,7 @@ async def test_nothing_here_is_offered_to_the_model() -> None:
 
     None carries the audience mark, and the plugin declares no sources — so it
     contributes no catalogue rows either, which is what makes it one of the
-    plugins the hub has no reason to ask (`slife2.libs.plugin.protocol.LIST_SOURCES`).
+    plugins the hub has no reason to ask (`slife.libs.plugin.protocol.LIST_SOURCES`).
     """
     server = control.build_server()
 
@@ -389,7 +389,7 @@ async def test_attached_answers_whether_a_window_is_showing() -> None:
 
 
 async def test_the_surface_answers_to_the_name_it_advertises() -> None:
-    """`slife2.libs.plugin.protocol.open_server` proves who it reached before handing over.
+    """`slife.libs.plugin.protocol.open_server` proves who it reached before handing over.
 
     A record or an address is never evidence (SDD §4.2): what a caller trusts is the
     name the handshake reports, which is why every server here has one.
@@ -400,7 +400,7 @@ async def test_the_surface_answers_to_the_name_it_advertises() -> None:
 
 
 async def test_a_handover_round_trips_and_foreign_lines_are_dropped() -> None:
-    """One codec, tested once, for `slife2.libs.turn.events`' reason: the halves live
+    """One codec, tested once, for `slife.libs.turn.events`' reason: the halves live
     beside each other so a single round trip covers the contract.
 
     And a line that is not ours reads as None rather than raising: it arrives on
@@ -581,7 +581,7 @@ async def served(mcp: Any) -> AsyncGenerator[str]:
     """Serve a built server on a real port, and yield its URL.
 
     The tests own this rather than the plugin, because serving is no longer
-    something the window does: `slife2.libs.plugin.protocol.serve` is how a plugin is
+    something the window does: `slife.libs.plugin.protocol.serve` is how a plugin is
     served in production, and a unit test binding a socket would be exercising
     that rather than the window.
     """

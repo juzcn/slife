@@ -15,8 +15,8 @@ import logging
 import pytest
 from fastmcp import Client
 
-from slife2.helpers import logcontext
-from slife2.libs.plugin.protocol import house_server
+from slife.helpers import logcontext
+from slife.libs.plugin.protocol import house_server
 
 pytestmark = pytest.mark.unit
 

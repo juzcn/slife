@@ -26,14 +26,14 @@ from fakes import (
 from fastmcp.exceptions import ToolError
 from textual.widgets import Static
 
-import slife2.helpers.timeouts as _T
-from slife2.clients.toolclient import ServerCounts, ToolCounts
-from slife2.libs.host import configfile
-from slife2.libs.host.config import load
-from slife2.libs.live_context.kinds.dual_granularity.tools import CONTEXT_COMPACT
-from slife2.libs.plugin.vocabulary import NOTE, Handover
-from slife2.libs.turn.context import turn_failed_note, turn_interrupted_note
-from slife2.libs.turn.events import (
+import slife.helpers.timeouts as _T
+from slife.clients.toolclient import ServerCounts, ToolCounts
+from slife.libs.host import configfile
+from slife.libs.host.config import load
+from slife.libs.live_context.kinds.dual_granularity.tools import CONTEXT_COMPACT
+from slife.libs.plugin.vocabulary import NOTE, Handover
+from slife.libs.turn.context import turn_failed_note, turn_interrupted_note
+from slife.libs.turn.events import (
     PREVIEW_CHARS,
     ContextRebuilt,
     MessageCutIn,
@@ -47,18 +47,18 @@ from slife2.libs.turn.events import (
     UsageReported,
     ViewCompacted,
 )
-from slife2.libs.turn.messages import Message, ToolCall, Usage
-from slife2.libs.turn.tools import (
+from slife.libs.turn.messages import Message, ToolCall, Usage
+from slife.libs.turn.tools import (
     CHECK_NEW_INPUT,
     FUNC_TOOL_UNLOAD,
     HARNESS_CALL_PREFIX,
 )
-from slife2.libs.turn.watch import Closed, Snapshot, TaskBrief, TurnStarted
-from slife2.tui.app import SlifeApp, TurnEventMessage
-from slife2.tui.client import MCPAgentClient, TurnReply
-from slife2.tui.theme import GLYPHS, PALETTE
-from slife2.tui.watch import WatchScreen
-from slife2.tui.widgets import (
+from slife.libs.turn.watch import Closed, Snapshot, TaskBrief, TurnStarted
+from slife.tui.app import SlifeApp, TurnEventMessage
+from slife.tui.client import MCPAgentClient, TurnReply
+from slife.tui.theme import GLYPHS, PALETTE
+from slife.tui.watch import WatchScreen
+from slife.tui.widgets import (
     AssistantMessage,
     ChatView,
     ConversationPicker,
@@ -762,7 +762,7 @@ async def test_shift_enter_is_a_newline_when_the_console_says_only_enter(
     path: the key it was handed says `enter`, and Shift being down makes it a
     line break rather than a send.
     """
-    monkeypatch.setattr("slife2.tui.widgets._shift_held", lambda: True)
+    monkeypatch.setattr("slife.tui.widgets._shift_held", lambda: True)
     app = make_app(answering("ok"))
     async with app.run_test(size=SIZE) as pilot:
         prompt = app.query_one(HistoryInput)
@@ -773,7 +773,7 @@ async def test_shift_enter_is_a_newline_when_the_console_says_only_enter(
         assert app.query_one(HistoryInput).text == "line one\n"
 
         # With Shift up the same key sends and empties the box.
-        monkeypatch.setattr("slife2.tui.widgets._shift_held", lambda: False)
+        monkeypatch.setattr("slife.tui.widgets._shift_held", lambda: False)
         await pilot.press("enter")
         await pilot.pause()
         assert app.query_one(HistoryInput).text == ""
@@ -1188,7 +1188,7 @@ async def test_the_status_bar_names_the_post_a_run_holds() -> None:
     spelling `--post coder.dev` takes.  The claim is the binding, so a take or
     leave while the window is open moves the bar with it.
     """
-    from slife2.libs.host.runtime import AgentClaim, write_claim
+    from slife.libs.host.runtime import AgentClaim, write_claim
 
     write_claim(AgentClaim.now("jack", post="coder", post_profile="dev"))
     app = make_app(answering("ok"))
@@ -2738,7 +2738,7 @@ async def test_a_tool_result_without_a_panel_is_reported(
     conversation, so the line is what makes the absent panel findable.
     """
     view = ChatView()
-    with caplog.at_level(logging.WARNING, logger="slife2.tui.widgets"):
+    with caplog.at_level(logging.WARNING, logger="slife.tui.widgets"):
         view.add_tool_end("missing", True, "the result", 10, 0)
 
     assert "call_id=missing" in caplog.text
@@ -2940,7 +2940,7 @@ async def test_a_stored_row_that_is_not_a_mapping_does_not_kill_the_drain() -> N
     queue: the worker died and the message the person was waiting on was never
     run.
     """
-    from slife2.tui.app import context_of
+    from slife.tui.app import context_of
 
     good = stored(
         Message(role="user", content="a question"),
@@ -3321,7 +3321,7 @@ async def test_the_status_bar_shows_loaded_and_total_from_the_start() -> None:
     """Both numbers are the hub's, and they are there before the first turn.
 
     The start-up ask that makes the catalogue is what knows them
-    (`slife2._open_catalogue`), so a window opened the ordinary way has them
+    (`slife._open_catalogue`), so a window opened the ordinary way has them
     immediately rather than waiting for a model call to report one.  The loaded
     half is the model's list; the total is everything the catalogue holds, so
     the two are not the same question.
@@ -3339,7 +3339,7 @@ async def test_the_status_bar_shows_loaded_and_total_from_the_start() -> None:
 
 
 class FakeServersClient:
-    """A :class:`~slife2.tui.client.ServersClient` that answers a scripted count.
+    """A :class:`~slife.tui.client.ServersClient` that answers a scripted count.
 
     More than one answer scripts a cold start: the first read may find servers
     still connecting, and the next is the settled one.
@@ -3634,7 +3634,7 @@ async def test_only_one_connection_is_opened_at_a_time(
     used to enter a client, leaving whichever finished last to be the only one
     that `close` could reach.
     """
-    from slife2.tui import client as client_module
+    from slife.tui import client as client_module
 
     opened = 0
 
@@ -4801,7 +4801,7 @@ async def test_copying_from_a_blank_last_row_does_not_crash() -> None:
     app = make_app(answering("ok"))
     async with app.run_test(size=SIZE) as pilot:
         chat = app.query_one(ChatView)
-        chat.add_user("peer words\n", channel="peer_agent:slife2")
+        chat.add_user("peer words\n", channel="peer_agent:slife")
         chat.add_user("second words")
         await pilot.pause()
         await pilot.pause()
@@ -4829,7 +4829,7 @@ async def test_copying_from_the_padding_of_a_wrapped_row_carries_its_tail() -> N
     and the wrapped tail is copied instead of dropped.
     """
     footnote = (
-        '{"turn_id": 9, "channel": "peer_agent:slife2", '
+        '{"turn_id": 9, "channel": "peer_agent:slife", '
         '"begin": "2026-11-27 11:11", "end": "11:11"}'
     )
     app = make_app(answering("ok"))
@@ -4841,7 +4841,7 @@ async def test_copying_from_the_padding_of_a_wrapped_row_carries_its_tail() -> N
             "👍",
             moment="2026-11-27T11:11:11",
             footnote=footnote,
-            channel="peer_agent:slife2",
+            channel="peer_agent:slife",
         )
         chat.add_user("second words")
         await pilot.pause()
@@ -5215,7 +5215,7 @@ async def test_images_handed_over_by_a_channel_travel_with_the_turn() -> None:
 async def test_the_window_attaches_to_its_inbox_and_a_push_reaches_the_queue() -> None:
     """The half above `deliver`: the window holds a session open, and is pushed to.
 
-    A window no longer *serves* anything — it attaches to `slife2-tui` on mount
+    A window no longer *serves* anything — it attaches to `slife-tui` on mount
     and keeps that call open for its life, which is what makes a message able to
     find one window out of several.  The plugin is faked here because the real
     one is a socket and a second process; `tests/plugins/tui/test_tui_control.py`
@@ -5270,7 +5270,7 @@ async def test_a_window_with_no_inbox_attaches_to_nothing() -> None:
 async def test_a_pushed_note_is_drawn_and_does_not_wait_for_a_turn() -> None:
     """A note is a line, not a message: drawn now, run never.
 
-    Both kinds arrive on the same held call (`slife2.plugins.tui.server`), and this is
+    Both kinds arrive on the same held call (`slife.plugins.tui.server`), and this is
     the branch between them.  `push` here is deliberately *not* followed by a
     turn: a presence line that waited for the queue would be telling the person
     about a peer who has since gone.

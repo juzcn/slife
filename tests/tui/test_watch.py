@@ -2,7 +2,7 @@
 
 The screen is driven by a scripted `WatchClient`, which is the seam the real one
 crosses: a `Snapshot`, then `TurnStarted` and the turn events, exactly as the
-agent server pushes them (`slife2.libs.turn.watch`).  Nothing here needs a
+agent server pushes them (`slife.libs.turn.watch`).  Nothing here needs a
 server, so these belong in the fast lane.
 """
 
@@ -15,18 +15,18 @@ from fakes import FakeWatchClient
 from textual.app import App
 from textual.widgets import Static
 
-from slife2.libs.turn.events import (
+from slife.libs.turn.events import (
     TextDelta,
     ToolCallFinished,
     ToolCallStarted,
     TurnFinished,
     UsageReported,
 )
-from slife2.libs.turn.messages import Message, Usage
-from slife2.libs.turn.watch import Closed, Snapshot, TaskBrief, TurnStarted
-from slife2.tui.surface.panel import SurfacePanel
-from slife2.tui.watch import WatchScreen
-from slife2.tui.widgets import ChatView, HistoryInput, PlanView
+from slife.libs.turn.messages import Message, Usage
+from slife.libs.turn.watch import Closed, Snapshot, TaskBrief, TurnStarted
+from slife.tui.surface.panel import SurfacePanel
+from slife.tui.watch import WatchScreen
+from slife.tui.widgets import ChatView, HistoryInput, PlanView
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 

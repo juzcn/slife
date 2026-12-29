@@ -40,12 +40,12 @@ from _pytest.faulthandler import (
 )
 from fastmcp import Client
 
-import slife2.helpers.timeouts as _T
-from slife2.libs.host import launcher, statefile
-from slife2.libs.host.config import LOCAL_SERVERS, load
-from slife2.libs.host.paths import DATA_ENV_VAR, MACHINE_ENV_VAR
-from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
-from slife2.libs.tool_load import required_autoload
+import slife.helpers.timeouts as _T
+from slife.libs.host import launcher, statefile
+from slife.libs.host.config import LOCAL_SERVERS, load
+from slife.libs.host.paths import DATA_ENV_VAR, MACHINE_ENV_VAR
+from slife.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+from slife.libs.tool_load import required_autoload
 from tests.e2e.edges import (
     MODEL,
     WECHAT_AGENT,
@@ -109,7 +109,7 @@ def _worker_band() -> int:
 def _free_ports(names: Iterable[str]) -> dict[str, int]:
     """One port per name, all of them from this worker's own band.
 
-    The config cannot say `port: 0` (`slife2.libs.host.config._server` refuses
+    The config cannot say `port: 0` (`slife.libs.host.config._server` refuses
     it, for the reason a port is how a launcher finds a server again), so a test
     that must not collide with a developer's running stack picks them itself.
 
@@ -296,7 +296,7 @@ async def stack(
     # guard's `RuntimeError`, `probe` reports it as "the probe itself failed",
     # and the stack never finishes starting: the lane's watchdog kills the
     # worker and the lane reports a crash that names no server at all.
-    real_dialer("slife2.libs.host.launcher")
+    real_dialer("slife.libs.host.launcher")
     provider = StubProvider()
     provider.start()
     ilink = IlinkStub()
@@ -322,8 +322,8 @@ async def stack(
         home_text, machine_text, context_text = _config_text(
             provider.base_url, ports, broker.port
         )
-        (tmp_path / "slife2.yaml").write_text(home_text, encoding="utf-8")
-        # **A home requires `context.yaml` beside `slife2.yaml`** (§5.5): each
+        (tmp_path / "slife.yaml").write_text(home_text, encoding="utf-8")
+        # **A home requires `context.yaml` beside `slife.yaml`** (§5.5): each
         # surface's selected policy is a definition in that file, not a
         # built-in default.
         (tmp_path / "context.yaml").write_text(context_text, encoding="utf-8")

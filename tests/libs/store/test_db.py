@@ -16,13 +16,13 @@ from datetime import datetime
 
 import pytest
 
-from slife2.helpers.clock import at, now
-from slife2.helpers.fs import WINDOWS_RESERVED_NAMES
-from slife2.helpers.timeutil import InvalidTimeBound
-from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
-from slife2.libs.store import index
-from slife2.libs.store.catalogue import ToolStore
-from slife2.libs.store.db import (
+from slife.helpers.clock import at, now
+from slife.helpers.fs import WINDOWS_RESERVED_NAMES
+from slife.helpers.timeutil import InvalidTimeBound
+from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
+from slife.libs.store import index
+from slife.libs.store.catalogue import ToolStore
+from slife.libs.store.db import (
     _TURN_COLUMNS,
     MAX_AGENT_NAME,
     MissingTurns,
@@ -34,9 +34,9 @@ from slife2.libs.store.db import (
     store_for,
     strip_images,
 )
-from slife2.libs.store.index import _rowid
-from slife2.libs.turn import attachments
-from slife2.libs.turn.messages import Usage
+from slife.libs.store.index import _rowid
+from slife.libs.turn import attachments
+from slife.libs.turn.messages import Usage
 from tests.fakes import StubEmbedder
 
 pytestmark = pytest.mark.unit
@@ -159,7 +159,7 @@ async def test_a_usage_object_that_parses_but_is_foreign_drops_the_split(
     with sqlite3.connect(path) as connection:
         connection.execute("UPDATE turn SET usage = ?", ('{"prompt": 10}',))
 
-    with caplog.at_level(logging.WARNING, logger="slife2.libs.store.db"):
+    with caplog.at_level(logging.WARNING, logger="slife.libs.store.db"):
         (record,), _ = store.turns()
 
     assert record.usage is None
@@ -230,7 +230,7 @@ async def test_a_damaged_row_does_not_hide_the_others(tmp_path, caplog, damage) 
     list for keys, so `to_listing` here, and `index_status` and `sync_indexes`
     below, died of `'str' object has no attribute 'get'` inside a comprehension.
     That is not one damaged turn: it is the whole history, plus the whole
-    `slife2-context` plugin, which lists and indexes every turn file as it comes
+    `slife-context` plugin, which lists and indexes every turn file as it comes
     up — strictly worse than the total loss the tolerance exists to prevent.
     The row is the one the sync would embed as well (`turn_chunk` deleted), so
     both paths that read a stored turn are asked here.
@@ -249,7 +249,7 @@ async def test_a_damaged_row_does_not_hide_the_others(tmp_path, caplog, damage) 
         # Nothing else about the row is damaged, so it is the sync's to find.
         connection.execute("DELETE FROM turn_chunk WHERE turn_id = 1")
 
-    with caplog.at_level(logging.WARNING, logger="slife2.libs.store.db"):
+    with caplog.at_level(logging.WARNING, logger="slife.libs.store.db"):
         records, _ = store.turns()
         listing = records[1].to_listing()
         status = store.index_status(EMBEDDER)
@@ -349,7 +349,7 @@ async def test_a_saved_turn_advances_the_live_state_in_the_save(tmp_path) -> Non
         base = list(payload or [])
         return [*base, turn_id]
 
-    from slife2.libs.store.db import LiveAppend
+    from slife.libs.store.db import LiveAppend
 
     live = LiveAppend(extend=extend)
     first = await store.save_turn(
@@ -376,7 +376,7 @@ async def test_a_refused_live_append_rolls_the_save_back(tmp_path) -> None:
     An extend hook that refuses (a damaged state, a kind mismatch) stores
     nothing: no turn row and the live value as it was.
     """
-    from slife2.libs.store.db import LiveAppend
+    from slife.libs.store.db import LiveAppend
 
     path = tmp_path / "jack.turn.db"
     store = TurnStore(path)
@@ -464,7 +464,7 @@ def test_a_null_context_value_is_refused_not_read_as_absent(tmp_path) -> None:
 @pytest.mark.asyncio
 async def test_a_save_over_a_null_context_rolls_back(tmp_path) -> None:
     """The append hook never sees a stored `null` as an absent context."""
-    from slife2.libs.store.db import LiveAppend
+    from slife.libs.store.db import LiveAppend
 
     path = tmp_path / "jack.turn.db"
     store = TurnStore(path)
@@ -598,7 +598,7 @@ def test_a_file_from_the_previous_schema_is_refused(tmp_path, caplog) -> None:
         connection.execute("CREATE TABLE turns (id INTEGER PRIMARY KEY, prompt TEXT)")
         connection.execute("INSERT INTO turns (prompt) VALUES ('from before')")
 
-    with caplog.at_level(logging.ERROR, logger="slife2.libs.store.db"):
+    with caplog.at_level(logging.ERROR, logger="slife.libs.store.db"):
         with pytest.raises(StaleSchema) as refusal:
             TurnStore(path)
         with pytest.raises(StaleSchema):
@@ -640,7 +640,7 @@ def test_a_file_from_before_the_usage_breakdown_is_refused(tmp_path, caplog) -> 
             " context_tokens INTEGER NOT NULL DEFAULT 0)"
         )
 
-    with caplog.at_level(logging.ERROR, logger="slife2.libs.store.db"):
+    with caplog.at_level(logging.ERROR, logger="slife.libs.store.db"):
         with pytest.raises(StaleSchema) as refusal:
             TurnStore(path)
         with pytest.raises(StaleSchema):
@@ -985,7 +985,7 @@ def test_a_bound_the_instant_conversion_cannot_place_is_a_refusal(
     `OSError` on a platform whose calendar stops earlier, and the day axis's
     `+1 day` can overflow.  A query then raised instead of refusing the bound.
     """
-    from slife2.libs.store import index
+    from slife.libs.store import index
 
     def unrepresentable(_bound: str) -> str:
         raise OSError(22, "Invalid argument")
@@ -1293,7 +1293,7 @@ def test_a_catalogue_nobody_told_the_config_keeps_its_rows(tmp_path) -> None:
     a catalogue without the argument deleted every `plugin`/`mcp`/`rest` row in
     the file as it opened, and a `tool_search` afterwards answered about a
     catalogue nothing had gone wrong with.  A caller that has read the config
-    passes the set (`slife2.plugins.toolhub.server.configured_sources`); a caller that has not
+    passes the set (`slife.plugins.toolhub.server.configured_sources`); a caller that has not
     passes nothing, and nothing is what the boot pass then does.
     """
     path = tmp_path / "tools.db"
@@ -1377,7 +1377,7 @@ def test_a_store_closes_its_connection_when_the_call_ends(tmp_path, monkeypatch)
         def close(self):
             closed.append("closed")
 
-    monkeypatch.setattr("slife2.libs.store.index.connect_to", lambda path: Connection())
+    monkeypatch.setattr("slife.libs.store.index.connect_to", lambda path: Connection())
     TurnStore(tmp_path / "turns.db")
 
     assert closed == ["closed"], "the connection outlived the call"

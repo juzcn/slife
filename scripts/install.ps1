@@ -1,12 +1,12 @@
-# slife2 installer for Windows (Windows PowerShell 5.1).
+# slife installer for Windows (Windows PowerShell 5.1).
 #
-#   powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/juzcn/slife2/main/scripts/install.ps1 | iex"
+#   powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/juzcn/slife/main/scripts/install.ps1 | iex"
 #   .\scripts\install.ps1                 # from a source checkout
 #   .\scripts\install.ps1 --dry-run
 #   .\scripts\install.ps1 uninstall
 #
-# Everything installs under the current user: %LOCALAPPDATA%\slife2 for
-# binaries, ~\.slife2 for data and configuration.
+# Everything installs under the current user: %LOCALAPPDATA%\slife for
+# binaries, ~\.slife for data and configuration.
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
@@ -67,7 +67,7 @@ function Stop-DotSpinner($Spinner) {
 }
 
 function Invoke-Quiet([scriptblock]$Body, [string]$Message, [switch]$Silent) {
-    $log = Join-Path $env:TEMP ("slife2-" + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.log')
+    $log = Join-Path $env:TEMP ("slife-" + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.log')
     # **Native stderr is output, not a failure.**  With the caller's
     # `$ErrorActionPreference = 'Stop'`, Windows PowerShell 5.1 turns a native
     # command's stderr into an error record once `*>` redirects it, and stops
@@ -173,7 +173,7 @@ function Test-Checkout([string]$Path) {
     if (-not $Path) { return $false }
     $pyproject = Join-Path $Path 'pyproject.toml'
     if (-not (Test-Path $pyproject)) { return $false }
-    return [bool](Select-String -Path $pyproject -Pattern 'name = "slife2"' -Quiet)
+    return [bool](Select-String -Path $pyproject -Pattern 'name = "slife"' -Quiet)
 }
 
 function Resolve-Mode {
@@ -195,22 +195,22 @@ function Resolve-Mode {
 
 function Resolve-DataHome {
     if ($script:Mode -eq 'checkout') {
-        if ($env:SLIFE2_DATA_DIR) {
-            $script:HomeDir = $env:SLIFE2_DATA_DIR
+        if ($env:SLIFE_DATA_DIR) {
+            $script:HomeDir = $env:SLIFE_DATA_DIR
             if (-not [IO.Path]::IsPathRooted($script:HomeDir)) {
                 $script:HomeDir = Join-Path $script:Root $script:HomeDir
             }
         }
         else { $script:HomeDir = $script:Root }
     }
-    elseif ($env:SLIFE2_DATA_DIR) {
-        $script:HomeDir = $env:SLIFE2_DATA_DIR
+    elseif ($env:SLIFE_DATA_DIR) {
+        $script:HomeDir = $env:SLIFE_DATA_DIR
         if (-not [IO.Path]::IsPathRooted($script:HomeDir)) {
             $script:HomeDir = Join-Path (Get-Location).Path $script:HomeDir
         }
     }
-    else { $script:HomeDir = Join-Path $env:USERPROFILE '.slife2' }
-    if ($env:SLIFE2_INSTALL_STATE) { $script:State = $env:SLIFE2_INSTALL_STATE }
+    else { $script:HomeDir = Join-Path $env:USERPROFILE '.slife' }
+    if ($env:SLIFE_INSTALL_STATE) { $script:State = $env:SLIFE_INSTALL_STATE }
     else { $script:State = Join-Path $script:HomeDir '.install-state.tsv' }
 }
 
@@ -378,16 +378,16 @@ function Ensure-Python {
 }
 
 function Download-Source {
-    $script:WorkDir = Join-Path $env:TEMP ("slife2-source-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    $script:WorkDir = Join-Path $env:TEMP ("slife-source-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
     [void](New-Item -ItemType Directory -Path $script:WorkDir -Force)
     $zip = Join-Path $script:WorkDir 'source.zip'
-    Say '  downloading slife2'
-    if (-not (Get-RemoteFile 'https://github.com/juzcn/slife2/archive/refs/heads/main.zip' $zip)) {
-        if (-not (Get-RemoteFile 'https://gitee.com/juzcn/slife2/repository/archive/main.zip' $zip)) {
-            Die 'slife2 could not be downloaded'
+    Say '  downloading slife'
+    if (-not (Get-RemoteFile 'https://github.com/juzcn/slife/archive/refs/heads/main.zip' $zip)) {
+        if (-not (Get-RemoteFile 'https://gitee.com/juzcn/slife/repository/archive/main.zip' $zip)) {
+            Die 'slife could not be downloaded'
         }
     }
-    Say '  extracting slife2'
+    Say '  extracting slife'
     # **Silent, and without the Archive module.**  `Expand-Archive` loads a
     # module and redraws the console while it works; the .NET call is the same
     # extraction with none of that, and matches the shell installer's quiet
@@ -404,16 +404,16 @@ function Download-Source {
 }
 
 function Install-SlifeTool {
-    $wasInstalled = [bool]((Get-UvTools) -match '^slife2\s')
-    if (-not (Invoke-Quiet { & uv tool install --python 3.13 --force $script:SourceDir } -Message 'installing slife2')) {
-        Die 'slife2 could not be installed'
+    $wasInstalled = [bool]((Get-UvTools) -match '^slife\s')
+    if (-not (Invoke-Quiet { & uv tool install --python 3.13 --force $script:SourceDir } -Message 'installing slife')) {
+        Die 'slife could not be installed'
     }
-    if (-not $wasInstalled) { Add-Owned 'uv-tool' 'slife2' 'slife2' }
+    if (-not $wasInstalled) { Add-Owned 'uv-tool' 'slife' 'slife' }
     [void](Invoke-Quiet { & uv tool update-shell })
     Update-ProcessPath
     $toolDir = (& uv tool dir 2>$null | Select-Object -First 1)
-    $script:Py = Join-Path $toolDir 'slife2\Scripts\python.exe'
-    if (-not (Test-Path $script:Py)) { Die 'the slife2 environment is incomplete' }
+    $script:Py = Join-Path $toolDir 'slife\Scripts\python.exe'
+    if (-not (Test-Path $script:Py)) { Die 'the slife environment is incomplete' }
 }
 
 function Ensure-Credstore {
@@ -446,7 +446,7 @@ function Sync-Checkout {
 
 function Seed-Config {
     if ($script:Mode -eq 'checkout') {
-        & $script:Py $script:Helper seed --source (Join-Path $script:SourceDir 'slife2.yaml') --home $script:HomeDir | Out-Null
+        & $script:Py $script:Helper seed --source (Join-Path $script:SourceDir 'slife.yaml') --home $script:HomeDir | Out-Null
     }
     else {
         # **The helper's lines are the install's report, not a return value.**
@@ -454,8 +454,8 @@ function Seed-Config {
         # assignment captures everything a function writes to the success
         # stream — a native process's stdout included.  `Say` writes to the
         # host, so the person sees where the configuration went (and, on an
-        # upgrade, that the old file was kept as slife2-deprecated.yaml).
-        & $script:Py $script:Helper seed --source (Join-Path $script:SourceDir 'slife2.yaml') --home $script:HomeDir |
+        # upgrade, that the old file was kept as slife-deprecated.yaml).
+        & $script:Py $script:Helper seed --source (Join-Path $script:SourceDir 'slife.yaml') --home $script:HomeDir |
             ForEach-Object { Say $_ }
     }
     if ($LASTEXITCODE -ne 0) { Die 'the configuration could not be prepared' }
@@ -519,7 +519,7 @@ function Get-NodeLts {
 function Install-Node {
     $info = Get-NodeLts
     if (-not $info) { return $false }
-    $tools = Join-Path $env:LOCALAPPDATA 'slife2\tools'
+    $tools = Join-Path $env:LOCALAPPDATA 'slife\tools'
     $nodeDir = Join-Path $tools 'node'
     $zip = Join-Path $env:TEMP ("node-" + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.zip')
     $expand = Join-Path $env:TEMP ("node-expand-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -545,7 +545,7 @@ function Install-Node {
 }
 
 function Ensure-Node {
-    $nodeDir = Join-Path $env:LOCALAPPDATA 'slife2\tools\node'
+    $nodeDir = Join-Path $env:LOCALAPPDATA 'slife\tools\node'
     # **Too old is the same gap as missing.**  The requirement is Node 24; a
     # copy that cannot answer it falls through to the user-level install,
     # whose directory leads the user PATH.
@@ -569,11 +569,11 @@ function Ensure-Node {
 }
 
 function Ensure-Cloudflared {
-    $target = Join-Path $env:LOCALAPPDATA 'slife2\tools\cloudflared.exe'
+    $target = Join-Path $env:LOCALAPPDATA 'slife\tools\cloudflared.exe'
     $installed = Test-Path $target
     if (-not $installed -and (Get-Command cloudflared -ErrorAction SilentlyContinue)) { return }
     # curl writes the file, not the directory: on a machine that has never had
-    # a `~/.local` install, `%LOCALAPPDATA%\slife2\tools` does not exist yet.
+    # a `~/.local` install, `%LOCALAPPDATA%\slife\tools` does not exist yet.
     [void](New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force)
     $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'x86') { '386' } else { 'amd64' }
     $url = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-$arch.exe"
@@ -710,13 +710,13 @@ function Invoke-Verification([object[]]$Requirements) {
     if ($LASTEXITCODE -ne 0) { Fail 'Python 3.13 is not available' }
     & $script:Py -c "import sqlite3, sqlite_vec; c = sqlite3.connect(':memory:'); c.enable_load_extension(True); sqlite_vec.load(c)"
     if ($LASTEXITCODE -ne 0) { Fail 'SQLite extensions are not available' }
-    & $script:Py -c 'import slife2'
-    if ($LASTEXITCODE -ne 0) { Fail 'slife2 does not import' }
-    # The module, not the console script: `slife2 --help` on PATH can be a
+    & $script:Py -c 'import slife'
+    if ($LASTEXITCODE -ne 0) { Fail 'slife does not import' }
+    # The module, not the console script: `slife --help` on PATH can be a
     # stale shim or profile alias that runs the TUI instead of answering the
-    # flag.  `-m slife2` is this environment's code and argparse handles it.
-    & $script:Py -m slife2 --help | Out-Null
-    if ($LASTEXITCODE -ne 0) { Fail 'slife2 does not run' }
+    # flag.  `-m slife` is this environment's code and argparse handles it.
+    & $script:Py -m slife --help | Out-Null
+    if ($LASTEXITCODE -ne 0) { Fail 'slife does not run' }
 }
 
 function Show-ProgramHints {
@@ -747,31 +747,31 @@ function Show-Credentials {
 function Show-Next {
     Write-Host ''
     if ($script:Failed) { Say 'Installation failed.'; return }
-    $version = (& $script:Py -c 'import slife2; print(slife2.__version__)' 2>$null)
-    if ($version) { Say "Installed slife2 $version." }
-    else { Say 'Installed slife2.' }
+    $version = (& $script:Py -c 'import slife; print(slife.__version__)' 2>$null)
+    if ($version) { Say "Installed slife $version." }
+    else { Say 'Installed slife.' }
     if ($script:Mode -eq 'checkout') {
-        Say '  run:     uv run slife2'
+        Say '  run:     uv run slife'
     }
     else {
-        Say '  run:     slife2'
+        Say '  run:     slife'
         if (-not $script:PathReady) {
             Say '  shell:   open a new terminal   (this one started before the install)'
         }
     }
     Say "  data:    $($script:HomeDir)"
-    Say "  config:  $(Join-Path $script:HomeDir 'slife2.yaml')"
+    Say "  config:  $(Join-Path $script:HomeDir 'slife.yaml')"
     Show-ProgramHints
     Show-Credentials
 }
 
 function Invoke-Install {
-    Say "slife2 installer ($($script:Mode))"
+    Say "slife installer ($($script:Mode))"
     Step '1/4' 'uv'
     Ensure-Uv
     Step '2/4' 'Python 3.13'
     Ensure-Python
-    Step '3/4' 'slife2'
+    Step '3/4' 'slife'
     if ($script:Mode -eq 'checkout') {
         Ensure-Venv
         Seed-Config
@@ -793,12 +793,12 @@ function Invoke-Install {
 }
 
 function Invoke-DryRun {
-    Say "slife2 installer ($($script:Mode), dry run)"
+    Say "slife installer ($($script:Mode), dry run)"
     if ($script:Mode -eq 'checkout') {
         Say '  would validate .venv, sync dependencies, and install configured programs'
     }
     else {
-        Say '  would install slife2 as a uv tool and install configured programs'
+        Say '  would install slife as a uv tool and install configured programs'
     }
     return 0
 }
@@ -815,7 +815,7 @@ function Invoke-Uninstall {
     }
     if ($entries.Count -eq 0) { Say 'Nothing to uninstall.'; return 0 }
 
-    Say 'Uninstalling slife2 components...'
+    Say 'Uninstalling slife components...'
     $keep = @()
     $code = 0
     foreach ($entry in $entries) {
@@ -823,8 +823,8 @@ function Invoke-Uninstall {
         switch ($entry.Manager) {
             'local' {
                 switch ($entry.Tool) {
-                    'node' { Remove-Item -Recurse -Force (Join-Path $env:LOCALAPPDATA 'slife2\tools\node') -ErrorAction SilentlyContinue }
-                    'cloudflared' { Remove-Item -Force (Join-Path $env:LOCALAPPDATA 'slife2\tools\cloudflared.exe') -ErrorAction SilentlyContinue }
+                    'node' { Remove-Item -Recurse -Force (Join-Path $env:LOCALAPPDATA 'slife\tools\node') -ErrorAction SilentlyContinue }
+                    'cloudflared' { Remove-Item -Force (Join-Path $env:LOCALAPPDATA 'slife\tools\cloudflared.exe') -ErrorAction SilentlyContinue }
                     'cua-driver' {
                         $bin = Join-Path $env:LOCALAPPDATA 'Programs\Cua\cua-driver\bin'
                         $visible = Split-Path -Parent $bin

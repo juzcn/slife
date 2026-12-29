@@ -1,6 +1,6 @@
-# eval case 示例，配合 `slife2.lab.eval` 使用：
+# eval case 示例，配合 `slife.lab.eval` 使用：
 #
-#   uv run --no-sync python -m slife2.lab.eval \
+#   uv run --no-sync python -m slife.lab.eval \
 #     --home . --cases context-eval/eval-cases.yaml \
 #     --policy dual_granularity \
 #     --repeat 1 --out runtime/eval-matrix.json

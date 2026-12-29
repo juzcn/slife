@@ -1,9 +1,9 @@
 # machine.yaml — the machine-level configuration, seeded to
-# `~/.slife2/machine.yaml` (or the file `SLIFE2_MACHINE_CONFIG` names).
+# `~/.slife/machine.yaml` (or the file `SLIFE_MACHINE_CONFIG` names).
 #
 # One set of plugin endpoints, the WSL port shift and one public-URL provider
 # for every home on this machine: the plugins are shared by design, so these
-# machine-singleton facts belong here and not in any home's `slife2.yaml`.
+# machine-singleton facts belong here and not in any home's `slife.yaml`.
 
 # One process per entry, at 127.0.0.1:<port>/mcp.
 servers:

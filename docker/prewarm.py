@@ -34,14 +34,14 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from slife2.libs.host.config import load_cached
+from slife.libs.host.config import load_cached
 
 #: One package's install.  Generous: a browser download alone is minutes.
-TIMEOUT = float(os.environ.get("SLIFE2_PREWARM_TIMEOUT", "900"))
+TIMEOUT = float(os.environ.get("SLIFE_PREWARM_TIMEOUT", "900"))
 ATTEMPTS = 3
 #: Installs are network-bound; running a few at once is what keeps the build
 #: from paying every cold `npm`/`uv` install one after another.
-JOBS = int(os.environ.get("SLIFE2_PREWARM_JOBS", "4"))
+JOBS = int(os.environ.get("SLIFE_PREWARM_JOBS", "4"))
 
 #: `uvx` flags that take the next token as their value rather than as the tool
 #: to run.  A flag this table does not know is passed through as a boolean.

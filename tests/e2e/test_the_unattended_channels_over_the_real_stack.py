@@ -10,7 +10,7 @@ recorder, and the transport is a function call.
 Here each of the four runs where it really runs: the channel's plugin is a
 daemon the launcher started, the message crosses a socket, the turn is run by
 the agent server process, and the answer is written by the context process into
-a store under this test's data directory.  The far ends that are not slife2 are
+a store under this test's data directory.  The far ends that are not slife are
 the three doubles in `tests/e2e/edges.py`: the model provider, WeChat's iLink
 bridge, and the MQTT broker both agent networks meet on.
 
@@ -34,10 +34,10 @@ import pytest
 from a2a_over_mqtt import REPLY_ARTIFACT, REPLY_SUBMITTED, REPLY_TERMINAL, A2ARequest
 from fastmcp import Client
 
-from slife2.libs.plugin.audience import conversation_meta
-from slife2.libs.turn.events import TurnFinished
-from slife2.libs.turn.watch import Snapshot, TurnStarted
-from slife2.tui.client import MCPAgentClient, MCPMeshClient
+from slife.libs.plugin.audience import conversation_meta
+from slife.libs.turn.events import TurnFinished
+from slife.libs.turn.watch import Snapshot, TurnStarted
+from slife.tui.client import MCPAgentClient, MCPMeshClient
 from tests.e2e.edges import WECHAT_AGENT, ChatAnswer, Peer, ToolAsk, Window, decision
 
 pytestmark = pytest.mark.e2e

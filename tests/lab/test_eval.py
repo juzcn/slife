@@ -12,15 +12,15 @@ from typing import Any
 
 import pytest
 
-from slife2.lab import analysis
-from slife2.lab import cases as case_format
-from slife2.lab import eval as lab_eval
-from slife2.lab.labels import load_labels
-from slife2.lab.trace import read_events
-from slife2.libs.host.config import default_config
-from slife2.libs.host.context_config import load_context_config
-from slife2.libs.model.base import Chunk, Stream
-from slife2.libs.turn.messages import StreamChatResult, Usage
+from slife.lab import analysis
+from slife.lab import cases as case_format
+from slife.lab import eval as lab_eval
+from slife.lab.labels import load_labels
+from slife.lab.trace import read_events
+from slife.libs.host.config import default_config
+from slife.libs.host.context_config import load_context_config
+from slife.libs.model.base import Chunk, Stream
+from slife.libs.turn.messages import StreamChatResult, Usage
 from tests.fakes import StubEmbedder, plugin_transports
 
 pytestmark = pytest.mark.unit

@@ -56,7 +56,7 @@ search, so the new `job__<name>` is findable without a restart. The same is
 true of `job_remove`.
 
 The static check is **not a tool**: the project's `ruff` and `pyright` are
-installed as normal dependencies of slife2, and you run them with your shell /
+installed as normal dependencies of slife, and you run them with your shell /
 terminal capability against the job file. That is the next section.
 
 ## Grammar
@@ -79,10 +79,10 @@ terminal capability against the job file. That is the next section.
 ## The handles — capabilities are discovered, not listed
 
 ```python
-from slife2.job import call, call_tool, servers
+from slife.job import call, call_tool, servers
 ```
 
-**Nothing in `slife2.job` enumerates capabilities.** There are two generic
+**Nothing in `slife.job` enumerates capabilities.** There are two generic
 doors; every capability the home has is behind one of them.
 
 ### `call_tool(name, arguments)` — the hub's catalogue
@@ -98,7 +98,7 @@ It returns `ToolResult(ok, text)`. A tool that refused is `ok=False` with its
 sentence; the hub being unreachable raises. Branch on `ok` when a refusal is a
 normal outcome.
 
-### `call(server, tool, arguments)` — one of slife2's servers, by key
+### `call(server, tool, arguments)` — one of slife's servers, by key
 
 This is the full surface, including the tools the model does not call itself.
 `server` is the key in `servers:`; `tool` is that server's own tool name.
@@ -119,7 +119,7 @@ This is the full surface, including the tools the model does not call itself.
   tool name. A new plugin is usable the moment it exists.
 
 `call` returns `CapabilityResult(server, tool, ok, text, data)`. `data` is the
-whole mapping, so the job reads keys `slife2.job` has never heard of
+whole mapping, so the job reads keys `slife.job` has never heard of
 (`tool_calls`, `usage`, `iterations`) — that is what makes the surface dynamic.
 
 ### `servers()`
@@ -163,7 +163,7 @@ def slugify(title: str, sep: str = "-") -> str:
 ### A one-shot model tool
 
 ```python
-from slife2.job import call
+from slife.job import call
 
 async def translate(text: str, lang: str = "zh") -> str:
     """Translate text into a target language.
@@ -190,7 +190,7 @@ async def translate(text: str, lang: str = "zh") -> str:
 ### A workflow: search → agent → save
 
 ```python
-from slife2.job import call, call_tool
+from slife.job import call, call_tool
 
 async def daily_report(topic: str) -> str:
     """Search a topic, summarize it and save the report.
@@ -256,16 +256,16 @@ nothing is holding the tool environment.
   `if value is None: continue`, or supply an explicit default. A `try/except`
   does not narrow a type.
 - **Unused imports / variables** — remove them; the check counts them as errors.
-- **`reportMissingImports` for `slife2.job`** — the checker is running outside
+- **`reportMissingImports` for `slife.job`** — the checker is running outside
   the project environment, not a defect in the job. Run from the checkout (or
-  the slife2 venv) and re-check.
+  the slife venv) and re-check.
 - **Formatting** — run the formatter, or make the same change by hand.
 
 **A check you cannot run is a step to search for, not a verdict.** If the
 commands are not immediately available, `tool_search` for a terminal/command
 capability (`sentences=["run a shell command"]`, `keywords=["shell"]`),
 `func_tool_load` it, and run them. The same goes for the executable: the
-project venv, `uv run --with ruff`, or the installed slife2 environment are all
+project venv, `uv run --with ruff`, or the installed slife environment are all
 valid routes. Only when the catalogue really has no such capability, say
 precisely which check was skipped and why; the runtime gate and the checklist
 above still apply. Do not claim the static check ran, and do not stop at "I

@@ -13,8 +13,8 @@ from typing import Any
 
 import pytest
 
-from slife2.libs.plugin.vocabulary import TURN_SUMMARIZE
-from slife2.plugins.agent.recording import turn_annotation
+from slife.libs.plugin.vocabulary import TURN_SUMMARIZE
+from slife.plugins.agent.recording import turn_annotation
 
 pytestmark = pytest.mark.unit
 

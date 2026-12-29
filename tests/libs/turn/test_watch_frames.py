@@ -12,7 +12,7 @@ import json
 
 import pytest
 
-from slife2.libs.turn.watch import (
+from slife.libs.turn.watch import (
     Closed,
     Snapshot,
     TaskBrief,

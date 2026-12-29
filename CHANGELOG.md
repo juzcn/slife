@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to slife2 are recorded here from 2026-12-17 onward.
+All notable changes to slife are recorded here from 2026-12-17 onward.
 Earlier history is in the git log and release tags.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- A broken `slife2.yaml` gets the same refusal sentence from the loader, a
+- A broken `slife.yaml` gets the same refusal sentence from the loader, a
   listing tool and a config edit — `cannot read <path>: …` for YAML it cannot
   parse, `<path>: expected a mapping at the top level` for a top level that is
   not a mapping — so the same problem is recognisable wherever it is reported.
@@ -156,7 +156,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   decision model sees every character. The agent never sees a message id: its
   tools are parameterless (`_context_select`, `_context_trim`). `context_usage`
   is decoupled from the policy: the fixed usage read every kind gets (one
-  name, description, schema and answer in `slife2.libs.turn.context`, in the
+  name, description, schema and answer in `slife.libs.turn.context`, in the
   base `REQUIRED_AUTOLOAD`, served by the agent servers themselves), no longer
   declared per kind. Settings add `decision_output` to the shared six. Both
   `dual_granularity` and `message_granularity` are defined in the shipped
@@ -192,19 +192,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   autoload name the selected policy does not provide is refused.
 - Every context surface's policy kind is now an independent library package,
   loaded on demand like the `messages.live_context` kinds: the tool-loading
-  kind `autoload_unload` lives under `slife2/libs/tool_load/kinds/`, and the
+  kind `autoload_unload` lives under `slife/libs/tool_load/kinds/`, and the
   two tool-result kinds `keep_head_dump` and `keep_head_tail_dump` under
-  `slife2/libs/tool_result/kinds/`. Each surface has its own contract and lazy
-  registry (`slife2.libs.tool_load`, `slife2.libs.tool_result`); a kind owns
+  `slife/libs/tool_result/kinds/`. Each surface has its own contract and lazy
+  registry (`slife.libs.tool_load`, `slife.libs.tool_result`); a kind owns
   its settings class, definition fields, policy class and any tools or rules
   it involves — the `messages.live_context` kinds keep their harness tools and
   templates, the `autoload_unload` kind owns its `func_tool_load` /
   `func_tool_unload` descriptors (the hub serves them by role), and a
   `messages.tool_result` kind owns its fitting rule (`window` or `head_tail`,
-  moved out of `slife2.libs.harness.dumps`, which keeps the shared
+  moved out of `slife.libs.harness.dumps`, which keeps the shared
   `[DUMP:…]` address and byte measure). The `context.yaml` loader reads
   settings, fields and builder from each surface's registry rather than
-  special-casing one surface, and `slife2.libs.turn.policy` is removed.
+  special-casing one surface, and `slife.libs.turn.policy` is removed.
   `AGENTS.md` names the context harness tools as `_context_*` so it fits
   whichever `messages.live_context` policy is selected.
 - `compact_at` is now the `messages.live_context` surface's own shared setting
@@ -242,7 +242,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   turn-id list as its own `{"turn_ids": [...]}` state, so existing turn stores
   open with no migration.
 - The `messages.live_context` flow is the kind's runtime
-  (`MessagesRuntime` in `slife2.libs.live_context.contract`): the live state
+  (`MessagesRuntime` in `slife.libs.live_context.contract`): the live state
   codec and view (`present`, `live_id`), the turn-boundary calls
   (`boundary_call`, `trim_call`), the tool bodies (`apply_tool`), and the
   store-side `restore`/`rebuild`/`trim`/decision shaping the context plugin
@@ -255,7 +255,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   arithmetic in its package; `message_granularity` events are reported
   unreplayable until it has one.
 - `messages.live_context` kinds are now isolated library packages under
-  `slife2/libs/live_context/kinds/`: the registry builds a kind lazily by name
+  `slife/libs/live_context/kinds/`: the registry builds a kind lazily by name
   and the kind owns its policy rules, settings class and `context.yaml`
   fields, harness tools (names, descriptions, schemas, helpers) and decision
   templates. The dual-granularity kind moved to `kinds/dual_granularity/`
@@ -265,7 +265,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `model_visible_tools()`, so only the selected kind's harness pairs pass the
   gate.
 - A home that is a checkout reads its own `machine.yaml` instead of
-  `~/.slife2/machine.yaml`, by the same `checkout_root` test as `data_dir` asked
+  `~/.slife/machine.yaml`, by the same `checkout_root` test as `data_dir` asked
   of the home — so a client and the servers it spawns (whose home arrives as
   `--data-dir`) resolve one file. A checkout that renamed or dropped a machine
   key could otherwise be refused at startup by the older copy an installation
@@ -277,9 +277,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `threshold`, `autoload`), and `messages` holds `tool_result`
   (`keep_head_dump`: `bytes`) and `live_context` (`dual_granularity`).
   Future surfaces and sub-surfaces add a node without reshaping the format.
-- `tool_load:` and `tool_result:` moved out of `slife2.yaml` into
+- `tool_load:` and `tool_result:` moved out of `slife.yaml` into
   `context.yaml` (`tool_schema.tool_load`, `messages.tool_result`), and
-  `slife2.yaml`'s `context:` section is gone; a leftover `context:`,
+  `slife.yaml`'s `context:` section is gone; a leftover `context:`,
   `tool_load:` or `tool_result:` there is refused as an unknown key. The policy
   contracts split per surface: `MessagesPolicy` / `MessagesSettings` (was
   `ContextPolicy` / `PolicySettings`), `ToolLoadPolicy`, and
@@ -289,14 +289,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   selected policy of every surface.
 - A `messages.live_context` policy is a dual-granularity contract: a turn-granularity rebuild
   and a message-granularity compaction, used together. The `messages.live_context` policy
-  interface (`slife2.libs.turn.policy.MessagesPolicy`) now covers the
+  interface (`slife.libs.turn.policy.MessagesPolicy`) now covers the
   compaction's mechanical half as well as the rebuild's: `compact_view` renders
   the live view, `compact_due` decides when the selector is asked and projects
   its view and candidates, `compact_apply` hides the selection under the
   exchange rule, and `compact_usage` prices the view left. The shipped kind is
   renamed `dual_granularity` (was `whole_turn`) with `DualGranularityPolicy`;
   its rebuild and compaction behaviour are unchanged.
-- `compact_at` moved from `slife2.yaml`'s `agent:` into the selected policy
+- `compact_at` moved from `slife.yaml`'s `agent:` into the selected policy
   definition in `context.yaml`, beside the rebuild parameters, so policies may
   differ in their compaction threshold and the eval lane runs each definition's
   whole contract. A leftover `agent.compact_at` is refused at load; the shipped
@@ -341,7 +341,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Removed
 
 - The home config's network/broker layout is now two explicit `a2a_*` sections
-  in `slife2.yaml`: `a2a_subagent:` (broker `provider`/`host`/`port` plus `org`)
+  in `slife.yaml`: `a2a_subagent:` (broker `provider`/`host`/`port` plus `org`)
   and `a2a_peer_agent:` (optional broker keys plus `org`/`unit`). Their
   presence enables each network, `a2a_peer_agent` without broker keys shares
   `a2a_subagent`'s address, and `machine.yaml` loses its `broker:` section —
@@ -350,20 +350,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `subagent_broker:`, `peer_agent_broker:` or machine `broker:` is refused as
   an unknown key.
 - `--a2a-broker HOST:PORT` is removed from the CLI, along with its
-  `SLIFE2_A2A_BROKER` environment override, `A2ASettings.overridden` and the
+  `SLIFE_A2A_BROKER` environment override, `A2ASettings.overridden` and the
   “running mesh on another broker” refusal. Broker addresses come from the
   `a2a_subagent:` / `a2a_peer_agent:` config sections only.
 - `agent.max_iterations` and the turn iteration cap are gone: a turn runs
   until the model answers without requesting a tool. `AgentLoop`,
   `TurnRuntime.make_loop`, `Loop` and `ToolCallStarted` no longer carry the
   cap; the tool panel's counter is the bare iteration (`(3)`); and a leftover
-  `agent.max_iterations` in `slife2.yaml` is refused as an unknown key. The
+  `agent.max_iterations` in `slife.yaml` is refused as an unknown key. The
   `[TURN-INTERRUPTED:…]` note remains for cancellations and other harness
   interruptions.
 - The `agent:` section and `agent.system_prompt` are removed with it: the
   system prompt is always the shipped `system.j2` and is not configurable per
   home. `AgentSettings` and `Config.agent` are gone (`config.server("agent")`
-  replaces `config.agent.server`), and a leftover `agent:` in `slife2.yaml` is
+  replaces `config.agent.server`), and a leftover `agent:` in `slife.yaml` is
   refused as an unknown key.
 - `agent-task.max_running` and `subagent.max_running` are removed, along with
   the `agent-task:` section (its only key) and both enforcement caps:
@@ -386,11 +386,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- `context.yaml` beside `slife2.yaml` defines the home's named context
-  policies: each a `kind` (the implementation in `slife2.libs.turn.policy` —
+- `context.yaml` beside `slife.yaml` defines the home's named context
+  policies: each a `kind` (the implementation in `slife.libs.turn.policy` —
   a turn's estimated cost, the recall budget, the fit, the render) plus its
   parameters (`ceiling`, `recall_page_limit`, `min_similarity`,
-  `keyword_weight`, `rerank_min_score`). `slife2.yaml`'s `context.policy`
+  `keyword_weight`, `rerank_min_score`). `slife.yaml`'s `context.policy`
   selects one by name; the same kind can be defined twice under different
   names for comparison. The installer seeds `context.yaml` (the shipped copy
   follows the release, the old file is kept as `context-deprecated.yaml`) and
@@ -400,28 +400,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The rebuild trace and offline replay: `context.yaml`'s `trace.enabled: true`
   writes one JSONL event per rebuild under `runtime/context-trace/` (decision,
   candidates with similarity and rerank scores, costs, budget, selection,
-  rendered estimate, policy name and kind); `python -m slife2.lab.replay`
+  rendered estimate, policy name and kind); `python -m slife.lab.replay`
   replays recorded events through the named definitions and ceiling sweeps and
   writes a metrics report. Trace is off in the shipped file.
-- The eval lane (`slife2.lab.cases`, `slife2.lab.eval`): a YAML case format
+- The eval lane (`slife.lab.cases`, `slife.lab.eval`): a YAML case format
   with optional stored history, starting live context, task turns, a
   deterministic `expect` check and `relevant` history turns; `python -m
-  slife2.lab.eval` runs the suite through the real agent/context/toolhub
+  slife.lab.eval` runs the suite through the real agent/context/toolhub
   pipeline under each named policy, recording agent model calls through
   `RecordingBackend` and enabling rebuild traces per run, and reports per-run
   and per-policy success, context recall and cost (tokens, iterations, context
   size, rebuilds, wall time) plus paired comparisons and CSV exports. The CLI
   brings the machine's servers up unless `--no-start` is given.
-- Relevance labels (`slife2.lab.labels`): a JSONL file maps an event id (or
-  `database@at`) to the relevant turn ids; `slife2.lab.replay --labels` scores
+- Relevance labels (`slife.lab.labels`): a JSONL file maps an event id (or
+  `database@at`) to the relevant turn ids; `slife.lab.replay --labels` scores
   the recorded funnel stages (Recall@k, MRR, nDCG@k) and every replayed policy
   (context recall, precision, hit rate) and names unmatched label keys.
 - Bootstrap intervals and paired comparisons in both reports
-  (`slife2.lab.analysis`): `--confidence`, `--resamples`, `--seed`; continuous
+  (`slife.lab.analysis`): `--confidence`, `--resamples`, `--seed`; continuous
   differences use a percentile bootstrap interval and a sign-flip permutation
   test, binary ones an exact McNemar test. Replay also writes `--csv` summary
   and `--outcomes` per-event tables.
-- Reproducibility provenance: trace events carry an `id`, `slife2_version` and
+- Reproducibility provenance: trace events carry an `id`, `slife_version` and
   the recall's `embedder`/`rerank_model` facts; the replay report (version 2)
   records policy definitions/settings, trace digests and statistics settings.
 
@@ -435,7 +435,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   An event recorded under `no_headroom` (no candidate pool) replayed under a
   larger ceiling is counted as `pool_missing` rather than read as an empty
   recall.
-- `slife2.yaml`'s `context:` section now reads only `policy`; the five context
+- `slife.yaml`'s `context:` section now reads only `policy`; the five context
   parameters moved into the selected policy definition in `context.yaml`, and
   the old keys are refused at load.
 
@@ -498,7 +498,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `context.yaml`'s omitted `eval.policies` defaults to the defined policy names
   (sorted), so a home whose only definition is not named `whole_turn` loads
   without writing an `eval:` section.
-- The e2e stack fixture writes `context.yaml` beside `slife2.yaml`, so the
+- The e2e stack fixture writes `context.yaml` beside `slife.yaml`, so the
   end-to-end lane loads a home after the policy-definition split.
 
 - MCP protocol compliance in the shared plugin layer: tool errors keep their
@@ -552,8 +552,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   text blocks already carry it, so a server that points at the structured form
   in its text and keeps the answer only there no longer hides the data.
 
-[Unreleased]: https://github.com/juzcn/slife2/compare/v0.9.1...HEAD
-[0.9.1]: https://github.com/juzcn/slife2/compare/v0.9.0...v0.9.1
-[0.9.0]: https://github.com/juzcn/slife2/compare/v0.8.0...v0.9.0
-[0.8.0]: https://github.com/juzcn/slife2/compare/v0.7.0...v0.8.0
-[0.7.0]: https://github.com/juzcn/slife2/compare/v0.6.0...v0.7.0
+[Unreleased]: https://github.com/juzcn/slife/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/juzcn/slife/compare/v0.9.0...v0.9.1
+[0.9.0]: https://github.com/juzcn/slife/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/juzcn/slife/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/juzcn/slife/compare/v0.6.0...v0.7.0

@@ -52,40 +52,40 @@ from fakes import (
 from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
 
-import slife2.helpers.timeouts as _T
-from slife2.libs.harness.markers import strip as strip_marker
-from slife2.libs.host import statefile
-from slife2.libs.host.config import (
+import slife.helpers.timeouts as _T
+from slife.libs.harness.markers import strip as strip_marker
+from slife.libs.host import statefile
+from slife.libs.host.config import (
     AGENT_SERVER_NAME,
     Config,
     ToolServerSettings,
     default_config,
 )
-from slife2.libs.host.paths import home_key, subagent_file
-from slife2.libs.live_context.kinds.dual_granularity.tools import (
+from slife.libs.host.paths import home_key, subagent_file
+from slife.libs.live_context.kinds.dual_granularity.tools import (
     CONTEXT_COMPACT,
     CONTEXT_REBUILD,
 )
-from slife2.libs.model.base import Chunk, Stream
-from slife2.libs.plugin.audience import (
+from slife.libs.model.base import Chunk, Stream
+from slife.libs.plugin.audience import (
     FOR_THE_MODEL,
     conversation_meta,
     for_the_model,
     request_conversation,
     request_home,
 )
-from slife2.libs.plugin.vocabulary import NOTHING_WAITING
-from slife2.libs.turn.context import TURN_PROMPT_PREFIX
-from slife2.libs.turn.events import (
+from slife.libs.plugin.vocabulary import NOTHING_WAITING
+from slife.libs.turn.context import TURN_PROMPT_PREFIX
+from slife.libs.turn.events import (
     MessageCutIn,
     TextDelta,
     TurnFinished,
 )
-from slife2.libs.turn.messages import StreamChatResult, ToolCall, Usage
-from slife2.libs.turn.tools import ATTACH_IMAGE, CHECK_NEW_INPUT, CONTEXT_USAGE
-from slife2.libs.turn.watch import Closed, Snapshot, TaskBrief
-from slife2.libs.turn.watch import decode as decode_watch
-from slife2.plugins.agent_task.server import (
+from slife.libs.turn.messages import StreamChatResult, ToolCall, Usage
+from slife.libs.turn.tools import ATTACH_IMAGE, CHECK_NEW_INPUT, CONTEXT_USAGE
+from slife.libs.turn.watch import Closed, Snapshot, TaskBrief
+from slife.libs.turn.watch import decode as decode_watch
+from slife.plugins.agent_task.server import (
     AGENT_TASK_CANCEL,
     AGENT_TASK_LIST,
     AGENT_TASK_START,
@@ -95,7 +95,7 @@ from slife2.plugins.agent_task.server import (
     build_server,
     task_id_for,
 )
-from slife2.plugins.tui import server as control
+from slife.plugins.tui import server as control
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
@@ -192,7 +192,7 @@ class Selector:
 
 @dataclass
 class Store:
-    """The real `slife2-context`, over the in-memory transport, and its calls."""
+    """The real `slife-context`, over the in-memory transport, and its calls."""
 
     client: Client
     ask: DecisionModel
@@ -217,7 +217,7 @@ class UnreadableStore:
 
 @dataclass
 class Window:
-    """A recorder standing in for `slife2-tui`, and what it was handed.
+    """A recorder standing in for `slife-tui`, and what it was handed.
 
     One tool with the same name and the same three arguments, because what the
     plugin sends *is* the thing being asserted: a `submit` is a name, words, and
@@ -249,7 +249,7 @@ class Window:
 
 @dataclass
 class AgentServer:
-    """A recorder standing in for `slife2-agent`, and the turns it was asked to run.
+    """A recorder standing in for `slife-agent`, and the turns it was asked to run.
 
     One tool, `send_message`, because that is the road a subagent's task answer
     takes (`handover.to_subagent`): the answer becomes a turn of the subagent's
@@ -321,7 +321,7 @@ def build(
 ) -> Built:
     """A task server wired entirely to in-memory peers.
 
-    `real_window` is for the one test that needs `slife2-tui` itself rather than
+    `real_window` is for the one test that needs `slife-tui` itself rather than
     a recorder; everything else is handed a `Window`.  `agent_server` is the
     other destination — a subagent's answer becomes a turn of its own
     conversation through the agent server's `send_message` — and `cabinet` is
@@ -352,7 +352,7 @@ def a_quick_ladder(monkeypatch: pytest.MonkeyPatch) -> None:
     seconds by design, because the window it is aimed at may be restarting — so
     a test that *ends* in a refusal spends four seconds on a fact it is not
     asserting: the task is `failed`, not `finished`.  The pace is a registry
-    value and patching one is what `slife2.helpers.timeouts` exists for; the
+    value and patching one is what `slife.helpers.timeouts` exists for; the
     ladder's length is the design and is left alone.
     """
     monkeypatch.setattr(_T.timeouts.pacing, "reconnect", 0.01)
@@ -390,7 +390,7 @@ async def dead_window() -> AsyncIterator[Window]:
 @pytest_asyncio.fixture(loop_scope="function")
 async def store() -> Any:
     """The real context store, and the decision model it will ask."""
-    from slife2.plugins.context.server import build_server as build_context
+    from slife.plugins.context.server import build_server as build_context
 
     ask = DecisionModel()
     select = Selector()
@@ -411,7 +411,7 @@ async def hub() -> Any:
     runs.  `hub_declaring_them` is the same arrangement for a test that also
     records the agent server's bodies.
     """
-    from slife2.plugins.toolhub.server import build_server as build_hub
+    from slife.plugins.toolhub.server import build_server as build_hub
 
     base = default_config()
     async with Client(
@@ -437,7 +437,7 @@ async def ask(
     """One call, named the way every server in this system is named.
 
     The identity rides in `_meta` rather than in an argument
-    (`slife2.libs.plugin.audience`), because a process that serves every agent cannot guess
+    (`slife.libs.plugin.audience`), because a process that serves every agent cannot guess
     whose task a call is for — which is `UNADDRESSED`'s whole subject.  `home` is
     the other half of that identity, and it is what a test about two homes says:
     the same agent name in two directories is two agents.  `subagent` names which
@@ -634,7 +634,7 @@ async def test_a_call_that_does_not_say_whose_task_it_is_is_refused(
     """A shared process cannot guess the agent, so it refuses rather than
     answering with somebody else's tasks."""
     async with Client(build(hub=hub, context=store).mcp) as client:
-        # No conversation in `_meta` (`slife2/client` is absent): not a call for
+        # No conversation in `_meta` (`slife/client` is absent): not a call for
         # anybody.
         with pytest.raises(ToolError, match="did not say which conversation"):
             await client.call_tool(AGENT_TASK_START, {"name": "x", "description": "y"})
@@ -689,7 +689,7 @@ async def test_the_task_runs_as_the_agent_on_the_rendered_template(
     # advertises rather than against two names, because there is no per-caller
     # *tool set* here: a task gets the names its agent does.  The opening
     # template is what tells it what not to call; the registry does not filter.
-    from slife2.clients.toolclient import remote_tools
+    from slife.clients.toolclient import remote_tools
 
     assert {spec.name for spec in built.backend.calls[0][1]} == {
         tool.spec.name for tool in await remote_tools(hub)
@@ -705,7 +705,7 @@ async def test_a_task_of_an_unattended_agent_carries_the_unattended_prompt(
     paragraph an ordinary turn of the same conversation carries — a task is
     never more attended than the agent it stands in for.
     """
-    from slife2.libs.host.runtime import AgentClaim, write_claim
+    from slife.libs.host.runtime import AgentClaim, write_claim
 
     write_claim(AgentClaim.now(AGENT, headless=True))
     built = build(text_turn("three tries"), hub=hub, context=store, window=window)
@@ -793,7 +793,7 @@ async def test_a_store_answer_without_turn_ids_is_refused_rather_than_adopted(
     absent).  A task has no record to corrupt, so the refusal is the task's own
     failed answer rather than a store that quietly kept the context it had.
     """
-    caplog.set_level(logging.WARNING, logger="slife2.plugins.agent_task.server")
+    caplog.set_level(logging.WARNING, logger="slife.plugins.agent_task.server")
     built = build(
         text_turn("done"),
         hub=hub,
@@ -862,7 +862,7 @@ async def test_a_running_task_is_not_reported_with_a_finish_time(
     where a successful loop is still `running`, and the gate is what makes the
     read land inside it rather than race it.
     """
-    import slife2.plugins.agent_task.server as module
+    import slife.plugins.agent_task.server as module
 
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -952,7 +952,7 @@ async def test_a_cancelled_task_holds_no_handle(
     is released here is the same megabytes the comment is about, so it is
     asserted on the object rather than through a tool.
     """
-    import slife2.plugins.agent_task.server as module
+    import slife.plugins.agent_task.server as module
 
     made: list[Any] = []
     real_task = module.AgentTask
@@ -1081,9 +1081,9 @@ async def test_two_tasks_decide_privately_and_leave_the_conversation_alone(
     `restore` is a read and `rebuild` publishes nothing, so the two tasks can
     interleave their pre-turn work without either seeing the other's decision.
     """
-    from slife2.libs.host.paths import agent_dir
-    from slife2.libs.store.db import TurnStore
-    from slife2.plugins.context.server import build_server as build_context
+    from slife.libs.host.paths import agent_dir
+    from slife.libs.store.db import TurnStore
+    from slife.plugins.context.server import build_server as build_context
 
     asked: list[str] = []
     parked = asyncio.Event()
@@ -1146,8 +1146,8 @@ async def test_two_tasks_decide_privately_and_leave_the_conversation_alone(
         await wait_for_handover(window, 2)
         assert len(built.backend.calls) == 2, "one model call per task"
 
-    from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
-    from slife2.libs.live_context.registry import kind_runtime
+    from slife.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+    from slife.libs.live_context.registry import kind_runtime
 
     stored = TurnStore(agent_dir(AGENT) / "turns.db").context()
     turns = kind_runtime(DUAL_GRANULARITY).decode_state(stored).turn_ids  # type: ignore[union-attr, attr-defined]
@@ -1233,13 +1233,13 @@ async def test_a_task_whose_answer_reached_no_window_is_failed(
     """The answer is the product, so a task that could not deliver it is not
     `finished` — however much work it did.
 
-    Built against **the real `slife2-tui`** with nothing attached, because what
+    Built against **the real `slife-tui`** with nothing attached, because what
     makes this fire is that plugin's own refusal rather than a stub's: no
     terminal is showing this agent, and there is no second road for the answer
-    (`slife2.libs.harness.handover`).  The work happened; the answer reached
+    (`slife.libs.harness.handover`).  The work happened; the answer reached
     nobody; the status says `failed` and the log says why.
     """
-    caplog.set_level(logging.ERROR, logger="slife2.plugins.agent_task.server")
+    caplog.set_level(logging.ERROR, logger="slife.plugins.agent_task.server")
     # Nothing has attached, so `submit` refuses with the terminal's own error
     # rather than a stand-in's — and the client is connected, so that refusal is
     # the refusal being tested rather than "not connected".
@@ -1270,7 +1270,7 @@ async def test_a_hand_over_that_did_not_come_back_is_not_repeated(
     which the agent then acts on twice.  So the unknown case is logged and not
     repeated, and the task is `failed` rather than a doubled `finished` one.
     """
-    caplog.set_level(logging.ERROR, logger="slife2.plugins.agent_task.server")
+    caplog.set_level(logging.ERROR, logger="slife.plugins.agent_task.server")
     built = build(
         text_turn("three tries"),
         hub=hub,
@@ -1299,7 +1299,7 @@ async def test_a_refusing_window_is_the_end_of_that_answer(
     not is exactly "carry on without the window" — so a refusal is a failed
     delivery like any other, and the task ends `failed`.
     """
-    caplog.set_level(logging.ERROR, logger="slife2.plugins.agent_task.server")
+    caplog.set_level(logging.ERROR, logger="slife.plugins.agent_task.server")
     built = build(
         text_turn("three tries"),
         hub=hub,
@@ -1328,13 +1328,13 @@ async def test_a_hand_over_that_crashed_is_said_not_left_on_the_coroutine(
     message.  Any failure of the hand-over is a failure to deliver, however it
     arrived, and it is said at `error` with the trace.
     """
-    import slife2.plugins.agent_task.server as module
+    import slife.plugins.agent_task.server as module
 
     async def crashed(*_args: Any, **_kwargs: Any) -> None:
         raise RuntimeError("the hand-over itself came apart")
 
     monkeypatch.setattr(module, "hand_over", crashed)
-    caplog.set_level(logging.ERROR, logger="slife2.plugins.agent_task.server")
+    caplog.set_level(logging.ERROR, logger="slife.plugins.agent_task.server")
     built = build(text_turn("three tries"), hub=hub, context=store)
     await start(built)
     answer = await settle(built)
@@ -1353,7 +1353,7 @@ async def test_the_registry_forgets_from_the_tail(
     """Bounded, because a model can start tasks for as long as somebody keeps
     asking it to — and forgetting is why `unknown` is an honest answer rather
     than a defect."""
-    import slife2.plugins.agent_task.server as module
+    import slife.plugins.agent_task.server as module
 
     monkeypatch.setattr(module, "RETIRED", 2)
     built = build(
@@ -1382,7 +1382,7 @@ async def test_a_name_that_has_been_started_again_is_a_different_task(
     objects rather than keys, because a name that has been started again is a
     different task under the same key — and evicting by key would throw the new
     one away."""
-    import slife2.plugins.agent_task.server as module
+    import slife.plugins.agent_task.server as module
 
     monkeypatch.setattr(module, "RETIRED", 1)
     built = build(
@@ -1417,7 +1417,7 @@ async def test_an_async_calls_status_is_carried_not_read_off_its_words() -> None
     two the words cannot: a call that failed *without* saying "Error", a call
     that failed and did, and an answer that begins "Error" and is fine.
     """
-    import slife2.libs.harness.async_tasks as async_tasks
+    import slife.libs.harness.async_tasks as async_tasks
 
     async def raises() -> tuple[str, bool]:
         raise RuntimeError("the provider is down")
@@ -1474,7 +1474,7 @@ async def test_a_hand_back_that_could_not_land_says_why(
     can still offer rather than an error with no reader (SDD Appendix C, "a
     failure is not a verdict" — said out of band).
     """
-    import slife2.libs.harness.async_tasks as async_tasks
+    import slife.libs.harness.async_tasks as async_tasks
 
     async def refuses(_message: str, _channel: str) -> bool:
         raise ConnectionError("no window is showing jack's conversation")
@@ -1482,7 +1482,7 @@ async def test_a_hand_back_that_could_not_land_says_why(
     async def answers() -> tuple[str, bool]:
         return "the answer", True
 
-    caplog.set_level(logging.WARNING, logger="slife2.libs.harness.async_tasks")
+    caplog.set_level(logging.WARNING, logger="slife.libs.harness.async_tasks")
     task_id = async_tasks.schedule(
         answers(), call_id="c1", tool="lookup", deliver=refuses
     )
@@ -1667,7 +1667,7 @@ async def test_a_cancelled_runs_finally_leaves_the_replacements_watch_alone(
     its tap is still the live one.  The old `finally` then runs against the
     replacement's tap, and the assertions are what it must leave alone.
     """
-    import slife2.plugins.agent_task.server as module
+    import slife.plugins.agent_task.server as module
 
     made: list[Any] = []
     real_task = module.AgentTask
@@ -1854,7 +1854,7 @@ def declaring_agent(reached: list[str]) -> FastMCP:
 
 def hub_declaring_them(reached: list[str]) -> Client:
     """A hub whose `agent` is `declaring_agent` and whose others are the usual."""
-    from slife2.plugins.toolhub.server import build_server as build_hub
+    from slife.plugins.toolhub.server import build_server as build_hub
 
     base = default_config()
     return Client(
@@ -2135,7 +2135,7 @@ async def test_a_task_stops_asking_a_failed_selector(hub, window) -> None:
     task would pay for the same failing provider at every iteration it has
     left.  The rule is the agent server's, reached through the same helper.
     """
-    from slife2.plugins.context.server import build_server as build_context
+    from slife.plugins.context.server import build_server as build_context
 
     asked: list[str] = []
 
@@ -2253,7 +2253,7 @@ async def test_an_oversized_result_is_dumped_into_the_makers_cabinet(
     same two tools the agent server's own turn leaves.  The cut this replaces
     was the era before a task had a cabinet at all.
     """
-    from slife2.plugins.toolhub.server import build_server as build_hub
+    from slife.plugins.toolhub.server import build_server as build_hub
 
     huge = "x" * 20_000
     base = config()

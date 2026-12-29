@@ -4,7 +4,7 @@
 turn is a *process*, started by the real launcher, answering on a real port over
 Streamable HTTP — the agent, the tool hub, the context store, the embeddings
 server and the model backend, each in its own interpreter, spawned exactly as
-`slife2` spawns them.  The one thing that is not real is the far end of the
+`slife` spawns them.  The one thing that is not real is the far end of the
 provider hop: an OpenAI-compatible endpoint served by this process, so a turn
 costs nothing and needs no key.
 
@@ -33,14 +33,14 @@ from typing import Any
 import pytest
 from fastmcp import Client
 
-from slife2.libs.harness.dumps import text_size
-from slife2.libs.harness.markers import strip as strip_marker
-from slife2.libs.host.paths import data_dir
-from slife2.libs.plugin.audience import conversation_meta
-from slife2.libs.turn.context import TURN_PROMPT_PREFIX
-from slife2.libs.turn.tools import as_tool_text
-from slife2.plugins.cabinet.store import DUMP, UPSERT, index_path, store_of
-from slife2.tui.client import MCPAgentClient
+from slife.libs.harness.dumps import text_size
+from slife.libs.harness.markers import strip as strip_marker
+from slife.libs.host.paths import data_dir
+from slife.libs.plugin.audience import conversation_meta
+from slife.libs.turn.context import TURN_PROMPT_PREFIX
+from slife.libs.turn.tools import as_tool_text
+from slife.plugins.cabinet.store import DUMP, UPSERT, index_path, store_of
+from slife.tui.client import MCPAgentClient
 from tests.e2e.edges import ANSWER, WINDOW, ChatAnswer, ToolAsk, decision
 from tests.fakes import StubEmbedder
 
@@ -94,7 +94,7 @@ async def test_a_turn_runs_across_the_whole_stack_and_is_remembered(stack) -> No
 
     **Two provider calls and not one**, which is worth knowing before reading
     the count: the context decision is a model call of its own
-    (`slife2-context` decides what a turn runs on before it runs), and it comes
+    (`slife-context` decides what a turn runs on before it runs), and it comes
     through the same provider as the turn.
     """
     config = stack["config"]

@@ -51,9 +51,9 @@ from fastmcp.tools import ToolResult
 from mcp.types import ImageContent, TextContent
 from ruamel.yaml import YAML
 
-import slife2.helpers.timeouts as _T
-from slife2.libs.harness.markers import strip as strip_marker
-from slife2.libs.host.config import (
+import slife.helpers.timeouts as _T
+from slife.libs.harness.markers import strip as strip_marker
+from slife.libs.host.config import (
     AGENT_SERVER_NAME,
     DEFAULT_AGENT,
     LOCAL_AGENT,
@@ -63,20 +63,20 @@ from slife2.libs.host.config import (
     ProfileSettings,
     default_config,
 )
-from slife2.libs.host.paths import agents_dir, subagent_dirs, subagent_file
-from slife2.libs.live_context.kinds.dual_granularity.decisions import RECALL_REPLY
-from slife2.libs.live_context.kinds.dual_granularity.tools import CONTEXT_REBUILD
-from slife2.libs.model.base import Chunk, Stream
-from slife2.libs.plugin.audience import (
+from slife.libs.host.paths import agents_dir, subagent_dirs, subagent_file
+from slife.libs.live_context.kinds.dual_granularity.decisions import RECALL_REPLY
+from slife.libs.live_context.kinds.dual_granularity.tools import CONTEXT_REBUILD
+from slife.libs.model.base import Chunk, Stream
+from slife.libs.plugin.audience import (
     FOR_THE_MODEL,
     TURN,
     conversation_key,
     conversation_meta,
 )
-from slife2.libs.plugin.vocabulary import NOTHING_WAITING, PROVIDER_REFUSED
-from slife2.libs.store.db import TurnStore
-from slife2.libs.turn import attachments, plan
-from slife2.libs.turn.context import (
+from slife.libs.plugin.vocabulary import NOTHING_WAITING, PROVIDER_REFUSED
+from slife.libs.store.db import TurnStore
+from slife.libs.turn import attachments, plan
+from slife.libs.turn.context import (
     TURN_PREFIX,
     TURN_PROMPT_PREFIX,
     TURN_SUFFIX,
@@ -86,7 +86,7 @@ from slife2.libs.turn.context import (
     turn_interrupted_note,
     turn_interrupted_reason,
 )
-from slife2.libs.turn.events import (
+from slife.libs.turn.events import (
     MessageCutIn,
     TextDelta,
     ToolApprovalRequested,
@@ -97,19 +97,19 @@ from slife2.libs.turn.events import (
     UsageReported,
     decode,
 )
-from slife2.libs.turn.loop import DENIED
-from slife2.libs.turn.messages import StreamChatResult, ToolCall, Usage
-from slife2.libs.turn.tools import CHECK_NEW_INPUT, INTERRUPTED
-from slife2.libs.turn.watch import (
+from slife.libs.turn.loop import DENIED
+from slife.libs.turn.messages import StreamChatResult, ToolCall, Usage
+from slife.libs.turn.tools import CHECK_NEW_INPUT, INTERRUPTED
+from slife.libs.turn.watch import (
     Closed,
     Snapshot,
     TurnStarted,
 )
-from slife2.libs.turn.watch import (
+from slife.libs.turn.watch import (
     decode as decode_watch,
 )
-from slife2.plugins.agent.core import Conversations
-from slife2.plugins.agent.server import (
+from slife.plugins.agent.core import Conversations
+from slife.plugins.agent.server import (
     ATTACH_IMAGE,
     SUBAGENT_CREATE,
     SUBAGENT_REMOVE,
@@ -169,13 +169,13 @@ async def context():
     Sending **cannot happen without it**: a store that is not there is a broken
     system rather than a degraded one, so `send_message` fails before anything is
     spent on a model call.  See
-    `slife2.libs.plugin.protocol.open_server`.
+    `slife.libs.plugin.protocol.open_server`.
 
     The real server rather than a stub, so what these tests exercise is the
     plugin the agent server actually talks to — the one test that is *about*
     the failure passes its own config instead.
     """
-    from slife2.plugins.context.server import build_server as build_context
+    from slife.plugins.context.server import build_server as build_context
 
     async with Client(
         build_context(default_config(), embedder=StubEmbedder(), ask=keep_the_context)
@@ -192,7 +192,7 @@ async def cabinet():
     stub, for the hub fixture's reason: what the agent server makes is a call,
     and a stand-in answering a different shape would prove nothing about it.
     """
-    from slife2.plugins.cabinet.server import build_server as build_cabinet
+    from slife.plugins.cabinet.server import build_server as build_cabinet
 
     async with Client(
         build_cabinet(default_config(), embedder=StubEmbedder())
@@ -216,7 +216,7 @@ async def hub():
     The real server rather than a stub, so the tool names and schemas these
     tests see crossed a real MCP hop.
     """
-    from slife2.plugins.toolhub.server import build_server as build_hub
+    from slife.plugins.toolhub.server import build_server as build_hub
     from tests.fakes import plugin_transports
 
     # The hub asks every plugin for a tool list and refuses when one does not
@@ -437,7 +437,7 @@ async def test_the_server_exposes_its_own_tools(context, hub) -> None:
     **`answer_approval` is the one entry here that a *client* calls rather than
     a model or the harness**: it is how the window answers an `_approve`
     request a turn is parked on, and it is on this server because the waiting
-    turn is (`slife2.libs.turn.loop`'s gate, SDD §7.7).
+    turn is (`slife.libs.turn.loop`'s gate, SDD §7.7).
 
     **`check_async` and `cancel_async` are declared here even though the task
     table is this process's memory**, because the model must reach them and
@@ -969,7 +969,7 @@ async def test_a_transcript_read_of_an_unreadable_turn_list_is_refused(hub) -> N
     A context plugin answering with a shape this build cannot read drew an empty
     conversation on a screen and said nothing — the same deformation `_adopt`
     refuses, one reader over.  The shape is named and the caller is pointed at
-    `slife2 down`, exactly as the adopting path does.
+    `slife down`, exactly as the adopting path does.
     """
     store = UnreadableStore(
         restore={"messages": [], "turn_ids": [], "turns": "not a list"}
@@ -1024,7 +1024,7 @@ async def test_a_turn_leaves_one_line_saying_what_it_cost(
         hub_client=hub,
         backend=tool_then_answer(),
     )
-    with caplog.at_level("INFO", logger="slife2.plugins.agent.core"):
+    with caplog.at_level("INFO", logger="slife.plugins.agent.core"):
         await send(server, "what is 6*7?")
 
     lines = [
@@ -1059,7 +1059,7 @@ async def test_every_turn_has_its_own_token(
         hub_client=hub,
         backend=FakeBackend(text_turn("one"), text_turn("two")),
     )
-    with caplog.at_level("INFO", logger="slife2.plugins.agent.core"):
+    with caplog.at_level("INFO", logger="slife.plugins.agent.core"):
         await send(server, "one")
         await send(server, "two")
 
@@ -1089,7 +1089,7 @@ async def test_a_tool_call_is_logged_when_it_succeeds(
         hub_client=hub,
         backend=tool_then_answer(),
     )
-    with caplog.at_level("INFO", logger="slife2.libs.turn.loop"):
+    with caplog.at_level("INFO", logger="slife.libs.turn.loop"):
         await send(server, "what is 6*7?")
 
     said = [record.getMessage() for record in caplog.records]
@@ -1507,7 +1507,7 @@ def wired(
     plugin's tool has to put its name there.  Left out, the default is the
     required set — which the cut-in's own pair works with.
     """
-    from slife2.plugins.toolhub.server import build_server as build_hub
+    from slife.plugins.toolhub.server import build_server as build_hub
     from tests.fakes import plugin_transports
 
     config = config or default_config()
@@ -2143,8 +2143,8 @@ async def test_an_interrupted_turn_is_still_recorded(
     assistant message like every other turn.  The alternative is a message the
     user can see, the model will see, and the database has never heard of.
     """
-    from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
-    from slife2.plugins.context.server import build_server as build_context
+    from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
+    from slife.plugins.context.server import build_server as build_context
 
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
     backend = FakeBackend(
@@ -2195,7 +2195,7 @@ async def test_a_cancelled_turn_records_the_calls_that_completed(
     timeout-cancelled turn cost nothing on paper while costing the provider
     everything it had answered.
     """
-    from slife2.libs.host.paths import agent_dir
+    from slife.libs.host.paths import agent_dir
 
     spent = Usage(
         prompt_tokens=90, completion_tokens=10, cache_read=70, cache_creation=5
@@ -2211,7 +2211,7 @@ async def test_a_cancelled_turn_records_the_calls_that_completed(
         default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
-    with caplog.at_level("INFO", logger="slife2.plugins.agent.core"):
+    with caplog.at_level("INFO", logger="slife.plugins.agent.core"):
         interrupted = asyncio.create_task(send(server, "one"))
         # The first call answered and its tool ran; the cut lands in the second
         # call's stream.
@@ -2258,8 +2258,8 @@ async def test_a_turn_whose_model_call_failed_is_still_recorded(
     `[TURN-FAILED:…]` message, because a turn that cannot go on says so rather
     than leaving an unanswered question behind.
     """
-    from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
-    from slife2.plugins.context.server import build_server as build_context
+    from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
+    from slife.plugins.context.server import build_server as build_context
 
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
 
@@ -2314,8 +2314,8 @@ async def test_a_turn_whose_model_answered_nothing_is_a_failed_turn(
     with the harness's `[TURN-FAILED:…]` note rather than an empty assistant
     message that later requests would carry and providers would reject.
     """
-    from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
-    from slife2.plugins.context.server import build_server as build_context
+    from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
+    from slife.plugins.context.server import build_server as build_context
 
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
 
@@ -2363,8 +2363,8 @@ async def test_a_turn_that_died_before_the_loop_keeps_a_resolved_picture(
     part and the record keeps the picture the same way any recorded turn does —
     as the cabinet's `[Image:…]` reference, never as raw image parts.
     """
-    from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
-    from slife2.plugins.context.server import build_server as build_context
+    from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
+    from slife.plugins.context.server import build_server as build_context
 
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
 
@@ -2433,8 +2433,8 @@ async def test_a_turn_the_hub_could_not_open_is_still_recorded(
     recorded" (SDD §5.6) a rule with a hole in it.  A message that arrived is a
     turn however it ended (Appendix A rule 10).
     """
-    from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
-    from slife2.plugins.context.server import build_server as build_context
+    from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
+    from slife.plugins.context.server import build_server as build_context
 
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
 
@@ -2474,8 +2474,8 @@ async def test_a_turn_that_could_not_go_on_ends_with_the_harness_saying_so(
     failed, and not prose in the model's voice.  It is recorded with the turn,
     so a restart still has it and the next request replays it in place.
     """
-    from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
-    from slife2.plugins.context.server import build_server as build_context
+    from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
+    from slife.plugins.context.server import build_server as build_context
 
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
     backend = answering("second answer")
@@ -2521,8 +2521,8 @@ async def test_a_subagents_failed_turn_is_recorded_in_its_own_store(
     is kept is kept where the subagent's turns live: its own store, under its
     own directory — the one `subagent_remove` deletes.
     """
-    from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
-    from slife2.plugins.context.server import build_server as build_context
+    from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
+    from slife.plugins.context.server import build_server as build_context
 
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
 
@@ -2572,7 +2572,7 @@ async def test_a_turn_that_follows_an_unrecorded_one_keeps_it_in_the_context(
     Asserted through the model, which is the only reader that matters: the third
     turn is sent the whole conversation, in order, once.
     """
-    from slife2.plugins.context.server import build_server as build_context
+    from slife.plugins.context.server import build_server as build_context
 
     class RefusesOnce(FakeBackend):
         """A provider that answers a 500 to the first call and works after it."""
@@ -2719,8 +2719,8 @@ def test_a_folded_reply_with_no_answer_has_the_same_key_set() -> None:
     The empty case was a second dict literal, so a key added to `_reply` left a
     hole in the one reply a caller reads after a cancelled absorbing turn.
     """
-    from slife2.libs.turn.loop import TurnResult
-    from slife2.plugins.agent import core as core_module
+    from slife.libs.turn.loop import TurnResult
+    from slife.plugins.agent import core as core_module
 
     item = Pending(prompt="folded", images=[], channel="tui")
     folded = core_module._injected_reply(item)
@@ -2751,11 +2751,11 @@ async def test_a_second_session_opens_clients_that_work(tmp_path, monkeypatch) -
     fails at its first hop.  No other test here notices, because every other
     one injects its clients rather than letting the server own them.
     """
-    from slife2.libs.host.config import CONTEXT_SERVER_NAME, TOOLHUB_SERVER_NAME
-    from slife2.libs.host.paths import DATA_ENV_VAR
-    from slife2.libs.turn import runtime as runtime_module
-    from slife2.plugins.context.server import build_server as build_context
-    from slife2.plugins.toolhub.server import build_server as build_hub
+    from slife.libs.host.config import CONTEXT_SERVER_NAME, TOOLHUB_SERVER_NAME
+    from slife.libs.host.paths import DATA_ENV_VAR
+    from slife.libs.turn import runtime as runtime_module
+    from slife.plugins.context.server import build_server as build_context
+    from slife.plugins.toolhub.server import build_server as build_hub
     from tests.fakes import plugin_transports
 
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
@@ -2810,8 +2810,8 @@ async def test_a_turn_is_written_to_the_db(tmp_path, monkeypatch, hub) -> None:
     is empty because there was nothing to put in it, and only an assertion can
     tell those apart.
     """
-    from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir, agents_dir
-    from slife2.plugins.context.server import build_server as build_context
+    from slife.libs.host.paths import DATA_ENV_VAR, agent_dir, agents_dir
+    from slife.plugins.context.server import build_server as build_context
 
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
     cfg = default_config()
@@ -2897,7 +2897,7 @@ async def test_a_turn_is_written_to_the_db(tmp_path, monkeypatch, hub) -> None:
     # agents that were named have a directory.
     #
     # The one file here that is nobody's is the tool catalogue — the hub's, and
-    # per home (`slife2.plugins.toolhub.server.Catalogue.store`): this turn asked a
+    # per home (`slife.plugins.toolhub.server.Catalogue.store`): this turn asked a
     # hub that was itself built against another data directory, so *this*
     # home's catalogue was built by this home's first ask.  Which is the
     # rule rather than a leak: a home is served the tool set it is configured
@@ -2914,8 +2914,8 @@ async def test_a_turn_summarize_call_annotates_the_turn_being_saved(
     tmp_path, monkeypatch, hub
 ) -> None:
     """The rowid-less annotation is applied at the save point, not written early."""
-    from slife2.libs.host.paths import DATA_ENV_VAR, agent_dir
-    from slife2.plugins.context.server import build_server as build_context
+    from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
+    from slife.plugins.context.server import build_server as build_context
 
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
     cfg = default_config()
@@ -2973,17 +2973,17 @@ async def test_opening_a_loop_fails_when_the_context_store_is_gone(
     guard is to find out *before* a model call has been paid for, not once the
     answer exists and has nowhere to go.
 
-    The store here is a URL nothing is listening on, which is what a `slife2
+    The store here is a URL nothing is listening on, which is what a `slife
     down` looks like from the agent server's side.  Port 9 rather than the
     configured 24010, which would make this pass or fail on whether the developer
-    happens to have slife2 running.
+    happens to have slife running.
 
     **The sentence asserted is `open_server`'s, so the dial is the subject** and
     it is the real one being asked — `real_dialer` says so, because the suite's
     `no_live_stack` guard refuses every dial a test did not inject, and a test
     that refuses its own subject asserts a sentence the product never wrote.
     """
-    real_dialer("slife2.libs.turn.runtime")
+    real_dialer("slife.libs.turn.runtime")
     base = default_config()
     cfg = replace(
         base,
@@ -3001,7 +3001,7 @@ async def test_opening_a_loop_fails_when_the_context_store_is_gone(
 @pytest.mark.asyncio
 async def test_images_reach_the_model_as_content_parts(context, hub, cabinet) -> None:
     """A prompt with an image is a list of parts, not a string."""
-    from slife2.libs.host.config import ModelSettings, ProviderSettings
+    from slife.libs.host.config import ModelSettings, ProviderSettings
 
     backend = answering("I see it")
     vision = replace(
@@ -3056,7 +3056,7 @@ async def test_images_are_refused_by_a_model_that_cannot_read_them(
     tool result also needs no assistant line written for it: the history stays
     well formed without the harness speaking for the model.
     """
-    from slife2.libs.host.config import ModelSettings, ProviderSettings
+    from slife.libs.host.config import ModelSettings, ProviderSettings
 
     text_only = replace(
         default_config(),
@@ -3115,7 +3115,7 @@ def carries_an_image(messages) -> bool:
 def provider_refusal(message: str) -> ToolError:
     """What the agent reads when the model server reports the provider's refusal.
 
-    `slife2.plugins.llm.server_common.stream_chat` composes the detail (the SDK
+    `slife.plugins.llm.server_common.stream_chat` composes the detail (the SDK
     exception's name, its words, and the refusal clause), FastMCP puts its
     `Error calling tool` prefix on it, and the MCP client raises the text as a
     `ToolError` — the shape the agent server receives from the real backend.
@@ -3616,7 +3616,7 @@ async def test_a_refused_record_logs_the_turn_as_failed(
             hub_client=hub,
             backend=FakeBackend(text_turn("first")),
         )
-        with caplog.at_level("INFO", logger="slife2.plugins.agent.core"):
+        with caplog.at_level("INFO", logger="slife.plugins.agent.core"):
             with pytest.raises(Exception, match="refuses the request"):
                 await send(server, "one")
 
@@ -3701,7 +3701,7 @@ async def test_a_model_that_cannot_read_images_is_refused_by_name(context, hub) 
     batch: the model's declared input is enough to refuse it before there is
     anything to encode.
     """
-    from slife2.libs.host.config import ProviderSettings
+    from slife.libs.host.config import ProviderSettings
 
     text_only = replace(
         default_config(),
@@ -3834,7 +3834,7 @@ async def test_the_prompt_knows_whether_anybody_is_watching(context, hub) -> Non
     `_approve` is a courtesy extended to somebody who is there, and the model is
     what decides whether to use it: nothing in the machinery branches on being
     unattended, so the prompt is where an unattended agent has to be able to find
-    out (`slife2 --headless`, SDD §10.5).  **And the server is what has to find
+    out (`slife --headless`, SDD §10.5).  **And the server is what has to find
     it out**, in a process that never saw that command line: the question is not
     about this call (`watched`) but about who is holding the agent's name, which
     is what the claim records.
@@ -3842,9 +3842,9 @@ async def test_the_prompt_knows_whether_anybody_is_watching(context, hub) -> Non
     The third case is the one a narrower reading would miss: **nobody is running
     under that name at all** is the same situation, not a fourth thing — a peer
     asking something of an agent with no window is told that there is nobody,
-    rather than served by a conversation nobody is running (`slife2.libs.harness.handover`).
+    rather than served by a conversation nobody is running (`slife.libs.harness.handover`).
     """
-    from slife2.libs.host.runtime import AgentClaim, clear_claim, write_claim
+    from slife.libs.host.runtime import AgentClaim, clear_claim, write_claim
 
     async def prompt_with(claim: AgentClaim | None) -> str:
         clear_claim(DEFAULT_AGENT)
@@ -3875,14 +3875,14 @@ async def test_a_headless_prompt_names_its_reply_tools_not_their_schema(
 ) -> None:
     """The unattended sentence points a reply at the sender's tool.
 
-    **A headless window has nobody to read prose** (`slife2 --headless`,
+    **A headless window has nobody to read prose** (`slife --headless`,
     SDD §10.5): what reaches it came from a peer, a channel or a schedule, so
     the answer has to leave the way the sender can receive it.  The prompt names
     the tools; the arguments — `outcome`, `message_type` — stay in the tool
     descriptions, exactly as they do for a subagent
     (`test_a_subagents_prompt_names_its_reply_tools_not_their_schema`).
     """
-    from slife2.libs.host.runtime import AgentClaim, clear_claim, write_claim
+    from slife.libs.host.runtime import AgentClaim, clear_claim, write_claim
 
     clear_claim(DEFAULT_AGENT)
     write_claim(AgentClaim.now(DEFAULT_AGENT, headless=True))
@@ -4098,7 +4098,7 @@ async def test_a_rebuild_hop_that_fails_is_not_asked_again(context) -> None:
     and wrote an error pair per iteration.  This turn makes two model calls;
     the stub counts the attempts and must see one.
     """
-    from slife2.plugins.toolhub.server import build_server as build_hub
+    from slife.plugins.toolhub.server import build_server as build_hub
 
     reached: list[str] = []
     base = default_config()
@@ -4265,7 +4265,7 @@ async def test_a_broken_observer_does_not_lose_the_message(
     it, and the server raises its events through it for exactly this reason;
     the same observer failing on a `TextDelta` is swallowed one layer down.
     """
-    from slife2.plugins.agent import core as core_module
+    from slife.plugins.agent import core as core_module
 
     class Broken:
         """A context whose progress stream is closed: every report throws."""
@@ -4306,7 +4306,7 @@ async def test_an_approval_request_that_cannot_be_written_refuses_the_call(
     answer is read now — a request that could not be written, or one not
     answered within `deliver.approval`, refuses the call and the turn runs on.
     """
-    from slife2.plugins.agent import core as core_module
+    from slife.plugins.agent import core as core_module
 
     class Broken:
         def __init__(self, _ctx: Any, **_options: Any) -> None: ...
@@ -4318,7 +4318,7 @@ async def test_an_approval_request_that_cannot_be_written_refuses_the_call(
             return None
 
     monkeypatch.setattr(core_module, "ProgressObserver", Broken)
-    caplog.set_level(logging.ERROR, logger="slife2.plugins.agent.core")
+    caplog.set_level(logging.ERROR, logger="slife.plugins.agent.core")
 
     backend = FakeBackend(
         ScriptedTurn(
@@ -4440,8 +4440,8 @@ async def test_an_approval_answer_names_the_request_not_the_reused_call_id(
 
 def _org_config():
     """A home whose default agent took the post `approver` in profile `acme`."""
-    from slife2.libs.host.config import PostSettings
-    from slife2.libs.host.runtime import AgentClaim, write_claim
+    from slife.libs.host.config import PostSettings
+    from slife.libs.host.runtime import AgentClaim, write_claim
 
     write_claim(AgentClaim.now(DEFAULT_AGENT, post="approver", post_profile="acme"))
     return replace(
@@ -4500,7 +4500,7 @@ async def test_an_org_headless_local_approval_is_refused_at_once(context, hub) -
     an unattended post refuses a local request whether or not anybody could
     have been asked.
     """
-    from slife2.libs.host.runtime import AgentClaim, clear_claim, write_claim
+    from slife.libs.host.runtime import AgentClaim, clear_claim, write_claim
 
     backend = _one_tool_call({"_approve": True})
     server = build_server(
@@ -4676,7 +4676,7 @@ async def test_leaving_a_post_mid_run_re_renders_the_system_prompt(
     prompt is rebuilt from the claim, and the pair the loop remembers is what
     decides that an unchanged turn re-reads nothing.
     """
-    from slife2.libs.host.runtime import AgentClaim, write_claim
+    from slife.libs.host.runtime import AgentClaim, write_claim
 
     backend = FakeBackend(
         ScriptedTurn(result=StreamChatResult(text="one")),
@@ -4711,7 +4711,7 @@ async def test_a_staffing_snapshot_reaches_the_prompt_and_refreshes(
     plugin rewrites it, and the next turn re-renders the sentence — without the
     model calling a tool.
     """
-    from slife2.libs.host import organization_doc
+    from slife.libs.host import organization_doc
 
     backend = FakeBackend(
         ScriptedTurn(result=StreamChatResult(text="one")),
@@ -4816,7 +4816,7 @@ async def test_report_progress_is_a_no_op_without_a_token() -> None:
     `report_progress` raise without a token would have surfaced as turns failing
     for every client that is not streaming.
     """
-    from slife2.libs.turn.events import TextDelta
+    from slife.libs.turn.events import TextDelta
 
     server: FastMCP = FastMCP("progress")
 
@@ -5118,7 +5118,7 @@ async def test_a_subagent_cannot_make_a_subagent(context, hub) -> None:
     """The tree stops at one level, and stops by name rather than by accident.
 
     The local network holds a place for a maker's *own* subagents and no further
-    in (`slife2.plugins.a2a.server.place_for`), so a member of a member would be
+    in (`slife.plugins.a2a.server.place_for`), so a member of a member would be
     a conversation with nothing listening for it — a refusal from the tool rather
     than a subagent that exists and can never answer (SDD §4.5.3).
     """
@@ -5445,7 +5445,7 @@ def a_second_model():
     difference between "read the subagent's file" and "read the default" visible
     at all.
     """
-    from slife2.libs.host.config import ProviderSettings
+    from slife.libs.host.config import ProviderSettings
 
     base = default_config()
     return replace(
@@ -5538,7 +5538,7 @@ def test_a_removal_waits_for_a_file_and_then_says_so_in_words(
     that is still a *subagent* — one a second `subagent_remove` can finish —
     rather than a locked name no tool can own.
     """
-    from slife2.plugins.agent import membership as membership_module
+    from slife.plugins.agent import membership as membership_module
 
     directory = tmp_path / "subagents" / "researcher"
     directory.mkdir(parents=True)
@@ -5786,7 +5786,7 @@ async def test_the_subagent_list_is_the_makers_directories(context, hub) -> None
     """The list a screen offers is the directories, not the mesh roster.
 
     A subagent is a directory carrying its record
-    (`slife2.libs.host.paths.subagent_dirs`), so that is the list — one that
+    (`slife.libs.host.paths.subagent_dirs`), so that is the list — one that
     asked `subagent_list` would be the model's roster, which connects the mesh
     and wakes members to answer, and a picker must not do either.
     """
@@ -6055,8 +6055,8 @@ async def test_a_tools_image_result_reaches_the_model_as_an_attachment(
     the loop hands it to this server's handler, the handler injects the picture
     on the last user message and the tool result keeps the note saying so.
     """
-    from slife2.libs.host.config import CLI_SERVER_NAME
-    from slife2.plugins.toolhub.server import build_server as build_hub
+    from slife.libs.host.config import CLI_SERVER_NAME
+    from slife.plugins.toolhub.server import build_server as build_hub
 
     media_server = FastMCP(CLI_SERVER_NAME)
 

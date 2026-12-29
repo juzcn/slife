@@ -18,9 +18,9 @@ import pytest
 import pytest_asyncio
 from a2a_over_mqtt import make_properties
 
-import slife2.helpers.timeouts as _T
-from slife2.libs.host.config import A2ASettings
-from slife2.plugins.a2a.mesh import (
+import slife.helpers.timeouts as _T
+from slife.libs.host.config import A2ASettings
+from slife.plugins.a2a.mesh import (
     AUTH_REQUIRED,
     COMPLETED,
     INPUT_REQUIRED,
@@ -28,7 +28,7 @@ from slife2.plugins.a2a.mesh import (
     A2AMesh,
     _NotConnected,
 )
-from slife2.plugins.a2a.task_store import TaskStore, get_store
+from slife.plugins.a2a.task_store import TaskStore, get_store
 
 pytestmark = pytest.mark.unit
 

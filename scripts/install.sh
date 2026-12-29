@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 #
-# slife2 installer for macOS and Linux.
+# slife installer for macOS and Linux.
 #
-#   curl -fsSL https://raw.githubusercontent.com/juzcn/slife2/main/scripts/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/juzcn/slife/main/scripts/install.sh | bash
 #   ./scripts/install.sh                   # from a source checkout
 #   ./scripts/install.sh --dry-run
 #   ./scripts/install.sh uninstall
 #
 # Everything installs under the current user: ~/.local for binaries and
-# libraries, ~/.slife2 for data and configuration.
+# libraries, ~/.slife for data and configuration.
 
 set -u
 
@@ -77,7 +77,7 @@ case "$(uname -s 2>/dev/null || echo unknown)" in
 esac
 [ "$(id -u)" -eq 0 ] && die "run as your normal user"
 
-is_checkout() { [ -f "$1/pyproject.toml" ] && grep -q 'name = "slife2"' "$1/pyproject.toml"; }
+is_checkout() { [ -f "$1/pyproject.toml" ] && grep -q 'name = "slife"' "$1/pyproject.toml"; }
 script_dir=""
 [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ] \
     && script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -95,13 +95,13 @@ if [ "$MODE" = checkout ]; then
 fi
 
 if [ "$MODE" = checkout ]; then
-    HOME_DIR=${SLIFE2_DATA_DIR:-$ROOT}
+    HOME_DIR=${SLIFE_DATA_DIR:-$ROOT}
     case "$HOME_DIR" in /*) ;; *) HOME_DIR="$ROOT/$HOME_DIR" ;; esac
 else
-    HOME_DIR=${SLIFE2_DATA_DIR:-$HOME/.slife2}
+    HOME_DIR=${SLIFE_DATA_DIR:-$HOME/.slife}
     case "$HOME_DIR" in /*) ;; *) HOME_DIR="$PWD/$HOME_DIR" ;; esac
 fi
-STATE=${SLIFE2_INSTALL_STATE:-$HOME_DIR/.install-state.tsv}
+STATE=${SLIFE_INSTALL_STATE:-$HOME_DIR/.install-state.tsv}
 
 refresh_path() {
     case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$HOME/.local/bin:$PATH" ;; esac
@@ -128,7 +128,7 @@ shell_rc() {
 # **`uv tool update-shell` cannot see a shell that has not been updated.**  It
 # treats the tool directory as already handled when it is on this process's
 # PATH — and `refresh_path` put it there — so it writes nothing, and the next
-# terminal cannot resolve `slife2` or `credstore`.  The env file and the source
+# terminal cannot resolve `slife` or `credstore`.  The env file and the source
 # line are the ones astral's installer writes, made here as well so a fresh
 # install does not depend on that installer having run.
 ensure_shell_path() {
@@ -274,36 +274,36 @@ ensure_python() {
 }
 
 download_source() {
-    WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/slife2-source.XXXXXX") || die "temporary directory failed"
+    WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/slife-source.XXXXXX") || die "temporary directory failed"
     SOURCE="$WORK_DIR/source"
     mkdir -p "$SOURCE"
     archive="$WORK_DIR/source.tar.gz"
-    say "  downloading slife2"
-    fetch "$archive" "https://github.com/juzcn/slife2/archive/refs/heads/main.tar.gz" --progress-bar \
-        || fetch "$archive" "https://gitee.com/juzcn/slife2/repository/archive/main.tar.gz" --progress-bar \
-        || die "slife2 could not be downloaded"
-    say "  extracting slife2"
-    tar -xzf "$archive" -C "$SOURCE" --strip-components=1 || die "slife2 could not be extracted"
+    say "  downloading slife"
+    fetch "$archive" "https://github.com/juzcn/slife/archive/refs/heads/main.tar.gz" --progress-bar \
+        || fetch "$archive" "https://gitee.com/juzcn/slife/repository/archive/main.tar.gz" --progress-bar \
+        || die "slife could not be downloaded"
+    say "  extracting slife"
+    tar -xzf "$archive" -C "$SOURCE" --strip-components=1 || die "slife could not be extracted"
     HELPER="$SOURCE/scripts/install_helper.py"
     [ -f "$HELPER" ] || die "the downloaded source is incomplete"
 }
 
 install_tool() {
     local was=0 tool_dir
-    uv tool list 2>/dev/null | grep -q '^slife2 ' && was=1
+    uv tool list 2>/dev/null | grep -q '^slife ' && was=1
     if [ "$PLATFORM" = macos ]; then
-        stage "installing slife2" uv tool install --python "$PY313" --force "$SOURCE" \
-            || die "slife2 could not be installed"
+        stage "installing slife" uv tool install --python "$PY313" --force "$SOURCE" \
+            || die "slife could not be installed"
     else
-        stage "installing slife2" uv tool install --python 3.13 --force "$SOURCE" \
-            || die "slife2 could not be installed"
+        stage "installing slife" uv tool install --python 3.13 --force "$SOURCE" \
+            || die "slife could not be installed"
     fi
-    [ "$was" -eq 0 ] && record_owned uv-tool slife2 slife2
+    [ "$was" -eq 0 ] && record_owned uv-tool slife slife
     uv tool update-shell >/dev/null 2>&1 || true
     refresh_path
-    tool_dir=$(uv tool dir 2>/dev/null) || die "the slife2 environment is missing"
-    PY="$tool_dir/slife2/bin/python"
-    [ -x "$PY" ] || die "the slife2 environment is incomplete"
+    tool_dir=$(uv tool dir 2>/dev/null) || die "the slife environment is missing"
+    PY="$tool_dir/slife/bin/python"
+    [ -x "$PY" ] || die "the slife environment is incomplete"
 }
 
 ensure_credstore() {
@@ -337,10 +337,10 @@ sync_checkout() {
 
 seed_config() {
     if [ "$MODE" = checkout ]; then
-        "$PY" "$HELPER" seed --source "$SOURCE/slife2.yaml" --home "$HOME_DIR" >/dev/null \
+        "$PY" "$HELPER" seed --source "$SOURCE/slife.yaml" --home "$HOME_DIR" >/dev/null \
             || die "the configuration could not be prepared"
     else
-        "$PY" "$HELPER" seed --source "$SOURCE/slife2.yaml" --home "$HOME_DIR" \
+        "$PY" "$HELPER" seed --source "$SOURCE/slife.yaml" --home "$HOME_DIR" \
             || die "the configuration could not be prepared"
     fi
 }
@@ -637,10 +637,10 @@ verify() {
         || fail "Python 3.13 is not available"
     "$PY" -c 'import sqlite3, sqlite_vec; c = sqlite3.connect(":memory:"); c.enable_load_extension(True); sqlite_vec.load(c)' \
         || fail "SQLite extensions are not available"
-    "$PY" -c 'import slife2' || fail "slife2 does not import"
-    # The module, not the console script: `slife2 --help` on PATH can be a
+    "$PY" -c 'import slife' || fail "slife does not import"
+    # The module, not the console script: `slife --help` on PATH can be a
     # stale shim or function that runs the TUI instead of answering the flag.
-    "$PY" -m slife2 --help >/dev/null 2>&1 || fail "slife2 does not run"
+    "$PY" -m slife --help >/dev/null 2>&1 || fail "slife does not run"
 }
 
 print_program_hints() {
@@ -676,35 +676,35 @@ print_next() {
     local version
     say ""
     [ "$FAILED" -eq 0 ] || { say "Installation failed."; return; }
-    version=$("$PY" -c 'import slife2; print(slife2.__version__)' 2>/dev/null || true)
+    version=$("$PY" -c 'import slife; print(slife.__version__)' 2>/dev/null || true)
     if [ -n "$version" ]; then
-        say "Installed slife2 $version."
+        say "Installed slife $version."
     else
-        say "Installed slife2."
+        say "Installed slife."
     fi
     if [ "$MODE" = checkout ]; then
-        say "  run:     uv run slife2"
+        say "  run:     uv run slife"
     else
-        say "  run:     slife2"
+        say "  run:     slife"
         if [ "$PATH_READY" -eq 0 ]; then
             say "  shell:   source $(shell_rc)   (this terminal started before the install)"
         fi
     fi
     say "  data:    $HOME_DIR"
-    say "  config:  $HOME_DIR/slife2.yaml"
+    say "  config:  $HOME_DIR/slife.yaml"
     print_program_hints
     print_credentials
 }
 
 do_install() {
-    say "slife2 installer ($MODE)"
+    say "slife installer ($MODE)"
     require_homebrew
     step 1/4 uv
     ensure_uv
     ensure_shell_path || fail "the shell PATH could not be updated"
     step 2/4 "Python 3.13"
     ensure_python
-    step 3/4 slife2
+    step 3/4 slife
     if [ "$MODE" = checkout ]; then
         ensure_venv
         seed_config
@@ -724,11 +724,11 @@ do_install() {
 }
 
 do_dry_run() {
-    say "slife2 installer ($MODE, dry run)"
+    say "slife installer ($MODE, dry run)"
     if [ "$MODE" = checkout ]; then
         say "  would validate .venv, sync dependencies, and install configured programs"
     else
-        say "  would install slife2 as a uv tool and install configured programs"
+        say "  would install slife as a uv tool and install configured programs"
     fi
     exit 0
 }
@@ -775,7 +775,7 @@ do_uninstall() {
         say "Nothing to uninstall."
         exit 0
     fi
-    say "Uninstalling slife2 components..."
+    say "Uninstalling slife components..."
     new_state=$(mktemp) || die "temporary file failed"
     grep '^#' "$STATE" > "$new_state" 2>/dev/null || true
     code=0

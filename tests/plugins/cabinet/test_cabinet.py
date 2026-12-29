@@ -1,4 +1,4 @@
-"""`slife2-cabinet`: six kinds of row, a corpus of four, and the files beside it.
+"""`slife-cabinet`: six kinds of row, a corpus of four, and the files beside it.
 
 Driven over the in-memory transport with a stub embedder, so what is under test
 is the cabinet itself: what a write lands on disk, what a search finds and what
@@ -34,23 +34,23 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 
-from slife2.helpers.clock import at
-from slife2.libs.harness.dumps import text_size
-from slife2.libs.host.config import load
-from slife2.libs.host.paths import agent_dir, data_dir
-from slife2.libs.plugin.audience import conversation_meta, for_the_model
-from slife2.libs.store import index as store_index
-from slife2.libs.store.index import connect_to, connection_to, table_exists
-from slife2.plugins.cabinet import server as cabinet_server
-from slife2.plugins.cabinet import store as cabinet_store
-from slife2.plugins.cabinet.server import (
+from slife.helpers.clock import at
+from slife.libs.harness.dumps import text_size
+from slife.libs.host.config import load
+from slife.libs.host.paths import agent_dir, data_dir
+from slife.libs.plugin.audience import conversation_meta, for_the_model
+from slife.libs.store import index as store_index
+from slife.libs.store.index import connect_to, connection_to, table_exists
+from slife.plugins.cabinet import server as cabinet_server
+from slife.plugins.cabinet import store as cabinet_store
+from slife.plugins.cabinet.server import (
     _binary_text,
     _head_encoding,
     build_server,
     category_for,
     unique_path,
 )
-from slife2.plugins.cabinet.store import (
+from slife.plugins.cabinet.store import (
     DIARY,
     DUMP,
     FILE,
@@ -566,7 +566,7 @@ def test_a_mirror_reaches_the_disk_before_its_name_does(
     `stage`/`replace_file` pair flushes and fsyncs first; the order is the
     claim, so the test records both calls.
     """
-    from slife2.libs.host import paths as host_paths
+    from slife.libs.host import paths as host_paths
 
     events: list[str] = []
     real_replace = cabinet_store.replace_file
@@ -594,7 +594,7 @@ def test_two_mirror_writes_do_not_share_a_temporary_file(
     stored its note reported a failure.  The pause makes both writers reach the
     move together, which is the window that used to fail.
     """
-    from slife2.libs.host import paths as host_paths
+    from slife.libs.host import paths as host_paths
 
     real_replace = host_paths.os.replace
 
@@ -1112,7 +1112,7 @@ async def test_a_saved_file_needs_no_embedder(monkeypatch: pytest.MonkeyPatch) -
     async with Client(cabinet()) as client:
         await payload(client, "file_list")  # opens and syncs this cabinet
         monkeypatch.setattr(
-            "slife2.clients.embedder.EmbedderConnection.get", unreachable
+            "slife.clients.embedder.EmbedderConnection.get", unreachable
         )
         answer = await payload(client, "file_save", paths=[str(source)])
 
@@ -1811,14 +1811,14 @@ async def test_a_path_from_a_model_cannot_leave_the_cabinet() -> None:
     opened, and `resolve` refuses one that escapes even if a row somehow names
     it — two answers to the same question, and this is the second.
     """
-    from slife2.plugins.cabinet.store import resolve
+    from slife.plugins.cabinet.store import resolve
 
     with pytest.raises(ValueError, match="not inside the cabinet"):
-        resolve(bag(), "../slife2.yaml")
+        resolve(bag(), "../slife.yaml")
 
     async with Client(cabinet()) as client:
         with pytest.raises(ToolError, match="no saved file"):
-            await ask(client, "file_read", path="../../slife2.yaml")
+            await ask(client, "file_read", path="../../slife.yaml")
 
 
 # --- the store, on its own ----------------------------------------------------
@@ -2363,7 +2363,7 @@ async def test_a_failed_index_rebuild_leaves_the_vectors_table(
     — and the recorded identity still describing the old index, which is a state
     nothing can detect or repair.
 
-    The rebuild is `slife2.libs.store.index.rebuild_vector_index`, shared with the turn
+    The rebuild is `slife.libs.store.index.rebuild_vector_index`, shared with the turn
     store and the catalogue, so the seam the failure is injected at is that
     module's: `cabinet_store` no longer owns the statement that can fail.
     """
@@ -2375,7 +2375,7 @@ async def test_a_failed_index_rebuild_leaves_the_vectors_table(
     embedder = StubEmbedder()
     await store.sync(embedder)
     await store.write(NOTE, "one", text="some text", embedder=embedder)
-    monkeypatch.setattr("slife2.libs.store.index.vector_ddl", explode)
+    monkeypatch.setattr("slife.libs.store.index.vector_ddl", explode)
 
     with pytest.raises(RuntimeError, match="no DDL for you"):
         await store.sync(StubEmbedder(identity="stub:two"))
@@ -3544,7 +3544,7 @@ async def test_a_keyword_search_without_a_vector_index_never_asks_the_embedder(
     async with Client(server) as client:
         await ask(client, "note_write", agent="jill", subject="fresh", content="body")
         monkeypatch.setattr(
-            "slife2.clients.embedder.EmbedderConnection.get", unreachable
+            "slife.clients.embedder.EmbedderConnection.get", unreachable
         )
         browsed = await payload(client, "cabinet_search", agent="jill")
 

@@ -14,7 +14,7 @@ from asyncio import proactor_events
 
 import pytest
 
-from slife2.helpers import proactor
+from slife.helpers import proactor
 
 pytestmark = [
     pytest.mark.unit,

@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from slife2.tui.app import _windows_driver_class
+from slife.tui.app import _windows_driver_class
 
 pytestmark = [
     pytest.mark.unit,

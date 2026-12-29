@@ -1,12 +1,12 @@
 """Review gate: no hardcoded time values outside the central registry.
 
-Scans ``slife2/**/*.py`` and ``tests/**/*.py`` and fails on:
+Scans ``slife/**/*.py`` and ``tests/**/*.py`` and fails on:
   * a numeric literal in a time-style keyword argument of any call
     (``timeout=``, ``interval=``, ``keepalive=`` …),
   * a numeric literal as the timeout argument of ``wait_for`` /
     ``asyncio.timeout`` / ``httpx2.Timeout`` (the cancel-on-timeout
     primitives),
-  * a numeric literal as the delay of ``sleep`` (a cadence) — in ``slife2/``,
+  * a numeric literal as the delay of ``sleep`` (a cadence) — in ``slife/``,
     where a sleep is a duration someone chose; a test's sleep is a
     synchronisation primitive and is left alone,
   * a module-level (or class-level, or annotated) numeric constant assigned to
@@ -31,7 +31,7 @@ Anything that must stay literal is either covered by the allowlist below or
 carries a ``# timeouts: …`` comment on the same line saying why.
 
 **What it does not ask of a test, and one thing it does.**  The literal rules —
-1, 2, 3 and 7 — apply to ``slife2/`` only.  A *magnitude* in a test is a fixture:
+1, 2, 3 and 7 — apply to ``slife/`` only.  A *magnitude* in a test is a fixture:
 ``await asyncio.wait_for(loop.stop(), timeout=1)`` and ``sleep(3600)`` mean "long
 enough to be a hang" and "until cancelled", and routing either through a
 registry keyed on the daemon's real budgets would be a number about nothing.  Two
@@ -42,14 +42,14 @@ a signature — see below).  A test helper's ``timeout: float = 5.0`` is a fixtu
 a test helper's ``timeout: float = _T.timeouts.ready.probe`` is the capture bug
 in a file that is about to assert the registry works.
 
-Model rules behind this gate (see ``slife2/helpers/timeouts.py`` and SDD §12.4):
-  * values live in ``slife2/helpers/timeouts.py`` — consumers read them at call time
-    via ``slife2.helpers.timeouts.timeouts.<role>.<key>``;
+Model rules behind this gate (see ``slife/helpers/timeouts.py`` and SDD §12.4):
+  * values live in ``slife/helpers/timeouts.py`` — consumers read them at call time
+    via ``slife.helpers.timeouts.timeouts.<role>.<key>``;
   * budgets (``work``/``ready``/``grace``/``transport``/``storage``/
     ``deliver``) bound an await; cadences (``pacing``) set how often something
     runs.  Both are registry-owned — a cadence left as a module constant is a
     second seat for a value nobody can find;
-  * ``slife2/helpers/timeouts.py`` itself is the registry — exempt.
+  * ``slife/helpers/timeouts.py`` itself is the registry — exempt.
 
 The gate enforces the same rules, because the failure it prevents is a number
 nobody can find, and an outer bound nobody checked the inner bounds against.
@@ -60,15 +60,15 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCAN_DIRS = (ROOT / "slife2", ROOT / "tests")
-EXEMPT = {"slife2/helpers/timeouts.py", "tests/test_no_magic_timeouts.py"}
+SCAN_DIRS = (ROOT / "slife", ROOT / "tests")
+EXEMPT = {"slife/helpers/timeouts.py", "tests/test_no_magic_timeouts.py"}
 
 #: relpath → symbols that intentionally stay local.  An entry here is a claim
 #: that the value is not a time budget OR a cadence — a count, a status code, a
 #: profile shape — and the comment says which.
 ALLOWLIST: dict[str, frozenset[str]] = {
-    "slife2/libs/host/runtime.py": frozenset({"WAIT_TIMEOUT"}),
-    "slife2/libs/store/db.py": frozenset({"MAX_AGENT_NAME"}),
+    "slife/libs/host/runtime.py": frozenset({"WAIT_TIMEOUT"}),
+    "slife/libs/store/db.py": frozenset({"MAX_AGENT_NAME"}),
 }
 
 #: Name tokens that mark a number as time-valued.  Budget words and cadence
@@ -158,7 +158,7 @@ def _collect(path: Path) -> list[str]:
     tree = ast.parse(src)
     findings: list[str] = []
     allowed = ALLOWLIST.get(rel, frozenset())
-    is_prod = rel.startswith("slife2/")
+    is_prod = rel.startswith("slife/")
 
     def note(node: ast.AST, msg: str) -> None:
         if not _has_noqa(_source_line(path, node)):
@@ -296,7 +296,7 @@ def _scan_all() -> list[str]:
 def test_no_magic_timeouts():
     violations = _scan_all()
     assert not violations, (
-        "hardcoded time values — route every value through slife2/helpers/timeouts.py:\n"
+        "hardcoded time values — route every value through slife/helpers/timeouts.py:\n"
         + "\n".join(violations)
     )
 
@@ -406,7 +406,7 @@ def test_every_registry_key_is_consumed():
     """
     from dataclasses import fields
 
-    from slife2.helpers.timeouts import Timeouts
+    from slife.helpers.timeouts import Timeouts
 
     mentioned: set[tuple[str, str]] = set()
     for base in SCAN_DIRS:

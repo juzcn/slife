@@ -16,35 +16,35 @@ from typing import Any
 import pytest
 from fakes import FakeBackend, text_turn
 
-from slife2.clients.model import MCPBackend
-from slife2.libs.host.config import (
+from slife.clients.model import MCPBackend
+from slife.libs.host.config import (
     CONTEXT_SERVER_NAME,
     TOOLHUB_SERVER_NAME,
     default_config,
 )
-from slife2.libs.live_context.contract import (
+from slife.libs.live_context.contract import (
     AgentContext,
     HelperArguments,
     measured_tokens,
 )
-from slife2.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
-from slife2.libs.live_context.kinds.dual_granularity.compact import report
-from slife2.libs.live_context.kinds.dual_granularity.compact import view as compact_view
-from slife2.libs.live_context.kinds.dual_granularity.runtime import (
+from slife.libs.live_context.kinds.dual_granularity import DUAL_GRANULARITY
+from slife.libs.live_context.kinds.dual_granularity.compact import report
+from slife.libs.live_context.kinds.dual_granularity.compact import view as compact_view
+from slife.libs.live_context.kinds.dual_granularity.runtime import (
     DualLiveState,
     DualRuntime,
 )
-from slife2.libs.live_context.kinds.dual_granularity.tools import (
+from slife.libs.live_context.kinds.dual_granularity.tools import (
     CONTEXT_COMPACT_HELPER,
     CONTEXT_REBUILD_HELPER,
 )
-from slife2.libs.live_context.registry import kind_runtime
-from slife2.libs.plugin.protocol import UnreadableAnswer, unreadable
-from slife2.libs.turn.context import context_usage
-from slife2.libs.turn.messages import Message, ToolCall, Usage
-from slife2.libs.turn.runtime import ModelRef, TurnRuntime
-from slife2.libs.turn.tokens import estimate_turn_tokens
-from slife2.libs.turn.tools import ToolRegistry
+from slife.libs.live_context.registry import kind_runtime
+from slife.libs.plugin.protocol import UnreadableAnswer, unreadable
+from slife.libs.turn.context import context_usage
+from slife.libs.turn.messages import Message, ToolCall, Usage
+from slife.libs.turn.runtime import ModelRef, TurnRuntime
+from slife.libs.turn.tokens import estimate_turn_tokens
+from slife.libs.turn.tools import ToolRegistry
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
@@ -1061,7 +1061,7 @@ async def test_the_cache_shares_a_client_and_keys_each_conversation(
 ) -> None:
     """One connection per model server, one backend per reference, one key per
     conversation — and the key is a view, not a split of the cache."""
-    import slife2.libs.turn.runtime as runtime_module
+    import slife.libs.turn.runtime as runtime_module
 
     opened: list[tuple[str, str]] = []
     client = SimpleNamespace(name="client")
@@ -1103,7 +1103,7 @@ async def test_an_injected_backend_is_returned_as_it_is(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A test's backend has no model server to name a conversation to."""
-    import slife2.libs.turn.runtime as runtime_module
+    import slife.libs.turn.runtime as runtime_module
 
     async def refuse(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError("the model cache must not be reached")
@@ -1128,7 +1128,7 @@ async def test_each_endpoint_gets_its_own_context_and_hub_connection(
     turns into the first home's store; the model path already keys its clients
     by URL, and these two follow it.
     """
-    import slife2.libs.turn.runtime as runtime_module
+    import slife.libs.turn.runtime as runtime_module
 
     opened: list[tuple[str, str]] = []
 
@@ -1175,7 +1175,7 @@ async def test_close_lets_its_peers_reopen_and_leaves_injected_ones_alone(
 ) -> None:
     """A closed client must also be forgotten, or the next session is handed
     one already shut; an injected client belongs to whoever handed it in."""
-    import slife2.libs.turn.runtime as runtime_module
+    import slife.libs.turn.runtime as runtime_module
 
     opened: list[str] = []
     closed: list[Any] = []
@@ -1225,7 +1225,7 @@ async def test_make_loop_opens_the_model_before_tools_and_refreshes_separately(
     are deliberately distinct; the loop asks the refresh one before every model
     call.
     """
-    import slife2.libs.turn.runtime as runtime_module
+    import slife.libs.turn.runtime as runtime_module
 
     client = SimpleNamespace(name="client")
 

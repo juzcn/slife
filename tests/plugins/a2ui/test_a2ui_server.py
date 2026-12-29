@@ -5,9 +5,9 @@ from __future__ import annotations
 import pytest
 from fastmcp import Client
 
-from slife2.libs.a2ui import TERMINAL_CATALOG_ID, load_catalog, validate_surface
-from slife2.libs.host.config import default_config
-from slife2.plugins.a2ui.server import build_server
+from slife.libs.a2ui import TERMINAL_CATALOG_ID, load_catalog, validate_surface
+from slife.libs.host.config import default_config
+from slife.plugins.a2ui.server import build_server
 
 pytestmark = pytest.mark.unit
 
@@ -69,12 +69,12 @@ async def test_a_surface_returns_its_envelope_in_meta() -> None:
         )
 
     assert result.is_error is False
-    surface = result.meta["slife2/surface"]
+    surface = result.meta["slife/surface"]
     assert surface["kind"] == "a2ui"
     assert surface["lifecycle"] == "blocking"
     assert surface["title"] == "Edit"
     assert surface["payload"]["surfaceId"] == "profile"
-    assert result.meta["slife2/blocking"] is True
+    assert result.meta["slife/blocking"] is True
     assert "Showing surface" in result.content[0].text
 
 

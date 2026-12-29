@@ -22,8 +22,8 @@ from a2a_over_mqtt import (
     REPLY_TIMEOUT,
 )
 
-from slife2.clients import a2a
-from slife2.libs.host.config import A2ASettings, Config, default_config
+from slife.clients import a2a
+from slife.libs.host.config import A2ASettings, Config, default_config
 
 pytestmark = pytest.mark.unit
 
@@ -77,7 +77,7 @@ async def test_the_probe_sends_one_task_and_returns_the_terminal_text(
     assert FakeRequester.call["mqtt"].host == "broker.test"
     # The label is the probe's own, not a caller's option: nobody ever passed
     # one, and the target's marker is what reads it.
-    assert FakeRequester.call["requester_id"] == "slife2-probe"
+    assert FakeRequester.call["requester_id"] == "slife-probe"
     request = json.loads(str(FakeRequester.call["payload"]))
     assert request["params"]["metadata"]["variables"] == {
         "message_type": "task_request"
@@ -107,7 +107,7 @@ async def test_an_exhausted_requester_is_a_probe_failure(monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_a_machine_without_the_peer_network_is_refused() -> None:
     with pytest.raises(a2a.ProbeError, match="peer_agent"):
-        await a2a.probe(default_config(), "slife2", "do it")
+        await a2a.probe(default_config(), "slife", "do it")
 
 
 @pytest.mark.asyncio

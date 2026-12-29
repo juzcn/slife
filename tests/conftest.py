@@ -4,7 +4,7 @@ Four autouse fixtures, each guarding something every test would otherwise have
 to remember, and the first is the difference between a test suite and a loaded
 gun: **every test runs against its own data directory.**
 
-The reason is the last act of `slife2.main`.  When the last client exits it stops
+The reason is the last act of `slife.main`.  When the last client exits it stops
 the shared MCP servers, and "the last client" is decided by pid liveness against
 whatever data directory is in force.  A test that reaches that path with the
 default data directory therefore stops a developer's real daemons — and under a
@@ -40,9 +40,9 @@ from typing import Any
 
 import pytest
 
-from slife2.libs.host import secrets
-from slife2.libs.host.paths import MACHINE_ENV_VAR
-from slife2.libs.turn import tokens
+from slife.libs.host import secrets
+from slife.libs.host.paths import MACHINE_ENV_VAR
+from slife.libs.turn import tokens
 
 #: Every module that dials one of *our* servers, and the names it does it
 #: through.  Named as strings because importing the plugin stack — `fastmcp`,
@@ -75,34 +75,34 @@ from slife2.libs.turn import tokens
 #:     model server at all.
 #:   * `embedder` — the embeddings endpoint, the other paid address.
 #:
-#: `slife2.tui.client` is deliberately **not** here: that one is how a test
+#: `slife.tui.client` is deliberately **not** here: that one is how a test
 #: reaches a server it started itself on an ephemeral port (`test_a2a`,
 #: `test_tui_control`), and refusing it would take away the only way to exercise
 #: a stream end to end.
 _DIALERS: dict[str, tuple[str, ...]] = {
-    "slife2.libs.harness.handover": ("open_server",),
-    "slife2.libs.host.launcher": ("open_server",),
-    "slife2.libs.turn.runtime": ("open_server", "open_backend"),
-    "slife2.plugins.schedule.server": ("open_server",),
-    "slife2.plugins.agent.server": ("open_server",),
-    "slife2.plugins.agent.core": ("open_server",),
-    "slife2.plugins.agent.membership": ("open_server",),
-    "slife2.plugins.context.server": ("open_server",),
-    "slife2.plugins.wechat.server": ("open_server",),
-    "slife2.clients.model": ("open_server",),
-    "slife2.clients.embedder": ("open_server",),
+    "slife.libs.harness.handover": ("open_server",),
+    "slife.libs.host.launcher": ("open_server",),
+    "slife.libs.turn.runtime": ("open_server", "open_backend"),
+    "slife.plugins.schedule.server": ("open_server",),
+    "slife.plugins.agent.server": ("open_server",),
+    "slife.plugins.agent.core": ("open_server",),
+    "slife.plugins.agent.membership": ("open_server",),
+    "slife.plugins.context.server": ("open_server",),
+    "slife.plugins.wechat.server": ("open_server",),
+    "slife.clients.model": ("open_server",),
+    "slife.clients.embedder": ("open_server",),
     # The a2a plugin, which dials for one thing only: a subagent's turn.  A
     # subagent has no window, so a message to it is run as a turn on the agent
-    # server (`slife2.plugins.a2a.server.run_turn`) — a live, paid model call
+    # server (`slife.plugins.a2a.server.run_turn`) — a live, paid model call
     # from a test that forgot `agent_client=`, which is exactly the leak this
     # list exists to make loud.
-    "slife2.plugins.a2a.server": ("open_server",),
+    "slife.plugins.a2a.server": ("open_server",),
 }
 
 
 @pytest.fixture(autouse=True)
 def no_live_stack(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Put this machine's running slife2 out of every test's reach.
+    """Put this machine's running slife out of every test's reach.
 
     **A config's addresses are the machine's, and a test's are nobody's.**  The
     data-directory guard above stops a test from stopping real daemons; this one
@@ -150,7 +150,7 @@ def no_live_stack(monkeypatch: pytest.MonkeyPatch) -> None:
         raise RuntimeError(
             f"a test tried to open a real connection to {url}"
             + (f" ({left_out})" if left_out else "")
-            + ". This machine's slife2 may be running, and a test that reaches it "
+            + ". This machine's slife may be running, and a test that reaches it "
             "types into a live conversation. Hand the plugin the peer instead: "
             "`window_client=`, `hub_client=`, `context_client=`, "
             "`backend=`, `tasks_client=`, `agent_client=`, `mesh_client=` — or patch "
@@ -183,7 +183,7 @@ def real_dialer(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
     """
 
     def restore(module: str) -> None:
-        real = importlib.import_module("slife2.libs.plugin.protocol").open_server
+        real = importlib.import_module("slife.libs.plugin.protocol").open_server
         monkeypatch.setattr(importlib.import_module(module), "open_server", real)
 
     return restore
@@ -199,23 +199,23 @@ _REAL_RESOLVER = tokens._openai_encoding
 def isolated_runtime(tmp_path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point every test at its own data directory — **and its own runtime**.
 
-    Two roots, because they are two kinds of fact (`slife2.libs.host.paths`): the
+    Two roots, because they are two kinds of fact (`slife.libs.host.paths`): the
     data directory is the home a test works in, and the runtime directory is
     where the *machine's* daemons record themselves.  The second one defaults to
-    `~/.slife2/runtime`, which on a developer's machine is a directory their own
+    `~/.slife/runtime`, which on a developer's machine is a directory their own
     running stack is using — so a suite that did not redirect it would write
     records, claims and locks into the real one, and a test that passed here
     would be one that fails on a machine with nothing running.
 
-    **And the home is given the files it requires** — its `slife2.yaml`, without
+    **And the home is given the files it requires** — its `slife.yaml`, without
     which a home is refused at load (`load`, SDD §4.1), and its `AGENTS.md`,
     without which it is refused when the first system prompt is rendered.  A
     test that is about either refusal removes the file; every other test reads
-    a home the same way a running slife2 does.
+    a home the same way a running slife does.
     """
     data = tmp_path / "data"
-    monkeypatch.setenv("SLIFE2_DATA_DIR", str(data))
-    monkeypatch.setenv("SLIFE2_RUNTIME_DIR", str(tmp_path / "runtime"))
+    monkeypatch.setenv("SLIFE_DATA_DIR", str(data))
+    monkeypatch.setenv("SLIFE_RUNTIME_DIR", str(tmp_path / "runtime"))
     # The machine config is one file per machine, and the developer's is not
     # this test's: point every test at its own, whether or not it writes one.
     monkeypatch.setenv(MACHINE_ENV_VAR, str(tmp_path / "machine.yaml"))
@@ -228,7 +228,7 @@ def isolated_runtime(tmp_path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home_config(data)
     # The platform rule shifts ports on WSL in mirrored mode; a test asserts the
     # config it names, not the networking mode of the machine it runs on.
-    import slife2.libs.host.config as config_module
+    import slife.libs.host.config as config_module
 
     monkeypatch.setattr(config_module, "_wsl_mirrored", lambda: False)
     return data
@@ -271,7 +271,7 @@ class _FakeEncoding:
 def no_tokenizer_download(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the suite off the real vocabulary: no parse per worker.
 
-    `slife2.libs.turn.tokens` sizes a conversation with `tiktoken`'s `o200k_base`
+    `slife.libs.turn.tokens` sizes a conversation with `tiktoken`'s `o200k_base`
     when it can read the bundled vocabulary, and reading it is a few megabytes
     parsed per *process* — under `-n auto`, once per worker, for a question most
     tests never ask.  The resolver is pinned to a deterministic fake with the
@@ -287,7 +287,7 @@ def no_tokenizer_download(monkeypatch: pytest.MonkeyPatch) -> None:
 def english_window() -> None:
     """Pin the window's language to English, whatever locale this machine is in.
 
-    `slife2.libs.harness.i18n` resolves the language from the OS at import, and a
+    `slife.libs.harness.i18n` resolves the language from the OS at import, and a
     contributor's Chinese Windows answers `zh` — which would flip every string
     the TUI draws and turn the suite's English assertions (`"Arguments"`,
     `"restored 3 turns"`, `"running"`, `"Switched to "` …) red for a reason that
@@ -300,7 +300,7 @@ def english_window() -> None:
     switches language (`tests/tui/test_i18n.py`) cannot leak into the next one
     in either direction.
     """
-    from slife2.libs.harness.i18n import set_language
+    from slife.libs.harness.i18n import set_language
 
     set_language("en")
 

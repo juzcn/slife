@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from slife2.helpers.threads import off_loop
+from slife.helpers.threads import off_loop
 
 pytestmark = pytest.mark.unit
 

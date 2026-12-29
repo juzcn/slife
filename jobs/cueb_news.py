@@ -23,7 +23,7 @@ from datetime import datetime
 from difflib import SequenceMatcher
 from typing import Any
 
-from slife2.job import call, call_tool
+from slife.job import call, call_tool
 
 _OFFICIAL = ("cueb.edu.cn", "cueb.edu")
 _MAJOR = (

@@ -24,9 +24,9 @@ import time
 
 import pytest
 
-import slife2.helpers.timeouts as _T
-from slife2.libs.store import textindex
-from slife2.libs.store.catalogue import (
+import slife.helpers.timeouts as _T
+from slife.libs.store import textindex
+from slife.libs.store.catalogue import (
     DEFAULT_TOOL_PAGE,
     LOADED,
     NOT_APPLICABLE,
@@ -36,7 +36,7 @@ from slife2.libs.store.catalogue import (
     UNLOADED,
     ToolStore,
 )
-from slife2.libs.store.index import connect_to, connection_to, fuse_ranked
+from slife.libs.store.index import connect_to, connection_to, fuse_ranked
 from tests.fakes import StubEmbedder
 
 pytestmark = pytest.mark.unit
@@ -70,7 +70,7 @@ def tool(
 
     `extra` is for the families with no connection, whose rows may carry a
     `status`: a connected source's verdict is the runtime's to write
-    (`slife2.libs.store.catalogue._plan`).
+    (`slife.libs.store.catalogue._plan`).
     """
     return {
         "name": name,
@@ -370,7 +370,7 @@ def test_a_source_that_answers_again_is_re_enabled_without_rewriting_the_row(
 ) -> None:
     """The re-enable is the *reconnect*, and not an update to a row that moved.
 
-    A `mcp:` entry's rows carry no verdict of their own (`slife2.libs.plugin.family`),
+    A `mcp:` entry's rows carry no verdict of their own (`slife.libs.plugin.family`),
     because the runtime is the only thing that can say whether a connection is
     answering — so a source that recovers puts back what the verdict withdrew
     through `_apply`'s reconnect, and the merge answers `updated: []` because
@@ -693,8 +693,8 @@ def test_the_boot_pass_forgets_only_what_the_config_cannot_justify(tmp_path) -> 
     can speak to on its own is a source it no longer names at all, and that is a
     *removal*: the entry is gone, so its rows go with it rather than sitting in
     the catalogue as a search hit marked "not answering" about a server nobody
-    is asking.  `slife2.plugins.toolhub.server.Upstream.declare` does the same thing for the
-    moment the entry is taken out while slife2 is running.
+    is asking.  `slife.plugins.toolhub.server.Upstream.declare` does the same thing for the
+    moment the entry is taken out while slife is running.
     """
     path = tmp_path / "tools.db"
     store = ToolStore(path, threshold=100)
@@ -1170,7 +1170,7 @@ def stamp(store: ToolStore, name: str, when: str) -> None:
     """Set one row's recency by hand — both stamps, to the same moment.
 
     The budget orders by the newer of `last_loaded` and `last_used`, and both
-    are written by the clock `slife2.helpers.clock` owns — which is second-precision on
+    are written by the clock `slife.helpers.clock` owns — which is second-precision on
     purpose, so three tools loaded in one call share a stamp and the order falls
     back to the name.  A test about the *ordering* therefore has to say what the
     stamps are, exactly as a test about a window has to say what the timestamps
@@ -1947,7 +1947,7 @@ def test_the_catalogue_is_one_file_for_the_whole_data_directory(
     Nothing about the path depends on who is asking — which is the whole of what
     "shared" means here.
     """
-    from slife2.libs.host import paths
+    from slife.libs.host import paths
 
     monkeypatch.setenv(paths.DATA_ENV_VAR, str(tmp_path))
     # **One file, and not inside any agent's directory**: the catalogue is the

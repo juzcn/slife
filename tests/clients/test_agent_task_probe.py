@@ -11,9 +11,9 @@ import json
 
 import pytest
 
-from slife2.clients import agent_task
-from slife2.clients.a2a import ProbeError
-from slife2.libs.host.config import (
+from slife.clients import agent_task
+from slife.clients.a2a import ProbeError
+from slife.libs.host.config import (
     AGENT_SERVER_NAME,
     AGENT_TASK_SERVER_NAME,
     default_config,

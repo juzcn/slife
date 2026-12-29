@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 from fastmcp import Client, FastMCP
 
-from slife2.libs.host.config import (
+from slife.libs.host.config import (
     A2ASettings,
     Config,
     OrganizationSettings,
@@ -25,13 +25,13 @@ from slife2.libs.host.config import (
     ProfileSettings,
     default_config,
 )
-from slife2.libs.host.paths import a2a_inbox_db
-from slife2.libs.host.runtime import AgentClaim, clear_claim, write_claim
-from slife2.plugins.a2a.approval import ApprovalInfo
-from slife2.plugins.a2a.inbound_store import InboundTask, iso_now
-from slife2.plugins.a2a.inbox_store import InboxStore
-from slife2.plugins.a2a.mesh import A2AMesh
-from slife2.plugins.a2a.server import build_server
+from slife.libs.host.paths import a2a_inbox_db
+from slife.libs.host.runtime import AgentClaim, clear_claim, write_claim
+from slife.plugins.a2a.approval import ApprovalInfo
+from slife.plugins.a2a.inbound_store import InboundTask, iso_now
+from slife.plugins.a2a.inbox_store import InboxStore
+from slife.plugins.a2a.mesh import A2AMesh
+from slife.plugins.a2a.server import build_server
 
 pytestmark = pytest.mark.unit
 

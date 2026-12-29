@@ -15,9 +15,9 @@ from __future__ import annotations
 
 import pytest
 
-from slife2.helpers.timeutil import BOUND_GRAMMAR
-from slife2.libs.host.config import default_config
-from slife2.libs.plugin.audience import for_the_model
+from slife.helpers.timeutil import BOUND_GRAMMAR
+from slife.libs.host.config import default_config
+from slife.libs.plugin.audience import for_the_model
 
 pytestmark = pytest.mark.unit
 
@@ -29,22 +29,22 @@ MAX_TOTAL_DESCRIPTIONS = 60_000
 
 async def _builtin_tools() -> dict[str, dict]:
     """Every model-facing built-in tool: `{name: {description, parameters}}`."""
-    from slife2.libs.host.config import LOCAL
-    from slife2.plugins.a2a.server import build_server as a2a_server
-    from slife2.plugins.a2ui.server import build_server as a2ui_server
-    from slife2.plugins.agent.server import build_server as agent_server
-    from slife2.plugins.agent_task.server import build_server as agent_task_server
-    from slife2.plugins.cabinet.server import build_server as cabinet_server
-    from slife2.plugins.cli.server import build_server as cli_server
-    from slife2.plugins.context.server import build_server as context_server
-    from slife2.plugins.file_tunnel.server import build_server as file_tunnel_server
-    from slife2.plugins.jobs.server import build_server as jobs_server
-    from slife2.plugins.mcp_tools.server import build_server as mcp_tools_server
-    from slife2.plugins.media.server import build_server as media_server
-    from slife2.plugins.restapi.server import build_server as restapi_server
-    from slife2.plugins.schedule.server import build_server as schedule_server
-    from slife2.plugins.skills.server import build_server as skills_server
-    from slife2.plugins.wechat.server import build_server as wechat_server
+    from slife.libs.host.config import LOCAL
+    from slife.plugins.a2a.server import build_server as a2a_server
+    from slife.plugins.a2ui.server import build_server as a2ui_server
+    from slife.plugins.agent.server import build_server as agent_server
+    from slife.plugins.agent_task.server import build_server as agent_task_server
+    from slife.plugins.cabinet.server import build_server as cabinet_server
+    from slife.plugins.cli.server import build_server as cli_server
+    from slife.plugins.context.server import build_server as context_server
+    from slife.plugins.file_tunnel.server import build_server as file_tunnel_server
+    from slife.plugins.jobs.server import build_server as jobs_server
+    from slife.plugins.mcp_tools.server import build_server as mcp_tools_server
+    from slife.plugins.media.server import build_server as media_server
+    from slife.plugins.restapi.server import build_server as restapi_server
+    from slife.plugins.schedule.server import build_server as schedule_server
+    from slife.plugins.skills.server import build_server as skills_server
+    from slife.plugins.wechat.server import build_server as wechat_server
 
     config = default_config()
     servers = (
@@ -74,8 +74,8 @@ async def _builtin_tools() -> dict[str, dict]:
                     "parameters": tool.parameters,
                 }
 
-    from slife2.libs.tool_load.kinds.autoload_unload.tools import TOOLS
-    from slife2.plugins.toolhub.server import (
+    from slife.libs.tool_load.kinds.autoload_unload.tools import TOOLS
+    from slife.plugins.toolhub.server import (
         TOOL_LIST_DESCRIPTION,
         TOOL_LIST_PARAMETERS,
         TOOL_SEARCH_DESCRIPTION,

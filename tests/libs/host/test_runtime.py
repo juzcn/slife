@@ -29,8 +29,8 @@ from pathlib import Path
 
 import pytest
 
-from slife2.libs.harness import handover
-from slife2.libs.host import runtime
+from slife.libs.harness import handover
+from slife.libs.host import runtime
 
 pytestmark = pytest.mark.integration
 
@@ -50,7 +50,7 @@ REPO = str(
 
 
 def run_helper(code: str, *, env: dict[str, str] | None = None) -> subprocess.Popen:
-    """Start a child that can import slife2, without `-I` closing sys.path."""
+    """Start a child that can import slife, without `-I` closing sys.path."""
     return subprocess.Popen(
         [sys.executable, "-c", code],
         env={**os.environ, "PYTHONPATH": REPO, **(env or {})},
@@ -845,7 +845,7 @@ def test_exclusive_lock_is_held_by_another_process() -> None:
     """Two processes, because in one process a recursive mutex proves nothing."""
     holder = run_helper(
         "import time\n"
-        "from slife2.libs.host import runtime\n"
+        "from slife.libs.host import runtime\n"
         "with runtime.exclusive('shared', timeout=5):\n"
         "    print('held', flush=True)\n"
         "    time.sleep(3)\n"
@@ -868,7 +868,7 @@ def test_exclusive_lock_survives_nothing_when_the_holder_is_killed() -> None:
     """The property a lockfile cannot offer: the kernel releases it on death."""
     holder = run_helper(
         "import time\n"
-        "from slife2.libs.host import runtime\n"
+        "from slife.libs.host import runtime\n"
         "with runtime.exclusive('shared', timeout=5):\n"
         "    print('held', flush=True)\n"
         "    time.sleep(30)\n"
@@ -1036,7 +1036,7 @@ def test_a_spawned_server_outlives_its_spawner() -> None:
     """
     holder = run_helper(
         "import sys\n"
-        "from slife2.libs.host import runtime\n"
+        "from slife.libs.host import runtime\n"
         "p = runtime.spawn([sys.executable, '-c', 'import time; time.sleep(30)'],\n"
         "                  url='http://127.0.0.1:24000/mcp')\n"
         "print(p.pid, flush=True)\n"
@@ -1069,7 +1069,7 @@ def test_terminate_reads_a_process_that_vanished_as_gone(
     `terminate` asks `pid_alive` once and then, on POSIX, calls `os.getpgid` —
     and a process that exits in between makes that call raise
     `ProcessLookupError`.  `os.getpgid` sits outside the `suppress` the signal
-    itself has, so the exception escaped `terminate`: `slife2 down` reported a
+    itself has, so the exception escaped `terminate`: `slife down` reported a
     crash for a daemon that stopped exactly as asked.  The POSIX-only branch is
     driven here by naming the platform, since a pid cannot be made to vanish on
     cue on this machine.
@@ -1094,7 +1094,7 @@ def test_terminate_reads_a_process_that_vanished_as_gone(
 
 
 # --- the close a cancellation cannot take away -------------------------------
-# `slife2.libs.harness.handover` hands a message to a window — one road, and a
+# `slife.libs.harness.handover` hands a message to a window — one road, and a
 # delivery that finds none is a hard failure — and closes the connection it opened
 # on the way out.  That close
 # lives in one helper there, `_peer`, and has to finish even when the caller is
@@ -1167,8 +1167,8 @@ def test_one_config_file_gets_one_write_lock_however_it_is_spelled(
     two `mcp_set`/`cli_set` edits could read-modify-write at once and one would
     vanish — exactly what the lock exists to prevent.
     """
-    path = tmp_path / "slife2.yaml"
+    path = tmp_path / "slife.yaml"
     path.write_text("providers: {}\n", encoding="utf-8")
-    alias = tmp_path / ".." / tmp_path.name / "slife2.yaml"
+    alias = tmp_path / ".." / tmp_path.name / "slife.yaml"
 
     assert runtime.config_key(path) == runtime.config_key(alias)

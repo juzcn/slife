@@ -1,12 +1,12 @@
-# slife2 container distribution
+# slife container distribution
 
-This image is the **real slife2 distribution**, not a reduced bench build:
+This image is the **real slife distribution**, not a reduced bench build:
 
-- the source and `slife2.yaml` come from the slife2 checkout unchanged;
+- the source and `slife.yaml` come from the slife checkout unchanged;
 - the project's own `scripts/install.sh` runs inside the image (Python 3.13, the
   venv, Node/npx, cloudflared, yt-dlp, browser-harness, mosquitto, the
   configured MCP servers' launchers);
-- the shipped `slife2.yaml` is used as-is, including `desktop-commander`, the
+- the shipped `slife.yaml` is used as-is, including `desktop-commander`, the
   subagent/peer broker, media, file-tunnel, skills and the full tool autoload
   list.
 
@@ -17,10 +17,10 @@ filesystem, not the host's.
 
 ## Build
 
-From the slife2 checkout:
+From the slife checkout:
 
 ```bash
-docker build -f docker/Dockerfile -t slife2:local .
+docker build -f docker/Dockerfile -t slife:local .
 ```
 
 The Dockerfile uses the public package indexes by default. A build whose
@@ -35,7 +35,7 @@ powershell -ExecutionPolicy Bypass -File docker\build-cn.ps1   # Windows
 ```
 
 Both scripts pass `--build-arg` values for PyPI (Tsinghua), npm and Node
-(npmmirror). `SLIFE2_IMAGE` changes the tag, and extra arguments go to
+(npmmirror). `SLIFE_IMAGE` changes the tag, and extra arguments go to
 `docker build`; the Dockerfile's four `ARG`s can also be overridden directly.
 
 ### Portable runtime for older task images
@@ -45,14 +45,14 @@ GLIBC 2.38, so a Debian 12 task image cannot run it. Building with
 `BASE_IMAGE=debian:12-slim` lets `scripts/install.sh` provide a uv-managed
 standalone Python 3.13, whose glibc floor is low enough for those task images.
 The Terminal-Bench full in-container mode mounts this image as
-`slife2:portable`:
+`slife:portable`:
 
 ```bash
-bash docker/build-cn.sh --build-arg BASE_IMAGE=debian:12-slim -t slife2:portable
+bash docker/build-cn.sh --build-arg BASE_IMAGE=debian:12-slim -t slife:portable
 ```
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File docker\build-cn.ps1 --build-arg BASE_IMAGE=debian:12-slim -t slife2:portable
+powershell -ExecutionPolicy Bypass -File docker\build-cn.ps1 --build-arg BASE_IMAGE=debian:12-slim -t slife:portable
 ```
 
 The runtime is mounted into the task container at its image paths; the task
@@ -69,31 +69,31 @@ Start the real agent headless (the same window, without a display); the keys
 come from the environment (see Credentials):
 
 ```bash
-docker run --rm -it --env-file slife2.env slife2:local
+docker run --rm -it --env-file slife.env slife:local
 ```
 
 Run one prompt and exit:
 
 ```bash
-docker run --rm -it --env-file slife2.env \
-  slife2:local 'Use the shell tool to run `pwd; echo CONTAINER-OK` and report the output.'
+docker run --rm -it --env-file slife.env \
+  slife:local 'Use the shell tool to run `pwd; echo CONTAINER-OK` and report the output.'
 ```
 
 The one-shot mode starts the whole stack, then acts as an A2A peer: it sends
 the prompt to the headless window as a `task_request`, waits for the model's
 own `task_response`, prints that terminal reply, and stops the stack. The probe
-is `slife2.clients.a2a`; the entrypoint's one-shot calls `slife2 probe --prompt
+is `slife.clients.a2a`; the entrypoint's one-shot calls `slife probe --prompt
 '…'`, and so can a shell in the image. Nothing reads the turn store: the answer
 is the task's terminal frame, and the window's progress frames are its own
 business. The answer is on stdout; the agent and task id are on stderr.
 
-`slife2 probe --channel agent-task` asks through an agent task, whose delivered
+`slife probe --channel agent-task` asks through an agent task, whose delivered
 `agent-task:<name>` message is the answer; `--channel tui` submits directly to
 the window as a person's typing, and the next turn that ends after it is the
 answer. The one-shot above runs the default A2A road.
 
 **The retry ladder is the readiness wait.** A window joins the mesh a moment
-after `slife2 run` opens it (which is after every server is ensured and the
+after `slife run` opens it (which is after every server is ensured and the
 catalogue is built); a request published before then finds no responder and is
 repeated by the requester. The first attempt that lands after the window is
 online is the one that runs. A task that is never completed — no window, or a
@@ -108,29 +108,29 @@ pass it with `--env-file` — not `-e KEY=...`, which puts the value in the
 process table:
 
 ```bash
-cat > slife2.env <<'EOF'
+cat > slife.env <<'EOF'
 DEEPSEEK_API_KEY=...
 SILICONFLOW_API_KEY=...
 SERPER_API_KEY=...
 EOF
 
-docker run --rm -it --env-file slife2.env slife2:local
+docker run --rm -it --env-file slife.env slife:local
 ```
 
-A mounted `slife2.yaml` whose values are literals is the other supported
+A mounted `slife.yaml` whose values are literals is the other supported
 source.
 
 Useful environment variables:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SLIFE2_PROMPT` | none | One-shot prompt for a launcher that cannot pass it as the command argument. Omit to keep the stack running. |
-| `SLIFE2_AGENT` | `slife2` | The agent name (the headless window's claim and the probe's target). |
-| `SLIFE2_BENCH_TURN_TIMEOUT` | `3600` | Seconds the probe waits for the task's terminal reply. |
+| `SLIFE_PROMPT` | none | One-shot prompt for a launcher that cannot pass it as the command argument. Omit to keep the stack running. |
+| `SLIFE_AGENT` | `slife` | The agent name (the headless window's claim and the probe's target). |
+| `SLIFE_BENCH_TURN_TIMEOUT` | `3600` | Seconds the probe waits for the task's terminal reply. |
 
-The image runs as the non-root user `slife2`. The checkout (and therefore the
-data directory) is `/opt/slife2`; the runtime directory is
-`/home/slife2/.slife2/runtime`. Mount volumes there if the data should outlive
+The image runs as the non-root user `slife`. The checkout (and therefore the
+data directory) is `/opt/slife`; the runtime directory is
+`/home/slife/.slife/runtime`. Mount volumes there if the data should outlive
 the container.
 
 ## Notes
@@ -141,8 +141,8 @@ the container.
   basic turn needs `DEEPSEEK_API_KEY` (the default chat provider) and
   `SILICONFLOW_API_KEY` (the default embedding provider): every turn is
   embedded before it is saved, so a missing embedding key fails the turn.
-- The `slife2` command in the image is the checkout's `.venv/bin/slife2`; the
-  installer's `uv run slife2` is equivalent.
+- The `slife` command in the image is the checkout's `.venv/bin/slife`; the
+  installer's `uv run slife` is equivalent.
 - Every enabled `mcp:`/`rest-api:` source is **installed** at build time by
   `docker/prewarm.py`, from the shipped config rather than a list in the file:
   an `npx` source fills the same `_npx/<hash>` tree `npx -y <spec>` would use,
@@ -163,7 +163,7 @@ the container.
   it treat the container as native Linux. It is installed **into the venv's
   site-packages**, so it travels with a filesystem copy of this image (a task
   container carries no `ENV`) and needs no `PYTHONPATH`. Missing `${VAR}`
-  references then stay unresolved, which is slife2's documented lenient
+  references then stay unresolved, which is slife's documented lenient
   behavior; pass real values through the environment.
 - This is the image the benchmark should run **inside** the task container
   (or build its task image from). The host-side bare adapter in

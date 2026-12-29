@@ -16,8 +16,8 @@ from typing import Any
 import pytest
 from fastmcp import Client, FastMCP
 
-import slife2.helpers.timeouts as _T
-from slife2.clients.toolclient import (
+import slife.helpers.timeouts as _T
+from slife.clients.toolclient import (
     CALL_TOOL,
     LIST_TOOLS,
     TOOL_EXISTS,
@@ -30,13 +30,13 @@ from slife2.clients.toolclient import (
     remote_tools,
     tool_lookup,
 )
-from slife2.libs.host.config import Config, ToolServerSettings, default_config
-from slife2.libs.host.paths import DATA_ENV_VAR, catalogue_db
-from slife2.libs.plugin.protocol import UnreadableAnswer
-from slife2.libs.turn.messages import ToolCall
-from slife2.libs.turn.tools import ToolAnswer, ToolRegistry
-from slife2.plugins.context.server import build_server as build_context
-from slife2.plugins.toolhub.server import build_server as build_hub
+from slife.libs.host.config import Config, ToolServerSettings, default_config
+from slife.libs.host.paths import DATA_ENV_VAR, catalogue_db
+from slife.libs.plugin.protocol import UnreadableAnswer
+from slife.libs.turn.messages import ToolCall
+from slife.libs.turn.tools import ToolAnswer, ToolRegistry
+from slife.plugins.context.server import build_server as build_context
+from slife.plugins.toolhub.server import build_server as build_hub
 from tests.fakes import StubEmbedder, plugin_transports, with_tool_load
 
 pytestmark = pytest.mark.unit
@@ -218,7 +218,7 @@ async def test_a_failed_call_is_a_failure_not_a_success_with_bad_news() -> None:
     text, ok = await registry.execute(ToolCall(id="c1", name="fake__echo"))
 
     # Rendered bare — no exception class in front of a message that is already
-    # the whole story.  See `slife2.libs.turn.tools.ToolFailed`.
+    # the whole story.  See `slife.libs.turn.tools.ToolFailed`.
     assert (text, ok) == ("Error: the peer said no", False)
 
 
@@ -270,7 +270,7 @@ async def test_a_payload_this_build_cannot_read_is_loud(junk: Any) -> None:
     quietly handing the model a short list turns a version mismatch into a model
     that has lost its abilities without anyone being told.
     """
-    with pytest.raises(ConnectionError, match="slife2 down"):
+    with pytest.raises(ConnectionError, match="slife down"):
         await remote_tools(FakeHub(junk=junk))
 
 
@@ -297,9 +297,9 @@ async def test_a_listed_tool_without_a_name_fails_the_list() -> None:
     shape is the evidence of the wrong build, so it is the element that is quoted
     (SDD Appendix C).
     """
-    with pytest.raises(ConnectionError, match="slife2 down"):
+    with pytest.raises(ConnectionError, match="slife down"):
         await remote_tools(FakeHub(junk={"tools": [{}]}))
-    with pytest.raises(ConnectionError, match="slife2 down"):
+    with pytest.raises(ConnectionError, match="slife down"):
         await remote_tools(FakeHub(junk={"tools": [{"description": "no name here"}]}))
 
 
@@ -309,7 +309,7 @@ async def test_a_call_this_build_cannot_read_is_a_version_mismatch(junk: Any) ->
     """**The call path says what the list path says, and not "the tool said no".**
 
     An answer `tool_payload` cannot read is `UnreadableAnswer`, the same
-    sentence `remote_tools` raises, naming the build and `slife2 down`.  The
+    sentence `remote_tools` raises, naming the build and `slife down`.  The
     registry re-raises it rather than rendering "fake__echo failed without
     saying why" — a hub from another build is a harness failure, not a tool that
     refused, and it must fail the turn (SDD Appendix C).
@@ -322,10 +322,10 @@ async def test_a_call_this_build_cannot_read_is_a_version_mismatch(junk: Any) ->
             return await super().call_tool(name, arguments)
 
     tool = (await remote_tools(Unreadable()))[0]
-    with pytest.raises(UnreadableAnswer, match="slife2 down"):
+    with pytest.raises(UnreadableAnswer, match="slife down"):
         await tool.run({})
 
-    with pytest.raises(UnreadableAnswer, match="slife2 down"):
+    with pytest.raises(UnreadableAnswer, match="slife down"):
         await ToolRegistry(await remote_tools(Unreadable())).execute(
             ToolCall(id="c1", name="fake__echo")
         )
@@ -374,7 +374,7 @@ async def test_the_two_halves_agree_over_a_real_hop() -> None:
     """
     async with Client(hub_with_upstream()) as hub:
         # **The start-up ask first, because a turn's ask is not the one that
-        # builds the catalogue.**  `slife2` makes this `wait=True` call before
+        # builds the catalogue.**  `slife` makes this `wait=True` call before
         # the window opens (`open_catalogue`); the turn-path `remote_tools`
         # below reads what it built and only starts a refresh in the background.
         # Entering the hub runs the same pass in its lifespan, but that pass's
@@ -424,7 +424,7 @@ async def test_a_hub_that_is_the_wrong_build_says_so() -> None:
         return "hello"
 
     async with Client(hub) as client:
-        with pytest.raises(ConnectionError, match="slife2 down"):
+        with pytest.raises(ConnectionError, match="slife down"):
             await remote_tools(client)
 
 
@@ -487,7 +487,7 @@ def test_the_hub_reaches_the_store_and_nothing_below_it() -> None:
     the catalogue was served by a plugin and the hub asked for it over MCP.  The
     catalogue is a *file this process opens* now, so the hub holds one, and what
     is worth guarding is where the line moved to rather than that it moved:
-    `slife2.libs.store.catalogue` is a store, and the hub imports the store and not the
+    `slife.libs.store.catalogue` is a store, and the hub imports the store and not the
     machinery under it.  A `sqlite3` import here would be the hub writing SQL of
     its own, which is the overlap this test exists to catch — the same failure
     it always caught, one level down.
@@ -500,11 +500,11 @@ def test_the_hub_reaches_the_store_and_nothing_below_it() -> None:
     what is asserted — and a `ToolStore` that stopped being the catalogue's own
     would be a second catalogue, which is the drift this is really about.
     """
-    import slife2.libs.store.catalogue as catalogue
-    import slife2.plugins.toolhub.server as hub
+    import slife.libs.store.catalogue as catalogue
+    import slife.plugins.toolhub.server as hub
 
     assert "sqlite3" not in vars(hub), "no SQL of the hub's own"
-    assert "slife2" not in vars(hub), "the store, and not the package around it"
+    assert "slife" not in vars(hub), "the store, and not the package around it"
     assert hub.ToolStore is catalogue.ToolStore, "the one store, and this process's"
 
 

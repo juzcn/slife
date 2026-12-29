@@ -1,4 +1,4 @@
-"""Build eval-lane cases from real saved turns of the current slife2 home.
+"""Build eval-lane cases from real saved turns of the current slife home.
 
 History exchanges are the real turns' first user text and final assistant
 text (images removed); the probe question is written for this run and the
@@ -15,7 +15,7 @@ from pathlib import Path
 from ruamel.yaml import YAML
 
 ROOT = Path(__file__).resolve().parents[1]
-DB = ROOT / "agents" / "slife2" / "turns.db"
+DB = ROOT / "agents" / "slife" / "turns.db"
 OUT_YAML = ROOT / "context-eval" / "real-turns-cases.yaml"
 OUT_PROVENANCE = ROOT / "context-eval" / "real-turns-provenance.json"
 

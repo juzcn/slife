@@ -21,11 +21,11 @@ from typing import Any
 import pytest
 from fastmcp.exceptions import ToolError
 
-from slife2.libs.plugin import protocol as protocol_module
-from slife2.libs.plugin.vocabulary import ANSWER_SIGN, ATTACH, Handover, encode
-from slife2.libs.turn.watch import Closed, Snapshot, TaskBrief, TurnStarted
-from slife2.libs.turn.watch import encode as encode_watch
-from slife2.tui.client import (
+from slife.libs.plugin import protocol as protocol_module
+from slife.libs.plugin.vocabulary import ANSWER_SIGN, ATTACH, Handover, encode
+from slife.libs.turn.watch import Closed, Snapshot, TaskBrief, TurnStarted
+from slife.libs.turn.watch import encode as encode_watch
+from slife.tui.client import (
     MCPAgentClient,
     MCPAgentTaskClient,
     MCPWindowClient,
@@ -109,7 +109,7 @@ class FakeTransport:
 def install(monkeypatch, transport: FakeTransport | FakeWindowTransport) -> None:
     """Point the client at a stubbed transport instead of a URL.
 
-    Patched in `slife2.libs.plugin.protocol` rather than here: the client no longer builds
+    Patched in `slife.libs.plugin.protocol` rather than here: the client no longer builds
     its own `Client` — `open_server` does, for every plugin in this system —
     so that module is where the construction happens and therefore where a test
     has to stand in for it.  The name is `Peer` because that is what
@@ -150,7 +150,7 @@ async def test_a_turn_names_the_client_it_speaks_for(monkeypatch) -> None:
         "images": ["data:image/png;base64,AA"],
         # And that this caller can be asked a question mid-turn: a window with a
         # person at it draws the `_approve` prompt and answers it, so its turns
-        # wait for a person rather than running unasked (`slife2.tui.app`,
+        # wait for a person rather than running unasked (`slife.tui.app`,
         # SDD §7.7).
         "watched": True,
     }
@@ -692,7 +692,7 @@ async def test_a_server_that_is_not_ours_is_refused(monkeypatch) -> None:
     install(monkeypatch, FakeTransport(tools=("stream_chat",)))
     client = MCPAgentClient("http://test/mcp")
 
-    with pytest.raises(ConnectionError, match="not slife2-agent"):
+    with pytest.raises(ConnectionError, match="not slife-agent"):
         await client.connect()
 
 
@@ -707,7 +707,7 @@ async def test_a_server_that_says_it_is_something_else_is_refused(monkeypatch) -
     install(monkeypatch, FakeTransport(name="someone-elses-server"))
     client = MCPAgentClient("http://test/mcp")
 
-    with pytest.raises(ConnectionError, match="not slife2-agent"):
+    with pytest.raises(ConnectionError, match="not slife-agent"):
         await client.connect()
 
 
@@ -718,7 +718,7 @@ async def test_a_named_server_is_accepted_without_listing_tools(monkeypatch) -> 
     `tools` is deliberately wrong here — if the name matches, the tool list is
     never consulted, and asserting that is how the round trip stays saved.
     """
-    transport = FakeTransport(tools=("nothing_like_it",), name="slife2-agent")
+    transport = FakeTransport(tools=("nothing_like_it",), name="slife-agent")
     install(monkeypatch, transport)
     client = MCPAgentClient("http://test/mcp")
 
@@ -922,7 +922,7 @@ async def test_a_line_that_is_not_a_handover_is_dropped(monkeypatch) -> None:
     """The stream is somebody else's too, in principle.
 
     A notification this build has no word for is a line not shown rather than a
-    window that dies on it — `slife2.libs.turn.events.decode`'s rule, for its reason.
+    window that dies on it — `slife.libs.turn.events.decode`'s rule, for its reason.
     """
     transport = FakeWindowTransport()
     install(monkeypatch, transport)
@@ -944,7 +944,7 @@ async def test_an_inbox_that_is_not_ours_is_refused(monkeypatch) -> None:
     install(monkeypatch, FakeWindowTransport(tools=("stream_chat",)))
     client = MCPWindowClient("http://test/mcp", agent="jack")
 
-    with pytest.raises(ConnectionError, match="not slife2-tui"):
+    with pytest.raises(ConnectionError, match="not slife-tui"):
         await client.connect()
 
 
@@ -967,7 +967,7 @@ async def test_the_task_list_is_read_from_the_task_server(monkeypatch) -> None:
     assert rows == [{"name": "research", "status": "running"}]
     (arguments,) = sent(transport, "agent_task_list")
     assert arguments == {}
-    assert transport.options[-1]["meta"]["slife2/client"]["agent"] == "jack"
+    assert transport.options[-1]["meta"]["slife/client"]["agent"] == "jack"
     await client.close()
 
 

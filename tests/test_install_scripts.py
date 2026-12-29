@@ -3,7 +3,7 @@
 These are static and helper-level checks: the shell parses, the PowerShell
 parses, the requirement helper covers everything the effective configuration
 names, and the config seeder replaces a changed live file while keeping it as
-`slife2-deprecated.yaml`.  Nothing here installs a package, elevates, or
+`slife-deprecated.yaml`.  Nothing here installs a package, elevates, or
 touches a real home.
 """
 
@@ -88,7 +88,7 @@ def test_shell_syntax() -> None:
     # **The script goes in on stdin, as bytes.**  On Windows `bash` may be
     # WSL's alias (`System32\bash.exe`), whose arguments are translated to Linux
     # paths — a Windows path this test passed as an operand arrived as
-    # `D:DevWorkspaceslife2scriptsinstall.sh`.  Bytes rather than text because
+    # `D:DevWorkspaceslifescriptsinstall.sh`.  Bytes rather than text because
     # subprocess's text mode translates `\n` to `\r\n` on the way in, and a
     # shell script with CRLF endings is a syntax error in bash.
     result = subprocess.run(
@@ -130,7 +130,7 @@ def test_uninstall_keeps_a_failed_entry_and_drains_the_rest(tmp_path: Path) -> N
     if bash is None:
         pytest.skip("bash is not available")
     state = tmp_path / "state.tsv"
-    state.write_text("uv-tool\tslife2\tslife2\nlocal\tnode\tnode\n", encoding="utf-8")
+    state.write_text("uv-tool\tslife\tslife\nlocal\tnode\tnode\n", encoding="utf-8")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     _write_executable(bin_dir / "uv", "#!/bin/sh\nexit 1\n")
@@ -145,14 +145,14 @@ def test_uninstall_keeps_a_failed_entry_and_drains_the_rest(tmp_path: Path) -> N
         env={
             **os.environ,
             "HOME": str(home),
-            "SLIFE2_DATA_DIR": str(tmp_path / "data"),
-            "SLIFE2_INSTALL_STATE": str(state),
+            "SLIFE_DATA_DIR": str(tmp_path / "data"),
+            "SLIFE_INSTALL_STATE": str(state),
             "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
         },
     )
 
     assert result.returncode == 1, result.stdout + result.stderr
-    assert state.read_text(encoding="utf-8").splitlines() == ["uv-tool\tslife2\tslife2"]
+    assert state.read_text(encoding="utf-8").splitlines() == ["uv-tool\tslife\tslife"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the shell installer is POSIX-only")
@@ -184,8 +184,8 @@ def test_uninstall_keeps_a_local_component_that_could_not_be_removed(
         env={
             **os.environ,
             "HOME": str(home),
-            "SLIFE2_DATA_DIR": str(tmp_path / "data"),
-            "SLIFE2_INSTALL_STATE": str(state),
+            "SLIFE_DATA_DIR": str(tmp_path / "data"),
+            "SLIFE_INSTALL_STATE": str(state),
         },
     )
 
@@ -1162,7 +1162,7 @@ def test_ensure_shell_path_reaches_the_users_next_shell(tmp_path: Path) -> None:
 
     It treats the tool directory as handled when it is on this process's PATH,
     and `refresh_path` always put it there: a fresh install wrote nothing, so
-    the next terminal could not resolve `slife2` or `credstore`.  The env file
+    the next terminal could not resolve `slife` or `credstore`.  The env file
     and its source line are the ones astral's installer writes; the function
     is idempotent, so a reinstall adds no second line.
     """
@@ -1220,7 +1220,7 @@ def test_the_installer_names_the_file_a_stale_terminal_must_source(
 ) -> None:
     """**The parent shell's PATH cannot be changed by a child process.**
 
-    A terminal that started before the install keeps its PATH, so `slife2`
+    A terminal that started before the install keeps its PATH, so `slife`
     stays unresolved there even though a new terminal works.  The last lines
     name the file to source, and only when the installing shell was stale.
     """
@@ -1282,7 +1282,7 @@ print_next
         env={**os.environ, "HOME": str(home)},
     ).stdout
     stale = run("0")
-    assert "  run:     slife2" in stale
+    assert "  run:     slife" in stale
     assert f"source {shell_home}/.bashrc" in stale, stale
     assert "started before the install" in stale
     fresh = run("1")
@@ -1307,8 +1307,8 @@ def test_both_installers_name_a_terminal_that_predates_them() -> None:
         )
 
 
-#: The `context.yaml` a shipped source carries beside its `slife2.yaml`;
-#: `require` loads the shipped slife2.yaml, which refuses a home without one.
+#: The `context.yaml` a shipped source carries beside its `slife.yaml`;
+#: `require` loads the shipped slife.yaml, which refuses a home without one.
 CONTEXT_YAML = """\
 version: 2
 tool_schema:
@@ -1338,11 +1338,11 @@ def _requirements(
 
     The two are one directory in a checkout and separate for an installed home;
     a test that does not build a home gets the source as both.  A source with
-    a `slife2.yaml` gets the `context.yaml` a shipped release carries beside
+    a `slife.yaml` gets the `context.yaml` a shipped release carries beside
     it, unless the test wrote one.
     """
     context = source / "context.yaml"
-    if (source / "slife2.yaml").is_file() and not context.exists():
+    if (source / "slife.yaml").is_file() and not context.exists():
         context.write_text(CONTEXT_YAML, encoding="utf-8")
     # The helper writes UTF-8 on every platform (a `cli:` hint may be any
     # language); `text=True` alone would decode it with the Windows code page.
@@ -1384,16 +1384,16 @@ def test_requirements_cover_the_shipped_configuration() -> None:
     } <= named
 
 
-def test_the_installers_run_slife2_as_a_module() -> None:
-    """**Never the console script.**  `slife2 --help` is a path lookup, and a
+def test_the_installers_run_slife_as_a_module() -> None:
+    """**Never the console script.**  `slife --help` is a path lookup, and a
     stale shim or a profile function on that name can run the TUI instead of
     answering the flag — which is an installation that starts the stack.  The
     module is this environment's code, and argparse owns the flag.
     """
     for path in (SHELL, POWERSHELL):
         text = path.read_text(encoding="utf-8")
-        assert "-m slife2 --help" in text, path.name
-        assert re.search(r"^\s*(?:&\s*)?slife2 --help", text, re.MULTILINE) is None, (
+        assert "-m slife --help" in text, path.name
+        assert re.search(r"^\s*(?:&\s*)?slife --help", text, re.MULTILINE) is None, (
             f"{path.name} invokes the console script"
         )
 
@@ -1455,8 +1455,8 @@ def test_uv_tool_list_tolerates_a_warning_on_stderr(tmp_path: Path) -> None:
     (stub_bin / "uv.cmd").write_text(
         "@echo off\r\n"
         "echo warning: Ignoring malformed tool `qd-evolve` 1>&2\r\n"
-        "echo slife2 v0.1.0\r\n"
-        "echo - slife2.exe\r\n"
+        "echo slife v0.1.0\r\n"
+        "echo - slife.exe\r\n"
         "exit /b 0\r\n",
         encoding="utf-8",
     )
@@ -1483,7 +1483,7 @@ def test_uv_tool_list_tolerates_a_warning_on_stderr(tmp_path: Path) -> None:
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "TOOLS=slife2 v0.1.0|- slife2.exe" in result.stdout, (
+    assert "TOOLS=slife v0.1.0|- slife.exe" in result.stdout, (
         result.stdout + result.stderr
     )
 
@@ -1500,7 +1500,7 @@ def test_cloudflared_makes_its_tools_directory(tmp_path: Path) -> None:
     """**curl writes the file, not the directory.**
 
     On a machine that has never had a `~/.local` install,
-    `%LOCALAPPDATA%\\slife2\\tools` does not exist, and curl exits 23 without
+    `%LOCALAPPDATA%\\slife\\tools` does not exist, and curl exits 23 without
     creating it — the install then reports cloudflared missing.
     """
     if sys.platform != "win32":
@@ -1537,7 +1537,7 @@ def test_cloudflared_makes_its_tools_directory(tmp_path: Path) -> None:
         f". '{function_file}'\n"
         "Ensure-Cloudflared\n"
         'Write-Output ("TARGET=" + (Test-Path '
-        f"(Join-Path $env:LOCALAPPDATA 'slife2\\tools\\cloudflared.exe')))\n",
+        f"(Join-Path $env:LOCALAPPDATA 'slife\\tools\\cloudflared.exe')))\n",
         encoding="utf-8",
     )
 
@@ -1558,7 +1558,7 @@ def test_cloudflared_keeps_a_working_copy_when_the_refresh_fails(
 
     GitHub's release CDN answered 504 for every asset while the rest of
     github.com worked, and a reinstall then failed on cloudflared although
-    `%LOCALAPPDATA%\\slife2\\tools\\cloudflared.exe` was installed and ran.
+    `%LOCALAPPDATA%\\slife\\tools\\cloudflared.exe` was installed and ran.
     The download is staged beside the target, so a failed refresh also leaves
     the working copy untouched.
     """
@@ -1569,7 +1569,7 @@ def test_cloudflared_keeps_a_working_copy_when_the_refresh_fails(
         pytest.skip("Windows PowerShell is not available")
 
     local = tmp_path / "LocalAppData"
-    tools = local / "slife2" / "tools"
+    tools = local / "slife" / "tools"
     tools.mkdir(parents=True)
     target = tools / "cloudflared.exe"
     target.write_bytes(b"working-binary")
@@ -1600,9 +1600,9 @@ def test_cloudflared_keeps_a_working_copy_when_the_refresh_fails(
         f". '{function_file}'\n"
         "Ensure-Cloudflared\n"
         f'Write-Output ("BODY=" + [IO.File]::ReadAllText('
-        f"(Join-Path $env:LOCALAPPDATA 'slife2\\tools\\cloudflared.exe')))\n"
+        f"(Join-Path $env:LOCALAPPDATA 'slife\\tools\\cloudflared.exe')))\n"
         'Write-Output ("STAGED=" + @(Get-ChildItem (Join-Path $env:LOCALAPPDATA '
-        "'slife2\\tools') -Filter '.cloudflared.*').Count)\n",
+        "'slife\\tools') -Filter '.cloudflared.*').Count)\n",
         encoding="utf-8",
     )
 
@@ -1623,7 +1623,7 @@ def test_seed_reports_where_the_shipped_configuration_went(tmp_path: Path) -> No
     `Invoke-Install` is called as `$code = Invoke-Install`, and an assignment
     captures everything a function writes to the success stream — a native
     process's stdout included.  The seed report was therefore invisible on
-    Windows: `slife2-deprecated.yaml` appeared in the home with no message.
+    Windows: `slife-deprecated.yaml` appeared in the home with no message.
     """
     if sys.platform != "win32":
         pytest.skip("the installer's PowerShell host is Windows")
@@ -1633,10 +1633,10 @@ def test_seed_reports_where_the_shipped_configuration_went(tmp_path: Path) -> No
 
     source = tmp_path / "source"
     source.mkdir()
-    (source / "slife2.yaml").write_text("providers: {}\n", encoding="utf-8")
+    (source / "slife.yaml").write_text("providers: {}\n", encoding="utf-8")
     home = tmp_path / "home"
     home.mkdir()
-    (home / "slife2.yaml").write_text("providers: {live: true}\n", encoding="utf-8")
+    (home / "slife.yaml").write_text("providers: {live: true}\n", encoding="utf-8")
 
     function_file = tmp_path / "function.ps1"
     function_file.write_text(
@@ -1667,7 +1667,7 @@ def test_seed_reports_where_the_shipped_configuration_went(tmp_path: Path) -> No
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "slife2-deprecated.yaml" in result.stdout, result.stdout + result.stderr
+    assert "slife-deprecated.yaml" in result.stdout, result.stdout + result.stderr
     assert "CAPTURED=0" in result.stdout, result.stdout + result.stderr
 
 
@@ -2151,7 +2151,7 @@ def test_an_inline_installer_run_returns_to_the_caller(tmp_path: Path) -> None:
 def test_the_installers_announce_extraction_the_same_way() -> None:
     """One step, one line — and the Windows extraction stays quiet."""
     for path in (SHELL, POWERSHELL):
-        assert "extracting slife2" in path.read_text(encoding="utf-8"), path.name
+        assert "extracting slife" in path.read_text(encoding="utf-8"), path.name
     powershell = POWERSHELL.read_text(encoding="utf-8")
     assert re.search(r"^\s*Expand-Archive\b", powershell, re.MULTILINE) is None, (
         "Expand-Archive redraws the console; the .NET extraction is quiet"
@@ -2161,7 +2161,7 @@ def test_the_installers_announce_extraction_the_same_way() -> None:
 def test_requirements_report_unknown_commands_with_their_source(
     tmp_path: Path,
 ) -> None:
-    (tmp_path / "slife2.yaml").write_text(
+    (tmp_path / "slife.yaml").write_text(
         REQUIRED + "mcp:\n  mystery:\n    command: no-such-tool\n"
         "cli:\n  yt:\n    command: yt-dlp\n",
         encoding="utf-8",
@@ -2181,7 +2181,7 @@ def test_requirements_carry_a_cli_install_hint(tmp_path: Path) -> None:
     program — a server's dependency is required, not optional — and when the
     entry carries no install line, because there is nothing to print.
     """
-    (tmp_path / "slife2.yaml").write_text(
+    (tmp_path / "slife.yaml").write_text(
         REQUIRED + "mcp:\n"
         "  mystery:\n"
         "    command: no-such-tool\n"
@@ -2216,7 +2216,7 @@ def test_secrets_lists_every_reference(tmp_path: Path) -> None:
 
     The same credential named twice is one line with both places.
     """
-    (tmp_path / "slife2.yaml").write_text(
+    (tmp_path / "slife.yaml").write_text(
         "providers:\n"
         "  main:\n"
         "    api_key: ${MAIN_KEY}\n"
@@ -2250,18 +2250,18 @@ def test_secrets_lists_every_reference(tmp_path: Path) -> None:
 def test_secrets_reads_the_shipped_source_not_the_home(tmp_path: Path) -> None:
     """**The credential hints are the shipped release's, not the home's.**
 
-    The home's `slife2.yaml` may still name a credential the release dropped;
+    The home's `slife.yaml` may still name a credential the release dropped;
     suggesting `credstore set` for it would chase a key nothing reads anymore.
     The hints come from the same shipped source as the requirements.
     """
     home = tmp_path / "home"
     home.mkdir()
-    (home / "slife2.yaml").write_text(
+    (home / "slife.yaml").write_text(
         "providers:\n  main:\n    api_key: ${OLD_KEY}\n", encoding="utf-8"
     )
     source = tmp_path / "source"
     source.mkdir()
-    (source / "slife2.yaml").write_text(
+    (source / "slife.yaml").write_text(
         "providers:\n  main:\n    api_key: ${NEW_KEY}\n", encoding="utf-8"
     )
 
@@ -2288,7 +2288,7 @@ def test_both_installers_take_credentials_from_the_shipped_source() -> None:
 def test_requirements_refuse_a_source_with_no_shipped_config(
     tmp_path: Path,
 ) -> None:
-    """A release without its own `slife2.yaml` is incomplete, and this says so."""
+    """A release without its own `slife.yaml` is incomplete, and this says so."""
     result = _requirements(tmp_path)
 
     assert result.returncode == 2
@@ -2296,7 +2296,7 @@ def test_requirements_refuse_a_source_with_no_shipped_config(
 
 
 def test_requirements_refuse_a_malformed_shipped_config(tmp_path: Path) -> None:
-    (tmp_path / "slife2.yaml").write_text("foo: [unclosed\n", encoding="utf-8")
+    (tmp_path / "slife.yaml").write_text("foo: [unclosed\n", encoding="utf-8")
     result = _requirements(tmp_path)
 
     assert result.returncode == 2
@@ -2306,18 +2306,18 @@ def test_requirements_refuse_a_malformed_shipped_config(tmp_path: Path) -> None:
 def test_requirements_never_read_the_homes_stale_config(tmp_path: Path) -> None:
     """**The installer's requirements are the shipped release's, not the home's.**
 
-    The home's `slife2.yaml` is the server's file and may lag a release — here
+    The home's `slife.yaml` is the server's file and may lag a release — here
     it is one the new build refuses.  An upgrade still installs what the source
     it is placing names, so the install cannot be stuck on a pending merge.
     """
     home = tmp_path / "home"
     home.mkdir()
-    (home / "slife2.yaml").write_text(
+    (home / "slife.yaml").write_text(
         "context:\n  recall_page_limit: 0\n", encoding="utf-8"
     )
     source = tmp_path / "source"
     source.mkdir()
-    (source / "slife2.yaml").write_text(
+    (source / "slife.yaml").write_text(
         REQUIRED + "cli:\n  hunt:\n    command: shipped-tool\n", encoding="utf-8"
     )
 
@@ -2339,7 +2339,7 @@ def test_both_installers_take_requirements_from_the_shipped_source() -> None:
 def _seed(source: Path, home: Path, *extra: str) -> subprocess.CompletedProcess[str]:
     """Run `seed` with the bundle a real one carries: two configs and its guide.
 
-    Every shipped bundle has `AGENTS.md` and `context.yaml` beside `slife2.yaml`;
+    Every shipped bundle has `AGENTS.md` and `context.yaml` beside `slife.yaml`;
     a fixture that omitted them would be seeding a bundle no installer produces
     — and would assert the warning path instead of the one users take.
     """
@@ -2367,7 +2367,7 @@ def _seed(source: Path, home: Path, *extra: str) -> subprocess.CompletedProcess[
 
 
 def test_seed_creates_a_missing_live_file(tmp_path: Path) -> None:
-    source = tmp_path / "repo" / "slife2.yaml"
+    source = tmp_path / "repo" / "slife.yaml"
     source.parent.mkdir()
     source.write_text("shipped: true\n", encoding="utf-8")
     home = tmp_path / "home"
@@ -2375,23 +2375,23 @@ def test_seed_creates_a_missing_live_file(tmp_path: Path) -> None:
     result = _seed(source, home)
 
     assert result.returncode == 0, result.stderr
-    assert (home / "slife2.yaml").read_text(encoding="utf-8") == "shipped: true\n"
-    assert not (home / "slife2-deprecated.yaml").exists()
+    assert (home / "slife.yaml").read_text(encoding="utf-8") == "shipped: true\n"
+    assert not (home / "slife-deprecated.yaml").exists()
 
 
 def test_seed_follows_the_release_for_the_context_policies(tmp_path: Path) -> None:
-    """**`context.yaml` follows the release like `slife2.yaml`.**
+    """**`context.yaml` follows the release like `slife.yaml`.**
 
     A changed home copy is replaced by the shipped one and kept as
     `context-deprecated.yaml`, so the definitions a release selects ship with
     the selection.
     """
-    source = tmp_path / "repo" / "slife2.yaml"
+    source = tmp_path / "repo" / "slife.yaml"
     source.parent.mkdir()
     source.write_text("shipped: true\n", encoding="utf-8")
     home = tmp_path / "home"
     home.mkdir()
-    (home / "slife2.yaml").write_text("shipped: true\n", encoding="utf-8")
+    (home / "slife.yaml").write_text("shipped: true\n", encoding="utf-8")
     (home / "context.yaml").write_text("mine: true\n", encoding="utf-8")
 
     result = _seed(source, home)
@@ -2407,17 +2407,17 @@ def test_seed_follows_the_release_for_the_context_policies(tmp_path: Path) -> No
 def test_seed_follows_the_release_for_the_machine_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """**The machine file follows the release like `slife2.yaml`.**
+    """**The machine file follows the release like `slife.yaml`.**
 
     A changed live file is replaced by the shipped one, and the previous copy is
-    kept as `machine-deprecated.yaml` — a name slife2 never reads.
+    kept as `machine-deprecated.yaml` — a name slife never reads.
     """
-    source = tmp_path / "repo" / "slife2.yaml"
+    source = tmp_path / "repo" / "slife.yaml"
     source.parent.mkdir()
     source.write_text("shipped: true\n", encoding="utf-8")
     (source.parent / "machine.yaml").write_text("servers: {}\n", encoding="utf-8")
     machine = tmp_path / "machine.yaml"
-    monkeypatch.setenv("SLIFE2_MACHINE_CONFIG", str(machine))
+    monkeypatch.setenv("SLIFE_MACHINE_CONFIG", str(machine))
 
     result = _seed(source, tmp_path / "home")
     assert result.returncode == 0, result.stderr
@@ -2438,50 +2438,50 @@ def test_seed_replaces_a_changed_live_file_and_keeps_the_old_one(
 ) -> None:
     """**A changed shipped configuration is the live one.**  The home's old
     file is not merged or left in place: it is renamed to
-    `slife2-deprecated.yaml`, and the shipped file takes its name."""
-    source = tmp_path / "repo" / "slife2.yaml"
+    `slife-deprecated.yaml`, and the shipped file takes its name."""
+    source = tmp_path / "repo" / "slife.yaml"
     source.parent.mkdir()
     source.write_text("shipped: true\n", encoding="utf-8")
     home = tmp_path / "home"
     home.mkdir()
-    live = home / "slife2.yaml"
+    live = home / "slife.yaml"
     live.write_text("mine: true\n", encoding="utf-8")
 
     result = _seed(source, home)
 
     assert result.returncode == 0, result.stderr
     assert live.read_text(encoding="utf-8") == "shipped: true\n"
-    assert (home / "slife2-deprecated.yaml").read_text(
+    assert (home / "slife-deprecated.yaml").read_text(
         encoding="utf-8"
     ) == "mine: true\n"
-    assert "slife2-deprecated.yaml" in result.stdout
+    assert "slife-deprecated.yaml" in result.stdout
 
 
 def test_seed_replaces_the_previous_deprecated_copy(tmp_path: Path) -> None:
     """Each upgrade keeps the configuration it replaced, not every one before."""
-    source = tmp_path / "repo" / "slife2.yaml"
+    source = tmp_path / "repo" / "slife.yaml"
     source.parent.mkdir()
     source.write_text("shipped: v2\n", encoding="utf-8")
     home = tmp_path / "home"
     home.mkdir()
-    (home / "slife2.yaml").write_text("live: v1\n", encoding="utf-8")
-    (home / "slife2-deprecated.yaml").write_text("older: v0\n", encoding="utf-8")
+    (home / "slife.yaml").write_text("live: v1\n", encoding="utf-8")
+    (home / "slife-deprecated.yaml").write_text("older: v0\n", encoding="utf-8")
 
     result = _seed(source, home)
 
     assert result.returncode == 0, result.stderr
-    assert (home / "slife2-deprecated.yaml").read_text(encoding="utf-8") == "live: v1\n"
+    assert (home / "slife-deprecated.yaml").read_text(encoding="utf-8") == "live: v1\n"
 
 
 def test_seed_dry_run_says_the_live_configuration_would_be_replaced(
     tmp_path: Path,
 ) -> None:
-    source = tmp_path / "repo" / "slife2.yaml"
+    source = tmp_path / "repo" / "slife.yaml"
     source.parent.mkdir()
     source.write_text("shipped: true\n", encoding="utf-8")
     home = tmp_path / "home"
     home.mkdir()
-    live = home / "slife2.yaml"
+    live = home / "slife.yaml"
     live.write_text("mine: true\n", encoding="utf-8")
 
     result = _seed(source, home, "--dry-run")
@@ -2489,7 +2489,7 @@ def test_seed_dry_run_says_the_live_configuration_would_be_replaced(
     assert result.returncode == 0, result.stderr
     assert "would rename" in result.stdout
     assert live.read_text(encoding="utf-8") == "mine: true\n"
-    assert not (home / "slife2-deprecated.yaml").exists()
+    assert not (home / "slife-deprecated.yaml").exists()
 
 
 def test_seed_overwrites_the_guide(tmp_path: Path) -> None:
@@ -2500,12 +2500,12 @@ def test_seed_overwrites_the_guide(tmp_path: Path) -> None:
     """
     root = tmp_path / "repo"
     root.mkdir()
-    source = root / "slife2.yaml"
+    source = root / "slife.yaml"
     source.write_text("shipped: true\n", encoding="utf-8")
     (root / "AGENTS.md").write_text("shipped guide\n", encoding="utf-8")
     home = tmp_path / "home"
     home.mkdir()
-    (home / "slife2.yaml").write_text("shipped: true\n", encoding="utf-8")
+    (home / "slife.yaml").write_text("shipped: true\n", encoding="utf-8")
     (home / "AGENTS.md").write_text("old guide\n", encoding="utf-8")
 
     result = _seed(source, home)
@@ -2520,7 +2520,7 @@ def test_seed_creates_a_missing_guide(tmp_path: Path) -> None:
     """A home the installer made has both documents it requires."""
     root = tmp_path / "repo"
     root.mkdir()
-    source = root / "slife2.yaml"
+    source = root / "slife.yaml"
     source.write_text("shipped: true\n", encoding="utf-8")
     (root / "AGENTS.md").write_text("shipped guide\n", encoding="utf-8")
     home = tmp_path / "home"
@@ -2534,7 +2534,7 @@ def test_seed_creates_a_missing_guide(tmp_path: Path) -> None:
 def test_seed_dry_run_says_the_guide_would_be_overwritten(tmp_path: Path) -> None:
     root = tmp_path / "repo"
     root.mkdir()
-    source = root / "slife2.yaml"
+    source = root / "slife.yaml"
     source.write_text("shipped: true\n", encoding="utf-8")
     (root / "AGENTS.md").write_text("shipped guide\n", encoding="utf-8")
     home = tmp_path / "home"
@@ -2551,18 +2551,18 @@ def test_seed_dry_run_says_the_guide_would_be_overwritten(tmp_path: Path) -> Non
 def test_seed_does_nothing_in_a_checkout(tmp_path: Path) -> None:
     home = tmp_path / "repo"
     home.mkdir()
-    source = home / "slife2.yaml"
+    source = home / "slife.yaml"
     source.write_text("shipped: true\n", encoding="utf-8")
 
     result = _seed(source, home)
 
     assert result.returncode == 0, result.stderr
     assert "checkout detected" in result.stdout
-    assert not (home / "slife2-deprecated.yaml").exists()
+    assert not (home / "slife-deprecated.yaml").exists()
 
 
 def test_seed_dry_run_touches_nothing(tmp_path: Path) -> None:
-    source = tmp_path / "repo" / "slife2.yaml"
+    source = tmp_path / "repo" / "slife.yaml"
     source.parent.mkdir()
     source.write_text("shipped: true\n", encoding="utf-8")
     home = tmp_path / "home"
@@ -2579,7 +2579,7 @@ def test_readmes_document_the_installer() -> None:
         text = (ROOT / name).read_text(encoding="utf-8")
         assert "install.sh" in text, name
         assert "install.ps1" in text, name
-        assert "slife2-deprecated.yaml" in text, name
+        assert "slife-deprecated.yaml" in text, name
 
 
 def test_seed_copies_the_bundled_skills_and_jobs_over_the_home(
@@ -2594,7 +2594,7 @@ def test_seed_copies_the_bundled_skills_and_jobs_over_the_home(
     (root / "skills" / "one" / "SKILL.md").write_text("bundled skill\n")
     (root / "jobs").mkdir()
     (root / "jobs" / "one.py").write_text("bundled job\n")
-    source = root / "slife2.yaml"
+    source = root / "slife.yaml"
     source.write_text("shipped: true\n", encoding="utf-8")
 
     home = tmp_path / "home"
@@ -2623,7 +2623,7 @@ def test_seed_dry_run_does_not_touch_the_trees(tmp_path: Path) -> None:
     root = tmp_path / "repo"
     (root / "skills" / "one").mkdir(parents=True)
     (root / "skills" / "one" / "SKILL.md").write_text("bundled\n", encoding="utf-8")
-    source = root / "slife2.yaml"
+    source = root / "slife.yaml"
     source.write_text("shipped: true\n", encoding="utf-8")
     home = tmp_path / "home"
     (home / "skills" / "one").mkdir(parents=True)
@@ -2647,7 +2647,7 @@ def test_seed_trees_failure_is_a_warning_not_a_fatal_install(
     root = tmp_path / "repo"
     (root / "skills" / "one").mkdir(parents=True)
     (root / "skills" / "one" / "SKILL.md").write_text("bundled\n", encoding="utf-8")
-    source = root / "slife2.yaml"
+    source = root / "slife.yaml"
     source.write_text("shipped: true\n", encoding="utf-8")
     home = tmp_path / "home"
     home.mkdir()
@@ -2659,5 +2659,5 @@ def test_seed_trees_failure_is_a_warning_not_a_fatal_install(
 
     assert result.returncode == 0, result.stderr
     assert "run the installer again" in result.stderr
-    assert (home / "slife2.yaml").is_file(), "the config still landed"
+    assert (home / "slife.yaml").is_file(), "the config still landed"
     assert (home / "skills").read_text(encoding="utf-8") == "not a directory\n"

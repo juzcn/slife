@@ -12,8 +12,8 @@ from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 
-from slife2.helpers import timeutil
-from slife2.helpers.timeutil import BOUND_GRAMMAR, InvalidTimeBound, normalize_bound
+from slife.helpers import timeutil
+from slife.helpers.timeutil import BOUND_GRAMMAR, InvalidTimeBound, normalize_bound
 
 pytestmark = pytest.mark.unit
 
@@ -36,7 +36,7 @@ DAY = date(2026, 10, 7)
 def today(monkeypatch: pytest.MonkeyPatch) -> date:
     """Pin the module's day, so a word's meaning is a fact rather than a race.
 
-    The module reads its day through `slife2.helpers.timeutil._today` precisely so
+    The module reads its day through `slife.helpers.timeutil._today` precisely so
     that this can be done; see that function for why the seam is there.
     """
     monkeypatch.setattr(timeutil, "_today", lambda: DAY)
@@ -140,7 +140,7 @@ def test_a_bound_that_reaches_the_offset_step_unparseable_is_a_refusal(
     the offset step a value `fromisoformat` refuses: it now raises
     `InvalidTimeBound` rather than returning the bound as written.
     """
-    import slife2.helpers.timeutil as timeutil
+    import slife.helpers.timeutil as timeutil
 
     monkeypatch.setattr(timeutil, "_canonical", lambda value: "2026-10-07Txx:yy")
     with pytest.raises(InvalidTimeBound):
@@ -232,13 +232,13 @@ def test_an_ago_offset_is_measured_back_from_today(unit: str, today: date) -> No
 
 
 def test_an_ago_offset_clamps_at_a_short_month() -> None:
-    """`timedelta` cannot say "a month", so slife2 has six lines instead of
+    """`timedelta` cannot say "a month", so slife has six lines instead of
     reaching for `relativedelta`, and the case that decides whether they are
     right is the one where the day does not exist in the target month: the 31st
     of March minus a month is the 28th of February, not the 3rd of March and not
     an exception.
     """
-    from slife2.helpers.timeutil import _shift_months
+    from slife.helpers.timeutil import _shift_months
 
     assert _shift_months(date(2026, 3, 31), -1) == date(2026, 2, 28)
     assert _shift_months(date(2024, 3, 31), -1) == date(2024, 2, 29)
@@ -359,7 +359,7 @@ def test_a_moment_the_local_zone_cannot_write_is_a_refusal(
     where `9999-12-31T23:59:59+00:00` raised `OSError [Errno 22]` and
     `can_place` with it.
 
-    The predicate is the one that must not raise: `slife2.libs.turn.context`
+    The predicate is the one that must not raise: `slife.libs.turn.context`
     asks it about a decision model's `since`/`until` while a bad bound is still
     something it can drop, and an `OSError` out of there failed the turn the
     refusal exists to keep.  `at` is replaced here so the claim is the same on
@@ -445,13 +445,13 @@ def _bound_schema(plugin: str, tool: str, field: str) -> dict:
     """That tool's bound parameter as the model is handed it."""
     from fastmcp import Client
 
-    from slife2.libs.host.config import default_config
+    from slife.libs.host.config import default_config
 
     async def read() -> dict:
         if plugin == "context":
-            from slife2.plugins.context.server import build_server
+            from slife.plugins.context.server import build_server
         else:
-            from slife2.plugins.cabinet.server import build_server
+            from slife.plugins.cabinet.server import build_server
         async with Client(build_server(default_config())) as client:
             (found,) = [one for one in await client.list_tools() if one.name == tool]
         return found.input_schema["properties"][field]

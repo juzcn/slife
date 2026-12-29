@@ -14,12 +14,12 @@ from typing import Any
 
 import pytest
 
-import slife2.job as job
-from slife2.libs.host.config import default_config
-from slife2.libs.store.catalogue import CATEGORIES, FUNCTION_CATEGORIES, JOB
-from slife2.plugins.jobs import registry
-from slife2.plugins.toolhub.server import DECLARABLE_CATEGORIES
-from slife2.plugins.toolhub.server import (
+import slife.job as job
+from slife.libs.host.config import default_config
+from slife.libs.store.catalogue import CATEGORIES, FUNCTION_CATEGORIES, JOB
+from slife.plugins.jobs import registry
+from slife.plugins.toolhub.server import DECLARABLE_CATEGORIES
+from slife.plugins.toolhub.server import (
     JOB as HUB_JOB,
 )
 
@@ -178,8 +178,8 @@ async def test_call_tool_goes_through_the_hub_under_the_jobs_identity(
     ((name, arguments, meta),) = peers.calls
     assert name == "call_tool"
     assert arguments == {"name": "turn_read", "arguments": {"turn": 3}}
-    assert meta["slife2/client"]["agent"] == "jack"
-    assert peers.opened[0][1] == "slife2-toolhub"
+    assert meta["slife/client"]["agent"] == "jack"
+    assert peers.opened[0][1] == "slife-toolhub"
 
 
 @pytest.mark.asyncio
@@ -210,8 +210,8 @@ async def test_call_reaches_any_configured_server_by_its_key(
     assert model.ok and model.text == "model answer"
     assert model.data["tool_calls"] == []
     assert [one[0] for one in peers.calls] == ["send_message", "stream_chat"]
-    assert peers.opened[0][1] == "slife2-agent"
-    assert peers.opened[1][1] == "slife2-llm-openai"
+    assert peers.opened[0][1] == "slife-agent"
+    assert peers.opened[1][1] == "slife-llm-openai"
 
 
 @pytest.mark.asyncio
@@ -223,7 +223,7 @@ async def test_a_tool_that_refuses_is_a_value_and_a_missing_server_is_not(
     peers.data["send_message"] = ToolError("the agent said no")
     with job.running(context()):
         refused = await job.call("agent", "send_message", {})
-        with pytest.raises(RuntimeError, match="not one of slife2's servers"):
+        with pytest.raises(RuntimeError, match="not one of slife's servers"):
             await job.call("nobody", "anything")
 
     assert refused.ok is False
@@ -235,9 +235,9 @@ async def test_servers_is_read_from_the_config_table(peers: FakeClient) -> None:
     with job.running(context()):
         found = job.servers()
 
-    assert found["agent"] == "slife2-agent"
-    assert found["toolhub"] == "slife2-toolhub"
-    assert found["openai-completions"] == "slife2-llm-openai"
+    assert found["agent"] == "slife-agent"
+    assert found["toolhub"] == "slife-toolhub"
+    assert found["openai-completions"] == "slife-llm-openai"
     assert "job-server" in found
 
 

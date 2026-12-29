@@ -17,10 +17,10 @@ from typing import Any
 import pytest
 from fastmcp import Client
 
-from slife2.libs.host.config import EmbeddingProviderSettings, default_config
-from slife2.libs.plugin.audience import for_the_model
-from slife2.libs.plugin.protocol import tool_payload
-from slife2.plugins.llm.embeddings_server import EmbeddingClient, build_server
+from slife.libs.host.config import EmbeddingProviderSettings, default_config
+from slife.libs.plugin.audience import for_the_model
+from slife.libs.plugin.protocol import tool_payload
+from slife.plugins.llm.embeddings_server import EmbeddingClient, build_server
 
 pytestmark = pytest.mark.unit
 
@@ -381,7 +381,7 @@ async def test_the_two_tools_are_not_offered_to_the_model() -> None:
     half the test would pass just as well if the marker never survived the
     transport at all.
     """
-    from slife2.plugins.context.server import build_server as build_context
+    from slife.plugins.context.server import build_server as build_context
     from tests.fakes import StubEmbedder
 
     embeddings = build_server(default_config(), client=_client("bge-m3", _FakeOpenAI()))
@@ -452,7 +452,7 @@ def test_a_server_that_cannot_describe_its_endpoint_is_refused() -> None:
     to contribute `""`, so the change could not be seen — the same argument the
     width and input limit are refused on two lines below.
     """
-    from slife2.clients.embedder import RemoteEmbedder
+    from slife.clients.embedder import RemoteEmbedder
 
     complete = {
         "provider": "p",
@@ -664,7 +664,7 @@ def test_each_refusal_status_gets_its_own_action() -> None:
     import httpx2
     from openai import APIStatusError
 
-    from slife2.plugins.llm.embeddings_server import provider_refusal
+    from slife.plugins.llm.embeddings_server import provider_refusal
 
     def refusal(status: int) -> APIStatusError:
         return APIStatusError(
@@ -694,8 +694,8 @@ def test_an_embeddings_edit_reaches_the_next_call(
     """
     from dataclasses import replace
 
-    import slife2.plugins.llm.embeddings_server as embeddings
-    from slife2.libs.host.config import EmbeddingsSettings
+    import slife.plugins.llm.embeddings_server as embeddings
+    from slife.libs.host.config import EmbeddingsSettings
 
     one = EmbeddingProviderSettings(name="one", base_url="http://one/v1", model="m1")
     two = EmbeddingProviderSettings(name="two", base_url="http://two/v1", model="m2")

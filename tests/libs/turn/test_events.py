@@ -14,7 +14,7 @@ import json
 
 import pytest
 
-from slife2.libs.turn.events import (
+from slife.libs.turn.events import (
     ApprovalDelegated,
     ContextRebuilt,
     MessageCutIn,
@@ -27,7 +27,7 @@ from slife2.libs.turn.events import (
     decode,
     encode,
 )
-from slife2.libs.turn.messages import Usage
+from slife.libs.turn.messages import Usage
 
 pytestmark = pytest.mark.unit
 

@@ -1,4 +1,4 @@
-# slife2 — Software Design Description
+# slife — Software Design Description
 
 | | |
 |---|---|
@@ -6,9 +6,9 @@
 | **Version** | 0.9.1 |
 | **Date** | 2026-12-27 |
 | **Status** | Normative |
-| **Audience** | Developers, operators, and reviewers of slife2 |
+| **Audience** | Developers, operators, and reviewers of slife |
 
-This document is the design of slife2: what each subsystem is, the contract it
+This document is the design of slife: what each subsystem is, the contract it
 implements, and the constraints that bind it. It is normative for the design.
 The source code is normative for every implementation detail; where the two
 disagree, the code is authoritative and this document is corrected to state the
@@ -44,7 +44,7 @@ order, private helpers, literal values — belong in the code and its comments.
 
 ### 1.1 Purpose
 
-This document defines the design of slife2 version 0.9.1 for a person who will
+This document defines the design of slife version 0.9.1 for a person who will
 change the code or operate the system: the architecture and process model, the
 plugin contract, the turn loop, model backends, the tool system and memory, the
 interfaces between terminal, plugins and configuration, and the invariants a
@@ -52,16 +52,16 @@ change must preserve.
 
 ### 1.2 Scope
 
-The scope is the slife2 package, its plugins, its command-line entry point, its
+The scope is the slife package, its plugins, its command-line entry point, its
 terminal application, its configuration, and its data and runtime directories.
-External components appear only where slife2 depends on their behavior: model
+External components appear only where slife depends on their behavior: model
 provider APIs, other parties' MCP servers, MQTT brokers, tunnel providers, and
 the WeChat bridge.
 
 ### 1.3 Intended audience
 
 Developers changing the agent loop, a plugin, the tool system, memory, or the
-terminal; operators deploying slife2 and diagnosing the shared server stack;
+terminal; operators deploying slife and diagnosing the shared server stack;
 reviewers checking a change against the invariants.
 
 ### 1.4 Definitions and abbreviations
@@ -75,8 +75,8 @@ reviewers checking a change against the invariants.
 | **Approval level** | `machine` or `human`, per action class; a class nobody writes takes the default, and a missing default is `human`. |
 | **Conversation id** | The pair `(agent, subagent)` identifying the conversation a call is for; the subagent component is empty for an agent's own conversation. |
 | **Conversation key** | `(home, agent, subagent)`: the identity a shared server keys per-conversation state by; unique on a machine. |
-| **Home** | A data directory holding `slife2.yaml`, `context.yaml`, `AGENTS.md`, `skills/`, `jobs/`, and `agents/`. A home may contain several agents. |
-| **Plugin** | One of slife2's own MCP servers, started and shared by the launcher. An external MCP server is not a plugin. |
+| **Home** | A data directory holding `slife.yaml`, `context.yaml`, `AGENTS.md`, `skills/`, `jobs/`, and `agents/`. A home may contain several agents. |
+| **Plugin** | One of slife's own MCP servers, started and shared by the launcher. An external MCP server is not a plugin. |
 | **Family** | A plugin that owns one configuration section or folder and declares the rows it holds to the hub. |
 | **Source** | The name a plugin files rows under: an `mcp:` server, a `rest-api:` document, or the whole of a `skills`, `cli`, or `job` collection. |
 | **Catalogue** | The tool catalogue: one SQLite file per home holding every row the model may discover. |
@@ -98,8 +98,8 @@ reviewers checking a change against the invariants.
 | Model Context Protocol specification | Wire protocol implemented by every server. |
 | A2A-over-MQTT profile 0.1 (`emqx/mqtt-for-ai`, `specification/0.1/basic/mqtt_transport.md`, over A2A v1.0.0) | Wire protocol of the peer and subagent networks; §9.2 states the conformance claim. |
 | OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages APIs | Model wire protocols. |
-| `slife2.yaml` | Annotated configuration reference shipped with the project. |
-| `context.yaml` | Annotated reference of the context surfaces and their policies, shipped beside `slife2.yaml` and installed into every home. |
+| `slife.yaml` | Annotated configuration reference shipped with the project. |
+| `context.yaml` | Annotated reference of the context surfaces and their policies, shipped beside `slife.yaml` and installed into every home. |
 | `AGENTS.md` | The model's guide to its tools: a home file beside the configuration, shipped and installed into every home; the system's deliverable, not a document to edit. |
 
 ### 1.6 Document conventions
@@ -113,7 +113,7 @@ reviewers checking a change against the invariants.
   and the fact that settled it. They are not normative. A Why that no longer
   decides anything is deleted: this document states the design, not its
   history.
-- "The system" means the slife2 package and all processes it starts.
+- "The system" means the slife package and all processes it starts.
 
 ### 1.7 Document structure
 
@@ -129,7 +129,7 @@ fallback register.
 
 ### 2.1 Purpose
 
-slife2 is a terminal-based general-purpose AI agent. It runs a conversation with
+slife is a terminal-based general-purpose AI agent. It runs a conversation with
 a language model, exposes tools to that model, and reaches the outside world
 through local processes. The terminal window is a client; the agent loop, tool
 hub, model backends, memory, and every capability are MCP servers.
@@ -142,7 +142,7 @@ through the real turn pipeline (§5.5, §13.5).
 
 ### 2.2 Operating context
 
-slife2 runs on a user's machine and talks to model providers over their HTTP
+slife runs on a user's machine and talks to model providers over their HTTP
 APIs; external MCP servers over stdio or Streamable HTTP; OpenAPI documents
 through an MCP proxy; a local or remote MQTT broker for peer agents and
 subagents; the WeChat iLink bridge; tunnel providers (ngrok, localhost.run,
@@ -161,7 +161,7 @@ terminal and an MCP client of the tool hub and the model backends.
 2. **Provider and tool independence.** Switching providers changes a URL and a
    configuration entry, not the loop. Adding a tool adds an entry or a plugin,
    not a branch in the conversation code.
-3. **One description of the machine.** `slife2.yaml` is the only statement of
+3. **One description of the machine.** `slife.yaml` is the only statement of
    which providers, servers, sections and capabilities exist; `context.yaml`
    beside it is the only statement of the context surfaces and their policies.
 4. **Explicit failure.** A missing plugin fails the turn; a malformed
@@ -207,11 +207,11 @@ Five layers:
 
 | Layer | Contents | Rule |
 |---|---|---|
-| `slife2/plugins/` | One process per plugin, one directory each | A plugin has a `main` and a `SERVER_NAME`; the launcher starts it. |
-| `slife2/clients/` | The client half of an MCP hop | It dials a server this system or another party runs. |
-| `slife2/libs/` | Libraries | More than one component imports them. |
-| `slife2/helpers/` | Stateless helpers | They depend on the standard library and other helpers only. |
-| `slife2/tui/` | The terminal application | It is a client and serves nothing. |
+| `slife/plugins/` | One process per plugin, one directory each | A plugin has a `main` and a `SERVER_NAME`; the launcher starts it. |
+| `slife/clients/` | The client half of an MCP hop | It dials a server this system or another party runs. |
+| `slife/libs/` | Libraries | More than one component imports them. |
+| `slife/helpers/` | Stateless helpers | They depend on the standard library and other helpers only. |
+| `slife/tui/` | The terminal application | It is a client and serves nothing. |
 
 A plugin directory MAY contain private libraries, such as
 `plugins/cabinet/store.py` or `plugins/schedule/expressions.py`. The dependency
@@ -234,7 +234,7 @@ them, and the loop does not know where they came from.
 - **One process per wire protocol, not per provider.** Providers speaking the
   same protocol share a model server.
 - **Shared servers.** Every server is machine-wide infrastructure. A second
-  slife2 instance attaches to the running servers rather than starting a second
+  slife instance attaches to the running servers rather than starting a second
   set. The last client to exit stops every server record on the machine —
   including a backend another configuration started — unless `--keep-servers`
   is used.
@@ -250,7 +250,7 @@ Each plugin has one job:
 | `agent` | The conversation loops |
 | `context` | The turn log and the context decisions |
 | `toolhub` | The tool set |
-| `slife2-llm-*` | One wire protocol each |
+| `slife-llm-*` | One wire protocol each |
 | `mcp-tools`, `restapi-tools` | Outward connections for `mcp:` and `rest-api:` |
 | `skills-server`, `cli-server` | Playbooks and the command registry |
 | `job-server` | The home's Python functions as tools |
@@ -287,7 +287,7 @@ call is the approval point.
 | Context | Choose the context a turn runs on | A decision call per turn decides what to keep and what to recall — and, when a recall returns candidates, one internal authoritative second keep over the complete context; the log is the permanent record. |
 | Person work vs machine work | Conversation for model work; code for deterministic work | Scheduling is an expression code reads; delegation is a tool the model calls. |
 | Plugin vs library | A process if it holds a credential, SDK, or connection | The agent loop never holds a provider key; files are opened in-process. |
-| Configuration | Two files (`slife2.yaml`, `context.yaml`), read per call | An edit to `slife2.yaml` reaches the next call rather than the next restart; `context.yaml` is read at start, so a policy switch or edit takes a restart. |
+| Configuration | Two files (`slife.yaml`, `context.yaml`), read per call | An edit to `slife.yaml` reaches the next call rather than the next restart; `context.yaml` is read at start, so a policy switch or edit takes a restart. |
 | Names | Model-facing names are semantic, never protocol names | `peer_agent_*`, `subagent_*`, `turn_read`; no `a2a` in anything the model reads. |
 | Failures | Raise or fail the turn; no silent fallbacks | A fallback heals or hard-fails, is registered, and is said. |
 
@@ -299,7 +299,7 @@ call is the approval point.
 | **Recoverability** | Turns, the live-context list, the cabinet, the schedule ledger, and the loaded tool set are persisted; a restart restores the conversation and the model's list. |
 | **Testability** | The loop is pure; servers run over in-memory transports in tests. |
 | **Extensibility** | A plugin is a module plus one row in `PLUGINS`; an external tool is one configuration entry. |
-| **Observability** | Startup reports each server as it lands; `slife2 status` probes each one; every turn, foreground tool call, and model call leaves one line with its duration, naming the conversation and the turn. |
+| **Observability** | Startup reports each server as it lands; `slife status` probes each one; every turn, foreground tool call, and model call leaves one line with its duration, naming the conversation and the turn. |
 | **Portability** | Tested on Windows, macOS, and Linux; the runtime has no POSIX-only dependency beyond a documented fallback. |
 
 ## 3. Plugin contract
@@ -360,7 +360,7 @@ home.
 ### 3.3 Audience and authorization
 
 A tool MAY be called by the model only if it declares itself model-facing,
-through the namespaced `_meta` key `slife2/audience` read from `tools/list`. The
+through the namespaced `_meta` key `slife/audience` read from `tools/list`. The
 rule is opt-in: internal tools need no mark and are withheld from the model; a
 tool that forgets the mark is invisible, not dangerous; an `mcp:` entry needs no
 mark, because the operator opted in by writing it.
@@ -434,8 +434,8 @@ string, because importing a server to read its name would pull provider SDKs
 into the terminal and the agent loop.
 
 The two network rows share one implementation but have two entry modules: the
-`peer-agent` row runs `slife2.plugins.a2a.server`, and the `subagent` row runs
-`slife2.plugins.a2a.local_server`, a thin entry point that delegates to it. They
+`peer-agent` row runs `slife.plugins.a2a.server`, and the `subagent` row runs
+`slife.plugins.a2a.local_server`, a thin entry point that delegates to it. They
 are separate processes because they are separate networks, and they have
 different MCP names so a probe can tell them apart. Appendix B says where the
 registry lives.
@@ -509,23 +509,23 @@ plugin upstreams use the plugin transport, so they carry no SSE ceiling either.
 
 ### 4.1 Configuration as the system description
 
-Two files inside a home, `slife2.yaml` and `context.yaml`, are read by every
-process. `slife2.yaml` says what exists: which providers and models, which
+Two files inside a home, `slife.yaml` and `context.yaml`, are read by every
+process. `slife.yaml` says what exists: which providers and models, which
 servers and addresses, which tool families and entries, where embeddings come
 from, which model is the default, and which networks and tunnels are enabled.
 `context.yaml` beside it is the home's context engineering: the tree of context
 surfaces, each surface defining and selecting its own policy and, where it has
 them, surface-level settings shared by its policies (§5.5). The
-launcher's server list is derived from `slife2.yaml`: `Config.plugins()` answers
+launcher's server list is derived from `slife.yaml`: `Config.plugins()` answers
 the wire protocols some provider actually uses, then the local servers. A
 protocol no provider speaks is not started; a provider is a row in a backend's
 configuration, not a process.
 
 A missing file is fatal, and so is a malformed one. There is no default machine
-and no built-in context policy: a home without `slife2.yaml` or `context.yaml`
+and no built-in context policy: a home without `slife.yaml` or `context.yaml`
 stops the start with a one-line message naming the directory or file, and a
 file that exists and cannot be read stops it naming the file and the mistake.
-`slife2.yaml` must name at least one provider and at least one embedding
+`slife.yaml` must name at least one provider and at least one embedding
 provider: there is no built-in provider or embedder.
 
 `AGENTS.md` is required as well: the model's guide to its tools,
@@ -535,7 +535,7 @@ the operator's document**: a person may read it, an edit is not supported, and a
 reinstall replaces it, with no `AGENTS-default.md` beside it. A home without one
 is refused where the prompt is rendered. The system prompt is the shipped
 `system.j2` and is not configurable. The installer takes its requirements from
-the shipped `slife2.yaml`, never the live one, which may lag a release until
+the shipped `slife.yaml`, never the live one, which may lag a release until
 the install replaces it; an upgrade must not depend on the home's file.
 
 `libs/host/configfile.py` is the single writer for edits made by plugins: a
@@ -612,13 +612,13 @@ no charter, and never reads one.
 
 ### 4.4 `status`, `down`, and `logs`
 
-`slife2 status` reports each server as `running` (with its pid and start time),
+`slife status` reports each server as `running` (with its pid and start time),
 `running (external)`, `port held by something else`, or `not running`, and every
 A2A broker the configuration names — the remote `a2a_peer_agent:` broker and
 the local `a2a_subagent:` broker — one row per address. `--json` gives the same rows
 as `servers` and `brokers`, each row's log path, and `warnings` for a
 configuration fact that changed what is in force (a guessed WSL networking mode,
-an unreadable `SLIFE2_LOG_LEVEL`). It
+an unreadable `SLIFE_LOG_LEVEL`). It
 exits 0 only when every server and every broker are usable, and 2 otherwise.
 
 **A record that exists and cannot be read is damage, not `not running`.** The
@@ -626,15 +626,15 @@ row fails, naming the record and the repair; `down` refuses to signal past it,
 and `live_clients` fails rather than undercounting a client that may still be
 using the servers. A *missing* record remains the ordinary first start.
 
-`slife2 down` stops the servers this configuration names and that this build can
-prove it owns, and a broker slife2 started. It refuses while another live client
+`slife down` stops the servers this configuration names and that this build can
+prove it owns, and a broker slife started. It refuses while another live client
 uses the servers and returns 2; `--force` stops them anyway and interrupts that
 client's in-flight turns.
 
-`slife2 logs` lists the logs, prints one by name, or prints all under headers;
+`slife logs` lists the logs, prints one by name, or prints all under headers;
 the name is `status`'s, a server's MCP name, or a model backend's protocol key.
 Logs are plain text, appended across restarts and rotated to `<log>.1` at the
-next start. The level is INFO unless `SLIFE2_LOG_LEVEL` raises it. An external
+next start. The level is INFO unless `SLIFE_LOG_LEVEL` raises it. An external
 stdio child writes its own file (`mcp-<name>-<digest>.log`), so its output is
 attributable rather than interleaved (§11.7).
 
@@ -1083,7 +1083,7 @@ against the tool the agent knows) and runs nothing.
 4. **No total clock, but a stall watchdog.** A slow-but-live answer is the
    model service's business and only makes the turn late; a call that receives
    no chunk for `work.stall` (120 s) fails with `StreamStallError` — the rule the
-   loop's own model call applies (`slife2.clients.model.MCPBackend._drain`) — and
+   loop's own model call applies (`slife.clients.model.MCPBackend._drain`) — and
    the kind's fail-open path reports the reason. There is no shorter total
    deadline: one turned a working-but-slow provider into a refused decision.
 5. **No repair, and one check.** The tool checks legality and answers with a tool
@@ -1248,7 +1248,7 @@ every turn in hand named in `keep.turn_ids` with `recall: {}` — rebuilds
 nothing and is right only when every turn in hand serves the current work.
 
 **The flow is the selected kind's runtime; the host only transports.**
-`slife2.libs.live_context.contract.MessagesRuntime` is the seam one kind
+`slife.libs.live_context.contract.MessagesRuntime` is the seam one kind
 implements (one object per kind, two halves in the same package): the live
 state codec and view (`new_turn`, `on_turn_saved`, `encode_state`,
 `decode_state`, `present`, `live_id`), the agent-side turn calls
@@ -1260,7 +1260,7 @@ package: the context plugin dispatches its `restore`/`rebuild`/`trim`/helper
 endpoints to it, the agent server and an agent task call its agent-side half
 with an `AgentContext` (state, messages, identity, model, window, the turn
 runtime as transport), `TurnRuntime` is the transport (`context_tool`,
-`helper_reply`), and `slife2.lab.replay` asks it to replay an event. The live
+`helper_reply`), and `slife.lab.replay` asks it to replay an event. The live
 state is one runtime-owned object on `Loop`/`TaskTurn` (`live_state`), never a
 field shared code reads: the kind's codec encodes it (stamping its kind in the
 payload), and the store keeps that opaque JSON (§8.1). A restore or a save
@@ -1406,7 +1406,7 @@ Rules:
 live ids this turn no longer needs from the list the rest of the turn is sent.
 The selected `messages.live_context` policy's compaction half renders that view,
 its annotations and its candidates and decides the exchange rule
-(`slife2.libs.live_context.contract`); the shipped dual kind's pure rules — the
+(`slife.libs.live_context.contract`); the shipped dual kind's pure rules — the
 message-id scheme included — live in
 `libs/live_context/kinds/dual_granularity/compact.py`, and the
 `message_granularity` kind's in its own package (it writes no annotation: the
@@ -1431,7 +1431,7 @@ nothing and the turn continues (Appendix C); one that keeps everything, fails, o
 is refused stops the automated pass for the rest of the turn. The model can
 still call `_context_compact`, and a later successful call resumes the pass. **The
 figure is on demand**: `context_usage` — the fixed harness tool every kind
-gets, its name, description and answer in `slife2.libs.turn.context`, served by
+gets, its name, description and answer in `slife.libs.turn.context`, served by
 the agent servers themselves and never a policy's tool — answers the last
 measured call's size (the whole request, tool schemas included) and the
 `messages.live_context` surface's shared `compact_at` threshold, so the model
@@ -1539,7 +1539,7 @@ each kind's own. Where a surface has its own settings, they sit beside
 `policy:` and `policies:` and apply to whichever policy is selected — today
 `messages.live_context` has `compact_at`. Today `tool_schema` holds `tool_load`,
 and `messages` holds `tool_result` and `live_context`.
-`context.yaml` is delivered like `slife2.yaml`: the installer seeds it (a
+`context.yaml` is delivered like `slife.yaml`: the installer seeds it (a
 changed shipped copy follows the release, the replaced one is kept as
 `context-deprecated.yaml`), the sdist ships it, and `load` refuses a home
 without one, a missing surface, or a selection its surface does not define.
@@ -1547,19 +1547,19 @@ without one, a missing surface, or a selection its surface does not define.
 **A policy switch — or any policy definition or parameter edit — is a restart,
 not a hot reload**: the selected policy owns the harness tools the agent server
 registers, the context plugin's endpoints and the conversation's live state,
-so a running stack keeps the policy it started with; restart slife2 to apply
+so a running stack keeps the policy it started with; restart slife to apply
 the edit. An unknown surface, key, kind or parameter is refused with its
 dotted path.
 
 | Surface | Policy | Keys |
 |---|---|---|
-| `tool_schema.tool_load` | One kind per library package under `slife2.libs.tool_load.kinds/<kind>/`; shipped kind `autoload_unload` (no new kinds planned). | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the fixed names in `REQUIRED_AUTOLOAD` must be present; the selected `messages.live_context` policy's own tools are added by the loader from `required_tools()`, and a `_`-prefixed name that policy does not provide is refused). |
-| `messages.tool_result` | One kind per library package under `slife2.libs.tool_result.kinds/<kind>/`; shipped kinds `keep_head_tail_dump` (the shipped file's selection: keeps the head and the tail within `bytes`, omits the middle, dumps the whole output) and `keep_head_dump` (keeps the head only). | `bytes` — that definition's UTF-8 byte window (default 32768, minimum 2048); each definition holds its own value, and the harness's fitting and the cabinet readers' cap read the selected policy's. |
-| `messages.live_context` | One kind per library package under `slife2.libs.live_context.kinds/<kind>/`; shipped kinds `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together — and `message_granularity` — a message keep-list for both. | The kind's own settings class and fields (below; `dual_granularity` has five fields, `message_granularity` adds `decision_output`), plus the surface-level `compact_at` and `decision_thinking` shared by its policies. |
+| `tool_schema.tool_load` | One kind per library package under `slife.libs.tool_load.kinds/<kind>/`; shipped kind `autoload_unload` (no new kinds planned). | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the fixed names in `REQUIRED_AUTOLOAD` must be present; the selected `messages.live_context` policy's own tools are added by the loader from `required_tools()`, and a `_`-prefixed name that policy does not provide is refused). |
+| `messages.tool_result` | One kind per library package under `slife.libs.tool_result.kinds/<kind>/`; shipped kinds `keep_head_tail_dump` (the shipped file's selection: keeps the head and the tail within `bytes`, omits the middle, dumps the whole output) and `keep_head_dump` (keeps the head only). | `bytes` — that definition's UTF-8 byte window (default 32768, minimum 2048); each definition holds its own value, and the harness's fitting and the cabinet readers' cap read the selected policy's. |
+| `messages.live_context` | One kind per library package under `slife.libs.live_context.kinds/<kind>/`; shipped kinds `dual_granularity` — a turn-granularity rebuild and a message-granularity compaction, used together — and `message_granularity` — a message keep-list for both. | The kind's own settings class and fields (below; `dual_granularity` has five fields, `message_granularity` adds `decision_output`), plus the surface-level `compact_at` and `decision_thinking` shared by its policies. |
 
 | Key (in a `messages.live_context` policy definition) | Meaning |
 |---|---|
-| `kind` | The policy implementation (`slife2.libs.live_context.kinds.<kind>`); shipped: `dual_granularity`, `message_granularity`. |
+| `kind` | The policy implementation (`slife.libs.live_context.kinds.<kind>`); shipped: `dual_granularity`, `message_granularity`. |
 | `ceiling` | Fraction of the **prompt budget** (`context_window - max_tokens`) the recall may top the kept turns up to. The kept turns are not cut; a recall spends what they leave below it, and nothing when they already reach it. For `message_granularity` it bounds the rebuild's kept message set (`ceiling × prompt_window − base`); the transient trim enforces no budget. |
 | `recall_page_limit` | Candidates each leg retrieves; fusion returns their union uncut, and the floors and the token budget decide membership from there. |
 | `min_similarity` | Similarity a measured candidate must reach; keyword hits are exempt. |
@@ -1585,7 +1585,7 @@ view check of a selection (`compact_unknown`); compaction methods render the
 live view (`compact_view`), decide whether the threshold is due and project the
 selector's view and candidates (`compact_due`), hide the selected messages
 under the policy's exchange rule (`compact_apply`), and price the view left
-(`compact_usage`) (`slife2.libs.live_context.contract`). The decision model's
+(`compact_usage`) (`slife.libs.live_context.contract`). The decision model's
 `keep`/`recall`, the screen and the live selector are the judgement halves; the
 harness still checks selections against the view. The `tool_load` policy owns
 the loaded set's autoload and unload; the `tool_result` policy owns the fitting
@@ -1596,8 +1596,8 @@ a definition and a one-line selection, not a code change. `dual_granularity` is
 the shipped `messages.live_context` definition and the behaviour the rules above describe.
 
 **Every surface's kind is one library package**, under
-`slife2.libs.tool_load.kinds/<kind>/`, `slife2.libs.tool_result.kinds/<kind>/`
-or `slife2.libs.live_context.kinds/<kind>/`, registered lazily by name in its
+`slife.libs.tool_load.kinds/<kind>/`, `slife.libs.tool_result.kinds/<kind>/`
+or `slife.libs.live_context.kinds/<kind>/`, registered lazily by name in its
 surface's `registry` (`kind_spec`: its settings class, its definition fields
 and its policy builder; the live_context registry adds its runtime factory
 `kind_runtime(policy)`). Shared code imports the surface's contract and
@@ -1611,13 +1611,13 @@ a `tool_schema.tool_load` kind owns its load/unload tool descriptors
 (`ToolLoadPolicy.tools()`; the hub serves them by role, while `tool_search`
 and `tool_list` are its fixed tools); a `messages.tool_result` kind owns its
 fitting rule (`window` or `head_tail` in the kind's package; the shared address
-and byte measure stay in `slife2.libs.harness.dumps`). `context_usage` is not a kind's tool: it is the
+and byte measure stay in `slife.libs.harness.dumps`). `context_usage` is not a kind's tool: it is the
 fixed usage read in the base `REQUIRED_AUTOLOAD`, served by the agent servers
 themselves. The catalogue's model-visible harness set is the fixed base plus
 the selected policy's `model_visible_tools()`. The live agent, its subagents,
 agent tasks and the eval lane all read the `messages.live_context` surface's
 shared `compact_at`.
-Offline replay (`slife2.lab.replay`) asks the policy's kind runtime
+Offline replay (`slife.lab.replay`) asks the policy's kind runtime
 (`MessagesRuntime.replay_event`): the `dual_granularity` kind recomputes its
 rebuild half — ceiling, `min_similarity`, `rerank_min_score`, cost, fit and
 render — from the recorded funnel; the `message_granularity` kind re-gates the
@@ -2559,7 +2559,7 @@ Rules specific to this system:
    before the outbound client is touched drops the correlation it registered.
 7. **The broker is probed, owned, and stopped with the stack.** The plugin starts
    a broker when the configured one is local and absent, fails the start if it
-   still will not serve, and `slife2 down` stops a broker this machine started.
+   still will not serve, and `slife down` stops a broker this machine started.
 8. **An inbound response-typed message is acknowledged and dropped.** A stray
    `task_response` on the request topic is not a new task.
 9. **A wildcard broker address is refused.** `0.0.0.0`, `::`, or empty is every
@@ -2631,8 +2631,8 @@ Rules specific to this system:
     teardown's.
 19. **A card's post facts are the remote network's, and the run's.**
     The card's description is the taken post's description, and
-    `capabilities.extensions` carries `slife2/staffing`
-    (`attended`/`unattended`) and `slife2/post` (the role's name, never the
+    `capabilities.extensions` carries `slife/staffing`
+    (`attended`/`unattended`) and `slife/post` (the role's name, never the
     agent's). A `peer_agent_list` row carries the same fields, with `unknown`
     for a card that has no staffing. A classic run and the local subagent
     network keep the card and roster they had: a subagent is not a post.
@@ -2649,8 +2649,8 @@ Rules specific to this system:
     sentence is re-rendered at a turn boundary, so the announcement is a turn —
     otherwise a leader would read the previous roster until somebody happened
     to speak to it. **The announcement is the organization's**: the card carries
-    `slife2/profile`, and only members of that profile are woken. A clock-off
-    removes `slife2/post` and `slife2/profile` together (they are one binding),
+    `slife/profile`, and only members of that profile are woken. A clock-off
+    removes `slife/post` and `slife/profile` together (they are one binding),
     so the event carries the profile the agent *left* — otherwise the member
     filter would read the leave as another organization's business and drop it.
     A classic run has no posts and no delegated `_approve`, and another profile
@@ -2746,7 +2746,7 @@ record carries the agent it belongs to, and the store is pruned with a soft cap.
 terminal records first, then live work, then a paused task — whose peer is
 waiting on an answer somebody has to give.
 
-**The requester half is also a command.** `slife2 probe` sends one
+**The requester half is also a command.** `slife probe` sends one
 `task_request` and prints the terminal artifact; it is a peer, not a channel, and
 it reads no turn store. §10.5 has the one-shot argument.
 
@@ -2762,7 +2762,7 @@ with retry dedup, multi-turn continuation, the mandatory error mapping, and
 (pool/shared-subscription dispatch, JKU trust, broker-managed status,
 observability, native binary artifacts, `ubsp-v1`, push notifications), durable
 ordinary task state across a restart (the org approval inbox of rule 21 is a
-slife2 extension), and a synchronous standalone-Message reply path.
+slife extension), and a synchronous standalone-Message reply path.
 Message and artifact `Part` content is text, `raw` (base64) and `url`; the
 optional native-binary artifact mode is not implemented. Two implementation notes: the auxiliary requester connection uses
 `{org}/{unit}/{agent}-out` (the identity connection is exact; the suffix names
@@ -2862,7 +2862,7 @@ the hand-over design refuses: it is how one message becomes two turns. A
 subagent's task has no window: `finished` means the agent server's
 `send_message` returned, so the answer's turn ran and is recorded.
 
-**A probe may start one too.** `slife2 probe --channel agent-task` starts a task
+**A probe may start one too.** `slife probe --channel agent-task` starts a task
 as the target agent, waits for its state, and reads the delivered message;
 `agent_task_status` reports state and never the result.
 
@@ -2927,7 +2927,7 @@ reflects that dependency.
 
 The clock is a poll: a fire is noticed up to `pacing.schedule_poll` (30 s) after
 its due moment, and a finished run closes on the next pass after its task ends;
-`ran_at` is still the task's own `finished_at`. Tasks fire only while slife2 is
+`ran_at` is still the task's own `finished_at`. Tasks fire only while slife is
 running. On startup the sweep closes runs left open by a stopped process — a run
 with no task was never started and is `missed`; one that names a task is
 `failed` — and the poll records the newest missed fire for each task. A run
@@ -3001,7 +3001,7 @@ to an agent with no window is refused by name (`NO_WINDOW`).
   to one ask. The window replaces both with the pair the last model call was
   built from.
 - **The status bar's `servers` count is ready/on over the operator's MCP/REST
-  sources only.** slife2's plugins and the jobs folder are machinery, and a
+  sources only.** slife's plugins and the jobs folder are machinery, and a
   plugin that is down is already a failed turn. The count is read from the
   hub's own `servers` tool (`fresh=False`) at start-up and after each turn,
   repeated on `pacing.status_poll` while anything is still connecting and
@@ -3144,13 +3144,13 @@ person at the approver's window; a headless or absent post rejects it with the
 sentence that says to send it to an attended post, and an org profile's local
 `_approve` refuses a headless post outright rather than parking for the
 approval deadline.  The signature is the person's answer to a row, not a model
-call (`slife2.libs.harness.signature`).
+call (`slife.libs.harness.signature`).
 
 The output is deliberately nothing. Turns are recorded, so a window opened later
 restores the conversation, and presence is on the mesh where peers see it. Ctrl+C
 stops a headless run; the broker's last will publishes the offline card.
 
-`slife2 probe` has three roads and one answer contract. `--channel a2a` (the
+`slife probe` has three roads and one answer contract. `--channel a2a` (the
 default) is an A2A requester: one `task_request` to whichever window holds the
 agent's name, and the model's `task_response` is the answer. The target's mode
 changes its prompt and approval handling, not the probe; its retry ladder is the
@@ -3171,8 +3171,8 @@ the per-request completion.
 A **surface** is an interactive screen a tool produces and the window draws. The
 core carries it as an opaque envelope — `kind`, `version`, `lifecycle`,
 `payload` — plus a `blocking` flag; it never imports a renderer or reads the
-kind. A tool returns it out of band in `ToolResult.meta` (`slife2/surface` and
-`slife2/blocking`), and the gateway, hub, and tool client forward the pair
+kind. A tool returns it out of band in `ToolResult.meta` (`slife/surface` and
+`slife/blocking`), and the gateway, hub, and tool client forward the pair
 without interpreting it.
 
 A **blocking** surface (v1) is approval-shaped. The loop hands the envelope to
@@ -3226,8 +3226,8 @@ user message rather than an answer call.
 
 ### 11.1 Configuration file
 
-One `slife2.yaml` and its sibling `context.yaml` inside a home, and one
-`machine.yaml` per machine. `slife2.yaml`'s sections are the system's per-home
+One `slife.yaml` and its sibling `context.yaml` inside a home, and one
+`machine.yaml` per machine. `slife.yaml`'s sections are the system's per-home
 vocabulary; context engineering is `context.yaml`'s tree of surfaces
 (`tool_schema.tool_load`, `messages.tool_result`, `messages.live_context`),
 each defining and selecting its own policy (§5.5):
@@ -3235,19 +3235,19 @@ each defining and selecting its own policy (§5.5):
 | Section | Reader |
 |---|---|
 | `providers:` | The agent server, model backends, and the terminal's status bar; `providers.default:` names the starting model |
-| `a2a_subagent:` | `slife2-agent` and the local network plugin: the local network's broker and `org` |
+| `a2a_subagent:` | `slife-agent` and the local network plugin: the local network's broker and `org` |
 | `embeddings:` | The context store, the cabinet, and the tool hub; `embeddings.default:` selects the provider |
-| `a2ui:` | `slife2-a2ui`, and the terminal renderer |
-| `mcp:` | `slife2-mcp-tools`, and the tool hub for its source names |
-| `rest-api:` | `slife2-restapi-tools`, and the tool hub for its source names |
-| `cli:` | `slife2-cli` |
-| `skills:` | `slife2-skills` |
-| `media:` | `slife2-media` |
-| `a2a_peer_agent:` | `slife2-a2a`, the terminal, and the CLI: the remote network's broker, `org` and `unit` |
-| `organization:` | The agent server (the prompt), `slife2-a2a` (the card, the roster and the remote mesh namespace), and the CLI (`--post`) |
+| `a2ui:` | `slife-a2ui`, and the terminal renderer |
+| `mcp:` | `slife-mcp-tools`, and the tool hub for its source names |
+| `rest-api:` | `slife-restapi-tools`, and the tool hub for its source names |
+| `cli:` | `slife-cli` |
+| `skills:` | `slife-skills` |
+| `media:` | `slife-media` |
+| `a2a_peer_agent:` | `slife-a2a`, the terminal, and the CLI: the remote network's broker, `org` and `unit` |
+| `organization:` | The agent server (the prompt), `slife-a2a` (the card, the roster and the remote mesh namespace), and the CLI (`--post`) |
 
-**The machine file is `~/.slife2/machine.yaml`**, or the path
-`SLIFE2_MACHINE_CONFIG` names; a home that is a checkout (§11.3) reads the
+**The machine file is `~/.slife/machine.yaml`**, or the path
+`SLIFE_MACHINE_CONFIG` names; a home that is a checkout (§11.3) reads the
 checkout's own `machine.yaml`, so the file moves with the code that reads it. It
 holds the sections whose reader is one shared set of plugins, so they cannot
 differ per home:
@@ -3255,10 +3255,10 @@ differ per home:
 | Machine section | Reader |
 |---|---|
 | `servers:` | The launcher, every plugin, the terminal, and the CLI |
-| `file-tunnel:` | `slife2-file-tunnel`; `file-tunnel.default:` selects the provider |
+| `file-tunnel:` | `slife-file-tunnel`; `file-tunnel.default:` selects the provider |
 | `wsl_port_offset` | The config loader |
 
-A home `slife2.yaml` that writes one of those keys is refused by name, with the
+A home `slife.yaml` that writes one of those keys is refused by name, with the
 machine file it belongs in. An absent machine file is the built-in defaults, not
 an error. **Brokers are home keys**, not machine ones: a machine may run several
 broker instances, so `a2a_subagent:` and `a2a_peer_agent:` each name their own
@@ -3287,7 +3287,7 @@ shift is applied by the config loader, so every process resolves the same
 addresses; the MQTT broker is not shifted, because it is the mesh's rendezvous
 rather than an instance endpoint. **`wslinfo --networking-mode` is the platform's
 answer; when it cannot answer, the mode is guessed from
-`/sys/class/net/loopback0` and `slife2 status` says so in `warnings`**, because
+`/sys/class/net/loopback0` and `slife status` says so in `warnings`**, because
 that guess decides every port.
 
 An absent section takes its built-in default, not an error. For a capability
@@ -3312,7 +3312,7 @@ read per call by its readers.
 
 **A broker-sourced section is the domain's document.** `source: broker` takes
 `profiles:` from the retained document at
-`$slife2/v1/organization/{peer_agent.org}/{peer_agent.unit}`, cached by the peer
+`$slife/v1/organization/{peer_agent.org}/{peer_agent.unit}`, cached by the peer
 plugin under the machine's runtime directory; local `profiles:` are refused.
 **The cache is keyed by the whole domain — the broker address and the
 namespace** — because `a2a_peer_agent:` is a home's section: two homes on one
@@ -3368,7 +3368,7 @@ nobody calls never touches the keyring, and the loader defers every `${VAR}` in
 a tool server's `env:`/`headers:`, a `rest-api:` entry, a tunnel's options and a
 `skills:` entry. The process that consumes the value resolves it, so a locked
 keyring fails the one call that needed the value rather than every config load on
-the machine, `slife2 down` included.
+the machine, `slife down` included.
 
 **An unresolved reference is left verbatim, and the use fails.** Loading does not
 block on a missing secret; the consumer decides: a provider or media call refuses
@@ -3391,9 +3391,9 @@ it a maintenance burden.
 
 ### 11.3 Data directory
 
-A home is a data directory: `slife2.yaml`, `context.yaml`, `AGENTS.md`,
+A home is a data directory: `slife.yaml`, `context.yaml`, `AGENTS.md`,
 `skills/`, `jobs/`, `agents/` (one directory per agent), and `agents/tools.db`
-(the shared catalogue). `--data-dir` and `SLIFE2_DATA_DIR` name the home. A
+(the shared catalogue). `--data-dir` and `SLIFE_DATA_DIR` name the home. A
 child process is spawned with the resolved directory, so a relative path cannot
 be re-resolved underneath the working directory it is given.
 
@@ -3406,20 +3406,20 @@ An `org` profile gives an agent a durable approval inbox beside its conversation
 `agents/<name>/a2a-inbox.db` (§9.2). A classic profile creates none.
 
 The default location is the working directory when its `pyproject.toml` names
-this project; every other working directory is production and uses `~/.slife2`,
+this project; every other working directory is production and uses `~/.slife`,
 and a subdirectory of a checkout is production too. A marker that cannot be read
 is refused rather than read as an installation.
 
 The machine config follows the home: one that is a checkout reads the checkout's
-own `machine.yaml` beside `slife2.yaml` — the same `checkout_root` test, asked of
+own `machine.yaml` beside `slife.yaml` — the same `checkout_root` test, asked of
 the home rather than of the working directory, so a client and the servers it
 spawns (whose home arrives as `--data-dir`) resolve one file. A checkout is
 therefore never paired with the copy an older installation seeded in
-`~/.slife2` (a key the checkout dropped would refuse startup).
+`~/.slife` (a key the checkout dropped would refuse startup).
 
 ### 11.4 Runtime directory
 
-The runtime directory is `~/.slife2/runtime`; `SLIFE2_RUNTIME_DIR` overrides it.
+The runtime directory is `~/.slife/runtime`; `SLIFE_RUNTIME_DIR` overrides it.
 It contains:
 
 ```text
@@ -3530,8 +3530,8 @@ One line is written per **foreground** tool call:
 are not logged; the transcript is where words live. A background call is logged
 by `libs/harness/async_tasks.py` when it is scheduled and when it finishes.
 
-The root level is INFO. `SLIFE2_LOG_LEVEL`, read per process, raises it; a value
-that is not a level logs at INFO and is named in `slife2 status`'s `warnings`.
+The root level is INFO. `SLIFE_LOG_LEVEL`, read per process, raises it; a value
+that is not a level logs at INFO and is named in `slife status`'s `warnings`.
 HTTP libraries, provider SDKs, FastMCP and `uvicorn.access` are pinned to
 WARNING: their debug output can carry credentials, and an access line is one line
 per MCP request. `uvicorn.error` stays at INFO for the run boundaries. The
@@ -3568,7 +3568,7 @@ The model configuration is live: the agent server resolves a reference per turn.
 flight finishes on the model it started with.
 
 There is no approval gate before a write. `mcp_set` with a `command:` records a
-program slife2 will start; the write is legible but not gated. The model's
+program slife will start; the write is legible but not gated. The model's
 `_approve` is the only confirmation mechanism, and it is model-driven.
 
 ## 12. Operations
@@ -3612,7 +3612,7 @@ providers this build has, and a provider named under `providers:` is checked the
 same way. Which tunnel a machine publishes through is the operator's reachability
 decision, so an unrecognised name is a mistake rather than a version to tolerate.
 
-**An inherited URL is another process's tunnel.** `SLIFE2_FILE_TUNNEL_URL` makes
+**An inherited URL is another process's tunnel.** `SLIFE_FILE_TUNNEL_URL` makes
 the URL active and leaves it alone (Appendix C), but its share listener is the
 other process's, and this process's tokens are not in that listener's map —
 `expose_local_file` refuses rather than handing out a link that answers 403.
@@ -3620,7 +3620,7 @@ Load and the health monitor therefore start nothing for an inherited URL and
 never write the variable the parent passed down.
 
 **A tunnel is one per machine.** The `file-tunnel:` section is the machine
-config's (`~/.slife2/machine.yaml`); a home file that writes one is refused. The
+config's (`~/.slife/machine.yaml`); a home file that writes one is refused. The
 plugin is shared, so the provider and its options are one decision for the
 machine rather than one per home.
 
@@ -3670,7 +3670,7 @@ surrogate becomes U+FFFD. The UTF-16 codec is the one in the standard library
 that distinguishes the two; encoding with `errors="replace"` would turn an emoji
 into `??` and a lone surrogate into a question mark indistinguishable from a
 typed one. A spawned Python child is given `PYTHONIOENCODING=utf-8`, or every
-non-ASCII line reaches `slife2 logs` as replacement characters.
+non-ASCII line reaches `slife logs` as replacement characters.
 
 Every timestamp comes from one place: local time with an offset, seconds
 precision. A range compares instants as `julianday`, because two offsets around a
@@ -3700,7 +3700,7 @@ grows from `base` to `cap`, and a run of failures is cleared by exactly one
 event — an attempt that did not fail.
 
 A gate (`tests/test_no_magic_timeouts.py`) rejects a time-style literal anywhere
-in `slife2/` unless it is in the registry or carries a `# timeouts:` note. In
+in `slife/` unless it is in the registry or carries a `# timeouts:` note. In
 `tests/` only two rules apply: a module-level constant with a time-style name,
 and a registry lookup used as a function-argument default.
 
@@ -3805,12 +3805,12 @@ and two optional research sections, inert unless written:
 
 - `trace:` — off in the shipped file (`enabled: false`). `enabled: true` writes
   one JSONL event per rebuild under `trace.path` (default
-  `runtime/context-trace/`), outside `turns.db`: an event id, the slife2
+  `runtime/context-trace/`), outside `turns.db`: an event id, the slife
   version, the policy name, kind and settings, the decision, the embedding and
   reranker model facts, the ranked candidates with similarity and rerank
   scores, per-turn costs, the budget arithmetic, the selection, the rendered
   estimate.
-- `eval:` — defaults for `python -m slife2.lab.replay` and the eval lane's
+- `eval:` — defaults for `python -m slife.lab.replay` and the eval lane's
   default policy list: `policies`, `ceiling_sweep`, `out`. Replay loads the
   home's `context.yaml`, reads its trace, re-runs each event's recorded
   decision and candidate funnel through the named definitions, score floors
@@ -3819,7 +3819,7 @@ and two optional research sections, inert unless written:
   over-budget, headroom, match and interval counts. Replay never re-runs the
   decision model, the retrieval or the screen: they are inputs.
 
-**The eval lane** (`slife2.lab.cases`, `slife2.lab.eval`) runs a case suite
+**The eval lane** (`slife.lab.cases`, `slife.lab.eval`) runs a case suite
 through the real turn pipeline — agent server, context plugin, tool hub — under
 each named `messages.live_context` policy definition, with an isolated conversation per case
 and repeat. Each condition runs that definition's rebuild arithmetic with the
@@ -3848,12 +3848,12 @@ successful. Single-turn cases with `relevant` turns also write a labels file
 for that policy's replay. The CLI brings the machine's servers up through the
 launcher unless `--no-start` is given.
 
-**Labels, statistics and exports.** `slife2.lab.labels` reads a JSONL relevance
+**Labels, statistics and exports.** `slife.lab.labels` reads a JSONL relevance
 file (`{"event": "<event id or database@at>", "relevant": [turn ids]}`); replay
 scores the recorded funnel stages and every replayed policy's selection
 (context recall, precision, hit rate, Recall@k, MRR, nDCG@k) against it and
 names unmatched label keys. Both reports carry bootstrap intervals and paired
-tests over their rows (`slife2.lab.analysis`), record provenance (slife2
+tests over their rows (`slife.lab.analysis`), record provenance (slife
 version, surface policies and the replayed messages definitions, trace digests,
 cases digest, seed and resampling settings), and export summary and per-event
 CSVs (`--csv`, `--outcomes` or `--rows`).
@@ -3898,7 +3898,7 @@ The following are not implemented in this version:
 | Device-code OAuth for tool servers | `${VAR}` headers cover a token somebody already has. | A server that needs a browser login cannot be configured. |
 | A bound on tool-call arguments | Arguments are the model's own words; shortening them is a different problem. | A model can write an unbounded argument into the conversation. |
 | Stopping a server started elevated | `taskkill /F /T` opens the target with `PROCESS_QUERY_INFORMATION`, which UAC refuses across integrity levels; the alternative — a Toolhelp walk with `TerminateProcess`, which needs only `PROCESS_TERMINATE` — is a second kill path rather than a flag. | Each such server reports `pid N did not exit; the record is kept`, and a `down` run at the server's integrity is what can still find and stop it. |
-| Reaping a tool server's spawned processes | A process started through a tool server's own session (`desktop-commander__start_process`) is that server's: slife2 makes one MCP call and the call is over before the process ends, so nothing here holds a handle to it. A generic reaper would have to know which tool names spawn processes — one server's vocabulary inside the agent. | The process outlives the turn, the conversation and a subagent's removal; it ends with the stack, which stops the server's tree, or when the model kills it with the server's own tool. |
+| Reaping a tool server's spawned processes | A process started through a tool server's own session (`desktop-commander__start_process`) is that server's: slife makes one MCP call and the call is over before the process ends, so nothing here holds a handle to it. A generic reaper would have to know which tool names spawn processes — one server's vocabulary inside the agent. | The process outlives the turn, the conversation and a subagent's removal; it ends with the stack, which stops the server's tree, or when the model kills it with the server's own tool. |
 | Reliable group chat | A group is a casual, WeChat-like shared channel: members see what is said and owe no answer, so work that needs a reply goes by direct task, and holding group fan-out for an offline member is the mesh's store-and-forward question (§14.3). A delivery or read guarantee would change that contract and needs a backlog policy — what a returning member answers. | Group messages are directed QoS 0 events (§9.2 rule 13): an offline member misses them, `sent` confirms publication only, no member owes a reply, and there is no delivery or read acknowledgement. |
 | A local network without remote identity concepts | The local network is the same A2A mesh told which network it is (`Net`) by design: it follows the published A2A-over-MQTT profile, so its tool set keeps the A2A operations, and its `subagent_*` names stay separate from `peer_agent_*` because the two networks' semantics differ — the two families cannot be merged. The remote-identity behaviour that does not apply is already guarded off (`net is REMOTE`: post checks, card refresh, presence notes, organization sync). A stripped LOCAL mesh or a local mailbox would add a second implementation and branches for the small residue — retained cards for the roster and the requester retry ladder — that LOCAL still carries. | LOCAL runs on the same local broker with per-member retained cards as its roster (filtered by the directory; unknown names are refused before publish); it draws no presence note and runs no post or organization sync, while its sends still go through the shared requester retry ladder. |
 
@@ -3947,7 +3947,7 @@ invariant it serves. The order is a suggested priority.
 | Three context-editing mechanisms | Converge the automatic per-turn decision, `_context_rebuild` and `_context_compact` on one context-editing operation: choose turns at a boundary when a threshold is crossed or the model asks, keep one durable selection, and keep an in-turn hide only where a measured case needs it. Let the decision be disabled and bill its calls to the turn. | Every turn spends a forced decision model call, while the model also has a durable rebuild and a transient compact whose lifetimes differ — `_context_compact` resets at turn end, `_context_rebuild` changes the stored live list (§5.5, §5.3). Decision and compactor calls are silent and excluded from turn usage (§5.3), and two mechanisms must be explained and tested twice. §5.5's rule — no switch, because an append-only context is bounded by nothing — is the design question this candidate revisits: a threshold decision keeps the bound without paying for a call on every turn. |
 | Overlapping extension paths | Keep MCP plugins as the code extension surface and skills as the instruction surface. Fold `cli:` rows into skills or environment docs, give `job` one scoped role — a deterministic workflow without its direct server backdoor — or remove it in favour of plugin tools, and keep non-callable skills and CLI entries out of the tool catalogue. | A capability can arrive as a plugin, external MCP server, REST proxy, `cli:` row, skill, job or agent task. A job's workflow half overlaps agent tasks, subagents and shell scripts; its tool half overlaps MCP tools, and its `call(server, tool)` door bypasses the hub's catalogue and any per-call approval (§2.6, §7.7). Skills and CLI rows are searchable but not callable, so the model learns to tell them apart (§7.3). |
 | Seven config-editing tool families | Replace the repeated get/set/list/remove/set-enabled verbs of `mcp_*`, `rest_api_*`, `cli_*`, `skill_*`, `job_*`, `model_*` and `organization_*` with one generic section-editing family parameterized by section and schema; keep file-level skill and job editing only where the format needs files. | More than thirty model-facing tools repeat the same CRUD shape over different sections (§3.4, §11.8). The connection families already share their implementation through `family` and `configfile`, but their schemas and wording are repeated per family; a generic tool shrinks the catalogue the model searches and gives the approval gate of §14.3 one place to stand. |
-| Three file-tunnel providers | Keep one provider behind the `expose_local_file`/`unexpose_local_file` contract, or move the other two out to external processes; reduce the built-in adapters and health monitor to the provider that is actually deployed. | `slife2-file-tunnel` carries complete provider implementations for ngrok, localhost.run and Cloudflare (§12.1) plus lifecycle and liveness probing for all three, while the machine config activates exactly one. One published-route contract with one adapter keeps the share listener, token pinning and reachability probe tested once. |
+| Three file-tunnel providers | Keep one provider behind the `expose_local_file`/`unexpose_local_file` contract, or move the other two out to external processes; reduce the built-in adapters and health monitor to the provider that is actually deployed. | `slife-file-tunnel` carries complete provider implementations for ngrok, localhost.run and Cloudflare (§12.1) plus lifecycle and liveness probing for all three, while the machine config activates exactly one. One published-route contract with one adapter keeps the share listener, token pinning and reachability probe tested once. |
 | WeChat in the default stack | Make the WeChat bridge an optional plugin outside the default stack; keep QR login, session lifetime, typing refresh, dedup window and its media protocol inside it, and leave the shared channel contract with source and delivery. | The bridge serves one product integration through a dedicated login and a roughly daily session (§9.1), yet it is a local server started in every default stack (§2.6). A deployment that never scans a WeChat login still carries its process; making the bridge opt-in keeps the default stack focused on the generic channel contract. |
 
 ## Appendix A. Invariants
@@ -4070,8 +4070,8 @@ fallbacks above.
 | The interface language cannot be detected | English | The window is English |
 | An inherited file-tunnel URL is present | Treat it as active | `tunnel_status.inherited`; an exposure refuses |
 | A Windows job forbids breakaway | Start without it | A startup warning |
-| `wslinfo --networking-mode` cannot answer | Guess from `/sys/class/net/loopback0` | `slife2 status`'s warnings |
-| `SLIFE2_LOG_LEVEL` is not a level | Log at INFO and name the value | `slife2 status`'s warnings |
+| `wslinfo --networking-mode` cannot answer | Guess from `/sys/class/net/loopback0` | `slife status`'s warnings |
+| `SLIFE_LOG_LEVEL` is not a level | Log at INFO and name the value | `slife status`'s warnings |
 | A tool fails | `ok: false` with text the model reads | The model reads the text |
 
 Everything not in this register is a defect. A path that substitutes a weaker

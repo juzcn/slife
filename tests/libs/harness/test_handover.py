@@ -16,10 +16,10 @@ from typing import Any
 import pytest
 from fastmcp.exceptions import ToolError
 
-from slife2.libs.harness import handover
-from slife2.libs.harness.signature import SignatureRequest
-from slife2.libs.host.config import default_config
-from slife2.libs.plugin.vocabulary import NO_WINDOW
+from slife.libs.harness import handover
+from slife.libs.harness.signature import SignatureRequest
+from slife.libs.host.config import default_config
+from slife.libs.plugin.vocabulary import NO_WINDOW
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
@@ -164,7 +164,7 @@ async def test_the_signature_connect_is_bounded_like_the_other_handovers(
     """
     import contextlib
 
-    from slife2.helpers import timeouts
+    from slife.helpers import timeouts
 
     seen: dict[str, Any] = {}
 
