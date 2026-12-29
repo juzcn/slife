@@ -113,7 +113,9 @@ def _results(
     """Tool results by call id: `(text, channel, created_at, message_id)`."""
     found: dict[str, tuple[str, str, str, int]] = {}
     for row in rows:
-        message = row.get("message") if isinstance(row, Mapping) else None
+        if not isinstance(row, Mapping) or row.get("unreadable"):
+            continue
+        message = row.get("message")
         if not isinstance(message, Mapping) or message.get("role") != "tool":
             continue
         call_id = message.get("tool_call_id")
@@ -168,12 +170,42 @@ def _draw_assistant(
     calls = [ToolCall.from_wire(raw) for raw in message.get("tool_calls") or []]
     answer = _text(message.get("content"))
     thinking = _text(message.get("thinking"))
-    if thinking or answer:
+    # A successful `_check_new_answer` result is the run's final reply: it
+    # belongs in the same block as the call row's reasoning, as it does live.
+    answer_call = ""
+    answer_text = ""
+    answer_mids: tuple[str, ...] = (mid,)
+    for call in calls:
+        if not is_harness_call(call.id):
+            continue
+        if _harness_name(call.id) != CHECK_NEW_ANSWER.removeprefix("_"):
+            continue
+        result = results.get(call.id)
+        if result is None:
+            continue
+        text = result[0]
+        if (
+            text
+            and run_failed_error(text) is None
+            and run_interrupted_reason(text) is None
+        ):
+            answer_call = call.id
+            answer_text = text
+            result_mid = str(result[3]) if result[3] else ""
+            answer_mids = (mid, result_mid) if result_mid else (mid,)
+        break
+    if thinking or answer or answer_text:
         chat.begin_assistant()
         if thinking:
             chat.append_thinking(thinking)
         if answer:
             chat.append_text(answer)
+        if answer_text:
+            chat.append_text(answer_text)
+        if chat._streaming is not None:
+            chat._tag(
+                chat._streaming, answer_mids if answer_text else (mid,)
+            )
     for call in calls:
         result = results.get(call.id)
         if result is not None:
@@ -192,6 +224,8 @@ def _draw_assistant(
                         mids=mids,
                     )
             elif name == CHECK_NEW_ANSWER.removeprefix("_"):
+                if call.id == answer_call:
+                    continue
                 _draw_answer_result(chat, text, mids)
             elif text:
                 chat.add_note(
@@ -212,10 +246,6 @@ def _draw_answer_result(
     interrupted = run_interrupted_reason(text)
     if interrupted is not None:
         chat.add_note(notes.run_interrupted(interrupted), ends_run=True, mids=mids)
-        return
-    if text:
-        chat.begin_assistant()
-        chat.append_text(text)
 
 
 def _draw_orphan(chat: ChatView, result: tuple[str, str, str, int]) -> None:

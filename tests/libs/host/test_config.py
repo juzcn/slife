@@ -203,13 +203,10 @@ def test_every_api_has_a_backend_module() -> None:
 def test_every_plugin_row_describes_a_real_server() -> None:
     """A row of `PLUGINS` names a module, and that module answers to its name.
 
-    **This used to be fifteen spelled-out assertions**, one per server, because
-    each name was written twice — here and as a `SERVER_NAME` literal in the
-    server's own module — and something had to notice when one of them drifted.
-    The name has one home now, so what is left to check is the half a table
-    cannot check about itself: that the module path is a module, and that the
-    module agrees about the name it puts on the wire (`FastMCP(name)`), which is
-    what a client compares against to prove it reached the server it meant
+    The name has one home, so what is left to check is the half a table cannot
+    check about itself: that the module path is a module, and that the module
+    agrees about the name it puts on the wire (`FastMCP(name)`), which is what a
+    client compares against to prove it reached the server it meant
     (`slife.libs.plugin.protocol.identifies`), and about the `servers:` key its
     address is filed under.
 
@@ -240,8 +237,8 @@ def test_every_plugin_that_starts_by_name_has_a_console_script() -> None:
     local network is the one exception, and it is documented as one: its module
     is the second entry point into the a2a process
     (`slife.plugins.a2a.local_server`), started with `python -m`.  A script
-    missing here is a documented command that does not exist — which is how
-    `slife-jobs` was one until this test.
+    missing here — `slife-jobs`, say — is a documented command that does not
+    exist.
     """
     import tomllib
 
@@ -263,7 +260,7 @@ def test_a_name_the_model_may_not_unload_is_spelled_on_both_sides() -> None:
     The name crosses a process boundary — `slife-skills` serves the tool, and
     `slife.libs.tool_load.REQUIRED_AUTOLOAD` names it in the list that starts
     loaded and that the model may not empty, because the playbooks are what
-    every session is meant to reach for — so it is written twice.  This is what
+    every conversation is meant to reach for — so it is written twice.  This is what
     notices when one side is renamed and the other is not, and the failure it
     prevents is silent in both directions: a config naming a tool nothing
     serves protects nothing, and a server renamed out from under the list hands
@@ -289,9 +286,8 @@ def test_a_document_source_has_one_spelling() -> None:
     one — so the protocol, the declaring plugin and the hub each read the same
     word.
 
-    This used to be three copies held together by this test, which is a test
-    standing in for a language feature.  Now the copies are *aliases*, and what
-    is asserted is that nothing has quietly grown a copy of its own.
+    The copies are *aliases*, and what is asserted is that nothing has quietly
+    grown a copy of its own.
     """
     from slife.libs.plugin.protocol import CLI_SOURCE as CONTRACT_CLI
     from slife.libs.plugin.protocol import JOB_SOURCE as CONTRACT_JOB
@@ -320,11 +316,11 @@ def test_the_cut_in_name_is_spelled_on_all_four_sides() -> None:
       cannot unload,
     * `slife.libs.store.db` is the gate that lets a `_`-prefixed name through at all, and
     * the request's `tools` array has to carry it, or the Responses and Messages
-      backends reject every turn that follows the delivery.
+      backends reject every run that follows the delivery.
 
     Each of those is a silent failure in a different direction — a pair naming a
     tool that is not declared is a 400, and a name the model can unload is a 400
-    one turn later — so the spellings are held together here rather than left to
+    one run later — so the spellings are held together here rather than left to
     a comment.
     """
     from slife.libs.store.catalogue import MODEL_VISIBLE_HARNESS_TOOLS
@@ -413,10 +409,10 @@ def test_a_model_keeps_only_what_was_configured(tmp_path) -> None:
 def test_a_model_without_a_positive_window_is_refused(tmp_path, line: str) -> None:
     """**The window is the one fact a model entry must state.**
 
-    Every bound in a turn is a fraction of it: the recall's token budget, the
-    compaction threshold, the status bar.  A window nobody stated used to leave
-    the recall bounded by retrieval width alone; now the file is refused where
-    it is written.  Zero and `null` are not a window either.
+    Every bound in a run is a fraction of it: the recall's token budget, the
+    compaction threshold, the status bar.  A window nobody stated would leave
+    the recall bounded by retrieval width alone; the file is refused where it is
+    written.  Zero and `null` are not a window either.
     """
     path = write(
         tmp_path,
@@ -566,9 +562,9 @@ providers:
 def test_the_prompt_budget_is_one_rule() -> None:
     """The server's `ModelSettings` and the TUI's picker compute one figure.
 
-    It was two subtractions (`ModelSettings.prompt_window` and the picker's
-    copy of the expression); a reserve or a different clamp added to one would
-    leave the picker's bar describing a window the server does not use.
+    Two subtractions (`ModelSettings.prompt_window` and the picker's copy of
+    the expression) would drift: a reserve or a different clamp added to one
+    leaves the picker's bar describing a window the server does not use.
     """
     from slife.libs.host.config import prompt_budget
 
@@ -639,8 +635,8 @@ def test_a_required_entry_key_written_empty_is_a_refusal_not_a_traceback(
 ) -> None:
     """**An empty required key is an absence, and the section owns its sentence.**
 
-    `api: ""` (or a provider entry written as a bare `p:`) used to be left out
-    of the mapping the settings object was built from, so the loader raised
+    `api: ""` (or a provider entry written as a bare `p:`) left out of the
+    mapping the settings object is built from would raise
     `TypeError: ProviderSettings.__init__() missing 'api'` — past every
     `ConfigError` handler, out of `slife` as a traceback.
     """
@@ -665,16 +661,15 @@ def test_the_tui_display_mode_defaults_to_classic_and_reads_live(tmp_path) -> No
 
 
 def test_a_server_path_that_is_not_a_path_is_refused(tmp_path) -> None:
-    """**A path is the third field of an address, and it was the unchecked one.**
+    """**A path is the third field of an address, and it must be checked too.**
 
-    `path: mcp` — no leading slash — was accepted, and `ServerSettings.url`
-    puts the address and the path together with nothing between them, so the
-    endpoint became `http://127.0.0.1:8005mcp`.  That is not a URL whose port
-    can be read: the first thing to read one (`runtime.normalize_url`'s
-    `urlsplit(...).port`, reached from `start_lock` inside the start-up loop)
-    raised `ValueError`, after some servers were already up — where every other
-    bad field in this file gets one sentence and nothing starts.  `port: 0`, one
-    line above, is the same refusal for the same reason.
+    `path: mcp` — no leading slash — would give `ServerSettings.url`
+    `http://127.0.0.1:8005mcp`, which is not a URL whose port can be read: the
+    first reader (`runtime.normalize_url`'s `urlsplit(...).port`, reached from
+    `start_lock` inside the start-up loop) raises `ValueError`, after some
+    servers are already up — where every other bad field in this file gets one
+    sentence and nothing starts.  `port: 0`, one line above, is the same refusal
+    for the same reason.
     """
     for written in ("mcp", "mcp/route"):
         with pytest.raises(ConfigError, match="servers.context.path"):
@@ -686,8 +681,7 @@ def test_a_server_path_that_is_not_a_path_is_refused(tmp_path) -> None:
 
 
 def test_a_server_host_that_is_not_a_host_is_refused(tmp_path) -> None:
-    """**A host is the first of `_server`'s three fields, and it was the last one
-    still unchecked.**
+    """**A host is the first of `_server`'s three fields, and it must be checked too.**
 
     `host: 0.0.0.0/x` moves the path into the address and the port is gone;
     `example.test:80` is not an address at all.  **An IPv6 loopback is a host**,
@@ -718,12 +712,13 @@ def test_a_non_loopback_ipv6_host_is_refused(tmp_path) -> None:
 
 
 def test_a_server_host_is_read_without_the_padding(tmp_path) -> None:
-    """**A quoted `" localhost "` passed the loopback check and built a bad URL.**
+    """**A quoted `" localhost "` must not pass as a host with padding.**
 
-    `is_loopback_host` strips before judging, but the value was stored raw, so
-    the address became `http:// localhost :24000/mcp` — a URL whose hostname
-    keeps the spaces, which nothing can dial.  The field is stripped where it is
-    read, so the judgement and the address are about one string.
+    `is_loopback_host` strips before judging, so the stored host must be
+    stripped too: a raw value would build `http:// localhost :24000/mcp` — a URL
+    whose hostname keeps the spaces, which nothing can dial.  The field is
+    stripped where it is read, so the judgement and the address are about one
+    string.
     """
     one = load(write(tmp_path, 'servers:\n  context:\n    host: " localhost "\n'))
 
@@ -752,11 +747,10 @@ def test_a_server_host_beyond_loopback_is_refused(tmp_path) -> None:
 def test_a_value_that_is_not_a_number_is_a_config_error(tmp_path) -> None:
     """**A typo has to read like every other typo.**
 
-    The numeric readers were a bare `int()`/`float()`, so `max_bytes: many`
-    raised `ValueError` — which nothing above catches, since the whole load path
-    reports `ConfigError` and the CLI's one handler is for that.  The user got a
-    traceback out of the `slife` console script instead of the one line naming
-    the field.
+    A bare `int()`/`float()` would let `max_bytes: many` raise `ValueError` —
+    which nothing above catches, since the whole load path reports `ConfigError`
+    and the CLI's one handler is for that.  The user would get a traceback out
+    of the `slife` console script instead of the one line naming the field.
     """
     for text, expected in [
         ("a2ui:\n  max_bytes: many\n", "a2ui.max_bytes"),
@@ -784,10 +778,11 @@ def test_a_switch_written_as_a_yaml_1_1_word_is_refused(
 ) -> None:
     """**`no` is a string under YAML 1.2, and `bool()` reads every string true.**
 
-    `reasoning: no` turned thinking *on*, and `compat: {store: 'false'}` asked
-    the Responses API to retain a response the operator had tried to forbid —
-    a silent inversion in both cases.  `_enabled` refuses the same spelling for
-    the same reason; these two fields now do too.
+    Reading `reasoning: no` as truthy would turn thinking *on*, and
+    `compat: {store: 'false'}` would ask the Responses API to retain a response
+    the operator had tried to forbid — a silent inversion in both cases.
+    `_enabled` refuses the same spelling for the same reason; these two fields
+    do too.
     """
     with pytest.raises(ConfigError, match=re.escape(expected)):
         load(
@@ -851,10 +846,9 @@ def test_an_embedding_provider_may_name_a_rerank_model(tmp_path) -> None:
 def test_the_terminal_is_a_server_now(tmp_path) -> None:
     """`tui` is one of ours, addressed like every other one.
 
-    It used to be a section of its own — an address slife never started — so
-    this asserts the shape that replaced it: the name is in `LOCAL_SERVERS`
-    (which is also what makes `servers.tui` legal to write at all), the default
-    address is the port it always had, and a config can move it.
+    The name is in `LOCAL_SERVERS` (which is also what makes `servers.tui` legal
+    to write at all), the default address is port 24005, and a config can move
+    it.
     """
     assert "tui" in slife.libs.host.config.LOCAL_SERVERS
     assert slife.libs.host.config.default_config().server("tui").port == 24005
@@ -866,9 +860,9 @@ def test_the_terminal_is_a_server_now(tmp_path) -> None:
 def test_a_file_with_no_providers_is_refused(tmp_path) -> None:
     """**There is no built-in provider to run on** (SDD §4.1).
 
-    An absent section used to run DeepSeek and call api.deepseek.com — a
-    machine the file never described.  Empty was always refused, and both are
-    now refused for the same reason: a file that names no provider describes a
+    An absent section would otherwise run DeepSeek and call api.deepseek.com — a
+    machine the file never described.  Both an absent and an empty section are
+    refused for the same reason: a file that names no provider describes a
     machine with no models, and an empty section is simply more explicit about
     it.
     """
@@ -880,9 +874,9 @@ def test_a_file_with_no_providers_is_refused(tmp_path) -> None:
 def test_a_file_with_no_embeddings_is_refused(tmp_path) -> None:
     """**There is no built-in embedder to run on** (SDD §4.1).
 
-    Leaving the section out used to run the built-in local embedder, at an
-    address the file never named and on a machine that may not serve it.  A
-    store whose turns cannot be searched semantically is not a slife home, so
+    Leaving the section out would otherwise run the built-in local embedder, at
+    an address the file never named and on a machine that may not serve it.  A
+    store whose messages cannot be searched semantically is not a slife home, so
     the section is required exactly as `providers:` is.
     """
     with pytest.raises(ConfigError, match="embeddings: is required"):
@@ -916,10 +910,10 @@ def test_a_model_entry_with_a_key_or_value_this_build_does_not_know_is_refused(
 ) -> None:
     """**The canonical object is the truth, so a typo is a load error.**
 
-    The old parser read the keys it knew and ignored the rest: `temprature` was
-    silently the default, `imgae` was a modality nothing read, and the file
-    started with a model that was not the one written.  The same validation now
-    serves the loader and the tools, so the typo stops at the first one.
+    Reading only the keys the parser knows would silently default `temprature`,
+    make `imgae` a modality nothing reads, and start with a model that was not
+    the one written.  The same validation serves the loader and the tools, so
+    the typo stops at the first one.
     """
     path = write(
         tmp_path,
@@ -1277,10 +1271,10 @@ def test_a_missing_credstore_is_damage_not_an_absent_keyring(
 ) -> None:
     """**The package is a declared dependency; only its backend may be absent.**
 
-    The lookup used to catch `ImportError` and answer None, so an installation
-    missing `credstore` read as "this host has no keyring" and every `${VAR}`
-    stayed a literal.  A missing declared package is a damaged installation and
-    its ImportError is the resolving operation's failure (SDD Appendix C).
+    Catching `ImportError` and answering None would read an installation
+    missing `credstore` as "this host has no keyring" and leave every `${VAR}`
+    a literal.  A missing declared package is a damaged installation and its
+    ImportError is the resolving operation's failure (SDD Appendix C).
     """
     monkeypatch.setitem(sys.modules, "credstore", None)
     monkeypatch.delenv("SLIFE_TEST_KEY", raising=False)
@@ -1379,8 +1373,7 @@ def test_the_broker_provider_key_is_a_constraint_not_a_setting(tmp_path) -> None
     """**`provider:` validates and is not stored.**
 
     `mosquitto` is the only broker this build speaks, so the name has nothing to
-    select: a stored field would be a value no reader could use (and the
-    installer's old comparison was against its only possible value).
+    select: a stored field would be a value no reader could use.
     """
     config = load(write(tmp_path, NETWORKS))
     assert config.peer_agent.configured is True
@@ -1621,9 +1614,9 @@ def test_an_unresolved_header_is_left_out_the_same_way(
 ) -> None:
     """The environment and the headers are one rule with two field names.
 
-    `resolved_env` and `resolved_headers` had their own copies of the resolve,
-    test, warn and omit loop; the header's half was untested, so a change to
-    one could have sent a reference as a credential.
+    `resolved_env` and `resolved_headers` must share the one resolve, test, warn
+    and omit loop: a change to a copy could send a reference as a credential,
+    and the header's half is easy to leave untested.
     """
     caplog.set_level("WARNING")
     monkeypatch.delenv("SLIFE_TEST_KEY", raising=False)
@@ -1770,9 +1763,9 @@ def test_a_field_of_the_other_transport_is_refused_not_silently_ignored(
     tmp_path, entry: str, field: str
 ) -> None:
     """**A key nobody reads is a switch nobody throws.**  The fields are scoped
-    to one transport by their own descriptions, and the loader accepted them on
-    the other and dropped them: a header credential the operator believed was
-    sent, or a `cwd` a stdio child would have used."""
+    to one transport by their own descriptions; accepting them on the other and
+    dropping them would mean a header credential the operator believes is sent,
+    or a `cwd` a stdio child would use, is silently ignored."""
     with pytest.raises(ConfigError, match=f"must not name `{field}`"):
         load(write(tmp_path, f"mcp:\n  x:\n    {entry}\n"))
 
@@ -1796,11 +1789,10 @@ def test_a_name_in_both_sections_is_refused(tmp_path) -> None:
 def test_a_disabled_entry_is_configured_but_not_connected(tmp_path) -> None:
     """`enabled: false` is read here and *acted on* by the plugin that holds it.
 
-    There is no accessor that filters them any more, and that is the point: what
-    a switched-off entry means is a question for the family it was written in —
-    it declares the source without rows and the hub marks it `disabled`, which is
-    what keeps the row in the catalogue saying "there is a tool for this and
-    somebody turned it off".
+    No accessor filters them out: what a switched-off entry means is a question
+    for the family it was written in — it declares the source without rows and
+    the hub marks it `disabled`, which is what keeps the row in the catalogue
+    saying "there is a tool for this and somebody turned it off".
     """
     config = load(write(tmp_path, MCP))
     assert "off" in config.mcp, "still in the file, and still readable"
@@ -1931,10 +1923,10 @@ def test_a_locked_keyring_does_not_fail_a_config_load(
 ) -> None:
     """**The credential lookup belongs to the process that uses the value.**
 
-    Resolving in the loader put the keyring inside `load`, outside its catch:
-    a locked keyring made every config load on the machine die with a raw
-    keyring traceback, including `slife down` — a command that reads the file
-    and no skill at all.  The load now keeps the reference; the failure lands
+    Resolving in the loader would put the keyring inside `load`, outside its
+    catch: a locked keyring would make every config load on the machine die with
+    a raw keyring traceback, including `slife down` — a command that reads the
+    file and no skill at all.  The load keeps the reference; the failure lands
     where the skill's value is consumed.
     """
     monkeypatch.delenv("SLIFE_TEST_KEY", raising=False)
@@ -1972,11 +1964,11 @@ def test_no_skills_section_is_no_skills(tmp_path) -> None:
 def test_a_skills_entry_that_is_not_a_mapping_is_refused(tmp_path) -> None:
     """**A value that cannot be read is not a value that is absent.**
 
-    `skills.<name>: just-a-name` was read as an empty, enabled entry, so the
-    operator's key was dropped with nothing said and the model later ran a
-    playbook that died on the credential this section exists to supply.  Every
+    `skills.<name>: just-a-name` must not read as an empty, enabled entry: that
+    would drop the operator's key with nothing said and let the model later run
+    a playbook that died on the credential this section exists to supply.  Every
     other entry-holding section refuses this shape through `_mapping`
-    (`_cli_tools`, `_tool_server`), and this one now does too.
+    (`_cli_tools`, `_tool_server`), and this one does too.
     """
     with pytest.raises(ConfigError, match=r"skills\.baidu-search: expected a mapping"):
         load(write(tmp_path, "skills:\n  baidu-search: just-a-name\n"))
@@ -2015,13 +2007,12 @@ def test_the_switch_is_a_boolean_or_it_is_refused(
     """**`enabled: no` is the string `no`, and `bool("no")` is true.**
 
     ruamel loads YAML 1.2, where `no`, `off` and a quoted `"false"` are strings
-    rather than the booleans PyYAML would have made of them — so
-    `bool(raw.get("enabled", True))` turned every one of them *on*, and
-    `family.py` then dialled an entry the operator had switched off at every
-    start (`settings.enabled` is the whole of what decides whether a link is
-    made).  Handing the string to `bool` was the bug and coercing it to `False`
-    would be the same bug one spelling over: a value that cannot be read is not
-    an absent one, and a switch decides whether a process is dialled, so an
+    rather than booleans; `bool(raw.get("enabled", True))` would turn every one
+    of them *on*, and `family.py` would then dial an entry the operator switched
+    off at every start (`settings.enabled` is the whole of what decides whether
+    a link is made).  Handing the string to `bool` would be a bug and coercing
+    it to `False` the same bug one spelling over: a value that cannot be read is
+    not an absent one, and a switch decides whether a process is dialled, so an
     unreadable one is refused where every other unreadable field is — at load,
     naming the entry and the key.
 
@@ -2072,8 +2063,8 @@ def test_an_unknown_embedding_default_is_refused_rather_than_substituted(
 ) -> None:
     """**A name the config does not define is not the first name it does.**
 
-    A stale `default` used to fall back to the first provider, so vectors came
-    from an endpoint nobody chose and the index's identity changed underneath
+    Falling back to the first provider for a stale `default` would take vectors
+    from an endpoint nobody chose and change the index's identity underneath
     with nothing in any file to say why.  The refusal names both the missing
     model and the ones that exist.
     """
@@ -2244,7 +2235,7 @@ def test_two_homes_keep_two_cached_configs(
     slot would answer each home with the other's config on every alternation,
     and worse than wastefully: a reader's whole staleness test is `config is not
     self._config`, so a config that flips per call reads as a file being edited
-    between turns — the provider table, its cached SDK clients and the model a
+    between runs — the provider table, its cached SDK clients and the model a
     new conversation starts on, rebuilt every time.
     """
     from slife.libs.host.paths import in_home
@@ -2277,9 +2268,9 @@ def test_a_stat_failure_is_not_read_as_a_fresh_load(
 ) -> None:
     """**A file that cannot be read is not a file that changed.**
 
-    `path.stat()` failing — a permissions error, a racing delete — was caught
-    and turned into an unrelated `load`, which handed a *fresh* `Config` to a
-    caller whose whole staleness test is object identity: the edit it was asking
+    Catching a failing `path.stat()` — a permissions error, a racing delete —
+    and turning it into an unrelated `load` would hand a *fresh* `Config` to a
+    caller whose whole staleness test is object identity: the edit it is asking
     about would look like it never happened, with nothing reported.
     """
     path = write(tmp_path, A_PROVIDER)
@@ -2305,12 +2296,9 @@ def test_a_stat_failure_is_not_read_as_a_fresh_load(
 def test_a_named_config_that_is_not_there_is_refused(tmp_path) -> None:
     """**A caller that names a file is asking about *that* file.**
 
-    `load_cached` used to answer a typo with the built-in config: its cache had
-    a "this installation has no config at all" slot keyed on nothing but `None`,
-    so `load_cached("<any path>")` returned that object while
-    `load("<any path>")` raised `config file not found`.  The slot is gone —
-    there is no config-less state any more — and naming a file that is not
-    there is the same refusal in both readers (SDD Appendix C).
+    Naming a file that is not there is the same refusal in both readers (SDD
+    Appendix C): `load_cached("<path>")` must not answer a typo with a built-in
+    config while `load("<path>")` raises `config file not found`.
     """
     missing = tmp_path / "typo.yaml"
     with pytest.raises(ConfigError, match="config file not found"):
@@ -2499,10 +2487,10 @@ def test_a_checkout_reads_its_own_machine_file_not_the_machines_stale_copy(
 ) -> None:
     """**A checkout is never paired with an installation's stale machine file.**
 
-    Reading `~/.slife/machine.yaml` from a checkout refused the next
-    checkout's keys at startup when an older installation had seeded a section
-    the code had since dropped (`broker:`, for one); the development
-    environment reads the checkout's own `machine.yaml` instead.
+    An older installation's `~/.slife/machine.yaml` can carry a section this
+    build does not read (`broker:`, for one), and reading it from a checkout
+    would refuse the checkout's keys at startup; the development environment
+    reads the checkout's own `machine.yaml` instead.
     """
     checkout = tmp_path / "checkout"
     checkout.mkdir()
@@ -2610,12 +2598,12 @@ a2a_peer_agent:
 def test_a_hand_written_section_refuses_a_key_it_does_not_read(tmp_path) -> None:
     """**A key nobody reads is a switch nobody throws** (SDD §11.1).
 
-    The hand-written sections refused unknown keys in some readers and not
-    others; a misspelt `embeddings.active` silently selected the first provider
-    and changed the index's vector identity with nothing said.  Every section
-    now reads through one loader (`slife.libs.host.section`), whose key list is
-    the same tuple that reads the values — so this is one case per section
-    rather than one implementation per section.
+    Unknown keys in hand-written sections must be refused: a misspelt
+    `embeddings.active` would silently select the first provider and change the
+    index's vector identity with nothing said.  Every section reads through one
+    loader (`slife.libs.host.section`), whose key list is the same tuple that
+    reads the values — so this is one case per section rather than one
+    implementation per section.
     """
     from slife.libs.host.config import ConfigError, load
 
@@ -2658,8 +2646,8 @@ def test_a_hand_written_section_refuses_a_key_it_does_not_read(tmp_path) -> None
 def test_a_command_or_url_that_is_not_a_string_is_refused_not_coerced() -> None:
     """`str(["npx", "foo"])` is a program name nobody meant.
 
-    A malformed `command:`/`url:` used to be `str()`-coerced into a row that
-    loaded cleanly and failed at spawn in another process.  The canonical
+    A malformed `command:`/`url:` must not be `str()`-coerced into a row that
+    loads cleanly and fails at spawn in another process.  The canonical
     objects' `str` fields refuse a non-string; the hand-written readers do too.
     """
     from slife.libs.host.tool_config import load_cli, load_mcp
@@ -2708,11 +2696,10 @@ def test_a_credential_reference_is_one_rule_across_get_and_set() -> None:
 def test_the_prompt_budget_reserves_the_completion_request() -> None:
     """**A provider counts prompt + requested completion against one window.**
 
-    The 2026-11 live failure: a 772k-token selection was sized against the full
-    1M window, the request then carried a 384k `max_tokens`, and DeepSeek
-    answered 400 (`1,182,471 > 1,048,576`).  The prompt budget is the window
-    minus that reservation, and it is the number every context budget and
-    percentage is measured against.
+    A 772k-token selection sized against the full 1M window carries a 384k
+    `max_tokens`, and DeepSeek answers 400 (`1,182,471 > 1,048,576`).  The
+    prompt budget is the window minus that reservation, and it is the number
+    every context budget and percentage is measured against.
     """
     assert (
         ModelSettings(

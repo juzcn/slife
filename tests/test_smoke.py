@@ -1,6 +1,6 @@
 """The console entry point.
 
-`main()` now starts a Textual app, so it cannot simply be called and inspected —
+`main()` starts a Textual app, so it cannot simply be called and inspected —
 the app would take over the terminal.  What is worth testing is the part that
 runs *before* the app: argument handling and config failure.  Both must produce
 an exit code and a message rather than a traceback, because at that point
@@ -60,7 +60,7 @@ def a_home(path: Path) -> None:
 
 
 def test_version_is_exposed() -> None:
-    assert slife.__version__ == "0.9.1"
+    assert slife.__version__ == "0.1.0"
 
 
 def test_package_import_does_not_pull_in_textual() -> None:
@@ -212,7 +212,7 @@ def test_version_prints_the_version(capsys) -> None:
     with pytest.raises(SystemExit) as exit_info:
         main(["--version"])
     assert exit_info.value.code == 0
-    assert "slife 0.9.1" in capsys.readouterr().out
+    assert "slife 0.1.0" in capsys.readouterr().out
 
 
 #: A config the loader accepts whose `default:` names a provider that is not
@@ -369,8 +369,8 @@ def test_a_flag_for_another_command_is_a_usage_error() -> None:
     with pytest.raises(SystemExit) as exit_info:
         _parse_args(["status", "--force"])
     assert exit_info.value.code == 2
-    # `--model` stopped being resolved for the recovery commands when the
-    # resolution moved after their dispatch; ignoring it silently would let an
+    # `--model` must not be accepted for the recovery commands when the
+    # resolution runs after their dispatch; ignoring it silently would let an
     # operator read a successful `status` as "the model reference was accepted".
     with pytest.raises(SystemExit) as exit_info:
         _parse_args(["status", "--model", "nosuch/model"])
@@ -393,7 +393,7 @@ def test_the_run_only_flags_are_refused_on_other_commands() -> None:
 
     Carried by another command they would do nothing, and a flag that does
     nothing reads as an instruction the command carried out — `slife probe
-    --url X` silently ignoring X is the case that was live.
+    --url X` silently ignoring X would be an instruction read as carried out.
     """
     for command in ("status", "down", "logs", "probe"):
         for flag in (
@@ -587,10 +587,9 @@ def test_logs_names_a_log_it_cannot_read(
 ) -> None:
     """**A log that cannot be read is not a log that does not exist.**
 
-    The listing used to answer `0` for any stat failure, which printed "no log
-    yet" over a file the command had just failed to look at — the deformation
-    SDD Appendix C names, in the one command whose whole job is saying what is
-    on disk.
+    Answering `0` for any stat failure would print "no log yet" over a file the
+    command had just failed to look at — the deformation SDD Appendix C names,
+    in the one command whose whole job is saying what is on disk.
     """
     from pathlib import Path
 
@@ -617,8 +616,8 @@ def test_logs_names_a_log_it_cannot_read(
 def test_logs_all_and_one_name_a_log_they_cannot_open(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The read branches do not ask `Path.exists`, which answers False for a
-    file the process may not stat — so they would have called it absent.
+    """The read branches do not ask `Path.exists`: that answers False for a file
+    the process may not stat, which would call it absent.
 
     A read is the first act in both: a missing file is still "no log yet", and
     a file that is there and refuses is named as itself.
@@ -809,9 +808,8 @@ def test_the_mesh_url_is_the_key_the_address_is_filed_under() -> None:
     `name` of that same row (the identity `open_server(name=…)` checks).  The
     section a person writes (`a2a_peer_agent:`) is a third word and is not a key in
     that table.  Looking up the identity in the key table is a `ConfigError`
-    before the TUI starts, which is what this caught: every test of the window
-    passed an address in by hand, so nothing exercised the line that reads one
-    out of the file.
+    before the TUI starts; the tests of the window pass addresses by hand, so
+    nothing else exercises the line that reads one out of the file.
     """
     config = default_config()
     object.__setattr__(config, "peer_agent", A2ASettings(configured=True))
@@ -943,10 +941,10 @@ def test_a_subcommand_is_recognised_wherever_it_is_written() -> None:
     """`slife status` is a command; `slife --agent jack` is the TUI.
 
     The command is an ordinary positional, so the flags and the command can be
-    written in either order.  It used to be taken only from the first position,
-    which made `slife --data-dir D status` a usage error — and `--data-dir`
-    matters most on `status` and `down`, which are what you run when the data
-    directory is not the default one.
+    written in either order.  Taking it only from the first position would make
+    `slife --data-dir D status` a usage error — and `--data-dir` matters most on
+    `status` and `down`, which are what you run when the data directory is not
+    the default one.
     """
     assert _parse_args(["status"]).command == "status"
     assert _parse_args(["down"]).command == "down"
@@ -1177,8 +1175,8 @@ def test_an_abbreviated_flag_is_a_usage_error() -> None:
 def test_an_unknown_command_is_a_usage_error() -> None:
     """Rather than a word silently treated as a flag, or as the TUI.
 
-    Argparse owns the choice, so it names the commands that do exist — which is
-    the whole reason the subcommand is not picked out by hand any more.
+    Argparse owns the choice, so it names the commands that do exist rather than
+    picking the subcommand out by hand.
     """
     with pytest.raises(SystemExit):
         _parse_args(["frobnicate"])
@@ -1190,11 +1188,9 @@ def test_an_unknown_command_is_a_usage_error() -> None:
 def test_the_window_starts_on_the_configs_model() -> None:
     """The reference the TUI sends, and the model entry everything else comes from.
 
-    Both come out of one model, and the model is what was missing: `SlifeApp`
-    has taken a `context_window` since it was written and `main` never passed
-    one, so the status bar rendered `↑ 25,000` and no percentage — while every
-    widget test passed a window itself and so proved nothing about the wiring.
-    This is the assertion that would have caught it.
+    Both come out of one model: `SlifeApp` takes a `context_window` and `main`
+    must pass one, or the status bar renders `↑ 25,000` with no percentage — a
+    widget test that passes a window itself proves nothing about the wiring.
     """
     config = default_config()
     reference, model = tui_model(config)
@@ -1243,8 +1239,8 @@ embeddings:
 def test_a_model_with_no_window_is_refused_before_the_window_opens(tmp_path) -> None:
     """**The bar's percentage needs a declared window, not a guess.**
 
-    A model that named no window used to answer zero, and the bar rendered its
-    token count without a percentage.  The window is now a required field, so
+    A model that named no window would answer zero, and the bar would render
+    its token count without a percentage.  The window is a required field, so
     the file is refused at load — before the TUI is built — rather than a bar
     quietly missing its percentage for good.
     """

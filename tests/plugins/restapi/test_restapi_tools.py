@@ -206,13 +206,14 @@ async def test_setting_an_api_again_replaces_the_whole_entry(isolated_runtime) -
 async def test_a_key_nothing_resolves_says_so_at_the_moment_it_is_written(
     isolated_runtime,
 ) -> None:
-    """**One field now, or a 401 from somebody else's server one turn later.**
+    """**One field now, or a 401 from somebody else's server one run later.**
 
     An unresolved `${VAR}` is not an error — the config keeps the reference and
     the failure surfaces where the value is used — but for an API key the place
     it surfaces names nothing, so the answer carries the reference here instead.
     It is the *name* that a caller acts on (`credstore set` takes it), and the
-    old sentence wrapped that name in advice the tool's schema says once.
+    answer carries that name alone, without advice the tool's schema already
+    says once.
     """
     async with Client(family(isolated_runtime)) as client:
         answer = await ask(
@@ -558,23 +559,20 @@ async def test_removing_and_switching_behave_as_they_do_next_door(
 async def test_both_entry_tools_describe_a_live_api_the_same_way(
     isolated_runtime,
 ) -> None:
-    """**One state, one sentence, this family's words** — and it was two.
+    """**One state, one sentence, this family's words.**
 
     `rest_api_set` and `rest_api_set_enabled` reach a live API by different
     routes, and a model that got two accounts of the same connection would be
-    reading two vocabularies for one mechanism — which is the failure
-    `slife.libs.plugin.family.FamilyWords` exists to make impossible, and which had
-    happened anyway: the `set` answer was written out by hand with `connected`,
-    `tool(s)` and `` `set_enabled` `` hardcoded into it, so this family
-    described an API as *connected* with two *tools* and pointed at a tool that
-    does not exist (`mcp_set_enabled` is the MCP family's).  The `set_enabled`
-    answer went through `FamilyWords` and was right, which is exactly why every
-    test that touched only *it* passed.
+    reading two vocabularies for one mechanism — the failure
+    `slife.libs.plugin.family.FamilyWords` exists to make impossible.  The two
+    answers must be built once (`entry_report`), so they are the *same* dict
+    where it matters and carry this family's word for a row; a hand-written
+    `set` answer with `connected`, `tool(s)` and `` `set_enabled` `` hardcoded
+    would describe an API in another family's vocabulary and point at a tool
+    that does not exist (`mcp_set_enabled` is the MCP family's).
 
-    Both are asked here in one test, because the defect was their disagreement:
-    an assertion about either one alone cannot see it.  The two answers are now
-    built once (`entry_report`), so what this pins is that they are the *same*
-    dict where it matters and carry this family's word for a row.
+    Both are asked here in one test, because an assertion about either one alone
+    cannot see their disagreement.
     """
     async with Client(family(isolated_runtime)) as client:
         written = await ask(
@@ -598,11 +596,11 @@ async def test_get_hides_a_literal_env_value_and_set_keeps_it(
 ) -> None:
     """**`env` is the same credential in another field.**
 
-    The proxy child is handed it, and `rest_api_get` used to return the literal
-    verbatim while the MCP family hid the identical field — the secret reached
-    the model's context, the turn record and every provider request.  Hiding it
-    needs the set-side half too: the empty value `get` hands back must keep the
-    file's literal, or `set(get())` deletes it.
+    The proxy child is handed it, and `rest_api_get` must not return the literal
+    verbatim while the MCP family hides the identical field — otherwise the
+    secret reaches the model's context, the message log and every provider
+    request.  Hiding it needs the set-side half too: the empty value `get` hands
+    back must keep the file's literal, or `set(get())` deletes it.
     """
     literal = CONFIG.replace(
         "    description: A registry.\n",

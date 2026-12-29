@@ -5,7 +5,7 @@ These tests pin the two halves that make a trace work: the context a call sets
 from its own `agent`/`subagent` arguments, and the filter that puts it on the
 record the formatter writes.  The middleware is the seam worth testing end to
 end, because a signature that stops passing `agent` is exactly the silent
-regression this replaces.
+regression this guards against.
 """
 
 from __future__ import annotations

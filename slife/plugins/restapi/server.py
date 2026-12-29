@@ -189,17 +189,15 @@ def _unresolved(api_key: str) -> str:
     difference between that and knowing now, and the model that reads it knows
     what to do: the value is a reference, so it needs storing.
 
-    **A *name*, and never the sentence that used to carry it.**  What a caller
-    acts on is which reference did not resolve, and the answer's `unresolved`
-    field is exactly that string.  The old sentence spelled the fix out —
-    `credstore set <name>` — which put the remedy in prose in a payload that is
-    otherwise fields.
+    **A *name*, and never a sentence.**  What a caller acts on is which
+    reference did not resolve, and the answer's `unresolved` field is exactly
+    that string; a remedy written out in prose (`credstore set <name>`) would
+    put a command in a payload that is otherwise fields.
 
     **And "is this still a reference" is not answered here.**
     `slife.libs.host.config.unresolved_reference` is where that question is
-    answered, and its docstring names the four places that used to answer it
-    separately and the leak that came of it.  A literal in the file is not a
-    reference, so there is nothing to report: the value is used as it stands.
+    answered.  A literal in the file is not a reference, so there is nothing to
+    report: the value is used as it stands.
     """
     if not api_key:
         return ""

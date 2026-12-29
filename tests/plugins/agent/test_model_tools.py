@@ -379,7 +379,7 @@ async def test_a_model_server_that_does_not_start_is_reported_not_raised(
 async def test_get_shows_the_whole_entry_and_never_the_secret(
     isolated_runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The read the full-set design was missing.
+    """**The full entry a caller can hand back.**
 
     Every writable field is there, so `model_set` can take the same object
     back; the key is the `${VAR}` reference a caller restates, never what it
@@ -462,8 +462,7 @@ async def test_get_then_set_is_a_no_op(isolated_runtime) -> None:
 async def test_set_preserves_the_fields_it_was_not_asked_to_change(
     isolated_runtime,
 ) -> None:
-    """**The regression the old `model_set` had**: a partial call dropped the
-    fields it did not name.
+    """**A partial `model_set` call must not drop the fields it does not name.**
 
     A full set from `model_get` changes one field and carries the rest, so the
     sampling, the modality list and the wire quirks survive.
@@ -619,9 +618,10 @@ async def test_the_default_written_as_a_bare_provider_cannot_be_removed(
 ) -> None:
     """`default: local` names local's first model; the guard must resolve it.
 
-    `_active_default` returned the raw scalar, so it compared `local` with
-    `local/big`, never matched, and removing the model the system actually ran
-    on was allowed — silently switching the system to the next one.
+    `_active_default` must resolve the scalar, not return it raw: comparing
+    `local` with `local/big` never matches, and removing the model the system
+    actually runs on would be allowed — silently switching the system to the
+    next one.
     """
     bare = CONFIG.replace("  default: local/big", "  default: local")
 
@@ -732,10 +732,10 @@ async def answering_server(
     text: str = CONFIG,
     cabinet_client: Client | None = None,
 ):
-    """`server_for`'s server, plus the two peers a turn needs to run.
+    """`server_for`'s server, plus the two peers a run needs.
 
     The real context and hub servers over the in-memory transport, exactly as
-    `test_server.py` builds them for its own turns, and a model that is a script
+    `test_server.py` builds them for its own runs, and a model that is a script
     rather than an endpoint.  A switch is about conversations that are *running*,
     so the test needs a conversation that can: asserting on the file after a
     switch is not the same claim, and it is the one the whole tool exists for.
@@ -783,10 +783,10 @@ async def answering_server(
 async def send(
     server: Any, prompt: str, *, home: Path | None = None, **arguments
 ) -> Any:
-    """One turn, on a client of its own — the same shape `test_server.py` uses.
+    """One run, on a client of its own — the same shape `test_server.py` uses.
 
     A fresh client each time, deliberately: the conversation lives in the
-    *server*, and a second caller while a turn is running is a second connection
+    *server*, and a second caller while a run is running is a second connection
     rather than a second call on the first one's session.
     """
     async with Client(server) as client:
@@ -798,7 +798,7 @@ async def send(
 
 
 def calling(name: str, arguments: dict, *, delay: float = 0.0) -> ScriptedTurn:
-    """A scripted turn where the model calls one tool — here, a iteration boundary."""
+    """A scripted run where the model calls one tool — here, an iteration boundary."""
     return ScriptedTurn(
         result=StreamChatResult(
             text="checking",
@@ -831,7 +831,7 @@ async def test_switching_moves_the_conversations_already_running(
     a window switching away from a model that has stopped answering would go on
     being answered, or not answered, by the one it was trying to leave.  The
     conversation keeps its key and its history; what moves is the model it
-    reaches, from its next turn.
+    reaches, from its next run.
     """
     async with answering_server(isolated_runtime) as server, Client(server) as client:
         first = await client.call_tool(
@@ -896,7 +896,7 @@ async def test_the_five_tools_are_marked_for_the_model(isolated_runtime) -> None
     )
 
 
-# --- a switch during a turn ---------------------------------------------------
+# --- a switch during a run ---------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -906,15 +906,15 @@ async def test_a_run_names_the_model_that_answered_it_not_the_one_it_moved_to(
     """**A switch lands under a run that is already in flight, and the answer is
     still the old model's.**
 
-    `model_switch` is used *from inside a turn* — it is the way out of a model
+    `model_switch` is used *from inside a run* — it is the way out of a model
     that has stopped answering — and it takes no lock on the conversation, so the
     loop's reference moves while that run is still in flight.  The reply must
     name what answered (`Outcome.model`, taken where `loop_for` resolves the
-    backend), or it disagrees with the turn's own record and with itself: the
+    backend), or it disagrees with the run's own record and with itself: the
     caller is told the model that never saw its message.
 
     Both callers are asserted, because there are two and they are answered at
-    different moments.  The turn's own caller reads its reply after the switch;
+    different moments.  The run's own caller reads its reply after the switch;
     a caller whose message was **folded in** is parked on the lock and answered
     even later, so reading the loop's reference there is the same mistake one
     step further out.
@@ -926,9 +926,9 @@ async def test_a_run_names_the_model_that_answered_it_not_the_one_it_moved_to(
             chunks=[Chunk(text="the answer")],
             delay=0.5,
         ),
-        # Scripted so that a second turn *can* run: a fold that did not happen
+        # Scripted so that a second run *can* start: a fold that did not happen
         # fails on the `injected` assertion below rather than on the backend
-        # running out of turns.
+        # running out of runs.
         text_turn("two"),
     )
 
@@ -953,7 +953,7 @@ async def test_a_run_names_the_model_that_answered_it_not_the_one_it_moved_to(
 
 
 #: `big` reads pictures and holds 100k; `small` reads text only.  A switch from
-#: one to the other is the case a running turn must not feel.
+#: one to the other is the case a run in flight must not feel.
 VISION_CONFIG = """providers:
   default: local/big
   local:
@@ -1029,9 +1029,10 @@ async def test_a_switch_before_the_run_opens_does_not_move_its_backend(
     """**The run's backend and its record come from one snapshot.**
 
     `_drive_run` takes the model facts, then awaits (the attachment resolve)
-    before `loop_for` opens the backend.  A switch landing in that gap used to
+    before `loop_for` opens the backend.  A switch landing in that gap would
     give the run the new backend while its record, compaction window and image
-    gate kept the old model — the run ran on a model its own row did not name.
+    gate kept the old model — the run would run on a model its own row did not
+    name.
     """
     import threading
 
@@ -1112,7 +1113,7 @@ async def test_a_switch_moves_only_the_conversations_of_the_callers_home(
     just written into the *caller's* config file — so a switch that moved every
     loop in the process would point another home's conversation at a model that
     home cannot name, and its store would record a foreign model from the next
-    turn on.
+    run on.
     """
     mine, theirs = isolated_runtime, isolated_runtime.parent / "theirs"
     write_config(mine, CONFIG)
@@ -1172,9 +1173,9 @@ async def test_a_reference_is_the_same_reference_however_it_is_spaced(
 ) -> None:
     """Every model tool reads the reference `_model_ref` reads.
 
-    `local / small` used to normalize in `model_set` and fail in `model_switch`
-    (the parts were not stripped), so one spelling was two behaviors.  The
-    switch now splits and strips the same way, and writes the canonical ref.
+    `local / small` normalizes in `model_set`; `model_switch` must split and
+    strip the same way, or one spelling becomes two behaviors.  It writes the
+    canonical ref.
     """
     async with Client(server_for(isolated_runtime)) as client:
         answer = await ask(client, "model_switch", ref="local / small")

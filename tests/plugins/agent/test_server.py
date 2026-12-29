@@ -127,7 +127,7 @@ pytestmark = pytest.mark.unit
 
 
 def tool_then_answer() -> FakeBackend:
-    """One scripted turn that calls a tool, then one that answers."""
+    """One scripted run that calls a tool, then one that answers."""
     return FakeBackend(
         asks_for_a_tool(),
         ScriptedTurn(
@@ -146,9 +146,9 @@ def asks_for_a_tool(
     delay: float = 0.0,  # timeouts: the value this test is built around, not a budget
     usage: Usage | None = None,
 ) -> ScriptedTurn:  # timeouts: the value this test is built around, not a budget
-    """The iteration that calls a tool — and so gives the turn a second boundary.
+    """The iteration that calls a tool — and so gives the run a second boundary.
 
-    A turn that answers in one iteration has no boundary after its first, which is
+    A run that answers in one iteration has no boundary after its first, which is
     why the cut-in needs this shape to be exercised at all.  The delay is what
     keeps the arrival *inside* the first iteration instead of racing the second: a
     test that submits while the stream is still coming is testing the boundary
@@ -189,9 +189,9 @@ async def context():
 
 @pytest_asyncio.fixture(loop_scope="function")
 async def cabinet():
-    """An in-memory cabinet, for the turns whose images are recorded.
+    """An in-memory cabinet, for the runs whose images are recorded.
 
-    A turn with an image in it now keeps that image here (`record`), so a test
+    A run with an image in it keeps that image here (`record`), so a test
     that runs one needs the peer to answer.  Real and in-memory rather than a
     stub, for the hub fixture's reason: what the agent server makes is a call,
     and a stand-in answering a different shape would prove nothing about it.
@@ -381,7 +381,7 @@ async def reset(server: FastMCP, *, agent: str = DEFAULT_AGENT, subagent: str = 
 async def attach(
     server: FastMCP, sources: list[str], *, agent: str = DEFAULT_AGENT
 ) -> dict[str, Any]:
-    """Call `attach_image` the way the turn does, and answer its JSON.
+    """Call `attach_image` the way the run does, and answer its JSON.
 
     The caller's identity rides in `_meta`, exactly as it does when the loop
     makes the call on the model's behalf — and `.data`, because the shape is the
@@ -419,10 +419,10 @@ async def write_plan(
 async def wait_for_streams(backend: FakeBackend, wanted: int = 1) -> None:
     """Block until the backend has been asked for that many model streams.
 
-    **Generous, and asserted rather than bounded-and-ignored.**  A turn reaches
+    **Generous, and asserted rather than bounded-and-ignored.**  A run reaches
     the model only after the context has been restored and rebuilt, so a budget
-    that was ample when the first thing a turn did was call the model is no
-    longer: a loop that merely gave up would cancel a turn that had not begun,
+    that was ample when the first thing a run did was call the model is no
+    longer: a loop that merely gave up would cancel a run that had not begun,
     the cancel would be a no-op, and the failure would surface somewhere else
     entirely — `prompts_seen(backend, 1)` against a list with one entry, which
     says nothing about what actually went wrong.
@@ -1211,13 +1211,9 @@ async def test_a_run_returns_the_final_text(context, hub) -> None:
 
     `send` passes no progress handler, so this is also the half of the contract
     that a non-streaming client depends on: `send_message`'s progress reports are
-    a silent no-op without a token, and the answer arrives anyway.  This test and
-    `test_a_turn_works_without_a_progress_handler` used to be two: same server,
-    same call, same assertion, and the second's stated subject — "the server does
-    no extra work" — asserted by nothing, because a `send` without a handler is
-    what both of them already were.  The pair that claim needs is this one and
-    `test_events_arrive_as_progress_notifications`, which sends *with* a handler
-    and reads the events out.
+    a silent no-op without a token, and the answer arrives anyway.  Together
+    with `test_events_arrive_as_progress_notifications`, which sends *with* a
+    handler and reads the events out, this covers both halves of the contract.
     """
     server = build_server(
         default_config(),
@@ -1233,12 +1229,12 @@ async def test_a_run_returns_the_final_text(context, hub) -> None:
 async def test_a_run_leaves_one_line_saying_what_it_cost(
     context, hub, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """**The operator's index into a session.**
+    """**The operator's index into a conversation.**
 
-    Before this line the logs had no run boundaries at all: a model call was
-    logged one process over, a stored run one process over, and a tool only
-    when it failed.  One line per ending — success, failure or cancellation —
-    with the facts a reader needs to find the message rows and the calls.
+    Each ending — success, failure or cancellation — gets one line with the
+    facts a reader needs to find the message rows and the calls, so the logs
+    have run boundaries with a model call, a stored run and a tool call all
+    indexed to the same run.
     """
     server = build_server(
         default_config(),
@@ -1299,11 +1295,10 @@ async def test_every_run_has_its_own_token(
 async def test_a_tool_call_is_logged_when_it_succeeds(
     context, hub, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The successful call used to leave no trace at all.
+    """A successful call leaves a trace too.
 
-    The only tool lines in the 2026-10 corpus were warnings about failures, so
-    "what did this turn actually do" had no answer in any log.  The line names
-    the tool and its duration; the arguments stay out of it.
+    The line names the tool and its duration, so "what did this run actually
+    do" has an answer in the log; the arguments stay out of it.
     """
     server = build_server(
         default_config(),
@@ -1324,8 +1319,8 @@ async def test_a_tool_call_is_logged_when_it_succeeds(
 async def test_a_run_reports_its_shape(context, hub) -> None:
     """What a caller needs to render and to bill — and no history.
 
-    `new_messages` is deliberately absent: it was the caller's half of owning
-    the conversation, and the loop owns it now.
+    `new_messages` is deliberately absent: the loop owns the conversation, so the
+    caller does not get a copy back.
     """
     server = build_server(
         default_config(),
@@ -1359,11 +1354,11 @@ async def test_a_run_says_what_answered(context, hub) -> None:
 
 @pytest.mark.asyncio
 async def test_a_loop_remembers_what_was_said_to_it(context, hub) -> None:
-    """The inversion of the property this server used to be built on.
+    """The loop owns the history, not the caller.
 
     Two messages on one loop, and the second model call sees the first exchange.
-    Under the old stateless design the second call would have seen only its own
-    prompt, because the caller had to send the history back.
+    A stateless server would show the second call only its own prompt, because
+    the caller would have to send the history back.
     """
     backend = FakeBackend(
         ScriptedTurn(result=StreamChatResult(text="first")),
@@ -1391,8 +1386,7 @@ async def test_one_server_serves_two_loops_without_mixing_them(context, hub) -> 
     Asserted concurrently on purpose — sequentially it would pass even if the
     loops were the same one, because the second run would simply run after the
     first.  This is the property that lets one agent server serve every
-    instance, and it is the same claim the stateless version made: what changed
-    is where the history lives, not whether two agents can share a process.
+    instance: two agents share a process without sharing their history.
     """
 
     class EchoBackend:
@@ -1613,13 +1607,12 @@ async def test_an_idle_conversation_simply_starts_again(
 ) -> None:
     """The idle sweep reclaims memory, and the conversation comes back whole.
 
-    It used to be what made an id go stale, which meant every caller needed a
-    path for "your conversation is gone".  A key cannot go stale, so the sweep is
-    invisible — and since the context is *stored* rather than only held, the
-    second call restoring what the first one recorded is what makes "the sweep
-    only reclaims memory" true rather than merely reassuring.  The run that was
-    reaped is in the prompt the next one sends, which is the observable form of
-    that.
+    The sweep does not make an id go stale — a key cannot go stale, so no caller
+    needs a path for "your conversation is gone" — and since the context is
+    *stored* rather than only held, the second call restoring what the first one
+    recorded is what makes "the sweep only reclaims memory" true rather than
+    merely reassuring.  The run that was reaped is in the prompt the next one
+    sends, which is the observable form of that.
     """
     monkeypatch.setattr(_T.timeouts.pacing, "loop_idle", 0.0)
     backend = FakeBackend(
@@ -1635,7 +1628,7 @@ async def test_an_idle_conversation_simply_starts_again(
 
     # Swept in between, so the second call began a conversation rather than
     # continuing one — and what it began with is what the first one recorded:
-    # the reaped turn is in the prompt, which is the whole claim that the sweep
+    # the reaped run is in the prompt, which is the whole claim that the sweep
     # only ever reclaimed memory.
     seen = prompts_seen(backend, 1)
     assert seen[0].startswith("user:one"), seen
@@ -1675,7 +1668,7 @@ async def test_a_message_sent_to_a_busy_loop_waits_and_then_runs(context, hub) -
     )
 
     first = asyncio.create_task(send(server, "one"))
-    # The first turn has begun only once the backend has been asked for a
+    # The first run has begun only once the backend has been asked for a
     # stream; anything earlier and the second message might win the race for
     # the lock and this would assert nothing.
     await wait_for_streams(backend)
@@ -1768,9 +1761,9 @@ async def test_a_message_sent_to_a_busy_loop_is_folded_into_the_running_run(
             delay=0.1  # timeouts: the value this test is built around, not a budget
         ),  # timeouts: the value this test is built around, not a budget
         text_turn("It is 42, and yes to that too."),
-        # Scripted so that a second run *can* run: if the message were not
+        # Scripted so that a second run *can* start: if the message were not
         # folded in, this test would fail on the assertion below rather than on
-        # the backend running out of turns.
+        # the backend running out of runs.
         text_turn("second answer"),
     )
     hub_client, server = wired(backend, context)
@@ -1787,12 +1780,12 @@ async def test_a_message_sent_to_a_busy_loop_is_folded_into_the_running_run(
     assert one.data["injected"] is False
     assert two.data["text"] == one.data["text"]
     assert two.data["injected"] is True
-    # **The same key set, `refused` included.**  The folded-in reply used to be
-    # built by a second copy of the dict that had drifted and had no `refused`,
-    # so a caller that read `reply["refused"]` got a `KeyError` on exactly this
-    # path — the one path a caller cannot recognise by anything else in the
-    # answer.  A caller must not have to know which path answered it to read a
-    # field of the reply.
+    # **The same key set, `refused` included.**  A folded-in reply built by a
+    # second copy of the dict would drift and lose `refused`, so a caller that
+    # read `reply["refused"]` would get a `KeyError` on exactly this path — the
+    # one path a caller cannot recognise by anything else in the answer.  A
+    # caller must not have to know which path answered it to read a field of
+    # the reply.
     assert one.data.keys() == two.data.keys()
     assert two.data["refused"] == []
 
@@ -1977,13 +1970,13 @@ async def test_a_cancelled_run_still_delivered_the_cut_in_it_folded(context) -> 
         second = asyncio.create_task(send(server, "two"))
         await asyncio.sleep(0.05)
         # The second stream is the one after the fold: the cut-in pair is in
-        # the turn when the interruption lands.
+        # the run when the interruption lands.
         await wait_for_streams(backend, 2)
         first.cancel()
         with pytest.raises(asyncio.CancelledError):
             await first
         answer = await second
-        # And the conversation the next turn runs on holds it exactly once.
+        # And the conversation the next run draws on holds it exactly once.
         await send(server, "three")
 
     assert answer.data["injected"] is True
@@ -2471,8 +2464,17 @@ async def test_a_cancelled_run_records_the_calls_that_completed(
         interrupted.cancel()
         with pytest.raises(asyncio.CancelledError):
             await interrupted
-        # The row is written by a detached task; give it a moment to land.
-        await asyncio.sleep(0.5)
+        # The row and the line are written by the cancelled run's ending;
+        # wait for the line rather than racing it with a fixed sleep.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 15.0  # timeouts: a test's patience for the written ending
+        while loop.time() < deadline:
+            if any(
+                record_.getMessage().startswith("run_done ")
+                for record_ in caplog.records
+            ):
+                break
+            await asyncio.sleep(0.02)
 
     record = MessageStore(agent_dir(DEFAULT_AGENT) / "messages.db").messages(limit=100)[
         0
@@ -2501,12 +2503,12 @@ async def test_a_run_whose_model_call_failed_is_still_recorded(
 ) -> None:
     """A failure is a way a run ends, not a reason to lose it.
 
-    The cancel path is the case the rule was written for, and it is not the
-    only one: a provider that answers a 500 has already had the input pair
-    written into the conversation, so the next run sends it and the transcript
-    shows it — which makes a missing row the same "conversation the database
-    has never heard of" the rule exists to prevent.  Recording is therefore
-    keyed on the run having happened, not on how it ended.
+    The cancel path is one case of the rule, and not the only one: a provider
+    that answers a 500 has already had the input pair written into the
+    conversation, so the next run sends it and the transcript shows it — which
+    makes a missing row the same "conversation the database has never heard of"
+    the rule exists to prevent.  Recording is therefore keyed on the run having
+    happened, not on how it ended.
 
     And the rows end the way the conversation does: with the harness's
     `_check_new_answer` pair carrying the `[RUN-FAILED:…]` note, because a run
@@ -2688,9 +2690,9 @@ async def test_a_run_the_hub_could_not_open_is_still_recorded(
 
     The tool list is asked for before the model's first call, and a plugin that
     has stopped answering fails that ask.  The harness writes the input pair,
-    so a failure after that point used to leave the caller's words in neither
-    the conversation nor the log, and a restart found them gone — the one
-    ending that made "a run that happened is recorded" (SDD §5.6) a rule with a
+    so a failure after that point would leave the caller's words in neither
+    the conversation nor the log, and a restart would find them gone — the one
+    ending that makes "a run that happened is recorded" (SDD §5.6) a rule with a
     hole in it.  A message that arrived is a run however it ended (Appendix A
     rule 10).
     """
@@ -2866,7 +2868,7 @@ def test_two_identical_prompts_are_two_places_in_the_queue() -> None:
 
     `deque.remove` compares by equality, so a `Pending` that compared by its
     fields would make two callers who sent the same text a single entry: the
-    turn that starts takes its own message out, and the removal on the way out
+    run that starts takes its own message out, and the removal on the way out
     — a no-op for the entry it already took — then silently takes the place of
     the caller still waiting behind it.  The queue would count fewer waiters
     than it has, and `MAX_QUEUED`, whose whole job is to bound that wait, would
@@ -2876,7 +2878,7 @@ def test_two_identical_prompts_are_two_places_in_the_queue() -> None:
     second = Pending(prompt="same", images=[], channel="tui")
     queue: deque[Pending] = deque([first, second])
 
-    # What `send_message` does: once when the turn starts, once on the way out.
+    # What `send_message` does: once when the run starts, once on the way out.
     with contextlib.suppress(ValueError):
         queue.remove(first)
     with contextlib.suppress(ValueError):
@@ -2888,8 +2890,9 @@ def test_two_identical_prompts_are_two_places_in_the_queue() -> None:
 def test_a_folded_reply_with_no_answer_has_the_same_key_set() -> None:
     """`_reply` promises one key set; the injected no-answer case must obey it.
 
-    The empty case was a second dict literal, so a key added to `_reply` left a
-    hole in the one reply a caller reads after a cancelled absorbing turn.
+    The empty case must use `_reply`'s key set, so a key added to `_reply`
+    cannot leave a hole in the one reply a caller reads after a cancelled
+    absorbing run.
     """
     from slife.libs.agent.loop import RunResult
     from slife.plugins.agent import core as core_module
@@ -2919,7 +2922,7 @@ async def test_a_second_session_opens_clients_that_work(tmp_path, monkeypatch) -
     FastMCP runs the lifespan once per client session over the in-memory
     transport — `lifespan`'s own comment says so, and `send` reconnects on
     every call — so a client left in `db_conn`/`hub_conn` after being closed is
-    one the next session is handed already shut, and every turn of that session
+    one the next session is handed already shut, and every run of that session
     fails at its first hop.  No other test here notices, because every other
     one injects its clients rather than letting the server own them.
     """
@@ -3237,9 +3240,9 @@ async def test_images_are_refused_by_a_model_that_cannot_read_them(
     the *default* model is a vision model, so this has to be built explicitly —
     which is the point: the check reads the config rather than assuming.
 
-    **The refusal is a tool result and not an exception.**  The turn simply runs,
+    **The refusal is a tool result and not an exception.**  The run simply proceeds,
     the tool answers with why, and the model reads that — so it can tell the
-    person instead of the turn failing with a message only a programmer sees.  A
+    person instead of the run failing with a message only a programmer sees.  A
     tool result also needs no assistant line written for it: the history stays
     well formed without the harness speaking for the model.
     """
@@ -3320,8 +3323,8 @@ class RefusesImages(FakeBackend):
     """A provider that answers a request carrying an image with a 400.
 
     **Nothing is scripted for that call and none is consumed**, because the
-    request itself is the failure: it is not one turn's bad luck but the request
-    every later turn would send, which is what the repair is about.
+    request itself is the failure: it is not one run's bad luck but the request
+    every later run would send, which is what the repair is about.
     """
 
     def stream(self, messages, tools) -> Stream:
@@ -3333,11 +3336,11 @@ class RefusesImages(FakeBackend):
 
 @pytest.mark.asyncio
 async def test_a_refused_image_does_not_end_the_conversation(context, hub) -> None:
-    """The repair: the pixels go, the words stay, and the next turn runs.
+    """The repair: the pixels go, the words stay, and the next run proceeds.
 
-    What is wrong without it is not the failed turn — that is recorded, and the
-    person's own message stays in the conversation — but every turn *after* it:
-    the failed turn's messages stay in the conversation and in the record, so a
+    What is wrong without it is not the failed run — that is recorded, and the
+    person's own message stays in the conversation — but every run *after* it:
+    the failed run's messages stay in the conversation and in the record, so a
     picture the provider refused is refused again by every request that
     follows.  The loop lives in the server process and outlives the
     terminal, so there is no restart that gets back to a usable conversation:
@@ -3538,7 +3541,7 @@ async def test_a_kept_image_is_a_cabinet_reference_in_the_row(
 ) -> None:
     """The row names the cabinet copy; the next run's context names it too.
 
-    The image is a cabinet document now, so the row is text plus an address
+    The image is a cabinet document, so the row is text plus an address
     rather than a note saying the picture is gone.  Recording does not rewrite
     the live list — the model is still reasoning about the pixels in this run —
     and the next run's selection rebuilds the conversation from the rows, so
@@ -4032,7 +4035,7 @@ async def test_a_failure_with_no_image_anywhere_is_raised_as_it_was(
     """The repair stays quiet when there is nothing to repair.
 
     One handler catches every failure, so this is the branch that keeps an
-    ordinary one ordinary: a sentence about pictures on a turn that never had one
+    ordinary one ordinary: a sentence about pictures on a run that never had one
     is the system explaining a thing that did not happen.
     """
 
@@ -4331,10 +4334,10 @@ async def test_held_deltas_are_flushed_while_the_provider_is_quiet(
 async def test_a_rebuild_hop_that_fails_is_not_asked_again(context, hub) -> None:
     """**The run's automatic selection is one attempt, not one per boundary.**
 
-    The flag used to be set by the tool's body, on the far side of the hub hop.
-    A hop that fails never reaches the body, so the next boundary asked again
-    and wrote an error pair per iteration.  This run makes two model calls; the
-    stub counts the attempts and must see one.
+    The flag must be set before the hub hop, not by the tool's body on the far
+    side: a hop that fails never reaches the body, so the next boundary would
+    ask again and write an error pair per iteration.  This run makes two model
+    calls; the stub counts the attempts and must see one.
     """
     reached: list[str] = []
 
@@ -4530,8 +4533,8 @@ async def test_a_broken_observer_does_not_lose_the_message(
     result = await send(server, "one")
 
     assert result.data["text"] == "the answer"
-    # The message survived with it: it reached the model, which is the half the
-    # old raise destroyed.
+    # The message survived with it: it reached the model, which is the half a
+    # raise from the emission would have destroyed.
     assert prompts_seen(backend) == ["user:one"]
 
 
@@ -4543,10 +4546,10 @@ async def test_an_approval_request_that_cannot_be_written_refuses_the_call(
 
     The request is announced to whoever is watching before the run waits for
     the answer, and a broken stream throws from that announcement.  Swallowing
-    the throw protected the run but left it parked on a future no client saw:
-    the approval had no deadline, so that run never ended.  The emission's
-    answer is read now — a request that could not be written, or one not
-    answered within `deliver.approval`, refuses the call and the run goes on.
+    the throw would protect the run but leave it parked on a future no client
+    saw: the approval has no deadline, so that run never ends.  The emission's
+    answer is read — a request that could not be written, or one not answered
+    within `deliver.approval`, refuses the call and the run goes on.
     """
     from slife.plugins.agent import core as core_module
 
@@ -4579,17 +4582,17 @@ async def test_an_approval_request_that_cannot_be_written_refuses_the_call(
         default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
-    # **Bounded, because the way this fails is a turn that never ends.**  The
-    # turn is watched, so it asks; the stream is broken, so nobody can answer.
+    # **Bounded, because the way this fails is a run that never ends.**  The
+    # run is watched, so it asks; the stream is broken, so nobody can answer.
     turn = await asyncio.wait_for(
         send(server, "one", watched=True),
         timeout=_T.timeouts.deliver.approval,  # timeouts: the defect was having no bound
     )
     assert turn.data["text"] == "done"
 
-    # The model was told the call was refused, so the turn is a model's answer
-    # and not a hang; and nothing is left waiting for an answer that would now
-    # be late.
+    # The model was told the call was refused, so the run is a model's answer
+    # and not a hang; and nothing is left waiting for an answer that would be
+    # late by now.
     assert any(DENIED in line for line in prompts_seen(backend, 1)), (
         "the unemitted approval did not refuse the call"
     )
@@ -4612,7 +4615,7 @@ async def test_an_approval_answer_names_the_request_not_the_reused_call_id(
     """**A call id is not unique over time, so it is not the answer's key.**
 
     The provider's ids restart with every response; an answer that names `c1`
-    may belong to a call from a turn that has ended, and it must not decide a
+    may belong to a call from a run that has ended, and it must not decide a
     later question.  The request carries its own token, the window sends it
     back, and the id alone answers nothing (SDD §10.3).
     """
@@ -4643,7 +4646,7 @@ async def test_an_approval_answer_names_the_request_not_the_reused_call_id(
             asked.set()
 
     # **The bounds are the design's, not a budget.**  What this test is about is
-    # the token, not speed: the turn reaches the request through the hub's own
+    # the token, not speed: the run reaches the request through the hub's own
     # round trips, and `deliver.approval` is the only duration the handshake
     # promises — a shorter number is a fast runner's luck.  A real hang still
     # ends the job at faulthandler's bound (`pyproject.toml`) with every stack.
@@ -5054,7 +5057,7 @@ async def over_http(server: FastMCP) -> AsyncGenerator[str]:
     A real socket rather than the in-memory transport, because both of the
     properties asserted below are properties of the wire: that progress
     notifications survive HTTP framing, and that closing a response stream
-    cancels the turn behind it.  Neither can be shown in-process.
+    cancels the run behind it.  Neither can be shown in-process.
     """
     app = server.http_app(path="/mcp", json_response=False, stateless_http=True)
 
@@ -5518,10 +5521,10 @@ async def test_removing_a_subagent_mid_run_stops_the_run_and_removes_it(
 async def test_a_subagents_messages_are_recorded_in_its_own_store(context, hub) -> None:
     """What a subagent owns, it owns: its conversation is written, and to itself.
 
-    This is the reversal `Loop.records` was — a subagent's messages used to be
-    deliberately unwritten — and what it means now is one file per subagent,
-    inside the subagent's own directory, which is what `subagent_remove` deletes.
-    One row per message: the input pair, the selection pair, the answer pair.
+    A subagent's messages are written to one file per subagent, inside the
+    subagent's own directory, which is what `subagent_remove` deletes — never to
+    the maker's conversation.  One row per message: the input pair, the
+    selection pair, the answer pair.
     """
     server = build_server(
         default_config(),
@@ -5547,13 +5550,14 @@ async def test_a_message_to_a_removed_subagent_is_refused_and_recreates_nothing(
 ) -> None:
     """**The record is the membership, and a message does not make one.**
 
-    `subagent_remove` deletes the directory.  Before this refusal, a message
-    addressed to the stale name started a conversation, and its save recreated
-    `subagents/<name>/messages.db` — with no `subagent.yaml`, which is the state
-    `subagent_create` refuses as "already a directory that is not a subagent" and
-    `subagent_remove` refuses as not one of yours: the name was blocked for both
-    until somebody cleaned the filesystem by hand.  The read path already
-    refuses to create the directory (`read_store_for`); this is the write half.
+    `subagent_remove` deletes the directory.  Without this refusal, a message
+    addressed to the stale name would start a conversation, and its save would
+    recreate `subagents/<name>/messages.db` — with no `subagent.yaml`, which is
+    the state `subagent_create` refuses as "already a directory that is not a
+    subagent" and `subagent_remove` refuses as not one of yours: the name would
+    be blocked for both until somebody cleaned the filesystem by hand.  The
+    read path already refuses to create the directory (`read_store_for`); this
+    is the write half.
     """
     server = build_server(
         default_config(), context_client=context, hub_client=hub, backend=FakeBackend()
@@ -5727,9 +5731,9 @@ def test_a_removal_waits_for_a_file_and_then_says_so_in_words(
 ) -> None:
     """**Windows will not delete a file that is open, and a model cannot read `WinError 32`.**
 
-    What met the model instead was the OS's own sentence, in the OS's own
-    language — `[WinError 32] 另一个程序正在使用此文件，进程无法访问。:
-    …\\tester\\messages.db` — which names neither what happened nor what to do.  The
+    The OS's own sentence, in the OS's own language — `[WinError 32]
+    另一个程序正在使用此文件，进程无法访问。:
+    …\\tester\\messages.db` — would name neither what happened nor what to do.  The
     holder is the subagent's own conversation store, and the honest answer is to
     wait out a write that is still landing (milliseconds) and then, if it is
     still held, to say the file is open in another process and to ask again.
@@ -5845,7 +5849,7 @@ async def test_a_removal_claim_refuses_messages_resets_and_creates_while_it_runs
     `subagent_remove` holds it from before its first await until the directory
     is gone.  A message, a `reset` or a second `subagent_create` that names the
     subagent in that window is refused by the loops table rather than racing
-    the delete: a turn would save into the directory the removal then deletes,
+    the delete: a run would save into the directory the removal then deletes,
     a reset would clear a store on its way out, and a create would rewrite the
     record — or make the directory again — behind it.
     """
@@ -6067,7 +6071,7 @@ async def test_a_watch_does_not_replay_a_run_whose_record_is_still_in_flight(
 
     A run's write commits the rows and only then answers, and
     `recorded_message` is set from that answer.  A watcher whose snapshot read
-    lands in between used to see the run in the snapshot *and* replay the tap —
+    landed in between would see the run in the snapshot *and* replay the tap —
     the same run drawn twice.  `Tap.writing` is the in-flight write, and the
     watcher waits it out before deciding.
     """

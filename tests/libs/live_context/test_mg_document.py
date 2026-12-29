@@ -196,7 +196,7 @@ def test_a_row_carries_the_full_message_text_and_metadata() -> None:
         Message(role="assistant", content="the answer", mid="10"),
         Message(role="user", content="now"),
     ]
-    rows = rows_of_view(messages, opening=2)
+    rows = rows_of_view(messages, opening=6)
     assert [row.id for row in rows] == ["7", "8", "9", "10", "cur.0"]
     assert [row.kind for row in rows] == [
         "user",
@@ -380,7 +380,9 @@ def test_rows_from_wire_addresses_the_carried_tail_as_cur() -> None:
     ]
     rows = rows_from_wire(messages, carried=2)
     assert [row.id for row in rows] == ["3", "4", "cur.0", "cur.1"]
-    assert "cur.1" in fixed_ids(rows), "the frontier is fixed"
+    assert fixed_ids(rows) == {"cur.0", "cur.1"}, (
+        "the running opening is fixed after saved rows, and the frontier is fixed"
+    )
 
 
 def test_rows_from_wire_fixes_the_running_opening_when_it_leads() -> None:
@@ -490,7 +492,7 @@ def test_closure_keeps_exchanges_whole_and_fixed_rows() -> None:
     assert close(rows, {"cur.1"}) == {"cur.1", "cur.2"}
     # The frontier is always kept, whatever the answer names.
     fixed = fixed_ids(rows)
-    assert fixed == {"cur.3"}
+    assert fixed == {"cur.0", "cur.3"}
     assert close(rows, set(), fixed=fixed) == fixed
     # An id not in the rows is ignored.
     assert close(rows, {"99"}) == set()
@@ -543,13 +545,13 @@ def test_the_budget_trim_never_drops_a_fixed_atom() -> None:
     """An atom holding a fixed row stays whole, even when the budget is negative."""
     rows = _with_cur()
     fixed = fixed_ids(rows)
-    assert fixed == {"cur.3"}
+    assert fixed == {"cur.0", "cur.3"}
     final, dropped = trim_to_budget(
         rows, {row.id for row in rows}, budget=-100, fixed=fixed
     )
-    assert final == ["cur.3"]
+    assert final == ["cur.0", "cur.3"]
     assert fixed <= set(final)
-    assert dropped == ["2", "3", "4", "5", "cur.0", "cur.1", "cur.2"]
+    assert dropped == ["2", "3", "4", "5", "cur.1", "cur.2"]
 
 
 def test_a_partially_kept_exchange_trims_as_one_atom() -> None:

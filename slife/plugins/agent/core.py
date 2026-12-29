@@ -503,35 +503,25 @@ class AgentCore:
         return conversation_key("")[0]
 
     async def close(self) -> None:
-        """Release what this server opened, and stop the resident loops.
+        """Release what this server opened, and drain the writes it detached.
 
-        The lifespan's whole teardown.  A run in flight is cancelled and given
-        the drain grace to finish recording, then the resident loop tasks are
-        cancelled.  `runtime.close` is what lets its peers open again.
+        The lifespan's teardown.  `runtime.close` is what lets its peers open
+        again.  A run in flight and its resident loop are not cancelled here:
+        over the in-memory transport the lifespan is tied to the client
+        connection that opened it, while the conversation belongs to the server
+        and may be serving another caller.  Process exit is what ends it.
         """
-        loops = list(self.conversations.loops.values())
-        for loop in loops:
-            task = loop.run_task
-            if task is not None and not task.done():
-                task.cancel()
-        for loop in loops:
-            await loop.wait_idle(timeout=_T.timeouts.grace.drain)
-            resident = loop.resident
-            if resident is not None and not resident.done():
-                resident.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await resident
         if self.background:
             await asyncio.wait(list(self.background), timeout=_T.timeouts.grace.drain)
         await self.runtime.close()
 
         # `conversations` is deliberately **not** cleared here.  It is state the
         # process owns, and this hook is not the process's lifetime: over the
-        # in-memory transport FastMCP runs the lifespan once per client
-        # session, so clearing here would empty the registry every time a
-        # caller disconnected — which is precisely what a loop is supposed to
-        # survive.  The dictionary goes away with the process, which is the
-        # only lifetime it has.
+        # in-memory transport FastMCP opens and closes the lifespan with a
+        # client connection, so clearing here would empty the registry every
+        # time a caller disconnected — which is precisely what a loop is
+        # supposed to survive.  The dictionary goes away with the process,
+        # which is the only lifetime it has.
 
     async def attach_sources(
         self, conversation_id: ConversationId, wanted: list[str]
@@ -673,11 +663,12 @@ class AgentCore:
                 ToolsCounted(total=found.total, loaded=len(found.tools)),
             )
         # **The meta-parameter set is the conversation's profile.**  A classic
-        # profile advertises the boolean `_approve` it always did; an `org`
-        # profile advertises the union that names a post and a class.  Read
-        # from the conversation's own mode, not the live config: the registry
-        # is rebuilt per run, and a profile edit must not change the terms of
-        # a conversation whose prompt was rendered under the old one.
+        # profile advertises the boolean `_approve`; an `org` profile
+        # advertises the union that names a post and a class.  Read from the
+        # conversation's own mode, not the live config: the registry is rebuilt
+        # per run, and a profile edit must not change the terms of a
+        # conversation whose prompt was rendered under the profile it started
+        # with.
         key = conversation_key(conversation_id[0], conversation_id[1])
         conversation = self.conversations.get(key)
         meta = (
@@ -832,7 +823,7 @@ class AgentCore:
         # `subagent_create` refuses as "already a directory that is not a
         # subagent" and `subagent_remove` refuses as not one of yours: the
         # name is blocked for both until somebody cleans the filesystem by
-        # hand.  The read path was fixed the same way
+        # hand.  The read path holds to the same rule
         # (`slife.libs.store.db.read_store_for`); this is the write half.
         if subagent and not subagent_file(agent, subagent).is_file():
             raise ToolError(
@@ -1462,6 +1453,14 @@ class AgentCore:
                     if len(loop.injected) > delivered_seen:
                         delivered_seen = len(loop.injected)
                         rt.input_delivered(loop.live_state)
+                        # **The selection follows each delivery**, before
+                        # another waiting message is taken: the decision reads
+                        # the document with the delivered input, not a batch of
+                        # later inputs that happened to be queued behind it.
+                        if call := await rt.boundary_call(
+                            self._context_ctx(loop, agent_loop)
+                        ):
+                            return call
                     if loop.inbox:
                         head = loop.inbox[0]
                         if (
@@ -1477,7 +1476,7 @@ class AgentCore:
                                 CHECK_NEW_INPUT,
                                 channel=head.channel,
                                 receipt=head.receipt,
-                                lead=lead,
+                                lead=lead if owner else "",
                                 announce=not owner,
                                 attach=item.media if owner else (),
                             )
@@ -2226,12 +2225,12 @@ class AgentCore:
 
         **The bar's figure is the person's; this is the model's.**  The status
         bar shows the last measured call and the reports carry an estimate
-        after a rebuild or compaction; between them the model had no way to
-        know how close it was to the automatic threshold.  It asks here
-        instead, and the answer is the last completed call's own
-        `total_tokens` — the same figure the bar shows and the policy's due
-        check compares — plus the threshold it will be compacted at.  **Not an
-        estimate**: a measurement is what the threshold acts on.
+        after a rebuild or compaction; between them the model has no way to
+        know how close it is to the automatic threshold except by asking here,
+        and the answer is the last completed call's own `total_tokens` — the
+        same figure the bar shows and the policy's due check compares — plus
+        the threshold it will be compacted at.  **Not an estimate**: a
+        measurement is what the threshold acts on.
 
         **The same live-run rule as the other live tools.**  A call from
         another run on this conversation is not this run's, and a missing
@@ -2583,8 +2582,7 @@ def _reply_fields(
 
     **One literal, because the key set is the promise.**  `_reply` and
     `_injected_reply`'s no-answer case both build a reply, and a second
-    literal — which the injected case used to carry — means adding a key to
-    one leaves a hole in the other.
+    literal would mean adding a key to one leaves a hole in the other.
     """
     return {
         "text": text,

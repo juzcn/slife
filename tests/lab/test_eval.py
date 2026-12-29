@@ -16,10 +16,10 @@ from slife.lab import cases as case_format
 from slife.lab import eval as lab_eval
 from slife.lab.labels import load_labels
 from slife.lab.trace import read_events
+from slife.libs.agent.messages import StreamChatResult, Usage
 from slife.libs.host.config import default_config
 from slife.libs.host.context_config import load_context_config
 from slife.libs.model.base import Chunk, Stream
-from slife.libs.agent.messages import StreamChatResult, Usage
 from tests.fakes import StubEmbedder, plugin_transports
 
 pytestmark = pytest.mark.unit

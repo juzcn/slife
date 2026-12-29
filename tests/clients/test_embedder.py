@@ -276,8 +276,8 @@ async def test_the_connection_asks_the_embedder_for_its_reranker() -> None:
 
     `rerank` is part of the `Embedder` contract: a provider with no
     cross-encoder answers `None`, and a test double implements the same method.
-    The old probe made a double without it mean "no reranker", so an object
-    that forgot the method silently selected the fused order.
+    A probe that treated a missing method as "no reranker" would let an object
+    that forgot it silently select the fused order.
     """
 
     class Reranker:

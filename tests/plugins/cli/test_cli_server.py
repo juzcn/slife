@@ -151,13 +151,12 @@ def test_no_config_is_no_rows(isolated_runtime: Path) -> None:
 async def test_the_model_gets_the_tools_that_edit_the_section(
     isolated_runtime: Path,
 ) -> None:
-    """**What this plugin serves now, and which half the model is given.**
+    """**What this plugin serves, and which half the model is given.**
 
-    It was the one plugin with nothing for the model — its entries are not tools
-    and the shell is what runs one — and what changed is not that its rows
-    became callable but that the section became writable.  So the `cli_*` tools
-    are marked and `list_sources` is not: that one is how the hub asks, and a
-    model given it could read a catalogue overview it has `tool_search` for.
+    Its entries are not callable tools — the shell is what runs one — but the
+    section is writable, so the `cli_*` tools are marked and `list_sources` is
+    not: that one is how the hub asks, and a model given it could read a
+    catalogue overview it has `tool_search` for.
 
     This is the server's own tool list, which is not the model's — the mark is
     what decides *that* list, and the hub's is tested in
@@ -204,7 +203,7 @@ async def test_recording_a_command_writes_it_and_declares_it_at_once(
 
     The other two families answer an edit with a link they just rebuilt and a
     tool count they just read.  A command has neither, and the honest answer is
-    the one thing that did change: the entry is written, and the source declares
+    the one thing that changed: the entry is written, and the source declares
     it from this moment — which is what the hub reads before every search.
     """
     async with Client(build_server(config_for(isolated_runtime))) as client:
@@ -415,14 +414,13 @@ async def test_the_set_schema_is_the_prompt(isolated_runtime: Path) -> None:
 
 
 def test_the_dead_config_parameter_has_not_come_back() -> None:
-    """**The parameter's absence is the fix, so it is what this guards.**
+    """**The parameter's absence is what this guards.**
 
     The two connection families' `_prepare`s take a `Config` because they ask
     `toolfamily.refusal` whether a name is one the hub already owns — a question
     this family does not have, since a `cli:` row is `cli:{name}` and cannot
-    collide.  The argument sat here unreferenced while `cli_set` still paid a
-    `load()` on every call for a value nobody read; it is gone, and this is what
-    stops it growing back unnoticed.
+    collide.  `_prepare` therefore takes no `Config`: that would make `cli_set`
+    pay a `load()` on every call for a value nobody reads.
     """
     from slife.plugins.cli.server import _prepare
 
@@ -464,9 +462,9 @@ async def test_a_cli_write_hops_off_the_loop(
 ) -> None:
     """**The config lock is up to 30 s, on the one loop every conversation shares.**
 
-    `cli_remove` and `cli_set_enabled` called the file writer directly, while
-    `cli_set` already hopped it; a write waiting for another process's lock
-    stalled every turn this plugin served.
+    `cli_remove` and `cli_set_enabled` must hop the file writer like `cli_set`: a
+    direct write waiting for another process's lock would stall every run this
+    plugin served.
     """
     import threading
 
@@ -568,9 +566,9 @@ async def test_a_command_line_that_cannot_be_split_is_refused_before_the_write(
 ) -> None:
     """A line `shlex` cannot take apart is one whose program cannot be named.
 
-    `_on_path` used to meet the unbalanced quote *after* the entry was written
-    and answer `""` — the same silence as "the program is on PATH" — so `cli_set`
-    reported a success over a row whose program the machine check could not
+    `_on_path` must not meet the unbalanced quote *after* the entry is written
+    and answer `""` — the same silence as "the program is on PATH" — or
+    `cli_set` reports success over a row whose program the machine check cannot
     read.  The split is checked before the write, and the refusal names the
     line.
     """
@@ -597,7 +595,7 @@ async def test_the_listing_shows_the_entry_and_its_switch(
 ) -> None:
     """`on` / `off` and not `ready` / `failed`: those are words about a link, and
     a command has none — there is nothing that could be unreachable.  The word
-    is a *field* now, and the one children's documents answer with too."""
+    is a *field*, and the one children's documents answer with too."""
     async with Client(build_server(config_for(isolated_runtime))) as client:
         listed = await ask(client, "cli_list")
 
@@ -615,10 +613,9 @@ async def test_the_listing_shows_the_entry_and_its_switch(
 async def test_an_empty_section_is_an_empty_page(isolated_runtime: Path) -> None:
     """**`total` says it, not a sentence about it.**
 
-    The listing used to answer "No commands are recorded under `cli:` yet.
-    `cli_set` records one." — a cross-reference to another tool carried in
-    prose.  An empty page and a `total` of zero say the same thing in the shape
-    every listing here answers with.
+    The listing does not carry a prose cross-reference to another tool: an empty
+    page and a `total` of zero say the same thing in the shape every listing
+    here answers with.
     """
     isolated_runtime.mkdir(parents=True, exist_ok=True)
     (isolated_runtime / "slife.yaml").write_text(

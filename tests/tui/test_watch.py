@@ -1,7 +1,7 @@
 """The read-only screen that watches one subagent's conversation.
 
 The screen is driven by a scripted `WatchClient`, which is the seam the real one
-crosses: a `Snapshot`, then `RunStarted` and the turn events, exactly as the
+crosses: a `Snapshot`, then `RunStarted` and the run events, exactly as the
 agent server pushes them (`slife.libs.agent.watch`).  Nothing here needs a
 server, so these belong in the fast lane.
 """
@@ -16,14 +16,14 @@ from textual.app import App
 from textual.widgets import Static
 
 from slife.libs.agent.events import (
+    RunFinished,
     TextDelta,
     ToolCallFinished,
     ToolCallStarted,
-    RunFinished,
     UsageReported,
 )
 from slife.libs.agent.messages import Message, Usage
-from slife.libs.agent.watch import Closed, Snapshot, TaskBrief, RunStarted
+from slife.libs.agent.watch import Closed, RunStarted, Snapshot, TaskBrief
 from slife.tui.surface.panel import SurfacePanel
 from slife.tui.watch import WatchScreen
 from slife.tui.widgets import ChatView, HistoryInput, PlanView
@@ -99,7 +99,7 @@ async def test_the_screen_draws_the_history_the_message_and_the_live_answer() ->
 
     The snapshot is the conversation the store holds; `RunStarted` is the
     message its caller sent and a watcher never saw; the deltas and the final
-    answer are the turn as it happens.  The bubble on that message is the
+    answer are the run as it happens.  The bubble on that message is the
     channel's, so the maker is named by the same function every other surface
     uses — and it is `Agent(jack)>`, not `Subagent`: the sender is the agent
     that made this subagent.
@@ -188,7 +188,7 @@ async def test_a_task_watch_draws_the_brief_and_signs_with_the_task() -> None:
 @pytest.mark.asyncio
 async def test_the_watched_plan_is_drawn_and_updated_by_a_write() -> None:
     """The strip is the watcher's too: the snapshot carries the plan, and a
-    plan write in the watched turn reaches it through the same rule the window
+    plan write in the watched run reaches it through the same rule the window
     uses (`PlanView.observe`)."""
     watch = FakeWatchClient(
         (
@@ -237,9 +237,9 @@ async def test_the_watched_plan_is_drawn_and_updated_by_a_write() -> None:
 @pytest.mark.asyncio
 async def test_a_closed_turn_leaves_no_parked_plan_write() -> None:
     """The watcher's settle: a write whose finish never came is parked no
-    longer than the turn that started it.
+    longer than the run that started it.
 
-    `Closed` is the watched turn's ending (cancelled, failed, link dropped),
+    `Closed` is the watched run's ending (cancelled, failed, link dropped),
     and it settles the strip's parked writes as the window's endings do — a
     later frame reusing the id finds nothing parked, and the stale items are
     not drawn as a committed plan.
@@ -268,7 +268,7 @@ async def test_a_closed_turn_leaves_no_parked_plan_write() -> None:
         assert not view._started, "the closed turn's write leaked"
         assert not view.display, "a write never committed draws no plan"
 
-        # A later turn reuses the id and finishes it without a start of its
+        # A later run reuses the id and finishes it without a start of its
         # own: nothing is parked for it, so the stale items are not drawn.
         watch.send(RunStarted("again", "agent:jack"))
         watch.send(
@@ -386,7 +386,7 @@ class _WatchHost(App):
 async def test_escape_cancels_a_surface_before_it_closes_the_watch() -> None:
     """A question drawn on the watch screen owns Esc, as an approval does.
 
-    The window's own turn can ask a surface while somebody is watching a
+    The window's own run can ask a surface while somebody is watching a
     subagent; the app mounts it on this screen so it is not hidden, and the
     first Esc answers the question.  The second Esc leaves the watch.
     """

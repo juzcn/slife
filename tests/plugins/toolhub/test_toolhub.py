@@ -199,7 +199,7 @@ def hub_for(
         autoload=base_settings.autoload if required_autoload else (),
     )
     wired = plugin_transports(config, connected, kwargs.get("client_factory"))
-    # The embedder is the hub's own now: the catalogue is a file this process
+    # The embedder is the hub's own: the catalogue is a file this process
     # opens, and its vectors come from the *same* embedding plugin the context
     # store's do — one hop, one model, or the two indexes would be built by
     # different things and could not be ranked against each other.
@@ -227,7 +227,7 @@ async def wait_until_ready(hub: Client, name: str, *, timeout: float = 60.0) -> 
     """Wait until a configured source has answered with its tool list.
 
     **`list_tools` deliberately does not wait for a server that is still
-    starting** — that bound is what keeps an `npx` install out of a turn — so a
+    starting** — that bound is what keeps an `npx` install out of a run — so a
     test that wants the real process path has to wait for the source itself.
     Without this a load can run while the child is still coming up, fail with
     "not answering", and the next `list_tools` then omits a tool the test
@@ -418,8 +418,8 @@ async def test_a_switched_off_command_is_a_row_that_says_so() -> None:
     connection could be in.  A re-merge must not undo it — a mirror that
     re-enabled what the operator switched off would do it on every search.
     """
-    # Both descriptions carry the word the search is for, because that is now
-    # how two rows are seen in one answer: there is no browse to list them with.
+    # Both descriptions carry the word the search is for, because that is how
+    # two rows are seen in one answer: there is no browse to list them with.
     hub = hub_with_documents(
         {
             "yt-dlp": {
@@ -520,7 +520,7 @@ async def test_a_plugins_tools_arrive_through_a_connection_like_anything_else() 
         tool["name"] for tool in listed.data["tools"] if tool["server"] == "context"
     }
     assert ours == {"message_list", "message_search", "message_summarize", "message_read"}
-    # Which sources are in the *loaded* list is the operator's list now:
+    # Which sources are in the *loaded* list is the operator's list:
     # `context` (this test puts its four on it), `skills-server` (`skill_use` is
     # required) and the hub's own three.  The other plugins are connected and
     # real all the same — `servers()` reports them — their tools are simply on
@@ -593,7 +593,7 @@ async def test_tool_exists_answers_for_a_catalogued_name_even_unloaded() -> None
 async def test_tool_exists_says_starting_while_a_source_is_connecting() -> None:
     """**A row that is still being written is not a capability the machine lacks.**
 
-    The start-up merge writes one source's tools at a time, so a first turn can
+    The start-up merge writes one source's tools at a time, so a first run can
     ask for a name whose server has answered and whose row has not landed yet.
     `starting` is the answer that keeps the model retrying instead of searching
     for a tool it is about to have; `test_an_uncounted_source_says_not_counted_rather_than_zero`
@@ -627,7 +627,7 @@ async def test_tool_exists_carries_the_definition_the_call_is_checked_against() 
 
 @pytest.mark.asyncio
 async def test_tool_load_is_the_same_verdict_as_func_tool_load() -> None:
-    """**The harness's load is the model's load, without the model turn.**
+    """**The harness's load is the model's load, without the model run.**
 
     It writes the same catalogue state and answers the same verdict, so the
     next request carries the tool and a refusal reads exactly as it would have
@@ -822,9 +822,9 @@ async def found(hub: Client, query: str) -> str:
     """What a search for *query* answers with.
 
     The catalogue is read by *asking for something*, which is the whole of what
-    `tool_search` does now: it finds a tool by what it does and cannot
-    enumerate, so a test that wants to know whether a row exists asks for the
-    row — by its name, which is part of the text a row is found by.
+    `tool_search` does: it finds a tool by what it does and cannot enumerate,
+    so a test that wants to know whether a row exists asks for the row — by its
+    name, which is part of the text a row is found by.
     """
     answer = await call(hub, "tool_search", {"keywords": [query], "sentences": []})
     return str(answer["text"])
@@ -863,7 +863,7 @@ class ReDeclaring:
 
         @server.tool(name=LIST_SOURCES)
         def list_sources() -> dict[str, Any]:
-            """Declare whatever the test has set now."""
+            """Declare whatever the test has set."""
             return self.answer
 
         return server
@@ -885,10 +885,10 @@ async def test_declarations_are_asked_together() -> None:
     """Every plugin is asked at once; only the answers are merged in turn.
 
     A round trip is what a build waits on — a plugin that is up but still
-    starting the servers it holds answers late — and asking in sequence made the
-    build pay their *sum*.  That sum was the failure in a cold container: enough
-    slow plugins outlived the launcher's catalogue budget and no window opened.
-    So each plugin here waits for the other to be asked before it answers.
+    starting the servers it holds answers late — and asking in sequence would
+    make the build pay their *sum*: enough slow plugins to outlive the launcher's
+    catalogue budget, and no window opens.  So each plugin here waits for the
+    other to be asked before it answers.
 
     **What is asserted is how many asks were in flight at once, not how long
     the test took.**  Both asks are started by one `gather`, so a correct
@@ -1041,9 +1041,8 @@ async def test_a_switched_off_server_is_reported_as_off() -> None:
     """`enabled: false` is the commonest answer to "why is my tool missing",
     and the one answer a report that left the source out could not give.
 
-    It was left out because the state words were all about a *link* and nothing
-    was asked to connect — which made `connecting` a wait nobody was making and
-    `failed` an error nobody hit.  The word was added rather than the row dropped
+    Leaving the source out would leave `connecting` a wait nobody is making and
+    `failed` an error nobody hits; the report needs a word for that state
     (`DeclaredSource.snapshot`), because the report is what a person reads and
     "somebody turned it off" is a different problem from a server that will not
     start.
@@ -1072,7 +1071,7 @@ async def test_an_uncounted_source_says_not_counted_rather_than_zero() -> None:
     """**A count nobody has is not a count of zero.**
 
     `servers()` reads its numbers from `catalogue.sources`, which has an entry
-    only for a source that has rows.  A source that has never answered used to
+    only for a source that has rows.  A source that has never answered must not
     report `tools: 0` / `loaded: 0` — a confident zero about a fact this process
     does not have, on the very tool a person reads when a tool is missing
     (SDD Appendix C, "a value that cannot be read is not a value that is
@@ -1202,10 +1201,10 @@ async def test_a_plugins_tool_is_the_models_only_when_it_says_so() -> None:
 
 @pytest.mark.asyncio
 async def test_a_turn_rides_beside_a_call_the_hub_routes() -> None:
-    """**The turn is forwarded with the conversation, and it is a separate key.**
+    """**The run is forwarded with the conversation, and it is a separate key.**
 
     A live-conversation tool resolves a loop by `(agent, subagent)`, and that id
-    alone cannot tell the agent server's own turn from an agent task standing in
+    alone cannot tell the agent server's own run from an agent task standing in
     for the same conversation.  The token the caller's broker minted is the
     what tells them apart, and a proxy has to pass it on: the hub forwards it to the
     plugin that runs the tool, beside — not inside — the conversation identity.
@@ -1475,8 +1474,8 @@ async def test_reloading_an_already_loaded_tool_refreshes_its_recency(
 ) -> None:
     """**A load that names a tool already held still is a load.**
 
-    `set_load` answered `already` without moving `last_loaded`, so the load
-    that explicitly named the oldest tool counted it as loaded and then let
+    `set_load` must not answer `already` without moving `last_loaded`: a load
+    that explicitly names the oldest tool would count it as loaded and then let
     `evict` take it in the same answer — one name reported as both moved in and
     moved out.  Refreshing the stamp keeps the explained request in the list
     and evicts the tool nobody asked for.
@@ -1563,10 +1562,10 @@ async def test_a_stamp_that_cannot_be_written_is_said_not_swallowed(
 ) -> None:
     """**The LRU stamp is a write, and a write that failed is not a write that
     happened.**  `Catalogue.touch` feeds the budget's eviction order, and it is
-    written beside the call it stamps — so a suppressed failure leaves the
+    written beside the call it stamps — so a suppressed failure would leave the
     budget evicting the wrong tool with nothing anywhere to say so (SDD
-    SDD Appendix C).  The call the model made still succeeded, so this is not the model's
-    error; it is logged, naming the tool, out of band.
+    Appendix C).  The call the model made still succeeds, so this is not the
+    model's error; it is logged, naming the tool, out of band.
     """
 
     def broken(self: ToolStore, name: str) -> int:
@@ -1627,7 +1626,7 @@ async def test_a_name_that_does_not_exist_is_not_a_tool_the_system_needs() -> No
 async def test_loading_too_many_names_at_once_is_refused_whole() -> None:
     """Each name is its own catalogue write and its own embedding call.
 
-    A list longer than the budget holds is one the next turn boundary takes
+    A list longer than the budget holds is one the next run boundary takes
     back anyway, and truncating it would leave a model diffing two lists to
     work out which half it got.
     """
@@ -1684,11 +1683,11 @@ async def test_tool_search_does_not_open_the_embedder_when_no_index_exists(
 ) -> None:
     """**A keyword search with no meaning leg does not need the embedder.**
 
-    The store skips the meaning leg when no vector index was ever built, but
-    the hub resolved the embedder before calling it — so a keyword-only search
-    still failed when the embedder was unreachable, for a leg that does not
-    exist.  Opening the embedder is the meaning leg's cost, paid only when
-    `meaning_state` says there is one.
+    The store skips the meaning leg when no vector index was ever built, so the
+    hub must not resolve the embedder before calling it — otherwise a
+    keyword-only search fails when the embedder is unreachable, for a leg that
+    does not exist.  Opening the embedder is the meaning leg's cost, paid only
+    when `meaning_state` says there is one.
     """
     monkeypatch.setenv("SLIFE_DATA_DIR", str(tmp_path / "home"))
     path = catalogue_db()
@@ -1734,23 +1733,21 @@ async def test_tool_search_does_not_open_the_embedder_when_no_index_exists(
 async def test_a_search_with_nothing_to_look_for_is_refused() -> None:
     """A search finds a tool; it does not enumerate them.
 
-    An empty query used to be a *browse* — the answer to "what is installed" —
-    and that made this one tool do two jobs: finding a thing by what it does,
-    which ranks, and listing everything, which cannot.  The listing is a
-    different question with a different shape, so the search declines it.
+    An empty query is a different question — "what is installed" — and making
+    this one tool do two jobs would mix finding a thing by what it does, which
+    ranks, with listing everything, which cannot.  The listing is a different
+    question with a different shape, so the search declines it.
 
-    **And it names the tool that does the listing.**  The refusal used to end
-    "ask for the list", pointing at a tool that did not exist; a real turn's log
-    has the model following that pointer into `skill_use` with an invented name,
-    and getting "no skill called '__list__'".  Now there is one, and it is in the
-    model's list from the first turn — so the sentence names a tool the request
-    declares, which is the thing the old pointer could not do.
+    **And it names the tool that does the listing.**  The refusal names a tool
+    the request declares and that is in the model's list from the first run —
+    not a pointer to a tool that does not exist, which a model would follow into
+    `skill_use` with an invented name and get "no skill called '__list__'" for.
 
     Both fields empty is the case the schema's `required` invites — a model can
     fill one with `[]` — and it is refused rather than answered with a page,
-    which matters more than it looks: the request that produced this behaviour
-    in the wild was a model reading the catalogue ten rows at a time to answer
-    "what tools do you have", which is exactly what `tool_list` is for.
+    which matters more than it looks: a model answering "what tools do you have"
+    by reading the catalogue ten rows at a time is exactly what `tool_list` is
+    for.
     """
     async with Client(hub_for()) as hub:
         omitted = await call(hub, "tool_search", {})
@@ -1772,12 +1769,11 @@ async def test_a_search_with_nothing_to_look_for_is_refused() -> None:
 async def test_a_nested_list_in_a_term_list_is_read_as_text_not_a_crash() -> None:
     """A local tool's schema is shown to a model, not enforced for it.
 
-    `_listed` coerces and dedupes the terms, and it hashed the raw element
-    before the `str()` the comprehension returned — so `keywords: [["echo"]]`
-    raised `TypeError: unhashable type: 'list'`, and the tool answered with
-    that type name (plus an ERROR traceback) instead of a page.  Reading each
-    element as the text it was already going to be is the same answer without
-    the internal error.
+    `_listed` coerces and dedupes the terms; hashing the raw element before the
+    `str()` the comprehension returns would raise `TypeError: unhashable type:
+    'list'` for `keywords: [["echo"]]`, and the tool would answer with that type
+    name (plus an ERROR traceback) instead of a page.  Reading each element as
+    the text it is going to be is the same answer without the internal error.
     """
     async with Client(hub_for()) as hub:
         answer = await call(
@@ -1828,11 +1824,11 @@ async def test_the_two_inputs_go_to_the_two_legs() -> None:
 async def test_a_keywords_only_search_reaches_the_leg_that_can_answer_it() -> None:
     """The words are a sentence when they are all there is.
 
-    A keywords-only call used to be answered by the keyword leg alone — and that
-    leg asks for *every* term it is handed, so two words that no single row holds
-    together return nothing even where one of them names the row.  Measured
-    against a real catalogue that was 23 of 36 tools found against the semantic
-    leg's 36, which is why the call is handed to both (`local_tools.search`).
+    A keywords-only call must not be answered by the keyword leg alone — that
+    leg asks for *every* term it is handed, so two words that no single row
+    holds together return nothing even where one of them names the row (on a
+    real catalogue, 23 of 36 tools found against the semantic leg's 36).  That
+    is why the call is handed to both (`local_tools.search`).
 
     The pair here is chosen so the AND cannot be satisfied: `trump` is the stub's
     word for one the row does *not* hold and `工具` is one it does, so nothing
@@ -1894,13 +1890,13 @@ async def test_a_search_says_how_sure_it_is_and_numbers_its_rows() -> None:
 async def test_the_rows_the_words_matched_are_listed_first() -> None:
     """A page in two tiers has to *be* ordered that way, or its numbers read as broken.
 
-    Measured on the report's own call: a row the words matched at `meaning 0.38`
-    sat above one they did not at `0.56`.  That ordering is right — the words are
-    certain and a cosine is graded — but the header named *which* rows were which
-    and not that one group is listed above the other, so a reader took "the rest
-    are by meaning" as a claim about the whole column and the column looked out
-    of order.  The order is the claim now, and it is asserted positionally; what
-    the header said about it is `matched`'s per-row field.
+    A row the words matched at `meaning 0.38` must sit above one they did not at
+    `0.56`.  That ordering is right — the words are certain and a cosine is
+    graded — so the order itself is the claim and is asserted positionally.  A
+    header that named *which* rows were which without saying one group is listed
+    above the other would let a reader take "the rest are by meaning" as a claim
+    about the whole column and see the column out of order.  What the header
+    says about it is `matched`'s per-row field.
 
     The stub makes the two tiers maximally obvious: `alpha` is the only row the
     words match and scores nothing by meaning, `beta` is the reverse.
@@ -2130,7 +2126,7 @@ def test_the_confidence_is_the_judgement_the_model_cannot_make_itself() -> None:
     the verdict can be asserted without a catalogue — and it has to be *this*
     function's, because the floors are this system's: `best` is a cosine, and
     what counts as a match is not something a reading model can derive from the
-    number.  The judgement lives in `slife.libs.store.answer` now, because all
+    number.  The judgement lives in `slife.libs.store.answer`, because all
     three searches present it.
 
     The middle case is the one that is easy to get wrong.  The caller's own words
@@ -2153,12 +2149,12 @@ def test_the_confidence_is_the_judgement_the_model_cannot_make_itself() -> None:
 async def test_a_search_answer_names_no_other_tool() -> None:
     """**What a result carries is the row, not an instruction about the next tool.**
 
-    The answer used to end "Call func_tool_load(name) to put one of these in your
-    list."  It is a true sentence, and it is exactly the cross-reference this
-    surface is trying not to carry: `func_tool_load` is in every model's list from
-    the first turn, its own description says what it does, and a tool's answer
-    that explains another tool is a second place the mechanism is written down —
-    one that goes stale the moment either name changes.
+    The answer does not end "Call func_tool_load(name) to put one of these in
+    your list."  That is a true sentence, and exactly the cross-reference this
+    surface is trying not to carry: `func_tool_load` is in every model's list
+    from the first run, its own description says what it does, and a tool's
+    answer that explains another tool is a second place the mechanism is written
+    down — one that goes stale the moment either name changes.
     """
     hub = hub_with_documents({"yt-dlp": {"command": "yt-dlp", "description": "d"}})
     async with Client(hub) as client:
@@ -2177,7 +2173,7 @@ async def test_a_search_answer_without_results_is_not_nothing_matched(
     """**A search answer that cannot be read is not a search that found nothing.**
 
     "Nothing matched" is a verdict a model acts on rather than a failure it
-    retries, and an answer with no `results` key used to be rendered as exactly
+    retries, and an answer with no `results` key must not be rendered as exactly
     that — a confident negative made out of damage (SDD Appendix C, "a failure
     is not a verdict").  Only a *readable* empty list may say it; anything else
     comes back as `ok` false with the failure named.
@@ -2260,7 +2256,7 @@ async def test_an_entry_taken_out_of_a_section_takes_its_rows_with_it() -> None:
     """**The runtime half: the entry was removed while the hub was answering.**
 
     Nothing restarts, so the boot pass never runs — what notices is the plugin
-    that holds the section, which now answers `list_sources` without a source it
+    that holds the section, which answers `list_sources` without a source it
     held last time.  A source is gone rather than unreachable, and the hub
     settles it the same way the boot pass does, so a removal does not depend on
     whether a process happened to be up when it was made.
@@ -2317,11 +2313,11 @@ async def test_a_plugin_whose_declaration_fails_keeps_its_address_book_entry() -
 
     A plugin that is up but still installing the external servers it holds
     cannot answer `list_sources` inside the connect budget.  The refresh keeps
-    its rows — and, before this, replaced the address book with only the
-    answers that arrived, so the source left `live_sources`: the model's next
-    list silently lost every loaded tool it held, and a call by name answered
-    "no plugin is declaring it right now".  The previous entries are carried
-    forward for the plugin whose ask failed, and only for that plugin.
+    its rows and must not replace the address book with only the answers that
+    arrived: doing so would drop the source from `live_sources`, lose every
+    loaded tool it held from the model's next list, and make a call by name
+    answer "no plugin is declaring it right now".  The previous entries are
+    carried forward for the plugin whose ask failed, and only for that plugin.
     """
 
     class BreaksAfterFirst:
@@ -2509,7 +2505,7 @@ async def test_the_loaded_set_outlives_the_process() -> None:
         hub_for(connected=connected, entries=entries, load_fake_tools=False)
     ) as second:
         # The second hub must also have the source *live* for `list_tools` to
-        # gate its row in, and a turn's list does not wait for one that is
+        # gate its row in, and a run's list does not wait for one that is
         # still connecting — the same race the load above waits out.
         await wait_until_ready(second, "fake")
         listed = await second.call_tool("list_tools", {})
@@ -2519,16 +2515,16 @@ async def test_the_loaded_set_outlives_the_process() -> None:
 
 @pytest.mark.asyncio
 async def test_a_restart_does_not_read_the_configs_own_sources_as_gone() -> None:
-    """**The window that made a restart look like a broken server.**
+    """**The window that would make a restart look like a broken server.**
 
     Opening the catalogue runs the file's boot pass, which withdraws the verdict
     on rows whose source the config no longer names (`slife.libs.store.catalogue.ToolStore.reset`)
     — so the set of names it is handed has to be every name the config carries,
     not the plugins alone (`slife.plugins.toolhub.server.configured_sources`).  Given the
-    plugins alone it read every `mcp:` entry as a source that had gone, and the
-    truth came back only when the holding plugin had started, reached that entry
+    plugins alone it reads every `mcp:` entry as a source that has gone, and the
+    truth comes back only when the holding plugin has started, reached that entry
     and declared it: a real section is twenty `npx` servers, so in between a
-    search called those tools unusable and `func_tool_load` refused them as "its
+    search calls those tools unusable and `func_tool_load` refuses them as "its
     owner is not answering", about a server that answers.
 
     **The plugin that declares the entry is deliberately unreachable**, so this
@@ -2567,10 +2563,10 @@ def test_an_entrys_rows_carry_no_verdict_of_their_own() -> None:
     *update* rather than through the reconnect that exists for it
     (`slife.libs.store.catalogue.ToolStore._plan`), which rewrites the row's keyword document and
     reports a tool nobody touched as changed.  That is the other half of what a
-    restart cost: the boot pass withdrew the verdict on every row of every
-    `mcp:` entry, and this stamp wrote each one back as a change — measured on
-    the real catalogue, 239 rows per restart, logged as `0 added, 239 changed`
-    about a config nobody edited.
+    restart would cost: the boot pass withdraws the verdict on every row of
+    every `mcp:` entry, and this stamp writes each one back as a change — on the
+    real catalogue, 239 rows per restart, logged as `0 added, 239 changed` about
+    a config nobody edited.
 
     Only a family with no connection carries a status, because it has no link a
     verdict could come from — the other side of this is
@@ -2603,7 +2599,7 @@ async def test_servers_does_not_count_a_dead_servers_tools_as_held() -> None:
     says the model is holding them, and a load outlives the connection, so a
     dead server leaves every one of its rows saying `loaded` while the gate hands
     over none of them.  Taken against the live set, that contradiction is what
-    this asserts — it was the one number in `servers()` that could disagree with
+    this asserts — it is the one number in `servers()` that could disagree with
     `list_tools`.
     """
     entries = {"fake": ToolServerSettings(name="fake", command="in-memory")}
@@ -2685,13 +2681,12 @@ async def test_the_harness_trims_the_list_and_says_what_it_took() -> None:
 async def test_unloading_a_document_row_is_not_a_refusal() -> None:
     """**A playbook or a command is not a tool the system protects.**
 
-    `func_tool_unload` matched `unloaded`/`already`/`unknown` and sent
-    everything else to the `refused` arm — and `set_load` answers
-    `no_load_state` for the two document categories, which are rows that never
-    had a load state to take away.  The model was told "refused (the system
-    needs them)" about a row nothing needs, which is a false statement about the
-    system made in the system's own voice.  `func_tool_load` has split this
-    outcome out from the start; this is the other half of the same answer.
+    `func_tool_unload` must not send `no_load_state` — what `set_load` answers
+    for the two document categories, rows that never had a load state to take
+    away — to the `refused` arm: that tells the model "refused (the system
+    needs them)" about a row nothing needs, a false statement about the system
+    made in the system's own voice.  `func_tool_load` splits this outcome out
+    from the start; this is the other half of the same answer.
     """
     hub = hub_with_documents({"yt-dlp": {"command": "yt-dlp", "description": "d"}})
     async with Client(hub) as client:
@@ -2767,9 +2762,9 @@ async def test_a_protected_name_is_refused_only_when_it_is_a_function_row() -> N
     """**Protection is a fact about a row, not about a string in `autoload`.**
 
     The list may name a tool no source offers, and a document row has no load
-    state to protect.  Reporting either as `refused` told the model the system
-    needs a tool it never had — the same false sentence `_load_refusal` avoids
-    for `unknown` and `no_load_state` on the non-protected path.
+    state to protect.  Reporting either as `refused` would tell the model the
+    system needs a tool it never had — the same false sentence `_load_refusal`
+    avoids for `unknown` and `no_load_state` on the non-protected path.
     """
     async with Client(hub_for(autoload=("ghost__tool",))) as hub:
         ghost = await call(hub, "func_tool_unload", {"names": ["ghost__tool"]})
@@ -2796,13 +2791,13 @@ async def test_a_trim_answer_without_unloaded_is_not_a_trim_that_took_nothing(
 ) -> None:
     """**A trim whose answer cannot be read is not a trim that took nothing out.**
 
-    `_unload_as_text` read its five lists as `found.get(key) or []`, so a `found`
-    without an `unloaded` key was rendered as the same "nothing to unload: the
-    list is within its budget" a real no-op produces — a verdict a model acts on
-    rather than a failure it retries, and the worst one to be wrong about, since
-    the model has just lost tools (SDD Appendix C, "a failure is not a verdict").
-    Only a readable empty list may say it; anything else raises, and the local
-    route answers `ok` false.
+    `_unload_as_text` must not read its five lists as `found.get(key) or []`: a
+    `found` without an `unloaded` key would render as the same "nothing to
+    unload: the list is within its budget" a real no-op produces — a verdict a
+    model acts on rather than a failure it retries, and the worst one to be
+    wrong about, since the model has just lost tools (SDD Appendix C, "a
+    failure is not a verdict").  Only a readable empty list may say it; anything
+    else raises, and the local route answers `ok` false.
     """
 
     async def no_answer(*_: Any, **__: Any) -> dict[str, Any]:
@@ -2884,10 +2879,10 @@ async def test_an_unknown_name_names_the_way_back() -> None:
 
 @pytest.mark.asyncio
 async def test_a_name_a_provider_would_reject_is_made_legal() -> None:
-    """One dotted tool name would otherwise 400 every turn of every conversation.
+    """One dotted tool name would otherwise 400 every run of every conversation.
 
     The upstream's own name is kept beside the legal one, because the sanitised
-    name can no longer be used to address the far end.
+    name cannot be used to address the far end.
     """
     async with Client(
         hub_for(connected={"fake": lambda settings: upstream_server()})
@@ -2927,9 +2922,9 @@ async def test_a_broken_upstream_leaves_the_hub_working() -> None:
     # is everything the hub serves itself, which never depended on anybody
     # connecting — including `func_tool_unload`, the one `_`-prefixed name a
     # model sees, because the harness's trim is recorded as a call to it.
-    # Found by whose they are rather than by the shape of the name, which no
-    # longer says it: a broken entry's `broken__anything` would have passed for
-    # one of ours under the old filter.
+    # Found by whose they are rather than by the shape of the name, which does
+    # not say it: a broken entry's `broken__anything` would pass for one of ours
+    # under that filter.
     served_here = {
         tool["name"] for tool in listed.data["tools"] if tool["server"] == "toolhub"
     }
@@ -2939,7 +2934,7 @@ async def test_a_broken_upstream_leaves_the_hub_working() -> None:
         "func_tool_load",
         "func_tool_unload",
     }
-    # And `skill_use`, which used to be one of those and is now a plugin's.
+    # And `skill_use`, which is a plugin's rather than one of those.
     assert "skill_use" in {
         tool["name"]
         for tool in listed.data["tools"]
@@ -3030,13 +3025,13 @@ async def test_a_turns_list_waits_for_a_plugin_that_has_just_come_up() -> None:
     merely running must not be reported as one that has gone.  A fresh stack is
     exactly that state: the launcher starts the hub before `agent-task` and
     `schedule` — they reach the hub, so it cannot wait for them — and their
-    first asks fail while they start.  A turn's ask is the next one, and it is
+    first asks fail while they start.  A run's ask is the next one, and it is
     the ask that finds them.
 
     Here every ask made while the plugin is coming up refuses and the ones made
     after it is up answer, so the failed verdict is stale by the time the list
     is asked for.  An ask that does not wait for the attempt reads it and
-    refuses the turn; the background refresh then connects a moment later,
+    refuses the run; the background refresh then connects a moment later,
     which is the trace a real stack left — the refusal and the listing that
     would have answered it, 100 ms apart.
     """
@@ -3063,7 +3058,7 @@ async def test_a_turns_list_waits_for_a_plugin_that_has_just_come_up() -> None:
         # Every start-up ask refused.  One yield lets the last of them — the
         # one `refresh_declared` starts and nothing waits for — land before the
         # plugin comes up, so the verdict on the record is the failure the
-        # turn's ask must not believe.
+        # run's ask must not believe.
         await asyncio.sleep(0)
         answering = True
         listed = await hub.call_tool("list_tools", {"wait": False})
@@ -3082,11 +3077,11 @@ async def test_the_waiting_ask_re_asks_a_dial_that_failed_while_it_waited(
 ) -> None:
     """**The ask that waits is the one that must retry: it has no next ask.**
 
-    A turn's list (`wait=False`) answers from the catalogue it has and leaves
+    A run's list (`wait=False`) answers from the catalogue it has and leaves
     the plugin that was starting to the next ask — the test above is that half.
     The start-up build is the other half: it is the ask that *makes* the
     catalogue, so a plugin whose dial fails while the ask is settling it would
-    be refused by the gate below, the window would never open, and no turn
+    be refused by the gate below, the window would never open, and no run
     would exist to make the "next ask".
 
     The second dial is the one that fails, not the first.  A refusal is
@@ -3301,15 +3296,15 @@ async def test_an_upstream_refusal_does_not_rebuild_the_link() -> None:
 async def test_a_slow_connect_is_not_cancelled_by_the_waiting(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The bug a live run against a real endpoint found, and the reason the
-    waiting is an `asyncio.wait` rather than a timeout around a gather.
+    """**The reason the waiting is an `asyncio.wait` rather than a timeout
+    around a gather.**
 
     Giving up on *waiting* for a connection is not a reason to stop making it:
     the gather spelling cancels the attempt it was waiting on, which leaves the
     connection `idle` with no error and no tools — the one state that describes
     nothing at all.
 
-    The wait is the *family's* now, since it is the family that holds the link to
+    The wait is the *family's*, since it is the family that holds the link to
     the entry under test: the hub's own `settle` is about its links to the
     plugins, and a plugin answers `list_sources` whether or not its entries have
     come up yet.
@@ -3328,8 +3323,8 @@ async def test_a_slow_connect_is_not_cancelled_by_the_waiting(
 
     def make(transport: Any, handler: Any) -> Any:
         # Fake only for the entry under test, recognised by the marker its
-        # transport returned: this factory now reaches the *plugin* too, and a
-        # hub whose client to `mcp-tools` were a fake would have a plugin that
+        # transport returned: this factory reaches the *plugin* too, and a hub
+        # whose client to `mcp-tools` were a fake would have a plugin that
         # declares nothing.
         if transport is not UNUSED:
             return make_client(transport, handler)
@@ -3368,8 +3363,8 @@ async def test_an_entry_the_client_refuses_is_a_failed_server() -> None:
 
     A malformed entry — a URL the SDK will not accept, a key it does not know —
     raises while the transport is being built, and that is one server that
-    cannot be reached rather than a hub with a hole in it.  It used to escape
-    the handler and leave the upstream `idle`.
+    cannot be reached rather than a hub with a hole in it.  Letting it escape
+    the handler would leave the upstream `idle`.
     """
 
     def make(transport: Any, handler: Any) -> Any:
@@ -3417,15 +3412,15 @@ async def test_the_family_teardown_survives_a_management_call() -> None:
     It awaits inside its loop — a cancelled attempt, then the client's own
     `__aexit__` — and a management tool landing between two iterations
     (`mcp_set`, `mcp_remove`, `*_set_enabled`, all reached through the family's
-    own server) changed `_held` underneath the iteration, so the lifespan's
-    teardown died with "dictionary changed size during iteration" and left every
-    link after the one being closed still open.  It is the last moment the
+    own server) changes `_held` underneath the iteration, so the lifespan's
+    teardown dies with "dictionary changed size during iteration" and leaves
+    every link after the one being closed still open.  It is the last moment the
     process has to drop them, so it is the worst one to lose.
 
     **The links are the pool's, so this holds the `Connection` objects
     themselves** (`Links`): letting go of a hold and closing the connection are
-    two steps now, and it is the second one this is about — a teardown that
-    dropped every hold and closed one link would read as success otherwise.
+    two steps, and it is the second one this is about — a teardown that dropped
+    every hold and closed one link would read as success otherwise.
     """
     gate, entered = asyncio.Event(), asyncio.Event()
     family = Family(
@@ -3466,7 +3461,7 @@ async def test_the_family_teardown_survives_a_management_call() -> None:
 # shared, and all three were about a *link*: a kept MCP client, a transport
 # failure worth exactly one reconnect, and the SDK's own `ToolError`-versus-
 # transport distinction that told a name collision apart from a dead peer.  The
-# catalogue is a file this process opens now, so there is no link to keep,
+# catalogue is a file this process opens, so there is no link to keep,
 # nothing to reconnect, and no second kind of failure to hold apart: a refusal
 # is a `ValueError` out of `ToolStore` and anything else is this process come
 # apart.  `slife.plugins.toolhub.server._refused` is where that line is drawn, and what it
@@ -3529,15 +3524,15 @@ def a_catalogue_that_cannot_record_in(path: Path) -> Any:
 async def test_a_catalogue_that_cannot_record_fails_the_list_with_its_reason(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """**The third failure rule, and the one that used to reach nobody at all.**
+    """**The third failure rule, and the one that must not reach nobody at all.**
 
     A catalogue that cannot take a listing is a broken system too, and it must
     not be filed as the *source's* problem: `context` answered perfectly well, so
     a row saying it is "connecting" would send the operator to the wrong place.
-    What the old code did was worse than a wrong word — it raised inside the
-    connect attempt that nothing awaits, so the reason arrived only as
-    asyncio's GC-time "Task exception was never retrieved", naming neither the
-    server nor the cause, and every ask after it failed identically forever.
+    Raising inside the connect attempt that nothing awaits would be worse than a
+    wrong word: the reason would arrive only as asyncio's GC-time "Task
+    exception was never retrieved", naming neither the server nor the cause, and
+    every ask after it would fail identically forever.
     """
     merge, _state = a_catalogue_that_cannot_record("context")
     monkeypatch.setattr(ToolStore, "merge", merge)
@@ -3561,9 +3556,9 @@ async def test_a_catalogue_answer_without_tools_fails_the_list(
 ) -> None:
     """**A shape a hub cannot read is not a hub with no tools.**
 
-    An answer with no `tools` key used to be served as an empty tool list, which
-    is the one answer a model cannot tell from a hub that has nothing — a shape
-    change would hand it zero tools and report success.  SDD §7.2 says the
+    An answer with no `tools` key must not be served as an empty tool list,
+    which is the one answer a model cannot tell from a hub that has nothing — a
+    shape change would hand it zero tools and report success.  SDD §7.2 says the
     opposite in as many words: a hub that cannot read a plugin's tool list
     refuses to list anything, so the list fails and names what came back
     (SDD Appendix C, "a value that cannot be read is not a value that is absent").
@@ -3693,7 +3688,7 @@ async def test_a_catalogue_failure_that_lands_while_the_ask_waits_is_the_one_rep
         return BlockedListing()
 
     # The check is read off the property; waiting for its first read is what
-    # tells the test the ask has passed it and is now in the wait.
+    # tells the test the ask has passed it and is waiting.
     checked = asyncio.Event()
     original = Catalogue.failure.fget
 
@@ -3797,9 +3792,10 @@ def test_our_own_upstream_has_no_ceiling_on_one_message() -> None:
     """A plugin's declaration is one message, and a big section exceeds 1 MiB.
 
     GitHub's spec is 1272 operations and 1.07 MB of rows.  With the SDK's
-    default ceiling the hub refused the declaration ("Server-sent event
-    exceeded the 1048576 byte limit") and kept the rows from the last refresh,
-    so `github__*` never reached the catalogue although the plugin held them.
+    default ceiling the hub would refuse the declaration ("Server-sent event
+    exceeded the 1048576 byte limit") and keep the rows from the last refresh,
+    so `github__*` would never reach the catalogue although the plugin holds
+    them.
     """
     built = plugin_transport("http://127.0.0.1:24034/mcp")
     assert built.max_sse_event_size is None
@@ -3933,8 +3929,8 @@ async def test_a_configured_entry_becomes_a_process_that_answers(tmp_path) -> No
         assert payload["loaded"] == ["spawned__greet"], payload
         assert payload["refused"] == [], payload
 
-        # One iteration later, without a new turn: the list is rebuilt before every
-        # model call, so loading takes effect inside the same turn.
+        # One iteration later, without a new run: the list is rebuilt before every
+        # model call, so loading takes effect inside the same run.
         again = await client.call_tool("list_tools", {})
         assert "spawned__greet" in names(again.data)
 
@@ -4011,9 +4007,9 @@ async def test_a_second_home_holds_every_tool_the_machine_has(
     serves every home — so what those links list is a fact about the machine, and
     a file built from the caller's own declarations alone is missing all of it:
     the hub's own tools, which are what finds and loads everything else, and
-    every plugin's.  Measured before this against the real plugin set, that was
+    every plugin's.  Measured against the real plugin set, that would be
     twenty-four of twenty-eight tools missing — and a home nobody had sent a
-    message in did not get a file at all.
+    message in would not get a file at all.
 
     A listing is re-read only when the link is due (`Connection.connecting`,
     `timeouts.pacing.relist_after`), so the second home cannot repair this by
@@ -4061,9 +4057,9 @@ async def test_a_relist_reaches_a_home_that_is_not_asking(
 
     A link is re-read on the ask that finds it due, and that ask belongs to one
     home — but what the re-read found is the machine's tool set, so a home that
-    asked earlier would otherwise be holding a list the hub no longer agrees
-    with, and would keep holding it until *its* next ask happened to be the one
-    that found the link due.
+    asked earlier would otherwise be holding a list the hub does not agree with,
+    and would keep holding it until *its* next ask happened to be the one that
+    found the link due.
 
     Read out of the first home's file rather than asked of the hub again: asking
     would re-list the plugin and merge the tool in on its own, which is the one
@@ -4177,10 +4173,10 @@ async def test_an_edited_autoload_reaches_an_open_store(
     """**The hub outlives the agent, so an edit has to reach the open store.**
 
     `Catalogue.store()` caches one `ToolStore` per home, and a store's
-    `tool_load` was fixed at construction.  Restarting the agent reuses the
-    shared hub, so an edited `autoload` reached every reader except the
-    catalogue: the window kept the old loaded set until the machine's daemons
-    were restarted — which one home's edit cannot ask of the others.
+    `tool_load` would otherwise be fixed at construction.  Restarting the agent
+    reuses the shared hub, so an edited `autoload` must reach the catalogue
+    too: otherwise the window keeps the old loaded set until the machine's
+    daemons are restarted — which one home's edit cannot ask of the others.
     `load_cached` hands back a new `Config` object when the file changes, so a
     different object is the edit signal and the list is applied in place.  The
     application is the baseline only: adding a name loads it, and removing one
@@ -4247,11 +4243,11 @@ async def test_a_listing_that_lands_during_an_open_reaches_that_store(
     of `remember` walks `_stores`, which cannot hold a file that has not
     finished opening (publishing it is the last thing `store` does), and `seed`'s
     snapshot of `_held` was taken before those rows were held.  So the source
-    landed in every home *but* the one that was opening, and nothing repaired it:
-    the next write for that source is its next relist
+    would land in every home *but* the one that was opening, and nothing repairs
+    it: the next write for that source is its next relist
     (`slife.helpers.timeouts.timeouts.pacing.relist_after`, minutes) or a restart.
 
-    **The halves are exclusive now** — `remember` holds `_held` and does the
+    **The halves are exclusive** — `remember` holds `_held` and does the
     fan-out under the lock an open is under — so a listing is either in the
     snapshot (`seed` writes it) or held after the file was published (the
     fan-out finds it).  This drives the window open by hand, with the open parked
@@ -4291,8 +4287,8 @@ async def test_a_listing_that_lands_during_an_open_reaches_that_store(
         opening = asyncio.create_task(catalogue.store())
     await embedder.reached.wait()  # inside `seed`, past its snapshot
 
-    # A listing lands now, from the home that is *not* opening — what the hub's
-    # own relist is: a fact about the machine, so every home's file gets it.
+    # A listing lands from the home that is *not* opening — what the hub's own
+    # relist is: a fact about the machine, so every home's file gets it.
     with in_home(mine):
         landing = asyncio.create_task(
             catalogue.remember(
@@ -4385,7 +4381,7 @@ async def test_a_source_one_home_stopped_holding_is_forgotten(
     ) as hub:
         held = await asked(hub, mine, "cli:thing")
         # **The other home asks, and holds nothing.**  Its answer is about its
-        # own section, which is empty — and this is the ask that used to empty
+        # own section, which is empty — and this is the ask that must not empty
         # the set the first home's removal is computed against.
         nothing = await asked(hub, theirs, "cli:thing")
         # Then the operator takes the entry out of the first home's section.
@@ -4404,12 +4400,11 @@ async def test_a_fault_in_one_homes_catalogue_is_not_anothers(
     """**The fault belongs to the file it was written to.**
 
     `_write` is called for one home's file — including the fan-out writes
-    `remember` makes into every open store — and it kept the reason keyed by
-    source alone, so a catalogue that would not take a listing in one home
-    failed `list_tools` in *all* of them, with a reason naming a source and no
-    home: a turn reading a file that was working, refused with "the tool
-    catalogue is not working", which is the third failure rule pointed at the
-    wrong party.
+    `remember` makes into every open store — and keying the reason by source
+    alone would make a catalogue that would not take a listing in one home fail
+    `list_tools` in *all* of them, with a reason naming a source and no home: a
+    run reading a file that was working, refused with "the tool catalogue is
+    not working", which is the third failure rule pointed at the wrong party.
     """
     mine, theirs = tmp_path / "mine", tmp_path / "theirs"
     monkeypatch.setenv("SLIFE_DATA_DIR", str(mine))
@@ -4538,8 +4533,8 @@ async def test_closing_the_catalogue_forgets_the_failures_of_the_store_it_closed
 ) -> None:
     """**A failure describes the file it failed against.**
 
-    `close` discarded the stores but kept `_failed`, so a fresh store opened in
-    the same process still failed `list_tools` with the old catalogue's disk
+    `close` must discard `_failed` with the stores, or a fresh store opened in
+    the same process still fails `list_tools` with the old catalogue's disk
     error.
     """
     from slife.plugins.toolhub.server import Catalogue
@@ -4581,10 +4576,11 @@ async def test_a_fan_out_failure_that_later_heals_is_forgotten(
 ) -> None:
     """**A transient verdict write must not fail a home for the process's life.**
 
-    `_write` clears its failure after any successful merge; `source_state` only
-    recorded one.  A source that is down never merges, so the only write that
-    could heal the entry was the one that did not — every later `list_tools` in
-    that home raised "the tool catalogue is not working".
+    `_write` clears its failure after any successful merge; `source_state`
+    recording only the failure would mean a source that is down never merges,
+    and the only write that could heal the entry is the one that does not —
+    every later `list_tools` in that home raises "the tool catalogue is not
+    working".
     """
     from slife.plugins.toolhub.server import Catalogue
 
@@ -4633,11 +4629,12 @@ async def test_a_homes_disabled_switch_is_not_written_into_another_home(
 ) -> None:
     """**`enabled: false` is one home's config, not a verdict about the machine.**
 
-    Fanned out, it made a source permanently `disabled` in a home whose own
-    file said the source was on — `set_source_state` never overwrites
+    Fanned out, it would make a source permanently `disabled` in a home whose
+    own file said the source was on — `set_source_state` never overwrites
     `disabled`, so only that home's next merge (a re-enable, in the other
-    direction) undid it, and the two homes oscillated on every refresh.  The
-    declaring home records its own switch; every other home keeps its own.
+    direction) would undo it, and the two homes would oscillate on every
+    refresh.  The declaring home records its own switch; every other home keeps
+    its own.
     """
     from slife.plugins.toolhub.server import Catalogue
 

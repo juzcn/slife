@@ -773,14 +773,13 @@ async def test_search_answers_with_the_browse_line_and_a_score() -> None:
 async def test_an_exact_word_match_is_evidence_even_when_meaning_also_scored_it() -> (
     None
 ):
-    """**`worded` was read off a missing similarity, which is not the same fact.**
-
-    A message found by both legs carries its meaning score, so a page whose
-    every hit really does contain the caller's words has no `None` similarity —
-    and the old answer reported `confidence: none` for an exact match whose
-    cosine happened to sit under the weak floor.  The keyword leg itself is
-    asked now, over the page's own ids, which is the only answer that is about
-    the words.
+    """**`worded` must be read from the keyword leg, not off a missing
+    similarity.**  A message found by both legs carries its meaning score, so a
+    page whose every hit really does contain the caller's words has no `None`
+    similarity — reading confidence off similarity would report
+    `confidence: none` for an exact match whose cosine happened to sit under
+    the weak floor.  The keyword leg itself is asked over the page's own ids,
+    which is the only answer that is about the words.
 
     The message is built to have both: it carries `trump` (so the keyword leg
     finds it) and repeats another vocabulary word, which pulls its cosine under
@@ -810,12 +809,12 @@ async def test_a_page_the_words_do_not_reach_is_not_worded() -> None:
     """**The words are evidence only when the keyword leg finds them.**
 
     `worded` is asked of the leg over the page's own ids.  An `async def` left
-    on the blocking side of the thread hop answered with an un-awaited
+    on the blocking side of the thread hop would answer with an un-awaited
     coroutine — truthy whatever it found — so every search that passed words
-    reported evidence, and a meaning-only page under the weak floor read
-    `weak` where the honest tier is `none`.  The message below shares no word
-    with the query and is orthogonal to it, so the meaning leg still brings it
-    with a cosine of zero.
+    would report evidence, and a meaning-only page under the weak floor would
+    read `weak` where the honest tier is `none`.  The message below shares no
+    word with the query and is orthogonal to it, so the meaning leg still brings
+    it with a cosine of zero.
     """
     async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
         await _seed(client, "jack", ("计算 计算", "a0"))
@@ -1181,11 +1180,11 @@ async def test_a_read_of_a_conversation_that_was_never_written_creates_nothing()
     """**A removed subagent is a name with no record, and a read must not revive it.**
 
     `agent_dir` makes a conversation's directory, and `MessageStore` makes its file,
-    so a `restore`, a browse or a search against a stale name used to leave a
-    directory with no `subagent.yaml` behind — which `subagent_create` and
-    `subagent_remove` then both refuse until somebody cleans the filesystem by
-    hand.  A conversation that has genuinely never run is the same absent file,
-    and the empty answer is the honest one for both.
+    so a read against a stale name must not create either: a directory with no
+    `subagent.yaml` behind would then make `subagent_create` and `subagent_remove`
+    both refuse until somebody cleans the filesystem by hand.  A conversation
+    that has genuinely never run is the same absent file, and the empty answer is
+    the honest one for both.
     """
     async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
         restored = await client.call_tool(
@@ -1287,7 +1286,6 @@ async def test_a_restore_replays_the_keep_list_in_its_order() -> None:
     assert messages[0] == SYSTEM
     assert [m.get("_mid") for m in messages] == [None, *[str(mid) for mid in ids]]
     assert [m["content"] for m in messages[1:]] == ["first", "one", "second", "two"]
-    assert "[TURN:" not in json.dumps(messages), "no footnote rides a restored row"
 
 
 @pytest.mark.asyncio
@@ -1407,9 +1405,9 @@ async def test_the_rebuild_uses_the_callers_homes_config(
     """A shared context daemon serves every home, and models are per home.
 
     The decision model's model reference comes from the caller's conversation,
-    but the daemon resolved it against the config it started with — a
-    `ConfigError` in a second home, swallowed as "keep the context", so recall
-    never ran there.
+    so the daemon must resolve it against the caller's home config: resolving it
+    against the config it started with would raise a `ConfigError` in a second
+    home, swallowed as "keep the context", so recall would never run there.
     """
     seen: list[Any] = []
 
@@ -2160,11 +2158,11 @@ async def test_a_context_list_that_cannot_be_written_fails_the_rebuild(
 ) -> None:
     """The list is authoritative, so a publish that did not land must not pass.
 
-    The in-memory rebuild used to be returned with only a warning while the
-    *persisted* list — the state a restart replays — did not move, so the next
-    start came back a message short, silently.  The caller adopts this answer as
-    its context, so returning it while the write failed leaves the two
-    disagreeing; the write is now unguarded and the failure reaches the caller.
+    Returning an in-memory rebuild with only a warning while the *persisted*
+    list — the state a restart replays — does not move would leave the next
+    start a message short, silently.  The caller adopts this answer as its
+    context, so returning it while the write failed leaves the two disagreeing;
+    the write is unguarded and the failure reaches the caller.
     """
 
     def refuse(self, value, **kwargs):
@@ -2797,11 +2795,10 @@ async def test_a_stalled_decision_stream_fails_at_the_stall_watchdog(
 ) -> None:
     """No chunk for `work.stall` fails with the loop's own stall error.
 
-    The context plugin's decision calls had no watchdog, so a quiet provider
-    held the whole rebuild until the agent's 300 s RPC clock gave up with a
-    bare transport timeout.  Now the call fails at the same `work.stall`
-    boundary the run's own model calls do, and the caller's fail-open path
-    reports it.
+    The context plugin's decision calls must fail on a quiet provider at the
+    same `work.stall` boundary the run's own model calls do, rather than
+    holding the whole rebuild until the agent's 300 s RPC clock gives up with a
+    bare transport timeout; the caller's fail-open path reports it.
     """
     monkeypatch.setattr(context_server._T.timeouts.work, "stall", 0.05)
     fake = _FakeChatClient(delay=5.0)
@@ -2851,7 +2848,7 @@ async def test_a_model_answer_carrying_nothing_is_refused_not_read_as_empty() ->
 
     `StreamChatResult.from_wire(None)` builds a result with no text, so a model
     server from another build reached the decision path as "the model answered
-    with nothing" and every rebuild for the rest of the session kept its
+    with nothing" and every rebuild for the rest of the conversation kept its
     context — pointing whoever read the log at the model's output rather than at
     the transport.  `slife.clients.model` raises for this on the loop's own hop,
     and this is the same check with the same sentence.
@@ -2950,8 +2947,8 @@ async def test_an_old_schema_is_refused_where_it_is_used() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_previous_schema_run_table_is_refused_with_the_migration() -> None:
-    """A file that holds the previous schema's `run` table is migrated, not read."""
+async def test_a_foreign_run_table_is_refused() -> None:
+    """A file that holds another schema's `run` table is refused, not read."""
     stale = agent_dir("jack") / "messages.db"
     with sqlite3.connect(stale) as connection:
         connection.execute("CREATE TABLE run (id INTEGER PRIMARY KEY, prompt TEXT)")
@@ -2962,7 +2959,7 @@ async def test_a_previous_schema_run_table_is_refused_with_the_migration() -> No
 
     message = str(refused.value)
     assert str(stale) in message
-    assert "migrate_turns_to_messages" in message
+    assert "delete it" in message
 
 
 @pytest.mark.asyncio
@@ -2973,9 +2970,9 @@ async def test_a_start_does_not_read_another_homes_config(tmp_path) -> None:
     refuses; that is its business until a call is made for it.  The call is
     where the refusal belongs, and it names the file.
 
-    This is the failure that was seen: a dev checkout, whose own config was
-    valid, would not start because a recorded production home's config had
-    drifted a release behind — and the sentence did not even say which file.
+    Without the rule, a dev checkout whose own config is valid would not start
+    because a recorded production home's config had drifted a release behind —
+    and the sentence would not even say which file.
     """
     old = tmp_path / "old-home"
     config_file(old, "default: not-a-section\n")

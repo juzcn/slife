@@ -181,7 +181,7 @@ def answered(text: str) -> ScriptedTurn:
 
 
 def high(text: str, call_id: str) -> ScriptedTurn:
-    """A tool turn whose own call reports a context over a tiny threshold."""
+    """A tool run whose own call reports a context over a tiny threshold."""
     base = calling("fake__echo", {"text": text}, call_id)
     return replace(
         base,

@@ -2,7 +2,7 @@
 
 A fallback that continues is a fact the person is owed.  The tool paths put
 their damage in the answer the model reads; this is the route for the ones that
-happen between turns.  The line is drawn once per `(agent, code)` per process —
+happen between runs.  The line is drawn once per `(agent, code)` per process —
 a tokenizer that cannot be read would otherwise write one per estimate — and a
 window that is gone does not turn the report into another failure.
 """

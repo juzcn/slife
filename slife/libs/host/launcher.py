@@ -397,9 +397,9 @@ def _argv(spec: ServerSpec) -> list[str]:
 
     Host, port and path are pinned to what this client already decided, so
     editing the config between load and spawn cannot move an endpoint out from
-    under a server that was started for it.  The path is the half that used to
-    be left to the child: a `servers.<name>.path` edit in that window made the
-    launcher probe one endpoint while the child bound another.
+    under a server that was started for it.  The path is pinned too, because
+    leaving it to the child would let a `servers.<name>.path` edit in that
+    window make the launcher probe one endpoint while the child binds another.
     """
     argv = [
         sys.executable,
@@ -471,9 +471,9 @@ _spawned: list[subprocess.Popen] = []
 
 #: Guards `_spawned`.  `ensure_all` submits a whole start wave to `ensure` at
 #: once, so the reap below and the append in `_bring_up` run on several threads:
-#: two of them removing the same exited child was
+#: two of them removing the same exited child would raise
 #: `ValueError: list.remove(x): x not in list` out of a start rather than an
-#: outcome (ubuntu and macOS CI, 2026-11-17).
+#: outcome.
 _spawned_lock = threading.Lock()
 
 
@@ -726,8 +726,8 @@ _AFTER_THE_HUB: tuple[str, ...] = ("toolhub", "agent-task", "schedule")
 #: rather than by an edge, which is the weaker guarantee and the honest one.
 #:
 #: `tests/libs/host/test_launcher.py` holds this table together: every name is
-#: nothing here points at itself in a circle, and the hub waits for every plugin
-#: it can.
+#: one `specs` returns, nothing here points at itself in a circle, and the hub
+#: waits for every plugin it can.
 NEEDS: dict[str, tuple[str, ...]] = {
     "context": ("embeddings",),
     # **The window, and not the agent server** (SDD §9.1).  WeChat's poll
@@ -816,11 +816,12 @@ def ensure_all(config: Config, *, config_path: Path | None = None) -> Iterator[O
     answer to "which one is it on" — and it is the one that took the time.
 
     **The waves come from `NEEDS`.**  Everything a wave does not have to wait for
-    starts at once, which for this system is nine of the ten; the one thing worth
-    serialising is the two real edges, and a table is how they stop being prose.
-    A server whose dependency *failed* is not attempted at all — reported, with
-    the name of what it was waiting for, because a second failure describing the
-    first one is noise and a start that could not work is a process to clean up.
+    starts at once, which for this system is most of the servers; the things
+    worth serialising are the table's edges, and a table is how they stop being
+    prose.  A server whose dependency *failed* is not attempted at all —
+    reported, with the name of what it was waiting for, because a second
+    failure describing the first one is noise and a start that could not work is
+    a process to clean up.
 
     **Consuming it is what starts the servers**: nothing here runs until the
     first `next`, so a caller that drops the iterator has started nothing at all.
@@ -952,10 +953,10 @@ def stop(config: Config, *, everything: bool = False) -> Iterator[Outcome]:
 
     **`everything=True` is the last client's take-down.**  The daemons are the
     machine's: another config may have started a model backend this one never
-    names, and stopping only `specs(config)` left it running with no `status` or
-    `down` in either config able to find it.  The records are the machine-wide
-    list, so the ones this config's specs did not already cover are stopped too
-    (the overlap is skipped rather than stopped twice).
+    names, and stopping only `specs(config)` would leave it running with no
+    `status` or `down` in either config able to find it.  The records are the
+    machine-wide list, so the ones this config's specs did not already cover are
+    stopped too (the overlap is skipped rather than stopped twice).
     """
     yield from _concurrently(_stop_one, specs(config))
     if everything:
@@ -1070,13 +1071,14 @@ def _stop_one(spec: ServerSpec) -> Outcome:
     gone = terminate(record.pid)
     if not gone:
         # **The record is the only thing that says the pid is ours, so it stays
-        # while the pid does.**  Clearing it here forgot a live process: the next
-        # `slife down` found no record, answered `UNMANAGED` — "(not started by
-        # slife)" — and never signalled the daemon again, and `slife status`
-        # said the same about a server that is still listening.  A server that
-        # did not exit is precisely the one whose record is still needed; it is
-        # cleared when the process really did go, or by the `same_process` branch
-        # above once the pid is no longer the one we started.
+        # while the pid does.**  Clearing it here would forget a live process:
+        # the next `slife down` would find no record, answer `UNMANAGED` —
+        # "(not started by slife)" — and never signal the daemon again, and
+        # `slife status` would say the same about a server that is still
+        # listening.  A server that did not exit is precisely the one whose
+        # record is still needed; it is cleared when the process really did go,
+        # or by the `same_process` branch above once the pid is no longer the
+        # one we started.
         return Outcome(
             spec,
             Status.FAILED,

@@ -176,9 +176,9 @@ def safe_agent_name(name: str) -> str:
     surprising path is worse than saying no.
 
     **Replacement alone is many-to-one, so a changed name carries a digest of
-    itself.**  `my agent` and `my_agent` are two agents, and both used to become
-    `my_agent`: one `messages.db` between two conversations, one cabinet, one
-    schedule ledger — isolation lost with nothing said.  A name already fit to
+    itself.**  `my agent` and `my_agent` are two agents; without the digest both
+    would become `my_agent`: one `messages.db` between two conversations, one
+    cabinet, one schedule ledger — isolation lost with nothing said.  A name already fit to
     be a file is returned untouched; every other one keeps its readable cleaned
     form with a digest of the original appended, so two names that clean alike
     differ in the digest.
@@ -833,13 +833,12 @@ class MessageStore:
                 raise StaleSchema(message)
 
     def _refuse_legacy_file(self, connection: sqlite3.Connection) -> None:
-        """Refuse a file that keeps an older log's `turn` or `run` table.
+        """Refuse a file that keeps another schema's `turn` or `run` table.
 
         **Refused, not rebuilt beside itself.**  Creating an empty `message` table
         in that file would leave the old rows on disk and every read afterwards
         honestly reporting no history — messages invisible while nothing looks
-        wrong.  The old file is migrated by `scripts/migrate_turns_to_messages.py`
-        or deleted; this store does not half-use it.
+        wrong.  This store does not half-use it.
         """
         legacy = sorted(
             str(row[0])
@@ -852,8 +851,7 @@ class MessageStore:
             return
         message = (
             f"{self.path} holds an older log's `{legacy[0]}` table, which this "
-            f"version does not read; migrate it with "
-            f"scripts/migrate_turns_to_messages.py or delete it"
+            f"version does not read; delete it and its messages are recorded afresh"
         )
         if self.path not in _legacy_reported:
             _legacy_reported.add(self.path)

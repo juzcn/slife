@@ -11,7 +11,7 @@ on the same hostname does.  The app is driven through ASGI for its answers,
 and through a real loopback socket for the one property that matters — the
 port the tunnel is given answers `/share/{token}` and nothing else.  The
 *guards* — the credential denylist, the stat pin, the RFC 5987 filename — each
-one was a bug before it was a test.
+state a rule a wrong implementation would break.
 """
 
 from __future__ import annotations
@@ -202,10 +202,11 @@ async def test_a_monitor_leaves_an_inherited_tunnel_alone(
 
     `SLIFE_FILE_TUNNEL_URL` is another process handing down a tunnel that is
     already published; there is no child here to probe or respawn.  The monitor
-    tested its own `_public_url` only, so a process with no tunnel of its own
-    fell through to `start()` — minting a *second* tunnel and overwriting the
-    variable the parent passed down, after which links minted here and there
-    point at two different hostnames.
+    must consider the inherited URL rather than test its own `_public_url` only:
+    otherwise a process with no tunnel of its own falls through to `start()`,
+    minting a *second* tunnel and overwriting the variable the parent passed
+    down, after which links minted here and there point at two different
+    hostnames.
     """
     monkeypatch.setenv(_TUNNEL_URL_ENV, "https://inherited.test")
     monkeypatch.setattr(_T.timeouts.pacing, "tunnel_retry_delay", 0.01)
@@ -241,8 +242,8 @@ async def ask_json(client: Client, tool: str, **arguments: Any) -> dict[str, Any
     """One model-facing call, as the model reads it: the tool's JSON object.
 
     `result.data` is what FastMCP parsed out of the answer, so an assertion
-    built on it is about the URL and the token rather than about the sentence
-    that used to carry them.  `ask` stays for `tunnel_status`, which is nobody's
+    built on it is about the URL and the token rather than about a sentence
+    carrying them.  `ask` stays for `tunnel_status`, which is nobody's
     tool and answers a JSON *document* as text — the two are read differently
     because they are two different things, and a reader that guessed which it
     held would be reading a shape rather than a fact.  A refusal raises
@@ -298,15 +299,16 @@ async def test_the_two_tools_are_the_models_and_the_third_is_not() -> None:
 async def test_the_description_of_an_exposure_says_what_really_ends_it() -> None:
     """**The description is what the model reads, so it has to be true.**
 
-    It promised the URL stops being served "if the file changes or when the
-    conversation ends", and nothing implements the second half: the registry is
+    If it promised the URL stops being served "if the file changes or when the
+    conversation ends", nothing would implement the second half: the registry is
     process-lifetime and keyed by a token that no conversation owns, and only
-    `unexpose_local_file` or the process exiting takes an entry out of it.  So
-    a model told this leaves a public URL live for the rest of the run, believing
-    the one thing that would have cleaned it up is the conversation ending — and
-    the file it published is the sort of thing this guard list exists to keep in
-    (`is_credential_path`).  The description says what happens, and names the
-    tool that does what the model was told would happen by itself.
+    `unexpose_local_file` or the process exiting takes an entry out of it.  So a
+    model told this would leave a public URL live for the rest of the run,
+    believing the one thing that would have cleaned it up is the conversation
+    ending — and the file it published is the sort of thing this guard list
+    exists to keep in (`is_credential_path`).  The description says what
+    happens, and names the tool that does what the model was told would happen
+    by itself.
     """
     async with Client(server_for()) as client:
         listed = {tool.name: tool for tool in await client.list_tools()}
@@ -641,9 +643,10 @@ async def test_status_names_the_program_that_actually_ran() -> None:
 async def test_status_reports_the_edge_and_the_binary_source() -> None:
     """**The facts are the provider's own**, read directly from the contract.
 
-    `edge_ip`, `edge_via_proxy` and `binary_source` were probed with `getattr`
-    so a double missing one reported "not observed"; every provider has them,
-    and a missing one is now an error rather than a quieter answer.
+    `edge_ip`, `edge_via_proxy` and `binary_source` must be real attributes:
+    probing them with `getattr` would let a double missing one report "not
+    observed", and every provider has them; a missing one is an error rather
+    than a quieter answer.
     """
     tunnel = FakeTunnel()
     tunnel.edge_ip = "203.0.113.7"
@@ -723,9 +726,9 @@ async def test_a_call_during_an_in_flight_start_waits_for_it(
     """`_ensure` exists for the seconds between the plugin being ready and the
     tunnel being established — which is exactly an in-flight eager start.
 
-    Returning early there (its old shape) made the function contradict its own
-    docstring: the first call was told "the tunnel is not up" for an attempt
-    that was two seconds from answering.
+    Returning early there would make the function contradict its own docstring:
+    the first call would be told "the tunnel is not up" for an attempt that is
+    two seconds from answering.
     """
     monkeypatch.setattr(_T.timeouts.pacing, "tunnel_retry_delay", 0.01)
     tunnel = SlowStartTunnel()
@@ -737,8 +740,8 @@ async def test_a_call_during_an_in_flight_start_waits_for_it(
     finisher = asyncio.create_task(finish_soon())
     await _ensure(tunnel, 24038)
 
-    # The wait is the fix: with the old early return, `_ensure` comes back
-    # before the finisher runs and this is still False.
+    # The wait is the point: with an early return, `_ensure` would come back
+    # before the finisher runs and this would still be False.
     assert tunnel.is_active is True
     # The in-flight attempt was the answer: no second start was attempted on
     # top of it (the provider would have refused one as "already in progress").
@@ -861,10 +864,10 @@ async def test_a_file_replaced_after_the_check_streams_the_pinned_bytes(
     """**The pin, the length and the bytes are one observation of the file.**
 
     A `stat` followed by a lazy `open` is two looks at a path a writer can
-    change in between: the response was built from the pinned file's size and
-    then streamed whatever the path held at iteration, so a replaced file was
-    served despite its pin (and a longer one overran the length).  The handle is
-    opened first and the body comes from it.
+    change in between: the response is built from the pinned file's size and
+    then streams whatever the path holds at iteration, so a replaced file would
+    be served despite its pin (and a longer one would overrun the length).  The
+    handle is opened first and the body comes from it.
     """
     picture = tmp_path / "data.txt"
     picture.write_bytes(b"the pinned bytes")
@@ -889,9 +892,9 @@ async def test_a_file_replaced_after_the_check_streams_the_pinned_bytes(
 
 @pytest.mark.asyncio
 async def test_a_non_latin_filename_does_not_break_the_header(tmp_path: Path) -> None:
-    """HTTP headers are Latin-1.  A CJK filename used to raise
+    """HTTP headers are Latin-1.  A CJK filename must not raise
     `UnicodeEncodeError` inside Starlette while writing the header — a 500 for
-    a file whose only sin was its name."""
+    a file whose only sin is its name."""
     payload = b"\xe4\xb8\xad\xe6\x96\x87"
     picture = tmp_path / "报告.pdf"
     picture.write_bytes(payload)
@@ -988,11 +991,11 @@ def test_distinct_files_get_distinct_tokens(tmp_path: Path) -> None:
 def test_one_file_exposed_by_two_conversations_is_two_links(tmp_path: Path) -> None:
     """**A token belongs to the conversation that minted it.**
 
-    Reuse used to be keyed by the path alone, so a second conversation exposing
-    one file was handed the first's token: it could not revoke its own link,
-    and the first conversation's revoke killed the second's.  The same owner
-    re-exposing an unchanged file still gets its token back — that is the reuse
-    this registry is for.
+    Reuse must be keyed by owner as well as path: keying by path alone would
+    hand a second conversation exposing one file the first's token, so it could
+    not revoke its own link, and the first conversation's revoke would kill the
+    second's.  The same owner re-exposing an unchanged file still gets its token
+    back — that is the reuse this registry is for.
     """
     picture = tmp_path / "a.png"
     picture.write_bytes(b"x")
@@ -1023,8 +1026,9 @@ def test_a_file_deleted_between_the_check_and_the_register(tmp_path: Path) -> No
     that matters here: the first URL addresses a file that is gone (it answers
     404, `serve_exposed`), so handing it back — or leaving it in the registry
     for whoever holds it — is a link nobody can use under a token the caller was
-    told works.  What the old assertion checked was `Exposure.matches(None)`,
-    which answers False on its own first line and cannot fail.
+    told works.  The assertion is on the registry and the served answer, not on
+    `Exposure.matches(None)`, which answers False on its own first line and
+    cannot fail.
     """
     picture = tmp_path / "gone.png"
     picture.write_bytes(b"x")
@@ -1049,11 +1053,12 @@ async def test_a_link_minted_while_the_file_was_absent_never_serves(
 
     `Exposure.__init__` swallows the `OSError` when the file is missing for the
     moment `register` looks, and `expose_local_file` checked a moment before —
-    so registering anyway is the honest reading.  What that used to leave was an
-    exposure whose `matches()` answered True to *anything* ("nothing was
+    so registering anyway is the honest reading.  Registering anyway would leave
+    an exposure whose `matches()` answers True to *anything* ("nothing was
     pinned, so nothing can have changed"), so bytes written at the path
-    afterwards were served under a token already handed out.  With no baseline
-    there is nothing to compare, so the unpinned link is refused instead.
+    afterwards would be served under a token already handed out.  With no
+    baseline there is nothing to compare, so the unpinned link is refused
+    instead.
     """
     ghost = tmp_path / "ghost.bin"
     exposure = Exposed().register(str(ghost), None)  # absent → nothing to pin
@@ -1070,9 +1075,9 @@ def test_the_config_the_shipped_file_names_is_one_this_build_builds(
     this build cannot construct is a tunnel that fails on first run.
 
     Reads the real files, whose `${VAR}` references stay unresolved until
-    `options_for` runs when a tunnel starts — the load no longer opens
-    credstore in every server process.  A shipped config that only parses on
-    the machine it was written on is the bug this catches.
+    `options_for` runs when a tunnel starts — loading does not open credstore
+    in every server process.  A shipped config that only parses on the machine
+    it was written on is the bug this catches.
     """
     root = REPO
     monkeypatch.setenv(MACHINE_ENV_VAR, str(root / "machine.yaml"))
@@ -1105,10 +1110,10 @@ def test_the_shipped_config_reaches_the_plugin(
 async def test_the_lifespan_does_not_start_over_an_inherited_tunnel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """**The eager attempt ran before `inherited` was ever consulted.**  A
-    process handed a live tunnel by `SLIFE_FILE_TUNNEL_URL` started a second
-    one on load, overwrote the variable, and from then on handed out links the
-    parent's listener did not serve."""
+    """**The eager attempt must not run before `inherited` is consulted.**  A
+    process handed a live tunnel by `SLIFE_FILE_TUNNEL_URL` would otherwise
+    start a second one on load, overwrite the variable, and from then on hand
+    out links the parent's listener does not serve."""
     monkeypatch.setenv(_TUNNEL_URL_ENV, "https://inherited.test")
     provider = FakeTunnel(inherited=True, url="https://inherited.test")
 

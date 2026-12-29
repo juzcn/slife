@@ -55,7 +55,7 @@ def test_a_non_canonical_iso_bound_is_the_date_it_names() -> None:
 
     The comparison against `created_at` is lexicographic, and `20261007` is
     shorter than every `YYYY-MM-DDTHH:MM:SS+HH:MM` stamp — so as written it
-    sorts *before* all of them, which made `since=20261007` match no turn at all
+    sorts *before* all of them, which made `since=20261007` match no message at all
     and `until=20261007` match every one. A window silently empty one way and
     silently unbounded the other, from a spelling the module claims to accept.
     """
@@ -84,10 +84,9 @@ def test_a_utc_datetime_becomes_local() -> None:
     **Asserted against this machine's offset rather than a fixed `+08:00`.**  The
     offset the conversion produces is the one fact here that is not this
     module's to decide, and a runner in UTC is a machine where "becomes local"
-    is a no-op: the old assertion named `+08:00` and passed only on a clock set
-    to it, so CI failed on all three platforms for six days.  What every
-    timezone shares is the property below — the instant survives, it comes back
-    in local time, and two spellings of it become one string.
+    is a no-op: an assertion pinned to `+08:00` passes only on a clock set to
+    it.  What every timezone shares is the property below — the instant survives,
+    it comes back in local time, and two spellings of it become one string.
     """
     moment = datetime(2026, 1, 1, tzinfo=UTC)
     local = normalize_bound("2026-01-01T00:00:00Z")
@@ -102,11 +101,11 @@ def test_a_utc_datetime_becomes_local() -> None:
 
 
 def test_a_bound_with_no_offset_is_local_time_too() -> None:
-    """**The spelling a model is likeliest to write is the one that drops the turn.**
+    """**The spelling a model is likeliest to write is the one that drops the message.**
 
     `2026-10-07T09:31:02` and `2026-10-07T09:31:02+08:00` name one instant, but
     the bare string is a prefix of the column's own and sorts just before it —
-    so `until=BARE` excluded the turn stored at exactly that second while
+    so `until=BARE` excluded the message stored at exactly that second while
     `until=+08:00` kept it, and there was no matching edge on `since`.  Two
     spellings of one instant, two windows, at the boundary only and therefore
     never noticed.
@@ -114,10 +113,9 @@ def test_a_bound_with_no_offset_is_local_time_too() -> None:
     **Written against this machine's offset rather than a fixed `+08:00`.**  The
     column holds local time, so the bare spelling can only be read at the local
     offset — and a runner in UTC is a machine where that offset is `+00:00`.  A
-    fixed-`+08:00` assertion would pass only on a clock set to it, the failure
-    `test_a_utc_datetime_becomes_local` above is already on record for.  What
-    every timezone shares is that the two spellings become one string, which is
-    what is asserted.
+    fixed-`+08:00` assertion would pass only on a clock set to it; the test above
+    asserts against the runner's own offset.  What every timezone shares is that
+    the two spellings become one string, which is what is asserted.
     """
     moment = datetime(2026, 10, 7, 9, 31, 2)
     bare = moment.isoformat(sep="T")  # no offset, which is what a model writes
@@ -131,13 +129,13 @@ def test_a_bound_with_no_offset_is_local_time_too() -> None:
 def test_a_bound_that_reaches_the_offset_step_unparseable_is_a_refusal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """**Unreachable-by-construction code that weakens an invariant is gone.**
+    """**Unreachable-by-construction code that weakens an invariant is refused.**
 
-    The re-parse that puts a bound back into local-offset form used to `return
+    The re-parse that puts a bound back into local-offset form must not `return
     resolved` on failure — the un-normalised string — which is exactly the
     silent window the module exists to prevent.  The branch cannot happen
     through `normalize_bound`'s own grammars, so it is driven here by handing
-    the offset step a value `fromisoformat` refuses: it now raises
+    the offset step a value `fromisoformat` refuses: it raises
     `InvalidTimeBound` rather than returning the bound as written.
     """
     import slife.helpers.timeutil as timeutil
@@ -173,13 +171,13 @@ def test_a_period_word_is_a_different_instant_from_each_end(today: date) -> None
     word bounding a window from either end, rather than naming one instant that
     a caller would then have to know how to extend.
 
-    **Both ends exactly, and not "or the first of this month".**  The line here
-    used to be `since == first-of-this-month or since < until`, which passed on
-    its second clause — the same claim as the line below it — so the one thing
-    this test is named for, that the two roles disagree, was asserted by nothing.
-    `until` is the day *after* last month ends, which is the module's own
-    date-means-a-whole-day rule and worth spelling out here rather than left to
-    the weekday test below.
+    **Both ends exactly, and not "or the first of this month".**  The test
+    asserts the exact dates rather than `since == first-of-this-month or
+    since < until`, whose second clause passes regardless; that would leave the
+    one thing this test is named for — that the two roles disagree — asserted by
+    nothing.  `until` is the day *after* last month ends, which is the module's
+    own date-means-a-whole-day rule and worth spelling out here rather than left
+    to the weekday test below.
     """
     since = normalize_bound("last month", role="since")
     until = normalize_bound("last month", role="until")
@@ -277,18 +275,17 @@ def test_now_is_a_time_of_day_and_not_midnight(
 ) -> None:
     """`now` is a second, and the test says which one rather than reading a clock.
 
-    Asserting `resolved.hour == datetime.now().hour` compared the module's
-    reading of the clock against the test's own, one line later: an hour boundary
-    crossed in between fails a test about the grammar.  The moment is pinned
-    instead.
+    Comparing `resolved.hour == datetime.now().hour` would read the module's
+    clock against the test's own, one line later: an hour boundary crossed in
+    between fails a test about the grammar.  The moment is pinned instead.
 
     **And the pin is the moment, not the clock that reads it.**  `normalize_bound`
     hands the column a *local* string (`helpers/clock.at` converts), so a pinned
-    `+08:00` comes back as `09:31` here and as `01:31` on a UTC runner — which is
-    what this asserted, and why it failed on every CI lane and nowhere else.  The
-    rule is the one `test_a_bound_with_no_offset_is_local_time_too` states two
-    tests below: what every timezone shares is the *instant*, and an aware
-    datetime compares by exactly that.
+    `+08:00` comes back as `09:31` here and as `01:31` on a UTC runner — a fixed
+    wall-clock assertion would not pass on every runner.  The rule is the one
+    `test_a_bound_with_no_offset_is_local_time_too` states two tests below: what
+    every timezone shares is the *instant*, and an aware datetime compares by
+    exactly that.
     """
     pinned = datetime.fromisoformat("2026-10-07T09:31:02+08:00")
     monkeypatch.setattr(timeutil, "now", lambda: "2026-10-07T09:31:02+08:00")
@@ -296,11 +293,11 @@ def test_now_is_a_time_of_day_and_not_midnight(
     resolved = datetime.fromisoformat(normalize_bound("now", role="since"))
 
     assert resolved == pinned, "the same moment, in whatever zone the runner keeps"
-    # `resolved.date() == date(2026, 10, 7)` stood here too, and it was the same
-    # mistake one field over: a runner at UTC−3 reads this instant as the *6th*.
-    # And the claim in the name — a time of day, not the start of one, which is
-    # what a `now` floored to 00:00 produced.  This one is about a clock, so it
-    # is said of the runner's own: the pinned instant is 01:31:02 UTC, whose
+    # `resolved.date() == date(2026, 10, 7)` would be the same mistake one field
+    # over: a runner at UTC−3 reads this instant as the *6th*.  And the claim in
+    # the name — a time of day, not the start of one, which is what a `now`
+    # floored to 00:00 would produce.  This one is about a clock, so it is said
+    # of the runner's own: the pinned instant is 01:31:02 UTC, whose
     # seconds-of-day is not a whole number of hours, and no zone's offset turns a
     # time like that into midnight.
     assert resolved.time() != time(0, 0)
@@ -338,9 +335,9 @@ def test_a_bound_at_the_edge_of_the_calendar_is_a_refusal(
     `9999-12-31` is a valid ISO date and the natural way to write "everything
     up to now", and a date-only `until` is advanced one day — which at the
     calendar's last date is an `OverflowError`.  A huge `<N> years ago` builds
-    a year before 1 and raises `ValueError`.  Both used to escape as a
-    traceback through `can_place` (whose whole job is to answer this before the
-    raise) and out of a window query.
+    a year before 1 and raises `ValueError`.  Both must come back as a refusal
+    from `can_place` (whose whole job is to answer this before the raise) rather
+    than escaping as a traceback out of a window query.
     """
     with pytest.raises(InvalidTimeBound):
         normalize_bound(value, role=role)
@@ -361,9 +358,9 @@ def test_a_moment_the_local_zone_cannot_write_is_a_refusal(
 
     The predicate is the one that must not raise: `slife.libs.agent.context`
     asks it about a decision model's `since`/`until` while a bad bound is still
-    something it can drop, and an `OSError` out of there failed the turn the
+    something it can drop, and an `OSError` out of there would fail the run the
     refusal exists to keep.  `at` is replaced here so the claim is the same on
-    every runner; the platform's own spelling is what the fix reads.
+    every runner; the platform's own spelling is what the test reproduces.
     """
 
     def unrepresentable(moment: datetime) -> str:

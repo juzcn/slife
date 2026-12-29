@@ -205,7 +205,7 @@ def test_a_name_claimed_between_the_plan_and_the_write_is_the_same_refusal(
 
     A merge is planned, embedded, then applied, so two sources listing one name
     at once can both plan: the winner writes, and the loser's insert trips the
-    primary key.  Read as a catalogue failure that would fail every turn's list
+    primary key.  Read as a catalogue failure that would fail every run's list
     and name the file rather than the source — but it is the same naming fact
     `_plan` refuses, and the loser's whole transaction rolls back with it.
 
@@ -283,7 +283,7 @@ def test_a_tool_whose_name_is_whitespace_is_no_name_either(tmp_path) -> None:
     written with no chunk and then selected again for ever.  `sync_indexes`
     terminates on "a selected row is no longer missing", and the hub awaits it
     while building its store, so one such tool from any source stopped every
-    turn of every home with nothing said and a core spinning.
+    run of every home with nothing said and a core spinning.
     """
     store = store_at(tmp_path)
     outcome = merge(store, "px", "mcp", [tool(" "), tool("px__real")])
@@ -303,8 +303,8 @@ def test_a_tool_description_that_cannot_be_encoded_does_not_lose_the_source(
     """A lone surrogate is normalised, not an insert that fails the whole list.
 
     The description is model/server text, the same class `storable` exists for
-    on a turn's body.  Before it was applied here, one such description failed
-    the transaction and stored none of that source's tools.
+    on a message's body.  Otherwise one such description fails the transaction and
+    stores none of that source's tools.
     """
     store = store_at(tmp_path)
 
@@ -378,9 +378,9 @@ def test_a_source_that_answers_again_is_re_enabled_without_rewriting_the_row(
 
     **The difference is not bookkeeping.**  The update path rewrites the row's
     keyword document, so a family that stamped its own `enabled` on every row
-    turned every boot into a full rewrite of the catalogue: the boot pass
-    withdrew the verdict on each row of every `mcp:` entry, and the declaration
-    wrote each one straight back as a "change" — measured on the real catalogue,
+    would turn every boot into a full rewrite of the catalogue: the boot pass
+    withdraws the verdict on each row of every `mcp:` entry, and the declaration
+    would write each one straight back as a "change" — on the real catalogue,
     239 rows per restart, logged as `0 added, N changed` about a config nobody
     edited.  `tool()` below sends no `status`, which is the shape the family
     sends.
@@ -400,7 +400,7 @@ def test_rows_and_vectors_are_written_together(tmp_path) -> None:
     """There is no window in which a row is stored and unindexed.
 
     The merge embeds what changed *before* it writes, so a merge that cannot
-    embed stores nothing — which is the turn store's arrangement and the reason
+    embed stores nothing — which is the message store's arrangement and the reason
     there is no drainer and no "the index is not ready" state.
     """
     store = store_at(tmp_path)
@@ -456,7 +456,7 @@ def test_a_stale_file_is_rebuilt_rather_than_migrated(tmp_path) -> None:
 
 
 def test_a_catalogue_from_before_the_use_stamp_is_rebuilt(tmp_path) -> None:
-    """The upgrade this change is, and the reason it needs no migration.
+    """A file without `last_used` is rebuilt, and needs no migration.
 
     A file written before `last_used` existed has every other column, so the
     test above — a table that is obviously nothing like this one — is not the
@@ -486,7 +486,7 @@ def test_a_file_whose_check_predates_a_value_is_rebuilt(tmp_path) -> None:
     the case a category-only check waves through: every column is there, the
     open succeeds, and the first verdict that is neither `enabled` nor
     `disabled` raises `IntegrityError` *inside* a tool call — where the hub
-    reads it as the db refusing one caller's data and carries on, every turn.
+    reads it as the db refusing one caller's data and carries on, every run.
     """
     path = tmp_path / "tools.db"
     with sqlite3.connect(path) as connection:
@@ -619,14 +619,14 @@ def test_a_catalogue_without_the_marker_is_adopted_rather_than_rebuilt(
 def test_reconfiguring_applies_an_edited_autoload(tmp_path) -> None:
     """The hub keeps a store open for its whole life, so an edit must reach it.
 
-    A store's `tool_load` was fixed at construction, and the hub serving every
+    A store's `tool_load` is fixed at construction, and the hub serving every
     home lives as long as the machine's stack.  Restarting the agent reuses the
-    hub, so an edited list reached every reader but the catalogue: the window
-    kept showing the old loaded set until the daemons were restarted, which one
-    home's edit cannot ask of the others.  `ToolStore.reconfigure` is the pass
-    that applies the operator's baseline to the rows already there — and only
-    that baseline: a name added to the list loads, and one taken off it keeps
-    the state it had.
+    hub, so an edited list reaches every reader but the catalogue: the window
+    keeps showing the loaded set the store started with until the daemons are
+    restarted, which one home's edit cannot ask of the others.
+    `ToolStore.reconfigure` is the pass that applies the operator's baseline to
+    the rows already there — and only that baseline: a name added to the list
+    loads, and one taken off it keeps the state it had.
     """
     store = store_at(tmp_path)
     merge(store, "toolhub", "plugin", [tool("message_read")])
@@ -714,9 +714,8 @@ def test_a_source_that_is_switched_off_is_not_a_source_that_is_down(
     """The distinction the column exists for, and who writes which verdict.
 
     **Off is a decision and down is a verdict**, and they arrive by different
-    roads now.  Which sources the operator switched off used to be read off the
-    config when the store was built; it comes as a *declaration* instead — the
-    plugin that owns the section states it, and its rows carry `status:
+    roads.  Which sources the operator switched off arrives as a *declaration*:
+    the plugin that owns the section states it, and its rows carry `status:
     disabled` — which is the one status a merge writes from the row rather than
     from the runtime.  Nothing about the runtime can overwrite it: `error` is
     the word for a source that is not answering, and a switched-off one is not
@@ -766,11 +765,11 @@ def test_a_store_told_nothing_forgets_nothing_even_when_asked(tmp_path) -> None:
     """The other caller, and the method has to keep the distinction too.
 
     `known=None` is "nobody said which sources the config carries", which is not
-    the empty set however many times the pass is asked for.  It used to be
-    collapsed by `self.known or frozenset()`, so a caller that constructed a
-    store without the argument and then called `reset` deleted the catalogue —
-    the destructive case `ToolStore.__init__` declines to run, reached through
-    the method it declines to run it with (SDD Appendix C).
+    the empty set however many times the pass is asked for.  Collapsing it with
+    `self.known or frozenset()` would let a caller that constructed a store
+    without the argument and then called `reset` delete the catalogue — the
+    destructive case `ToolStore.__init__` declines to run, reached through the
+    method it declines to run it with (SDD Appendix C).
     """
     path = tmp_path / "tools.db"
     told = ToolStore(path, threshold=100, known={"arxiv"})
@@ -1029,12 +1028,11 @@ def test_a_document_row_carries_its_own_verdict(tmp_path) -> None:
 def test_the_autoload_list_decides_which_tools_start_loaded(tmp_path) -> None:
     """A name on the list starts loaded, whoever offers it; everything else waits.
 
-    **A plugin's tools are no longer loaded because they are a plugin's.**  The
-    old rule seeded every row of ours loaded, which was right while a plugin had
-    a handful of tools and wrong once it had dozens: the model carried all of
-    them in every request whether it called them or not.  What starts loaded is
-    now one list of names — a plugin's bare name or somebody else's
-    `{server}__{tool}` — and it is the same list the budget protects.
+    **A plugin's tools are not loaded because they are a plugin's.**  Seeding
+    every plugin row loaded would make the model carry dozens of tools in every
+    request whether it called them or not.  What starts loaded is one list of
+    names — a plugin's bare name or somebody else's `{server}__{tool}` — and it
+    is the same list the budget protects.
     """
     store = store_at(tmp_path, autoload=("message_list", "serper__search"))
     merge(store, "context", "plugin", [tool("message_list"), tool("message_search")])
@@ -1098,7 +1096,7 @@ def test_a_name_the_new_list_drops_keeps_the_state_it_had(tmp_path) -> None:
 def test_a_name_on_the_list_is_loaded_again_at_the_next_start(tmp_path) -> None:
     """The boot pass loads what the list names; that is the move it exists for.
 
-    **A name the model unloaded in an earlier session must come back.**  The
+    **A name the model unloaded in an earlier run must come back.**  The
     test above starts with every name already loaded and proves the other half
     — that an edit does not unload — so this is the half that could silently
     stop working: a parameter order that put `UNLOADED` among the name
@@ -1155,7 +1153,7 @@ def test_loading_refuses_for_a_reason_and_not_with_a_shrug(tmp_path) -> None:
     """
     store = store_at(tmp_path)
     merge(store, "arxiv", "mcp", [tool("arxiv__search")])
-    # The switch is a row's own status, which is how it arrives now: the section
+    # The switch is a row's own status, which is how it arrives: the section
     # it was written in belongs to a plugin, so the plugin states the verdict and
     # the merge writes it.
     merge(
@@ -1220,9 +1218,9 @@ def stamps(store: ToolStore, name: str) -> tuple[str, str]:
 def test_the_budget_takes_the_least_recently_used_and_spares_the_list(tmp_path) -> None:
     """The names on `tool_schema.tool_load.autoload` are the only ones the budget may not take.
 
-    **A plugin's tools used to be exempt by category**, which is what made the
-    budget unable to meet its own cap once the plugins grew: the count included
-    every one of them and no trim could reduce it.  The protection is now the
+    **A plugin's tools are not exempt by category**: counting every plugin tool
+    as protected makes the budget unable to meet its own cap once the plugins
+    grow, because no trim can reduce the count.  The protection is the
     operator's list, by name, and a plugin's tool outside it is an ordinary
     candidate — while a listed tool of somebody else's is untouchable.
     """
@@ -1329,7 +1327,7 @@ def test_a_call_is_recorded_even_for_a_row_the_model_is_not_holding(
 
 
 def test_a_tool_is_found_by_its_words_and_by_what_it_is_about(tmp_path) -> None:
-    """Two legs, one fusion — the same shape the turn store's search has.
+    """Two legs, one fusion — the same shape the message store's search has.
 
     `bm25` over the text a tool is described by, a cosine distance over a vector
     of the same text, fused by rank because the two scores are not on one scale.
@@ -1359,7 +1357,7 @@ def test_a_tool_is_found_by_its_words_and_by_what_it_is_about(tmp_path) -> None:
     # scales run opposite ways: the row's document holds two of the stub's words
     # (`工具测试`) and the query one, so the cosine is 1/sqrt(2) ≈ 0.71 and a
     # cosine distance would be 0.29.  The number is printed in a search result a
-    # model reads and handed to nothing that gates on it here, but the turn store
+    # model reads and handed to nothing that gates on it here, but the message store
     # converts its own (`decisions.gate` keeps what is *above* the floor) — so
     # one store returning a distance is one store whose numbers mean the other
     # thing.
@@ -1371,9 +1369,9 @@ def test_a_blank_keyword_list_does_not_throw_away_the_sentence(tmp_path) -> None
 
     `keywords: [""]` is a non-empty sequence with no search term in it, so the
     keyword leg is absent while the meaning leg is not.  Reading the list as
-    "there is a keyword leg" raised `EmptyQuery` out of `match_expression` and
-    the sentence never ran — the cabinet's search already answers this way, and
-    the catalogue now does too.  With no sentence beside it there is nothing to
+    "there is a keyword leg" would raise `EmptyQuery` out of `match_expression`
+    and the sentence would never run — the cabinet's search answers this way, and
+    the catalogue does too.  With no sentence beside it there is nothing to
     search with, and the refusal stands.
     """
     store = store_at(tmp_path)
@@ -1424,8 +1422,8 @@ def test_a_keywords_only_search_without_an_index_does_not_need_the_embedder(
 
     With no vector index recorded, the meaning leg has nothing to ask — the
     answer says `meaning: not_indexed` and carries the keyword rows.  Calling
-    the embedding model anyway made a keyword search fail when the embedder was
-    down, for a leg that was never built.
+    the embedding model anyway makes a keyword search fail when the embedder is
+    down, for a leg that is not built.
     """
 
     class FailingEmbedder(StubEmbedder):
@@ -1447,7 +1445,7 @@ def test_a_keywords_only_search_without_an_index_does_not_need_the_embedder(
 def test_a_lone_surrogate_question_is_repaired_before_the_embedder(
     tmp_path,
 ) -> None:
-    """The keyword expression repaired a lone surrogate; the meaning leg did not.
+    """The meaning leg must repair a lone surrogate like the keyword expression.
 
     A provider's JSON can hand one in a tool argument, and the embedding request
     is UTF-8 at its hop (`httpx` refuses a lone surrogate), so a sentence or a
@@ -1514,12 +1512,12 @@ def test_unloaded_only_filters_inside_the_semantic_leg(tmp_path) -> None:
     """**The filter is part of the KNN, so its chunks take no place.**
 
     `unloaded_only` is in the keyword leg's SQL and in `rows_in_order`, and a
-    `vec0` KNN cannot filter a column.  Filtering its answer afterwards let
-    every chunk of a loaded tool spend one of the `k` places and drop out, so
-    a sentences-only search whose nearest chunks all belonged to loaded tools
-    came back with an empty page — a confident "nothing matches" — although
-    unloaded tools existed beyond them.  The rowid restriction keeps the
-    chunks of rejected rows out of the ranking entirely.
+    `vec0` KNN cannot filter a column.  Filtering its answer afterwards would
+    let every chunk of a loaded tool spend one of the `k` places and drop out,
+    so a sentences-only search whose nearest chunks all belong to loaded tools
+    comes back with an empty page — a confident "nothing matches" — although
+    unloaded tools exist beyond them.  The rowid restriction keeps the chunks of
+    rejected rows out of the ranking entirely.
     """
     store = store_at(tmp_path)
     # Paragraphs, so every chunk of the long document carries the query's word
@@ -1627,8 +1625,8 @@ def test_a_word_match_the_line_does_not_show_says_which_side_it_is_on(tmp_path) 
 
     The values are `line` and `rest`: the text the line prints, and everything
     else behind the line (a skill's playbook, a tool's parameters).  `rest` is
-    the one that used to swallow the hidden column, and a reader sent to the
-    parameters for a word that is in a skill's playbook looks in the wrong place.
+    the one that covers the hidden column, and a reader sent to the parameters
+    for a word that is in a skill's playbook would look in the wrong place.
 
     A row is indexed by five columns and a result line prints four of them, so a
     row can carry `matched your words` with nothing in the printed text to check
@@ -1670,12 +1668,12 @@ def test_a_word_match_the_line_does_show_is_not_reported_as_hidden(tmp_path) -> 
     """**`rest` has to mean the words are somewhere the line cannot show.**
 
     The field is rendered as `matched your words in its parameters`, so the scope
-    it tests against has to be exactly the columns the line prints.  It was
-    `{name description}` — but the line prints `category` and `source_id` too, so
-    a row whose words are in *those* was reported `rest`, and the answer pointed
-    at a column the words are not in.  That is the same uncheckable mark this
-    field exists to prevent, one step along: a reader told the evidence is in the
-    parameters looks there and finds nothing.
+    it tests against has to be exactly the columns the line prints.  Looking only
+    at `{name description}` would miss `category` and `source_id`, which the line
+    prints too, so a row whose words are in *those* would be reported `rest`,
+    pointing at a column the words are not in.  That is the same uncheckable mark
+    this field exists to prevent, one step along: a reader told the evidence is
+    in the parameters looks there and finds nothing.
 
     Two rows under `mcp:github` in category `mcp`, with neither word in their
     name, description or schema, are found by `github` through `source_id` and by
@@ -1704,11 +1702,11 @@ def test_a_word_match_the_line_does_show_is_not_reported_as_hidden(tmp_path) -> 
 def test_a_row_the_meaning_leg_never_saw_still_carries_its_number(tmp_path) -> None:
     """Every row on the page has a meaning number, including the ones words found.
 
-    A row the keyword leg matched and the meaning leg did not return had no
-    `similarity` key at all — so on a page of rows with a number, the row the
-    caller named outright was the one carrying none, and read as the weakest
-    thing there.  `ToolStore._meaning_of` measures those rows from the vectors the
-    index holds.
+    A row the keyword leg matched and the meaning leg did not return must still
+    carry its `similarity`: without it, on a page of rows with a number, the row
+    the caller named outright is the one carrying none, and reads as the weakest
+    thing there.  `ToolStore._meaning_of` measures those rows from the vectors
+    the index holds.
 
     Nine rows hold the stub's `工具` and the tenth holds `计算`, so with `limit=2`
     the meaning leg's page is four rows wide (`_OVERFETCH`) and the row the
@@ -1767,8 +1765,8 @@ def test_a_second_question_does_not_demote_what_the_first_one_found(tmp_path) ->
 
     The stub's vectors are orthogonal, so each question has exactly one row that
     is genuinely nearest and the other at zero.  The second row is merged second
-    so that it carries the *higher* rowid, which is what the old tie-break —
-    a tie at `1/61 + 1/62` each, settled by the larger id — handed the win to.
+    so that it carries the *higher* rowid, the side a tie at `1/61 + 1/62`
+    settled by the larger id would favour.
     """
     store = store_at(tmp_path)
     merge(store, "browser", "mcp", [tool("browser__tools", "工具")])
@@ -1797,24 +1795,23 @@ def test_a_row_with_nothing_to_embed_is_still_found_by_keyword(tmp_path) -> None
     assert [row["name"] for row in found["results"]] == ["arxiv__search"]
     assert found["results"][0]["schema_bytes"] == 0
     # **And it has a number, which is what the words being a question buys.**
-    # The routing used to live in `toolhub`, so this — a keyword-only call made
-    # against the store — came back with the strongest evidence on the page
-    # carrying no similarity at all, which is the state `_search_dict` says
-    # cannot happen.
+    # A keyword-only call made against the store must still carry a similarity:
+    # without it the strongest evidence on the page would carry none, the state
+    # `_search_dict` says cannot happen.
     assert "similarity" in found["results"][0], found["results"][0]
 
 
 def test_a_listing_is_a_page_and_a_search_needs_something_to_look_for(
     tmp_path,
 ) -> None:
-    """**No query is not no results, and the browse is its own question now.**
+    """**No query is not no results; the browse is its own question.**
 
     "What is installed" and "what is switched off" are one listing with
     different filters: every row a filter keeps is equally the answer, so there
     is no ranking and the page's order is the only order.  A search that
-    quietly browsed answered a question it was not asked, with the search's
+    quietly browsed would answer a question it was not asked, with the search's
     `limit` and none of a page's arithmetic — so a search with neither input is
-    refused, and the page is here.
+    refused, and the page answers the listing.
     """
     store = store_at(tmp_path)
     merge(store, "arxiv", "mcp", [tool("arxiv__search")])
@@ -1872,13 +1869,13 @@ def test_a_page_says_how_much_is_behind_it(tmp_path) -> None:
 def test_a_page_counts_and_pages_one_snapshot(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A merge between the two statements used to split the page from `total`.
+    """**The count and the page must be one snapshot.**
 
-    The count and the page were separate autocommit reads.  A row committed
-    between them appeared on the page but not in `total`, so a caller paging by
-    `offset + len(tools) < total` either repeated or skipped a row — and the hub
-    merges sources while it serves `tool_list`, so the two statements have a
-    writer between them that is this system's own.  The turn store and the
+    Separate autocommit reads would let a row committed between them appear on
+    the page but not in `total`, so a caller paging by
+    `offset + len(tools) < total` would either repeat or skip a row — and the
+    hub merges sources while it serves `tool_list`, so the two statements have a
+    writer between them that is this system's own.  The message store and the
     cabinet made their listings one read snapshot for the same reason.
     """
     store = store_at(tmp_path)
@@ -1949,9 +1946,9 @@ def test_a_listing_calls_every_row_a_tool_and_carries_no_score(tmp_path) -> None
 def test_the_catalogue_is_one_file_for_the_whole_data_directory(
     tmp_path, monkeypatch
 ) -> None:
-    """Not one per agent, which is the difference from the turns.
+    """Not one per agent, which is the difference from the message logs.
 
-    `--agent` partitions the turns and nothing else: the servers are shared, the
+    `--agent` partitions the message logs and nothing else: the servers are shared, the
     hub is shared, and a tool one conversation loaded is one the next can call.
     Nothing about the path depends on who is asking — which is the whole of what
     "shared" means here.
@@ -1967,14 +1964,12 @@ def test_the_catalogue_is_one_file_for_the_whole_data_directory(
 
 
 def test_a_keyword_search_narrows_by_its_filters(tmp_path) -> None:
-    """**The path that raised.**  A search with words *and* a filter went
-    through the keyword leg, which joined `tool_fts` to `tool`, and the filters
-    name columns both tables declare (`category`, `source_id`) — so
-    `tool_search(keywords=[...], category=...)` died with
+    """**A keyword search narrows by its filters.**  A search with words *and*
+    a filter goes through the keyword leg, which joins `tool_fts` to `tool`, and
+    the filters name columns both tables declare (`category`, `source_id`) — so
+    an unqualified join would die with
     `OperationalError: ambiguous column name: category` while the browse, the
-    meaning leg and the same call without a filter all worked.  A crash on the
-    documented path, found by review rather than by a test: nothing had ever
-    asked a keyword search to narrow.
+    meaning leg and the same call without a filter all work.
     """
     store = store_at(tmp_path)
     merge(store, "arxiv", "mcp", [tool("arxiv__search", "Find papers.")])
@@ -2081,9 +2076,9 @@ def test_a_broken_job_is_not_held_even_when_loaded_or_autoloaded(tmp_path) -> No
 def test_a_page_with_no_size_is_the_default_page_not_one_row(tmp_path) -> None:
     """`limit <= 0` is "nobody said", and the answer is the default page.
 
-    The browse used to hand-roll the window; `page_window` is the one rule
-    every listing uses, and a caller that names no size must not get the
-    smallest legal page (one row) — `DEFAULT_TOOL_PAGE` is the convention.
+    `page_window` is the one rule every listing uses, and a caller that names no
+    size must not get the smallest legal page (one row) — `DEFAULT_TOOL_PAGE` is
+    the convention.
     """
     store = store_at(tmp_path)
     merge(store, "arxiv", "mcp", [tool(f"arxiv__t{i}") for i in range(25)])

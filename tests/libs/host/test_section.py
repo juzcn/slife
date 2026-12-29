@@ -4,8 +4,8 @@
 that reads them lives in `slife.libs.host.section`, and this is where its rules
 are tested once — the unknown-key refusal, the typed readers, the bound, the
 required sentence, and the defaults taken from the base.  A per-section test of
-any of those would be a copy of this file, which is how the readers drifted
-apart before the loader existed.
+any of those would be a copy of this file, which is how the readers drift apart
+without one loader.
 
 The stand-in settings class is deliberately not a real one: what is under test
 is the loader, and a real section would make a failure here a failure there.

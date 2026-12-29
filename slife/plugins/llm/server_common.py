@@ -115,23 +115,24 @@ class ToolCallAccumulator:
         the same.
 
         **`name` is accumulated, because a name that arrives in pieces has no
-        other way to be read.**  Overwriting took the last fragment for the whole
-        name: `read_` followed by `file` became a call to `file`, dispatched with
-        the model's own arguments to whatever tool happened to be called that,
-        and nothing anywhere compared the reassembled name against anything.  The
-        arguments beside it have always been folded rather than replaced, for the
-        same reason: a fragment is a piece of a value, never the value.
+        other way to be read.**  Overwriting would take the last fragment for the
+        whole name: `read_` followed by `file` becomes a call to `file`,
+        dispatched with the model's own arguments to whatever tool happened to
+        be called that, and nothing anywhere compares the reassembled name
+        against anything.  The arguments beside it are folded rather than
+        replaced, for the same reason: a fragment is a piece of a value, never
+        the value.
 
-        The rule is prefix-aware, and the prefix is what keeps the case the
-        overwrite got right.  A fragment that **starts with** what has already
-        arrived is that name being *sent again* — the identical string, or a
-        longer one restating it — so it replaces what is there; a fragment that
-        does not begin with it is a continuation, and is appended.  The three
-        wires this build speaks send the name whole (`function.name` on the first
-        chat-completions delta, the `tool_use` block start, the `function_call`
-        output item), so this only decides what a gateway in front of one that
-        splits a name means — and the alternative to deciding is dispatching a
-        name the model never asked for.
+        The rule is prefix-aware, because the prefix is what tells a
+        restatement from a continuation.  A fragment that **starts with** what
+        has already arrived is that name being *sent again* — the identical
+        string, or a longer one restating it — so it replaces what is there; a
+        fragment that does not begin with it is a continuation, and is appended.
+        The three wires this build speaks send the name whole (`function.name`
+        on the first chat-completions delta, the `tool_use` block start, the
+        `function_call` output item), so this only decides what a gateway in
+        front of one that splits a name means — and the alternative to deciding
+        is dispatching a name the model never asked for.
         """
         part = self._parts.setdefault(delta.index, _PartialCall())
         if delta.id:
@@ -350,10 +351,10 @@ async def stream_chat_impl(
     a chat-completions reply whose proxy idle-timeout fired after the last
     content chunk and before the chunk carrying `finish_reason`, a server
     restarted mid-answer, an SSE body closed early — and with nothing reading
-    the difference this returned the partial text as the answer, with
+    the difference that returns the partial text as the answer, with
     `stop_reason: ""`, which `slife.libs.agent.loop` maps to "stop".  So a
-    truncated answer was appended to the history and shown as the run's answer,
-    and nothing anywhere said the provider had gone silent.
+    truncated answer would be appended to the history and shown as the run's
+    answer, and nothing anywhere would say the provider had gone silent.
 
     All three wires do signal the end, which is what makes the question
     decidable: chat-completions sets `finish_reason` on its last chunk, Anthropic
@@ -429,11 +430,10 @@ async def stream_chat_impl(
 def read_int(source: Any, attribute: str) -> int:
     """Read an int attribute that may be absent, `None`, or a string.
 
-    Two adapters need this and had a byte-identical copy each — the fields it
-    reads (`input_tokens`, `output_index`) are the protocol's own and are
-    consistent about being optional, and the `or 0` is what makes a field the
-    SDK left as `None` a zero rather than a `TypeError` in the middle of a
-    stream.
+    Two adapters need this, and one copy serves both — the fields it reads
+    (`input_tokens`, `output_index`) are the protocol's own and are consistent
+    about being optional, and the `or 0` is what makes a field the SDK left as
+    `None` a zero rather than a `TypeError` in the middle of a stream.
     """
     return int(getattr(source, attribute, 0) or 0)
 
@@ -636,27 +636,26 @@ def system_text(content: Any, wire: WireParts, field: str) -> str:
 def render_tool_result(content: Any) -> str:
     """A tool result as the text every wire here takes, whatever shape it arrived in.
 
-    A tool result is text on every backend this build speaks, and both adapters
-    that build their request field by field used to answer `""` for a result
-    that was not already a string — beneath a comment saying a non-string result
-    is a bug upstream, then the guess the comment warns against: the tool's
-    whole output vanished from the request with nothing said, and the model
-    answered a question it had never been handed the material for.  Anthropic
-    makes that reachable rather than theoretical: `tool_result.content` is
-    legitimately a block list, so a list is a shape a caller can really send.
+    A tool result is text on every backend this build speaks, and the adapters
+    that build their request field by field must render a result that is not
+    already a string rather than answer `""`: the tool's whole output would
+    vanish from the request with nothing said, and the model would answer a
+    question it had never been handed the material for.  Anthropic makes that
+    reachable rather than theoretical: `tool_result.content` is legitimately a
+    block list, so a list is a shape a caller can really send.
 
     So the result is *rendered* — JSON text, which is what a structured result
     already means — and never invented.  Deliberately not the place that decides
     a list of image blocks should stay blocks: no wire here carries a picture in
     a tool result, and a JSON rendering is a fact the model can read where the
-    empty string was a fact hidden.
+    empty string is a fact hidden.
 
     **The rendering itself is `slife.libs.agent.tools.as_tool_text`**, which is
     where the same question is answered for a tool the loop runs and for one the
     hub serves.  This function is the third caller and keeps only its own half —
     the *result* of a tool call, whatever shape the caller sent, on its way into
-    a request field.  One rule, one place: two spellings of it were two chances
-    for one of them to answer `""` for a result it did not recognise.
+    a request field.  One rule, one place: two spellings of it would be two
+    chances for one of them to answer `""` for a result it did not recognise.
     """
     return as_tool_text(content)
 
@@ -675,9 +674,9 @@ class Leased:
     (`LiveProviders.lease`, `LiveEmbedding.lease`) is what keeps the pair from
     being two statements somebody must remember.
 
-    The chat and embedding backends both used to spell this out — the same
-    counter, the same retired flag, the same last-holder rule — and the second
-    copy is the one that would have drifted.
+    The chat and embedding backends share this one rule — the same counter, the
+    same retired flag, the same last-holder rule — because a second copy is what
+    would drift.
     """
 
     def __init__(self) -> None:
@@ -750,8 +749,8 @@ class ProviderClients(Leased):
         client; `AsyncAPIClient` defines no `__del__` and `httpx` closes nothing
         at collection, so a client dropped without a close keeps its connections
         until the collector happens to reach it.  The one thing that drops a pool
-        is the config-change rebuild — which is why the close lives here — and
-        before this it dropped them open, one set per config read.
+        is the config-change rebuild — which is why the close lives here;
+        without it every config read would leave a set of connections open.
 
         **When it is safe matters as much as that it happens.**  The SDK's
         `close()` closes the connection *under* a stream that may still be
@@ -872,10 +871,8 @@ def unresolved_key(server_name: str, name: str, provider: Any) -> str:
     what a person needs to fix it.  Handing the literal to the SDK instead
     produces a 401 that says nothing about which name is missing.
 
-    **`unresolved_reference` and not `startswith("${")`.**  The config module
-    is the single reader of "this is still a reference" (SDD Appendix C);
-    handing the text to the SDK instead produces a `401` that says nothing
-    about which name is missing.
+    **`unresolved_reference` is how "this is still a reference" is read**, and
+    `slife.libs.host.config` is its single reader (SDD Appendix C).
     """
     key = provider.api_key
     if key and not unresolved_reference(key):
@@ -902,19 +899,17 @@ def sdk_client_factory(
 ) -> Callable[[ProviderSettings, str], Any]:
     """The one per-protocol fact of client construction: which SDK class.
 
-    **Three adapters wrote this closure out, and the two OpenAI ones were
-    byte-identical.**  Everything around the class is the same — a client built
-    from the provider's `base_url` and the key resolved for it — and the class is
-    the only thing a protocol decides, which is why it is named here as two
-    strings rather than spelled out by each adapter.  A change that belongs to
-    every backend (a timeout, a retry policy) then has one site, the way
-    `sdk_streamer` gives the rest of the frame one.
+    **One factory for every adapter, so a change that belongs to every backend**
+    (a timeout, a retry policy) has one site, the way `sdk_streamer` gives the
+    rest of the frame one.  Everything around the class is the same — a client
+    built from the provider's `base_url` and the key resolved for it — and the
+    class is the only thing a protocol decides, which is why it is named here as
+    two strings rather than spelled out by each adapter.
 
-    **The import is at call time on purpose.**  `import_module` here is what an
-    in-function `from openai import AsyncOpenAI` did in each adapter: the module
-    stays importable, and a process that serves nothing from it never loads the
-    SDK.  It also leaves the class named once, in the `sdk_streamer` call that
-    uses it.
+    **The import is at call time on purpose.**  `import_module` keeps the module
+    importable, and a process that serves nothing from it never loads the SDK.
+    It also leaves the class named once, in the `sdk_streamer` call that uses
+    it.
 
     **No call is ever repeated behind the caller's back.**  Both SDKs default
     to two retries, and a retried request may already have reached the
@@ -942,11 +937,12 @@ def sdk_streamer(
 ) -> Streamer:
     """The frame every model backend's streamer is, with four holes in it.
 
-    **Four servers wrote this out, and they differed in four places.**  Which SDK
-    class is constructed, which method opens the stream, how the request is
+    **Each backend differs in four places, and they are the holes here.**  Which
+    SDK class is constructed, which method opens the stream, how the request is
     built, and how a provider event becomes one of ours.  Everything around
     those — the pool that re-reads the config per call, the resolved settings,
-    the loop over the response — is one thing, and it was four copies of it.
+    the loop over the response — is shared, once, rather than copied into each
+    adapter.
 
     `translator` is a *factory* rather than a function because a translation
     carries state across one stream: which calls have streamed their arguments,
@@ -1004,10 +1000,11 @@ def build_backend_server(
 ) -> FastMCP:
     """`build_llm_server` with the injectable default every backend spells out.
 
-    Three servers wrote the same four lines: a `streamer` a test may pass in, and
-    otherwise the one this process builds.  It is small, and it is exactly the
-    thing a fourth backend gets wrong — forget the parameter and the test seam
-    closes silently, which is a whole test file that stops testing anything.
+    **One place for the four-line default every backend shares**: a `streamer`
+    a test may pass in, and otherwise the one this process builds.  It is small,
+    and it is exactly the thing a fourth backend gets wrong — forget the
+    parameter and the test seam closes silently, which is a whole test file that
+    stops testing anything.
     """
     return build_llm_server(
         name=name, streamer=streamer if streamer is not None else make()
@@ -1229,8 +1226,8 @@ def build_llm_server(*, name: str, streamer: Streamer) -> FastMCP:
             elif _transport_failure(exc):
                 detail += "; the failure carries no HTTP status code"
             # **A `RuntimeError`, not a re-raise**: the MCP boundary wraps a
-            # non-`ToolError` with its top-level words only, which is how the
-            # run came to read `Connection error.` with the cause left behind.
+            # non-`ToolError` with its top-level words only, which would leave
+            # the run reading `Connection error.` with the cause left behind.
             # Composing the sentence here is what carries `RemoteProtocolError`
             # (and the fact that no status exists) to the TUI and the run log;
             # `from exc` keeps the provider's own stack in the chained traceback.
@@ -1277,8 +1274,8 @@ def serve_backend(
     difference is what it can be *asked*: its config key is a wire protocol
     rather than a plugin's name, and a protocol no provider speaks is a process
     with nothing to serve.  Both of those are hooks `serve_plugin` already has,
-    so this passes them and returns its answer; the eleven lines it used to
-    spell out are the eleven lines whose copies that function exists to end.
+    so this passes them and returns its answer; the shared function is where
+    those lines live once, for every plugin.
 
     What is left is genuinely the LLM half's own business.  The address is filed
     under the `api` because a process speaks one format, and the `note` says

@@ -24,18 +24,18 @@ question answers `logged_in` — which is why :func:`error_envelope` exists as a
 thing named rather than a check inlined at each of the three places it is
 needed.
 
-**And the same "no" comes in a second spelling**, which is how this defect came
-back after being fixed once.  iLink keeps **one live session per WeChat
-account**: scanning a code for a second agent — or on a second machine — with the
-same phone retires the older login, and the retired one is then answered
-`{"errcode": -14, "errmsg": "session timeout"}` to its polls *and its sends*,
-instantly and for as long as the token is offered.  Nothing about that body is
-new: it is a rejection wearing a `200`, the thing this section is about.  What
-was new is the pair of keys — a reader that knew `errno` and not `errcode` read
-it as an empty poll, so the retired session kept a poll loop, kept answering
-`logged_in`, and kept **reporting a send as delivered that the bridge had already
-thrown away**.  Both pairs are read (see :data:`ENVELOPE_ERROR_KEYS`), and the
-window is told its link is down by the same loop that used to spin.
+**And the same "no" comes in a second spelling.**  iLink keeps **one live
+session per WeChat account**: scanning a code for a second agent — or on a
+second machine — with the same phone retires the older login, and the retired
+one is answered `{"errcode": -14, "errmsg": "session timeout"}` to its polls
+*and its sends*, instantly and for as long as the token is offered.  That body
+is a rejection wearing a `200`, the thing this section is about; the second
+spelling is the pair of keys — a reader that knew `errno` and not `errcode`
+would read it as an empty poll, so the retired session would keep a poll loop,
+keep answering `logged_in`, and keep **reporting a send as delivered that the
+bridge had already thrown away**.  Both pairs are read (see
+:data:`ENVELOPE_ERROR_KEYS`), and the window is told its link is down by the
+same loop.
 
 The **`get_updates_buf`** cursor is the other half of the same problem.  iLink
 re-serves recent messages until the cursor advances, so a client that does not
@@ -479,9 +479,10 @@ def base_info() -> dict[str, str]:
 #: The keys the bridge says "no" with.  Two spellings of one thing, and the
 #: second is not decoration: a session a newer login of the same WeChat account
 #: has taken over is answered `{"errcode": -14, "errmsg": "session timeout"}`,
-#: which a reader that knew only the first pair read as a healthy empty poll —
-#: see the module docstring.  **`errmsg` is deliberately not here**: it is the
-#: *text* of a "no", and a body carrying text without a verdict has not said one.
+#: which a reader that knew only the first pair would read as a healthy empty
+#: poll — see the module docstring.  **`errmsg` is deliberately not here**: it is
+#: the *text* of a "no", and a body carrying text without a verdict has not said
+#: one.
 ENVELOPE_ERROR_KEYS = ("errno", "error", "retcode", "errcode")
 
 #: Where that "no"'s own words are read off, most specific first — `errmsg`
@@ -521,17 +522,17 @@ def envelope_error(result: Mapping[str, Any]) -> str:
 class UnreadableAnswer(RuntimeError):
     """A call whose body was not the JSON object this protocol reads.
 
-    **The third way to fail, and the one that used to be read as success.**  The
+    **The third way to fail, and one that must not be read as success.**  The
     module's docstring names two — "the bridge said no" (an envelope) and
     "there is nothing here to read" — and a body that is not JSON is neither:
     it is something answering that is *not the bridge*.  A proxy's error page
     and a captive portal both arrive as a `200` carrying HTML, and decoding that
-    to `{}` made it the same answer as an empty poll: `error_envelope({})` is
-    false, so `last_error` was cleared, `validate_session` answered `True`, and
-    `wechat_check_status` told the model the link was connected over a bridge
-    that was not there.  It is raised rather than read, and every caller already
-    has somewhere to put it — `_getupdates` records it as the failure of the
-    call, and a task's `send` reports it to the model as text.
+    to `{}` would make it the same answer as an empty poll: `error_envelope({})`
+    is false, so `last_error` would be cleared, `validate_session` would answer
+    `True`, and `wechat_check_status` would tell the model the link is connected
+    over a bridge that was not there.  It is raised rather than read, and every
+    caller already has somewhere to put it — `_getupdates` records it as the
+    failure of the call, and a task's `send` reports it to the model as text.
     """
 
 
@@ -1135,11 +1136,11 @@ class IlinkClient:
         """One call: build the URL, hand it to the seam, decode what comes back.
 
         A body that is not JSON **raises** (`UnreadableAnswer`) rather than
-        decoding to `{}`, which is what it used to do.  The two ways to fail
-        named there — "the bridge said no" and "there is nothing here to read" —
-        missed the third, and the third is the one that matters: something that
-        is not the bridge answering `200` with HTML.  Read as `{}` it was a
-        healthy empty poll, so a dead link reported itself online.
+        decoding to `{}`.  The two ways to fail named there — "the bridge said
+        no" and "there is nothing here to read" — miss the third, and the third
+        is the one that matters: something that is not the bridge answering
+        `200` with HTML.  Read as `{}` it would be a healthy empty poll, so a
+        dead link would report itself online.
         """
         url = f"{base_url or self._base_url}/{path}"
         answer = await self._http(

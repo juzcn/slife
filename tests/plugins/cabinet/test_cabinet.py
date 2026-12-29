@@ -5,16 +5,15 @@ is the cabinet itself: what a write lands on disk, what a search finds and what
 it answers, and the four rules the cabinet keeps — a key is created once and
 changed with an update, a file's bytes are never indexed, a path from a model
 cannot leave the cabinet, and a write that cannot embed stores nothing.  A dump
-and an image are stored here and addressed by the turn's markers; they are not
-in the corpus, and the tests that used to search them now assert that they
-cannot.
+and an image are stored here and addressed by the run's markers; they are not
+in the corpus, and the tests assert that they cannot.
 
 **Every tool here answers JSON**, which is what a model reads: a `payload` is one
 call's parsed answer, an `ask` is the same call's raw text — the two the budget
 test needs, since what a model is handed is the text and what it reads is the
-fields in it.  A miss and a refusal both raise `ToolError`, so a test that used
-to read a sentence reads it off the raised error instead — except a source
-`file_save` could not store, which is answered in the call's `failed` part.
+fields in it.  A miss and a refusal both raise `ToolError`, so a test reads
+them off the raised error instead — except a source `file_save` could not
+store, which is answered in the call's `failed` part.
 """
 
 from __future__ import annotations
@@ -131,8 +130,8 @@ async def test_the_tools_are_the_models_except_the_ones_the_harness_calls() -> N
     merges only marked tools into the catalogue, so an unmarked one has no row to
     be listed from, searched for, or routed to — which is why the harness reaches
     them **directly**, as peers.  `dump_save` keeps a tool output whole;
-    `image_save` keeps a picture a turn carried; `image_source` resolves the
-    `[Image:…]` key in that turn's row back to something `attach_image` can take.
+    `image_save` keeps a picture a run carried; `image_source` resolves the
+    `[Image:…]` key in that message's row back to something `attach_image` can take.
     None of the three is a model's move.  There is no `list_sources` and no
     catalogue row: a cabinet is found through `cabinet_search`, over its own
     index.
@@ -224,7 +223,7 @@ async def test_a_body_that_cannot_be_encoded_is_normalised_before_anything_write
 
     A lone surrogate — the exact shape the project documents as an ordinary
     model answer (`index.storable`) — is one the file cannot encode and the
-    keyword text would spell differently.  The U+FFFD the turn store writes is
+    keyword text would spell differently.  The U+FFFD the message store writes is
     what both copies carry here, so the mirror and the index describe one text.
     """
     async with Client(cabinet()) as client:
@@ -306,10 +305,11 @@ async def test_a_missing_mirror_does_not_take_the_whole_cabinet_down() -> None:
     """**One damaged document is one document, not a dead cabinet.**
 
     A changed embedding model makes the next open walk every vectorized
-    document; a missing mirror raised there, so `sync` failed and *every* tool
-    for that agent failed with it — including the ones that answer from rows
-    alone.  The index reads the damaged document as having no text and names
-    it; the row is still listed, and the reader above still refuses its file.
+    document; a missing mirror must not raise there, or `sync` fails and
+    *every* tool for that agent fails with it — including the ones that answer
+    from rows alone.  The index reads the damaged document as having no text and
+    names it; the row is still listed, and the reader above still refuses its
+    file.
     """
 
     class AnotherEmbedder(StubEmbedder):
@@ -338,9 +338,9 @@ async def test_a_replace_indexes_the_row_the_update_hit(tmp_path: Path) -> None:
 
     `write(REPLACE)` reads the row id, then awaits the embedding.  A concurrent
     remove-and-create of the same key in that window replaces the row with a new
-    rowid, and the old id used to carry the new keyword text and chunks — which
-    no live row has, so the updated document vanished from both search legs until
-    a rebuild.  The id is read back inside the write's own transaction.
+    rowid; the old id would carry the new keyword text and chunks — which no
+    live row has, so the updated document would vanish from both search legs
+    until a rebuild.  The id is read back inside the write's own transaction.
     """
 
     class Swapping(StubEmbedder):
@@ -452,7 +452,7 @@ def test_a_connection_is_closed_on_the_way_out(tmp_path: Path) -> None:
     """`with sqlite3.connect(...)` commits; it does not close.
 
     A connection per call that is never closed is a handle leak, and on Windows
-    it is a file another process cannot delete — the rule the turn store and
+    it is a file another process cannot delete — the rule the message store and
     the catalogue already state.
     """
     store = CabinetStore(tmp_path / "index.db")
@@ -496,11 +496,11 @@ def test_a_date_only_until_excludes_the_next_midnight_on_a_moment_axis(
 def test_a_listing_counts_and_pages_one_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A write between the two statements used to split the page from `total`.
+    """A write between the two statements must not split the page from `total`.
 
-    The count and the page were separate autocommit reads.  A row committed
-    between them appeared on the page but not in `total`, so a caller paging by
-    `offset + len(entries) < total` either repeated or skipped a row.
+    The count and the page are separate autocommit reads.  A row committed
+    between them would appear on the page but not in `total`, so a caller
+    paging by `offset + len(entries) < total` would repeat or skip a row.
     """
     store = CabinetStore(tmp_path / "index.db")
     with store._connect() as connection:
@@ -587,12 +587,12 @@ def test_a_mirror_reaches_the_disk_before_its_name_does(
 def test_two_mirror_writes_do_not_share_a_temporary_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Overlapping writes of one key once raced on `<name>.tmp`.
+    """Overlapping writes of one key must not race on `<name>.tmp`.
 
-    Both wrote the same temporary path and both moved it; the second `replace`
-    found nothing and raised *after* the row was committed, so a save that had
-    stored its note reported a failure.  The pause makes both writers reach the
-    move together, which is the window that used to fail.
+    Both write the same temporary path and both move it; the second `replace`
+    finds nothing and raises *after* the row is committed, so a save that stored
+    its note would report a failure.  The pause makes both writers reach the
+    move together, which is the window this guards.
     """
     from slife.libs.host import paths as host_paths
 
@@ -787,10 +787,10 @@ async def test_a_listing_is_a_page_a_caller_can_walk() -> None:
 async def test_an_offset_past_sqlite_is_the_empty_page() -> None:
     """A page start beyond SQLite's integer range is still "past the end".
 
-    The listing floored an offset at zero and did not cap the other end, so a
-    model that wrote more digits than SQLite binds made `note_list` answer
-    `OverflowError` out of the query — an internal error where the page, the
-    total and the offset applied are the whole answer.
+    The listing must floor an offset at zero and cap the other end: a model
+    that writes more digits than SQLite binds would otherwise make `note_list`
+    answer `OverflowError` out of the query — an internal error where the page,
+    the total and the offset applied are the whole answer.
     """
     async with Client(cabinet()) as client:
         await ask(client, "note_write", subject="n0", content="body 0")
@@ -837,12 +837,12 @@ async def test_a_saved_file_is_copied_never_moved() -> None:
 async def test_a_cancelled_save_leaves_no_claimed_file(
     isolated_runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """**Cancellation is an ending too, and it used to keep the empty file.**
+    """**Cancellation is an ending too, and must not keep the empty file.**
 
-    `unique_path` claims the destination before the bytes arrive, and the
-    take-back was `except Exception` — which does not catch `CancelledError`.
-    A call cancelled during the copy left an empty file no listing showed and
-    no remove could reach, permanently occupying the name.
+    `unique_path` claims the destination before the bytes arrive, and an
+    `except Exception` take-back does not catch `CancelledError`: a call
+    cancelled during the copy would leave an empty file no listing shows and no
+    remove can reach, permanently occupying the name.
     """
     source = data_dir() / "cancelled.txt"
     source.write_bytes(b"the bytes\n")
@@ -957,8 +957,8 @@ def test_a_fetched_name_is_the_sites_name_and_never_a_path() -> None:
     assert cabinet_server._download_name("https://e.test/a/a%2Fb.txt", "") == "a-b.txt"
     assert cabinet_server._download_name("https://e.test/a/CON", "") == "_CON"
     # **A device name is reserved with any extension**, not only the last one:
-    # Windows reads `NUL.tar.gz` as the device too, and `Path.stem` stripped
-    # only `.gz`, so the save target was the device namespace.
+    # Windows reads `NUL.tar.gz` as the device too, and `Path.stem` strips only
+    # `.gz`, which would leave the device name in the save target.
     assert (
         cabinet_server._download_name("https://e.test/NUL.tar.gz", "") == "_NUL.tar.gz"
     )
@@ -1069,9 +1069,9 @@ async def test_a_failed_source_does_not_take_the_saved_ones_with_it(
 ) -> None:
     """**The answer says what was stored, so a retry starts from the truth.**
 
-    A later URL that cannot be fetched used to raise after the earlier files
-    were copied: the call said it failed while documents it did not mention
-    were in the cabinet, and a retry stored them again under `-1` names.
+    A later URL that cannot be fetched must not raise after the earlier files
+    are copied: the call would say it failed while documents it did not mention
+    were in the cabinet, and a retry would store them again under `-1` names.
     """
     source = data_dir() / "first.txt"
     source.write_bytes(b"the first\n")
@@ -1428,15 +1428,16 @@ TWO_CHUNKS = "x" * 1200 + "\n\n" + "y" * 1200
 
 @pytest.mark.asyncio
 async def test_a_short_embedding_answer_is_refused_at_the_write_path() -> None:
-    """**A partial answer is the hole `sync` cannot see, and this path took it.**
+    """**A partial answer is the hole `sync` cannot see, and this path must
+    refuse it.**
 
     `place` writes one chunk row per vector it is handed and marks the document
     tried either way, so a document embedded only in part is one `embed_missing`
     never selects again: the rest of it unreachable by meaning while the keyword
     leg still finds it, and `sync` reporting the cabinet ready.  Every other
     embedding path in the tree refuses a short answer (`index.checked_vectors`);
-    the cabinet's save path was the one that did not, and it is the worst place
-    to miss it — the mark is what makes the hole permanent.
+    the cabinet's save path must refuse it too, and it is the worst place to
+    miss it — the mark is what makes the hole permanent.
     """
     server = build_server(load(), embedder=ShortEmbedder())
 
@@ -1453,7 +1454,7 @@ async def test_a_short_embedding_answer_is_refused_at_the_search_path() -> None:
     """A query vector that never arrived is a question with no answer.
 
     The search pairs each sentence with its own ranked list, so an unchecked
-    short answer reached that pairing as a `zip` of two lists of different
+    short answer would reach that pairing as a `zip` of two lists of different
     lengths — a `ValueError` naming the symptom three steps from the fact, in a
     tool a model calls.  The check is the one every other embedding path makes;
     the sentence is this corpus's.
@@ -1522,7 +1523,7 @@ async def test_words_alone_reach_the_meaning_leg() -> None:
     The keyword leg asks for every word at once, so a note holding only one of
     two words is found by neither word *list*; the meaning leg reads the joined
     words and finds it. `ToolStore.search` measured this routing at 23/36 to
-    34-36, and the cabinet was the corpus where the words never reached it.
+    34-36, and the cabinet must apply it too.
     """
     async with Client(cabinet()) as client:
         await ask(
@@ -1542,19 +1543,19 @@ async def test_a_mark_is_about_what_the_row_shows() -> None:
     `matched_in` is the one piece of a cabinet search that is certain rather
     than graded — the cosine is a measurement and the rank is an order, and this
     says "your words are *there*".  So "there" has to be the row the model is
-    handed, and the scope it was decided against was not: the store tested
-    `title + key + body[:400] + summary` while the answer printed `key` and
-    `summary` *or* `body[:120]`.  A saved file whose words are only in its title
-    was therefore marked "matched your words" beside a line that never showed a
-    title, and a note whose words sit at character 300 was marked beside an
-    excerpt that stops at 120.  Both are the same failure — a claim the reader
-    cannot check — and both are answered `elsewhere in the document`, which is
-    where those words really are.
+    handed: the store must test the same text the answer prints, not a
+    different scope such as `title + key + body[:400] + summary` while the
+    answer prints `key` and `summary` *or* `body[:120]`.  A saved file whose
+    words are only in its title would otherwise be marked "matched your words"
+    beside a line that never showed a title, and a note whose words sit at
+    character 300 would be marked beside an excerpt that stops at 120.  Both
+    are the same failure — a claim the reader cannot check — and both are
+    answered `elsewhere in the document`, which is where those words really
+    are.
 
-    The answer is the row itself now, so the rule is the one it always was with
-    a different thing under it: the title is *on* the row and the mark says so,
-    and a word at character 300 of the body is still not, because the row shows
-    the body's head and no more.
+    The answer is the row itself, so the rule holds with the row under it: the
+    title is *on* the row and the mark says so, and a word at character 300 of
+    the body is still not, because the row shows the body's head and no more.
     """
     source = data_dir() / "attached.txt"
     source.write_text("nothing to do with the words\n", encoding="utf-8")
@@ -1575,14 +1576,14 @@ async def test_a_mark_is_about_what_the_row_shows() -> None:
 async def test_a_mark_is_decided_by_the_index_s_own_tokenizer() -> None:
     """**One grammar on both sides of the mark.**
 
-    The store's half of "are the words here" was a containment test in Python
-    over `textindex.normalize`d strings, and the index's half is
-    `unicode61 remove_diacritics 2` — which folds `Café` to `cafe`, while
-    `normalize` keeps the accent.  So a caller asking for `cafe` matched a note
-    at the index, was tested against a copy of the printed text that still said
-    `Café`, and was reported as having matched *elsewhere* with the word plainly
-    on the line.  The printed text now goes through the index's own tokenizer,
-    which is the only way the two can be the same rule.
+    The store's half of "are the words here" must use the same tokenizer as the
+    index: a containment test in Python over `textindex.normalize`d strings
+    disagrees with `unicode61 remove_diacritics 2` — which folds `Café` to
+    `cafe`, while `normalize` keeps the accent.  A caller asking for `cafe`
+    would match a note at the index, be tested against a copy of the printed
+    text that still said `Café`, and be reported as having matched *elsewhere*
+    with the word plainly on the line.  The printed text goes through the
+    index's own tokenizer, which is the only way the two can be the same rule.
     """
     async with Client(cabinet()) as client:
         await ask(
@@ -1647,13 +1648,12 @@ async def test_a_day_axis_reads_a_datetime_bound_as_the_day_it_names() -> None:
     """**One day, named two ways, is one day.**
 
     `diary_list` promises "days at or before this", and a bound that carries a
-    time names a day as surely as a date-only one does — but only the date-only
-    bound was moved past its day, because that advance is written for a column
-    holding a moment.  So `until=2026-10-07T12:00:00` cut `< '2026-10-07'` and
-    dropped the very day it names, while `until=2026-10-07` kept it.  `since`
-    truncated correctly, and that asymmetry is what made this a defect rather
-    than a rule: a window whose two bounds were the same moment returned nothing
-    at all.
+    time names a day as surely as a date-only one does; advancing only the
+    date-only bound past its day (the advance is written for a column holding a
+    moment) would cut `< '2026-10-07'` and drop the very day it names, while
+    `until=2026-10-07` keeps it.  `since` truncates correctly, and the two
+    bounds must be symmetric: a window whose two bounds are the same moment must
+    not return nothing at all.
     """
     async with Client(cabinet()) as client:
         for day in ("2026-10-05", "2026-10-06", "2026-10-07", "2026-10-08"):
@@ -1698,10 +1698,10 @@ async def test_a_search_with_neither_input_browses() -> None:
 async def test_a_blank_keyword_does_not_throw_away_the_sentence() -> None:
     """**Two legs, and one having no term is not the other being absent.**
 
-    `keywords: [""]` beside a real sentence used to raise `EmptyQuery` out of
-    `match_expression`, which the tool answered as a refusal — so the meaning
-    leg never ran.  The turn store already reads its two inputs this way; the
-    cabinet now does too.
+    `keywords: [""]` beside a real sentence must not raise `EmptyQuery` out of
+    `match_expression`, which the tool would answer as a refusal — so the
+    meaning leg would never run.  The message store reads its two inputs this way;
+    the cabinet does too.
     """
     async with Client(cabinet()) as client:
         await ask(client, "note_write", subject="one", content="the migration plan")
@@ -1760,10 +1760,11 @@ async def test_a_search_answer_without_results_is_not_nothing_matched(
 ) -> None:
     """**A search answer that cannot be read is not a search that found nothing.**
 
-    An answer with no `results` key used to render as the same "Nothing matched"
-    a real miss produces, and that is a verdict a model acts on rather than a
-    failure it retries (SDD Appendix C, "a failure is not a verdict").  Only a
-    *readable* empty list may say it; anything else fails the call.
+    An answer with no `results` key must not render as the same "Nothing
+    matched" a real miss produces, because that is a verdict a model acts on
+    rather than a failure it retries (SDD Appendix C, "a failure is not a
+    verdict").  Only a *readable* empty list may say it; anything else fails the
+    call.
     """
 
     async def no_results(self: CabinetStore, **_: Any) -> dict[str, Any]:
@@ -1961,9 +1962,9 @@ async def test_sync_ends_with_a_document_that_has_nothing_to_embed(
 
     It places no chunk and never will, so a pass whose question is "has it a
     chunk?" hands it back for ever — and `sync` loops over exactly that
-    question, so the plugin spent its whole life in `embed_missing` before it
-    answered anything.  The question is "have we tried", and what answers it is
-    a marker rather than a chunk.
+    question, so the plugin would spend its whole life in `embed_missing`
+    before it answered anything.  The question is "have we tried", and what
+    answers it is a marker rather than a chunk.
     """
     monkeypatch.setattr(cabinet_store, "SYNC_BATCH", 1)
     store = store_of(index_path("jack"))
@@ -2028,8 +2029,8 @@ def test_the_reserved_categories_are_the_cabinets_own_directories() -> None:
 
     The mirror dirs are `SPECS`' and the image kind's bytes dir is `PICTURES_DIR`;
     a hand-written set would silently stop guarding a directory the moment a
-    mirror was renamed.  The set's meaning is unchanged — the four mirrors and
-    `pictures` — but it now moves with the facts it guards.
+    mirror was renamed.  The set must cover the four mirrors and `pictures` and
+    move with the facts it guards.
     """
     assert cabinet_server.RESERVED_CATEGORIES == frozenset(
         {spec.mirror for spec in cabinet_store.SPECS.values() if spec.mirror}
@@ -2053,9 +2054,9 @@ def test_a_mirror_is_a_function_of_the_key_and_not_of_its_slug() -> None:
     `slug` is what a person reads in a directory listing and it is many-to-one
     on purpose: `a b` and `a/b` both reduce to `a-b`.  A mirror path derived
     from it therefore collided exactly where the keys did, which is the failure
-    the stored `mirror` column was documented to prevent — the second note
-    replaced the first's markdown, and a remove of either one unlinked the
-    other's file.
+    the stored `mirror` column exists to prevent — the second note would replace
+    the first's markdown, and a remove of either one would unlink the other's
+    file.
     """
     assert cabinet_store.mirror_stem("python") == "python", "the readable case stays"
     assert slug("a b") == slug("a/b") == "a-b", "what the slug is, and is not"
@@ -2069,21 +2070,21 @@ def test_a_mirror_is_a_function_of_the_key_and_not_of_its_slug() -> None:
 
 
 def test_two_keys_that_differ_only_by_case_are_two_paths() -> None:
-    """**A path is not a string, and the readable stem was chosen as one.**
+    """**A path is not a string, and the readable stem must not be chosen as one.**
 
-    `Readme` and `readme` both satisfy `slug(key) == key`, so both took the
-    readable half of `mirror_stem` — and on the filesystems this runs on
-    (Windows, macOS) those are one file: the second write replaced the first's
-    markdown while both rows stayed correct, and `note_remove` of either one
-    unlinked the other's file.  That is verbatim the failure the digest exists
-    to prevent, arriving through the one door the digest did not cover, which is
-    why a readable stem now requires the key to be *already* spelled the way a
-    case-insensitive lookup of it resolves.
+    `Readme` and `readme` both satisfy `slug(key) == key`, so both would take
+    the readable half of `mirror_stem` — and on the filesystems this runs on
+    (Windows, macOS) those are one file: the second write would replace the
+    first's markdown while both rows stayed correct, and `note_remove` of either
+    one would unlink the other's file.  That is verbatim the failure the digest
+    exists to prevent, arriving through the one door the digest does not cover,
+    which is why a readable stem requires the key to be *already* spelled the
+    way a case-insensitive lookup of it resolves.
 
-    Asserted as the invariant the fix establishes — no two distinct keys may
-    fold to one path — and not as what this machine's filesystem does with them:
-    its own answer is the one that cannot be trusted here, since an Ubuntu
-    runner keeps both files and sees the bug as green.
+    Asserted as the invariant — no two distinct keys may fold to one path — and
+    not as what this machine's filesystem does with them: its own answer is the
+    one that cannot be trusted here, since an Ubuntu runner keeps both files and
+    sees the bug as green.
     """
     for one, other in [
         ("Readme", "readme"),
@@ -2136,11 +2137,12 @@ async def test_a_mirror_the_filesystem_refuses_rolls_the_create_back(
 ) -> None:
     """**The row commits only after its file is in place.**
 
-    A mirror held open by an editor (Windows refuses the replace) used to fail
-    after the row, its keyword text and its vectors had committed — a call that
-    reported failure over a note that existed, and every retry refused with
-    "already a note".  The mirror is written inside the row's transaction now,
-    so the refusal takes the whole write back and the create can be retried.
+    A mirror held open by an editor (Windows refuses the replace) must not fail
+    after the row, its keyword text and its vectors have committed — that would
+    be a call that reports failure over a note that existed, and every retry
+    refused with "already a note".  The mirror is written inside the row's
+    transaction, so the refusal takes the whole write back and the create can be
+    retried.
     """
     store = store_of(index_path("jack"))
     embedder = StubEmbedder()
@@ -2175,7 +2177,7 @@ async def test_a_mirror_the_filesystem_refuses_keeps_the_update_whole(
     The update replaces the row, the keyword text and the vectors before the
     mirror is written; rolling it all back is what keeps the old row from
     naming the new file or the new row from naming the old one — the two
-    disagreements the failure used to leave behind.  A create has no old
+    disagreements a partial failure would leave behind.  A create has no old
     document to keep, which is why this half is a test of its own.
     """
     store = store_of(index_path("jack"))
@@ -2277,12 +2279,12 @@ async def test_annotate_reads_and_writes_under_one_write_lock(
 ) -> None:
     """**The summary is composed and written in one transaction.**
 
-    The row and its body were read on one connection and the summary written on
-    another, so a concurrent update or remove could land between them — the
-    older body's keyword text overwriting the newer, or an orphan index entry
-    over a removed row.  The read now happens inside the write transaction:
-    while annotate is between its read and its write, a second writer cannot
-    take the lock.
+    The row and its body must be read and the summary written in one
+    transaction: on separate connections a concurrent update or remove could
+    land between them — the older body's keyword text overwriting the newer, or
+    an orphan index entry over a removed row.  The read happens inside the write
+    transaction: while annotate is between its read and its write, a second
+    writer cannot take the lock.
     """
     store = store_of(index_path("jack"))
     await store.sync(StubEmbedder())
@@ -2363,9 +2365,9 @@ async def test_a_failed_index_rebuild_leaves_the_vectors_table(
     — and the recorded identity still describing the old index, which is a state
     nothing can detect or repair.
 
-    The rebuild is `slife.libs.store.index.rebuild_vector_index`, shared with the turn
+    The rebuild is `slife.libs.store.index.rebuild_vector_index`, shared with the message
     store and the catalogue, so the seam the failure is injected at is that
-    module's: `cabinet_store` no longer owns the statement that can fail.
+    module's: `cabinet_store` does not own the statement that can fail.
     """
 
     def explode(*args: Any, **kwargs: Any) -> str:
@@ -2416,11 +2418,12 @@ async def test_two_writes_of_one_key_make_one_document() -> None:
 
 @pytest.mark.asyncio
 async def test_a_folder_filter_matches_only_the_folder_named() -> None:
-    """`LIKE` reads `_` as "any character", so the filter was not its own query.
+    """`LIKE` reads `_` as "any character", so the filter must not be its own
+    query.**
 
-    `file_list(category="my_notes")` also answered about `myXnotes`, and a `%`
-    matched every folder there is — bound parameters, so never injection, and a
-    listing that answered about a folder nobody asked for.
+    `file_list(category="my_notes")` would also answer about `myXnotes`, and a
+    `%` would match every folder there is — bound parameters, so never
+    injection, and a listing that answers about a folder nobody asked for.
     """
     store = store_of(index_path("jack"))
     embedder = StubEmbedder()
@@ -2818,8 +2821,8 @@ async def test_a_grep_page_names_the_next_match_by_character() -> None:
 async def test_every_occurrence_on_one_line_is_a_match() -> None:
     """A minified dump is one line, and every hit in it is its own match.
 
-    A scan that answered once per line made every occurrence after the first
-    invisible, and `limit` could not page what the scan never collected.
+    A scan that answers once per line makes every occurrence after the first
+    invisible, and `limit` cannot page what the scan never collects.
     """
     body = "alpha marker beta marker gamma marker"
     await save_dump("call_many_matches", body)
@@ -2928,8 +2931,8 @@ async def test_a_match_longer_than_the_window_still_pages_on() -> None:
 async def test_a_casefold_expansion_is_one_match_at_one_address() -> None:
     """`ß` casefolds to `ss`: two folded hits, one character, one match.
 
-    Counting both made `next` equal the shown match's own address, so paging
-    never advanced; the text also has no `s` character to find twice.
+    Counting both would make `next` equal the shown match's own address, so
+    paging never advances; the text also has no `s` character to find twice.
     """
     await save_dump("call_casefold_one", "ß")
 
@@ -2974,7 +2977,7 @@ async def test_a_mid_line_match_gets_a_window_around_it() -> None:
     """Not the head of the line: the window is where the match is.
 
     A dump is often one minified record — `tool_list`'s output is a 115 KB
-    single line — so a pattern tens of kilobytes in used to come back with the
+    single line — so a pattern tens of kilobytes in must not come back with the
     head, which is the one part that cannot contain the match.  The window
     carries the match, `text_char` says where it starts, and reading from that
     address gives the same text back.
@@ -3017,9 +3020,10 @@ async def test_a_second_match_on_a_long_line_windows_its_own_occurrence() -> Non
     """Two matches on one long line: the second's window must surround the second
     occurrence and read back from its own `text_char`.
 
-    `_fit_match_text` used to window the *first* occurrence while addressing it as
-    the current match, so the second hit showed the first's surroundings under the
-    second's address — the model read the wrong text at the wrong place.
+    `_fit_match_text` must window the *current* occurrence, not the first:
+    windowing the first while addressing the second would show the first's
+    surroundings under the second's address — the model reads the wrong text at
+    the wrong place.
     """
     body = "x" * 60000 + " marker " + "y" * 60000 + " marker " + "z" * 60000
     await save_dump("call_two_matches", body)
@@ -3129,8 +3133,8 @@ async def test_an_attachment_is_stored_but_not_indexed() -> None:
     """The store holds six kinds and indexes four.
 
     A dump and an image share the directory, the table and the write path with
-    the documents — that is what makes a turn's text and bytes one cabinet —
-    but their address is the marker in the turn, so neither the keyword index
+    the documents — that is what makes a run's text and bytes one cabinet —
+    but their address is the marker in the run, so neither the keyword index
     nor the vector index is written for them.  `sync`'s count is the corpus's,
     because that is the set the vector pass is supposed to cover.
     """
@@ -3217,9 +3221,9 @@ async def test_a_diary_summary_takes_the_day_in_any_accepted_spelling() -> None:
     """**A summary is a reader, and it uses the write's key rule.**
 
     `diary_write` stores `2026-01-05`; a `cabinet_summarize` naming the same day
-    as `2026-W02-1` passed the caller's spelling straight to the row lookup, so
-    it refused a document that was there — the one corpus kind whose key has a
-    canonical spelling and the one tool that did not use it.
+    as `2026-W02-1` must not pass the caller's spelling straight to the row
+    lookup, which would refuse a document that is there — the one corpus kind
+    whose key has a canonical spelling, and the one tool that must use it.
     """
     async with Client(cabinet()) as client:
         await ask(client, "diary_write", content="the day", date="20260105")
@@ -3254,11 +3258,11 @@ async def test_a_cancelled_copy_finishes_the_take_back_after_the_worker_stops(
     """**The worker is still writing when the coroutine's take-back runs.**
 
     `asyncio.to_thread` cannot stop a thread, and Windows refuses an unlink
-    while the copy holds the destination open — so the immediate take-back
-    failed and the orphan survived.  The test makes that window explicit: the
-    first discard happens while the copy is "held" and is swallowed exactly as
-    Windows would swallow it, and the worker's own take-back is what must
-    finish the job.
+    while the copy holds the destination open — so an immediate take-back fails
+    and the orphan survives.  The test makes that window explicit: the first
+    discard happens while the copy is "held" and is swallowed exactly as Windows
+    would swallow it, and the worker's own take-back is what must finish the
+    job.
     """
     source = data_dir() / "slow.txt"
     source.write_bytes(b"the bytes\n")
@@ -3325,10 +3329,11 @@ async def test_a_lone_surrogate_in_a_written_field_is_repaired_in_answer_and_row
 ):
     """A write's answer and its row carry the same repaired text.
 
-    A lone surrogate in a title, tag, summary or period reached the stored row
-    only through `_store`, while the row the tool answered with still carried
-    the raw surrogate — so FastMCP failed to serialise the answer after the
-    write committed, and a read answered different text from the write.
+    A lone surrogate in a title, tag, summary or period must be repaired in
+    both the stored row and the row the tool answers with: repairing only
+    through `_store` would leave the raw surrogate in the answer, FastMCP would
+    fail to serialise it after the write committed, and a read would answer
+    different text from the write.
     """
     bad = "bad\ud800text"
     fixed = _fixed(bad)
@@ -3375,8 +3380,8 @@ async def test_a_lone_surrogate_in_a_key_is_echoed_repaired_by_remove_and_dump()
     """Keys come back as the row holds them, never as the raw argument.
 
     A repaired key is stored under U+FFFD; echoing the caller's surrogate back
-    in `note_remove`'s answer or `dump_save`'s `kept` made the answer fail to
-    serialise — after the note was already deleted or the dump written.
+    in `note_remove`'s answer or `dump_save`'s `kept` would make the answer fail
+    to serialise — after the note was already deleted or the dump written.
     """
     bad = "bad\ud800call"
     fixed = _fixed(bad)
@@ -3417,9 +3422,10 @@ async def test_image_save_reads_an_uppercase_scheme_as_the_same_url() -> None:
 async def test_a_lone_surrogate_in_a_file_save_field_is_repaired() -> None:
     """Saved-file fields, categories and failed sources are all made storable.
 
-    A category with a lone surrogate crashed the SQLite binding in
-    `file_list`; a failed source's raw entry or error text broke the answer's
-    serialisation; and the saved row's title, tags and summary came back raw.
+    A category with a lone surrogate would crash the SQLite binding in
+    `file_list`; a failed source's raw entry or error text would break the
+    answer's serialisation; and the saved row's title, tags and summary would
+    come back raw.
     """
     bad = "bad\ud800text"
     fixed = _fixed(bad)
@@ -3463,9 +3469,9 @@ async def test_a_lone_surrogate_in_a_search_input_is_repaired_before_the_embedde
 ):
     """A sentence and a keywords-only query reach the UTF-8 embedder repaired.
 
-    The keyword expression already applied `storable`; the meaning leg did not,
-    so the same provider argument failed with `UnicodeEncodeError` out of the
-    embedding request.
+    The keyword expression already applies `storable`; the meaning leg must
+    too, or the same provider argument fails with `UnicodeEncodeError` out of
+    the embedding request.
     """
     embedder = Utf8Embedder()
 
@@ -3489,9 +3495,9 @@ async def test_a_lone_surrogate_in_a_search_input_is_repaired_before_the_embedde
 async def test_a_bound_the_grammar_does_not_know_is_the_tools_refusal() -> None:
     """A listing's bad time bound is a `ToolError`, not FastMCP's wrapper.
 
-    `InvalidTimeBound` escaped `off_loop` on the listing tools and reached the
-    model behind `Error calling tool '<name>': …` with a traceback in the log,
-    while `cabinet_search` answered its own sentence.
+    `InvalidTimeBound` must not escape `off_loop` on the listing tools and reach
+    the model behind `Error calling tool '<name>': …` with a traceback in the
+    log, while `cabinet_search` answers its own sentence.
     """
     async with Client(cabinet()) as client:
         for tool, arguments in (
@@ -3579,9 +3585,10 @@ async def test_a_char_window_returns_the_whole_remainder_when_it_fits() -> None:
 async def test_a_dot_category_lists_no_file_rather_than_every_file() -> None:
     """`.` and `..` are stripped to nothing by the folder normalisation.
 
-    Read as an empty category they meant "no filter", so `file_list(category=".")`
-    answered with every saved file instead of the folder nobody has — and the
-    save side already refuses a category that is not one folder name.
+    Read as an empty category they would mean "no filter", so
+    `file_list(category=".")` would answer with every saved file instead of the
+    folder nobody has — and the save side already refuses a category that is not
+    one folder name.
     """
     source = data_dir() / "dotted.txt"
     source.write_bytes(b"x")

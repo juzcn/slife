@@ -1,9 +1,8 @@
 """The one retry policy both channels run, and the one reset rule.
 
-The mesh's requester ladder and the WeChat poll used to keep their own backoff
-and clear it on different events.  What is worth testing is the rule that
-replaced both: a run starts at `base`, grows to `cap`, and is cleared by nothing
-but an attempt that did not fail.
+Both the mesh's requester ladder and the WeChat poll run the one retry policy:
+a run starts at `base`, grows to `cap`, and is cleared by nothing but an attempt
+that did not fail.
 """
 
 from __future__ import annotations

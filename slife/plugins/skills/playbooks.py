@@ -447,13 +447,13 @@ def entry_for(skill: Skill, entries: Mapping[str, Any] | None) -> Any | None:
     """The `skills:` entry that supplies *skill*, or `None`.
 
     **A skill answers to two names and `skills:` may be keyed by either**, so
-    "which entry is this one given" is a single question — and it had two
-    answers.  The reader merged both entries with the directory winning per key,
-    while the catalogue row and the switch check took the frontmatter name
-    first; an operator who wrote both, with a different value under each, then
-    read that the same skill's requirements were met in one place and unmet in
-    another.  This is that question, asked once and answered the same way
-    everywhere — `use`, `catalogue` and `_settings` all go through it.
+    "which entry is this one given" is a single question that must have one
+    answer: merging both entries with the directory winning per key while the
+    catalogue row and the switch check take the frontmatter name first would
+    let an operator who wrote both, with a different value under each, read that
+    the same skill's requirements were met in one place and unmet in another.
+    This is that question, asked once and answered the same way everywhere —
+    `use`, `catalogue` and `_settings` all go through it.
 
     **The skill's own name wins when the two disagree**, exactly as it does in
     :func:`find`: `name:` is the skill's declaration about itself where the
@@ -708,8 +708,9 @@ def _write(
     # from the string the caller gave: the name has to be the directory it lands
     # in (the check above), and deriving them from `final.name` is what keeps
     # them beside the skill they belong to rather than nested under a spelling of
-    # it — a stage built as `.{name}.installing` from `one/` was `skills/.one`,
-    # and the `finally` below removed the stage while leaving that behind.
+    # it — a stage built as `.{name}.installing` from `one/` would be
+    # `skills/.one`, and the `finally` below would remove the stage while
+    # leaving that behind.
     staging = root / f".{final.name}.installing"
     previous = root / f".{final.name}.replacing"
     shutil.rmtree(staging, ignore_errors=True)
@@ -1025,8 +1026,9 @@ async def use(
     except OSError as exc:
         # **A folder that cannot be listed is an answer, not a raise.**  The
         # promise is `(text, ok)` for anything the skills directory can be, and
-        # `find`/`scan` run before the `document` try: an unreadable `skills/`
-        # (a permission, a file where the folder should be) escaped the tool.
+        # `find`/`scan` run before the `document` try so an unreadable `skills/`
+        # (a permission, a file where the folder should be) is answered here
+        # rather than escaping the tool.
         return f"the skills folder cannot be read: {exc}", False
     if skill is None:
         if not names:

@@ -40,9 +40,9 @@ from typing import Any
 
 import pytest
 
+from slife.libs.agent import tokens
 from slife.libs.host import secrets
 from slife.libs.host.paths import MACHINE_ENV_VAR
-from slife.libs.agent import tokens
 
 #: Every module that dials one of *our* servers, and the names it does it
 #: through.  Named as strings because importing the plugin stack — `fastmcp`,

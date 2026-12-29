@@ -60,12 +60,11 @@ edits a view the record keeps.  The trim hides messages from the rest of the
 run; the select changes only the historical selection, never the run executing
 (its rows have no saved id yet), and a dropped message is still in the log for a
 later select to recall.
-When the harness invokes one of them, a helper named `__<tool>_helper` asks the
-decision model for the call's arguments — the helper is the harness's, and the
-agent never sees it; a model that writes its own selection is filling the same
-schema, which is what keeps either call an edit rather than a deletion.  A tool
-that *would* do damage there is not protected from being one; it is simply not
-one — it stays undeclared, which is what the audience gate is for.
+When the harness invokes one of them, its body asks the decision model for the
+keep-list — the shipped policy's two tools are parameterless, so a call from the
+model is the same move made early rather than a different edit.  A tool that
+*would* do damage there is not protected from being one; it is simply not one
+— it stays undeclared, which is what the audience gate is for.
 
 A leading `_` is the mark on those two names (:data:`HARNESS_PREFIX`) and, more
 widely, on any name that is the machinery's rather than the model's — it is a
@@ -169,10 +168,10 @@ ToolFunc = Callable[[dict[str, Any]], Awaitable[str | dict[str, Any] | ToolAnswe
 #:
 #: **Three answers, because "not in the list" is not "not on the machine".**  A
 #: name can be absent for a reason that heals by itself: the hub merges each
-#: source's tools into the catalogue in run, and a session's first run can run
-#: while that pass is still writing.  A boolean made that case look like a
-#: capability this machine lacks, and the model went searching for a tool it was
-#: about to have — `starting` is the answer that says "ask again".
+#: source's tools into the catalogue in run, and the first run can land while
+#: that pass is still writing.  A boolean would make that case look like a
+#: capability this machine lacks, and the model would go searching for a tool it
+#: is about to have — `starting` is the answer that says "ask again".
 #:
 #: The words are the registry's, not the wire's: the hub answers
 #: `{"exists": bool, "starting": bool}`, and `slife.clients.toolclient` is
@@ -193,15 +192,15 @@ CATALOGUE_STARTING: CatalogueAnswer = "starting"
 def as_tool_text(answer: Any) -> str:
     """One tool answer, as the text a model's message carries.
 
-    **The one renderer**, and it has three callers that used to have two
-    spellings between them: the loop (`ToolRegistry.execute`, which is what a
-    tool *this* process runs answers through), the hub's own tools (`call_tool`,
-    which is the same question one process over) and the two LLM adapters
+    **The one renderer**, shared by three callers: the loop
+    (`ToolRegistry.execute`, which is what a tool *this* process runs answers
+    through), the hub's own tools (`call_tool`, which is the same question one
+    process over) and the two LLM adapters
     (`slife.plugins.llm.server_common.render_tool_result`, which builds a
-    request field by field).  Two spellings of it were two chances for one of
-    them to answer `""` for a result that was not already a string — beneath a
-    comment saying a non-string result is a bug upstream — which is how a
-    tool's whole output once vanished from a request with nothing said.
+    request field by field).  One renderer keeps them from answering `""` for a
+    result that is not already a string — a non-string result is not a bug to
+    hide — which would let a tool's whole output vanish from a request with
+    nothing said.
 
     `None` is the empty string rather than the text `"null"`, which is a result
     that is not there; everything else is JSON, and **an object the encoder does
@@ -212,8 +211,8 @@ def as_tool_text(answer: Any) -> str:
     wrong.  `ToolRegistry.execute` reports the `TypeError` as the model's error
     result.  **The one rewrite is a lone surrogate**, on the string path too: a
     provider's JSON can hand us one in an argument, it is not encodable as
-    UTF-8, and passing it through made the next request fail on the transport
-    rather than render.
+    UTF-8, and passing it through would make the next request fail on the
+    transport rather than render.
 
     **`ensure_ascii=False`, and then a real UTF-8 encode.**  `True` would escape
     every character outside ASCII — a note written in Chinese would reach the
@@ -246,7 +245,7 @@ FUNC_TOOL_UNLOAD = "func_tool_unload"
 #: The cut-in's tool, by name.
 #:
 #: **Spelled here for `FUNC_TOOL_UNLOAD`'s reason, and one more reader.**  Three
-#: places hold this string now: the agent server serves it, the loop writes the
+#: places hold this string: the agent server serves it, the loop writes the
 #: pair under it, and the display that rebuilds a transcript recognises it so a
 #: message that cut in is drawn as the harness note the pair's answer is rather
 #: than as a tool panel.
@@ -339,7 +338,7 @@ def with_failure_state(name: str, reason: str, *, confirmed: bool) -> str:
 
     Idempotent: a reason that already carries either state sentence (a tool
     body's refusal, or the harness's own `failure_selection`) is returned as
-    it stands.  A name that is not one of the four harness tools is returned
+    it stands.  A name that is not in `HARNESS_FAILURE_STATES` is returned
     unchanged, so an ordinary tool's error text is never touched.
     """
     states = HARNESS_FAILURE_STATES.get(name)
@@ -459,8 +458,8 @@ META_PROPERTIES: dict[str, Any] = {
 
 #: What an `org` profile's tools advertise: the same three, with `_approve`
 #: widened to the three shapes a post-aware model may write.  **The classic set
-#: is the default**, so a machine without `organization:` advertises exactly
-#: the schema it did before.
+#: is the default**, so a machine without `organization:` advertises the
+#: classic schema unchanged.
 META_PROPERTIES_ORG: dict[str, Any] = {
     **META_PROPERTIES,
     APPROVE_PARAM: {
@@ -498,15 +497,15 @@ def advertised(
     also offered.
 
     **The set is the conversation's, not the library's.**  A classic profile
-    advertises the boolean `_approve` it always did; an `org` profile passes
+    advertises the boolean `_approve`; an `org` profile passes
     `META_PROPERTIES_ORG`, whose `_approve` also names a post and a class.
     """
     # **A harness tool takes none of the three.**  The machinery calls these
     # (`_check_new_input`, `_check_new_answer`, `_context_select`, `_context_trim`) and the design
-    # says a harness tool's meta-parameters do nothing; advertising them invited
-    # a model to background `_check_new_input`, which took a message outside any
-    # foreground call and let whichever call happened to be running wear its
-    # cut-in.
+    # says a harness tool's meta-parameters do nothing; advertising them would
+    # invite a model to background `_check_new_input`, which would take a
+    # message outside any foreground call and let whichever call happened to be
+    # running wear its cut-in.
     if is_harness(spec.name):
         return spec
     parameters = dict(spec.parameters)
@@ -645,11 +644,11 @@ def split_meta(arguments: Mapping[str, Any]) -> tuple[dict[str, Any], Meta]:
 
     A `_timeout` that is not a positive, finite number is **not** read as
     "nobody said": it is `Meta.timeout_error`, and the loop answers the call
-    with that sentence without dispatching it.  The old reading — treat the
-    call as unbounded and log a debug line — ran a tool for longer than the
-    model asked, or indefinitely, and told nobody; a number the system cannot
-    honour is a bad call, and a bad call is the model's to correct
-    (SDD Appendix C: the call is not dispatched, and the error is its answer).
+    with that sentence without dispatching it.  Treating it as unbounded and
+    logging a debug line would run a tool for longer than the model asked, or
+    indefinitely, and tell nobody; a number the system cannot honour is a bad
+    call, and a bad call is the model's to correct (SDD Appendix C: the call is
+    not dispatched, and the error is its answer).
 
     `_async` keeps its truthy reading.  `_approve` is parsed as a request: a
     boolean asks the local window, a string names a post, an object names a
@@ -684,8 +683,8 @@ def read_timeout(
     "the default" is an honest reading of it.
 
     **`inf` is included too**, though it is the one nobody wrote down: `1e999`
-    is valid JSON, arrives as `float("inf")`, and used to pass through as a
-    bound until `int(inf)` raised `OverflowError` out of a run.  It is not a
+    is valid JSON, arrives as `float("inf")`, and if passed through as a bound
+    would raise `OverflowError` out of a run at `int(inf)`.  It is not a
     duration anyone can honour, so it is refused like any other unreadable
     value.
     """
@@ -788,12 +787,11 @@ def bind_timeout(
         return None, None
 
     # **The bare key comes out whatever `_timeout` said**, which is the rule the
-    # paragraph above states and the one case that was missing it: popping only
-    # when `_timeout` was absent left `timeout` in the arguments of a call that
-    # wrote both, and this tool does not declare it — so the call died on
-    # "Unexpected keyword argument" with a bound the model *had* asked for
-    # sitting right there.  `_timeout` is the harness's own spelling and wins
-    # when both are given.
+    # paragraph above states: popping only when `_timeout` was absent would
+    # leave `timeout` in the arguments of a call that wrote both, and this tool
+    # does not declare it — so the call would die on "Unexpected keyword
+    # argument" with a bound the model *had* asked for sitting right there.
+    # `_timeout` is the harness's own spelling and wins when both are given.
     bare, error = read_timeout(arguments.pop("timeout", None), "timeout")
     if asked is not None:
         # **`_timeout` wins, and a malformed bare key cannot override it.**  The
@@ -920,14 +918,14 @@ class ToolRegistry:
     async def execute(self, call: ToolCall) -> tuple[str, bool]:
         """Run a call, returning `(result_text, ok)`.
 
-        The two-value form every caller before the surface contract used; the
-        whole answer, surface included, is `execute_answer`.
+        The two-value form for callers that only need the result and success
+        bit; the whole answer, surface included, is `execute_answer`.
         """
         answer = await self.execute_answer(call)
         return answer.text, answer.ok
 
     async def execute_answer(self, call: ToolCall) -> ToolAnswer:
-        """Run a call, returning `(result_text, ok)`.
+        """Run a call, returning its whole `ToolAnswer`.
 
         Never raises a *tool* failure.  An unknown name, bad arguments, or a
         tool that throws all come back as `ok=False` with a message a model can
@@ -970,9 +968,8 @@ class ToolRegistry:
         except ToolFailed as exc:
             # **INFO, because this is the model's answer and not a fault.**  A
             # refused tool — an unknown name, a missing file, a bad argument —
-            # is the model's ordinary feedback loop; the 2026-10 corpus had
-            # `no run 999`, an unknown skill and an empty search at WARNING,
-            # where a reader looking for infrastructure faults then had to
+            # is the model's ordinary feedback loop, not an infrastructure
+            # fault; at WARNING a reader looking for faults would have to
             # discount them by hand.  The failure still reaches the model as
             # text, and this line is the trace of it.
             logger.info("tool %s failed: %s", call.name, exc)
@@ -1011,8 +1008,8 @@ class ToolRegistry:
         machine lacks, and searching for *it* is a dead end: `tool_search`
         finds a tool that does the job instead.  And a name whose row is still
         being written — the
-        hub merges one source at a time, and a session's first run can land
-        inside that pass — is one to ask for again in a moment: telling the
+        hub merges one source at a time, and the first run can land inside that
+        pass — is one to ask for again in a moment: telling the
         model it does not exist there sends it searching for a name it is about
         to have.  The registry cannot tell them apart from its own list, so it
         asks the hub (`exists`), and the hub's three answers are
@@ -1025,10 +1022,10 @@ class ToolRegistry:
         how the model reads the refusal or the declaration that is true now.
 
         **The way back, not the whole list.**  The error is a feedback channel:
-        naming the loaded set put up to a hundred names into a result the model
-        carried for the rest of the conversation.  The two tools that answer the
-        loaded case are always loaded (`REQUIRED_AUTOLOAD`), so the sentence can
-        be one instruction rather than a list.
+        naming the loaded set would put up to a hundred names into a result the
+        model carries for the rest of the conversation.  The two tools that
+        answer the loaded case are always loaded (`REQUIRED_AUTOLOAD`), so the
+        sentence can be one instruction rather than a list.
 
         A hub that cannot answer leaves the both-cases sentence: the call has
         already failed, and its explanation may not become a run failure.

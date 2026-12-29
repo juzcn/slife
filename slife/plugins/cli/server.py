@@ -6,24 +6,21 @@ to start, no URL to connect to and no credential: what an entry has is a
 command, a sentence about what it does, and how to install it if it is missing.
 
 **Why a process for a family with nothing to connect to.**  Nothing here needs a
-connection, and that was the argument for keeping it out of one — a server
-invented to wrap a row-builder is a process that exists to be connected to.
-What the process is for is the *section*: a command is reachable only if a
-search can find it, and the search reads the catalogue the hub merges from this
-process's declaration.  So this is where the `cli_*` tools that edit the section
-live, and **nothing here runs a command: a command is run through the shell the
-model's tool set provides, the same way a skill is carried out by the model
-rather than by a tool.**  An entry has no argv of ours: it says what the command
-is, what it is for, and how to install it.
+connection, and a server invented to wrap a row-builder would be a process that
+exists only to be connected to.  What the process is for is the *section*: a
+command is reachable only if a search can find it, and the search reads the
+catalogue the hub merges from this process's declaration.  So this is where the
+`cli_*` tools that edit the section live, and **nothing here runs a command: a
+command is run through the shell the model's tool set provides, the same way a
+skill is carried out by the model rather than by a tool.**  An entry has no argv
+of ours: it says what the command is, what it is for, and how to install it.
 
 **What it serves to the model is the `cli_*` tools that edit the section**, and
-to the hub the one row per entry it declares.  This was the last of the four
-families to get its tools, and the reason it read as the odd one out for so long:
-its *entries* are not tools and nothing here runs one, so it had nothing
-model-facing to offer until the tools that write the section arrived.  What a
-command's row is for is `list_sources`: a search reads the catalogue, so an
-entry nobody wrote a row for is a command only a model that already knew its
-name could reach.
+to the hub the one row per entry it declares.  Its *entries* are not tools and
+nothing here runs one, so the tools that write the section are what it offers
+the model.  What a command's row is for is `list_sources`: a search reads the
+catalogue, so an entry nobody wrote a row for is a command only a model that
+already knew its name could reach.
 
 **This process does not write the catalogue.**  It answers `list_sources` and
 the hub merges the answer — the arrangement `slife.libs.plugin.protocol` describes — so
@@ -110,11 +107,12 @@ def rows(entries: Mapping[str, CliToolSettings]) -> list[dict[str, Any]]:
 
     **A switched-off entry is a row too**, carrying `disabled`, because the model
     is better told that the command exists and is off than not told at all.  That
-    verdict rides on the row rather than coming from the runtime, and it is the
-    one family where that is true (`slife.libs.store.db._plan`): there is no connection to
-    have a state, so the config is the authority.  Filtering here instead would
-    make "the operator turned it off" and "nobody ever wrote it down" the same
-    silence — and the first is a thing a model can ask a person about.
+    verdict rides on the row rather than coming from the runtime, as for any
+    family with no connection (`slife.libs.store.catalogue._plan`): there is no
+    connection to have a state, so the config is the authority.  Filtering here
+    instead would make "the operator turned it off" and "nobody ever wrote it
+    down" the same silence — and the first is a thing a model can ask a person
+    about.
 
     `remote_name` is the command and `schema` is everything else the entry
     knows — the invocation and the line that installs it — because that is what
@@ -168,10 +166,9 @@ async def _prepare(name: str, config: CliConfig) -> CliToolSettings:
     **No `Config`, unlike the two connection families' `_prepare`s.**  Theirs
     take it because they ask `slife.libs.plugin.family.refusal` whether the
     name is one the hub already owns, and that question needs the whole config;
-    this family has no such question, so the parameter used to sit here
-    unreferenced while `cli_set` still paid a `load()` for it on every call.
-    The parser below (`_cli_tool`) needs only the entry and the name, and the
-    write is `slife.libs.host.configfile`'s own.
+    this family has no such question, so the parser below (`_cli_tool`) needs
+    only the entry and the name, and the write is
+    `slife.libs.host.configfile`'s own.
     """
     command = config.command
     try:
@@ -208,9 +205,8 @@ def _missing_program(command: str) -> str:
 
     **A name and not a sentence about it.**  It comes back as the answer's
     `missing_program`, the program itself, because that is what a caller acts on:
-    the old note wrapped it in a paragraph of advice, and the two things worth
-    doing about it (add an `install` line, or fix the spelling) are the tool's to
-    say once rather than every answer's to repeat.
+    the two things worth doing about it (add an `install` line, or fix the
+    spelling) are the tool's to say once rather than every answer's to repeat.
 
     **The line is split only to name the program, so that quotes are honoured**:
     `"C:\\Program Files\\tool\\tool.exe" --json` names one program, not
@@ -223,10 +219,10 @@ def _missing_program(command: str) -> str:
     **The split can fail on a hand-written line.**  `_prepare` refuses an
     unbalanced quote at the moment an entry is *written*, but `cli_list` and
     `cli_get` read entries straight from the file — and a person's edit can
-    carry one.  An untried `shlex.split` made one such entry raise out of the
-    whole listing, so every healthy row beside it was lost.  The split answers
-    `""` there: the row still shows the command it cannot parse, and the next
-    `cli_set` is where the line is refused with the loader's words.
+    carry one.  An unguarded `shlex.split` would make one such entry raise out
+    of the whole listing, so every healthy row beside it would be lost.  The
+    split answers `""` there: the row still shows the command it cannot parse,
+    and the next `cli_set` is where the line is refused with the loader's words.
     """
     try:
         words = shlex.split(command, posix=False)

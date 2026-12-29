@@ -163,7 +163,7 @@ async def test_an_unknown_model_without_a_reported_input_limit_is_refused() -> N
     """**A model whose window is unknown must not select the degraded branch.**
 
     An assumed 8192-token limit is wrong for any model whose window differs, and
-    the cost is not local: a chunk past the real limit is rejected, and the turn
+    the cost is not local: a chunk past the real limit is rejected, and the run
     that sent it stays unindexed for ever.  The width can be measured; an input
     limit cannot be measured without sending the oversized input, so an endpoint
     that reports neither is refused rather than guessed (`SDD Appendix C).
@@ -448,9 +448,9 @@ def test_a_server_that_cannot_describe_its_endpoint_is_refused() -> None:
 
     `RemoteEmbedder.identity` is the lever that turns a changed model or a
     repointed `base_url` into a rebuild (`SDD` §5.5), and it is built from
-    `provider`, `model` and `base_url`.  A description missing any of them used
-    to contribute `""`, so the change could not be seen — the same argument the
-    width and input limit are refused on two lines below.
+    `provider`, `model` and `base_url`.  A description missing any of them must
+    be refused rather than contribute `""`, or the change cannot be seen — the
+    same argument the width and input limit are refused on two lines below.
     """
     from slife.clients.embedder import RemoteEmbedder
 
@@ -585,11 +585,11 @@ async def test_a_read_failure_is_not_retried() -> None:
 async def test_a_timeout_is_not_retried() -> None:
     """**A request that was sent may have been billed.**
 
-    `APITimeoutError` derives from `APIConnectionError`, so the connect-failure
-    retry caught the one failure that must never be repeated: the same
-    embeddings request went to the provider a second time.  `ConnectTimeout`
+    `APITimeoutError` derives from `APIConnectionError`, so a connect-failure
+    retry would catch the one failure that must never be repeated: the same
+    embeddings request would go to the provider a second time.  `ConnectTimeout`
     is mapped to the same type, so even a timeout before the request was sent
-    is given the conservative answer.
+    gets the conservative answer.
     """
     import httpx2
     from fastmcp.exceptions import ToolError
@@ -686,11 +686,12 @@ def test_an_embeddings_edit_reaches_the_next_call(
 ) -> None:
     """**The process re-reads the section instead of pinning its provider at boot.**
 
-    An `embeddings:` edit — the model, its base URL or its key — used to be
-    silently ineffective until a restart, and `describe()` kept answering the
-    old identity, so a store's identity check could not notice either
-    (invariant 9).  The live provider follows `load_cached`'s object identity,
-    as the chat backends' `LiveProviders` does.
+    An `embeddings:` edit — the model, its base URL or its key — must take
+    effect without a restart: otherwise it is silently ineffective until a
+    restart, and `describe()` keeps answering the old identity, so a store's
+    identity check cannot notice either (invariant 9).  The live provider
+    follows `load_cached`'s object identity, as the chat backends'
+    `LiveProviders` does.
     """
     from dataclasses import replace
 

@@ -122,9 +122,9 @@ def test_powershell_syntax() -> None:
 def test_uninstall_keeps_a_failed_entry_and_drains_the_rest(tmp_path: Path) -> None:
     """One failure must not write every later success back as still installed.
 
-    The accumulator was shared across the loop, so after `uv tool uninstall`
-    failed, the local node removal that followed succeeded but was re-appended
-    to the state file — and the file could never drain.
+    With an accumulator shared across the loop, a later successful local node
+    removal after a failed `uv tool uninstall` would be re-appended to the state
+    file — and the file could never drain.
     """
     bash = _bash()
     if bash is None:
@@ -161,9 +161,9 @@ def test_uninstall_keeps_a_local_component_that_could_not_be_removed(
 ) -> None:
     """A `local` removal's failure counts, like a package manager's.
 
-    `remove_local` ran several `rm`s and answered with the last one's status,
-    so a failed removal in the middle was invisible: the entry drained from the
-    state file while the component was still there, and no later run could find
+    `remove_local` runs several `rm`s; answering with only the last one's status
+    would make a failed removal in the middle invisible: the entry drains from
+    the state file while the component is still there, and no later run can find
     it again.
     """
     bash = _bash()
@@ -411,8 +411,8 @@ def test_cloudflared_upgrade_replaces_a_running_binary(tmp_path: Path) -> None:
     The file-tunnel plugin keeps one running, and an install runs beside it.
     `curl -o` on that path fails with ETXTBSY ("Text file busy"); downloading
     to a temporary file and renaming it into place leaves the running inode
-    alone.  The fake curl writes to the `-o` target, so the old shape fails the
-    way the real one did.
+    alone.  The fake curl writes to the `-o` target, so downloading directly
+    onto the running binary fails the way the real one does.
     """
     if sys.platform != "linux":
         pytest.skip("ETXTBSY is the Linux behaviour this pins")
@@ -587,10 +587,10 @@ def _node_archive(tmp_path: Path) -> tuple[Path, Path]:
 def test_an_old_node_is_replaced_not_a_failed_install(tmp_path: Path) -> None:
     """**Node 24 is the requirement; an older copy is the missing case.**
 
-    The first WSL install had Node 22 on PATH and ended with "install Node 24
-    or newer" although the installer already knew how to place its own Node 24
-    under ~/.local — the same remedy as a missing Node, because ~/.local/bin
-    leads the PATH and shadows the system copy.
+    Node 22 on PATH would end with "install Node 24 or newer" although the
+    installer already knows how to place its own Node 24 under ~/.local — the
+    same remedy as a missing Node, because ~/.local/bin leads the PATH and
+    shadows the system copy.
     """
     if sys.platform == "win32":
         pytest.skip("the shell installer is POSIX-only")
@@ -822,8 +822,8 @@ printf 'FAILED=%s\\n' "${FAILED:-0}"
 def test_the_powershell_installer_replaces_an_old_node(tmp_path: Path) -> None:
     """The Windows half of the same rule: too old falls through to the install.
 
-    `Test-NodeVersion` is a predicate now — it no longer fails the run itself —
-    so an old Node reaches `Install-Node` exactly as a missing one does, while a
+    `Test-NodeVersion` is a predicate that does not fail the run itself, so an
+    old Node reaches `Install-Node` exactly as a missing one does, while a
     current Node with no managed copy is left alone.
     """
     if sys.platform != "win32":
@@ -955,9 +955,9 @@ def test_fetch_turns_a_stalled_connection_into_a_retry(tmp_path: Path) -> None:
     curl has no default timeout for a transfer that stops moving: it waits on
     the kernel's retransmits — minutes — and `--retry` never sees an error to
     retry.  The speed limit turns the silence into exit 28, which the retry
-    handles; both live in the wrapper so every download gets them.  This is
-    the shape of the first WSL install, where the uv tarball arrived 3.8 KB
-    and then stopped while the stage printed dots for five minutes.
+    handles; both live in the wrapper so every download gets them.  A stalled
+    transfer looks like this: the uv tarball arrives at 3.8 KB and then stops
+    while the stage prints dots for five minutes.
     """
     bash = _bash()
     if bash is None:
@@ -1098,13 +1098,13 @@ ensure_uv
 
 
 def test_ensure_uv_leaves_an_installed_uv_alone(tmp_path: Path) -> None:
-    """**The automatic update was a silent, unbounded network step.**
+    """**An installed uv already meets the requirement; updating is the operator's call.**
 
     `uv self update` runs astral's installer, which downloads the release
     tarball without a connect timeout: where that host stalls, the first
     numbered step of the install sits quiet for minutes before anything is
-    attempted.  An installed uv already meets the requirement; updating it is
-    the operator's call, like the Python patch version.
+    attempted.  Updating it is the operator's call, like the Python patch
+    version.
     """
     bash = _bash()
     if bash is None:
@@ -1622,8 +1622,8 @@ def test_seed_reports_where_the_shipped_configuration_went(tmp_path: Path) -> No
 
     `Invoke-Install` is called as `$code = Invoke-Install`, and an assignment
     captures everything a function writes to the success stream — a native
-    process's stdout included.  The seed report was therefore invisible on
-    Windows: `slife-deprecated.yaml` appeared in the home with no message.
+    process's stdout included.  The seed report would therefore be invisible on
+    Windows: `slife-deprecated.yaml` appears in the home with no message.
     """
     if sys.platform != "win32":
         pytest.skip("the installer's PowerShell host is Windows")
@@ -1695,11 +1695,10 @@ def _ensure_python_function(path: Path) -> str:
 def test_the_shell_installer_falls_back_for_a_uv_without_default(
     tmp_path: Path,
 ) -> None:
-    """**`--default` was preview-only in uv 0.7.**
+    """**A uv that predates `--default` rejects the whole command.**
 
-    A uv that predates the flag rejects the whole command, so the installer
-    must still put Python 3.13 in place rather than dying on a flag it does
-    not know.
+    The installer must still put Python 3.13 in place rather than dying on a
+    flag that uv does not know.
     """
     bash = _bash()
     if bash is None:
@@ -2119,10 +2118,10 @@ def test_a_stage_shows_liveness_while_the_command_runs(tmp_path: Path) -> None:
 def test_an_inline_installer_run_returns_to_the_caller(tmp_path: Path) -> None:
     """**`irm ... | iex` runs in the caller's shell.**
 
-    The installer used to `exit 0` when it finished, which closes the
-    PowerShell window or pane the command was pasted into — Windows Terminal
-    then switches to another window, which looks like something was started.
-    A dry run is the cheapest path through the same dispatch.
+    Finishing with `exit 0` closes the PowerShell window or pane the command was
+    pasted into — Windows Terminal then switches to another window, which looks
+    like something was started.  A dry run is the cheapest path through the same
+    dispatch.
     """
     if sys.platform != "win32":
         pytest.skip("the PowerShell installer runs on Windows")

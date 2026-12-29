@@ -26,7 +26,7 @@ the `]` that closes the payload's own braces, found by a scan of quoting and
 brace depth — `[Name:{…}]` is the shape both writers build, and a `]` inside a
 JSON string is a character of somebody's words rather than the end of anything
 (see `_marker_end`).  Nothing inside is read: no field is looked up and no value
-is interpreted, which is all the old "nothing here parses a marker" ever meant.
+is interpreted, which is all "nothing here parses a marker" means.
 """
 
 from __future__ import annotations
@@ -48,12 +48,12 @@ _ESCAPE = "\\"
 def wrap(prefix: str, payload: Mapping[str, Any] | str) -> str:
     """One marker: the writer's prefix, the payload, the closing bracket.
 
-    **The envelope is built here because every writer was building it itself.**
-    Five writers spelled the same `prefix + json.dumps(payload) + "]"`, and a
-    shape written five times is a shape that can drift five ways — the closing
-    bracket is the same character `_marker_end` scans for, so the builder and
-    the reader now agree by construction.  The *name* stays with each writer
-    (the module docstring's rule): `prefix` is handed in, never chosen here.
+    **The envelope is built here so the shape is written once.**  A writer that
+    spells `prefix + json.dumps(payload) + "]"` by hand is another place the
+    shape can drift — the closing bracket is the same character `_marker_end`
+    scans for, so one builder keeps the writer and the reader in agreement by
+    construction.  The *name* stays with each writer (the module docstring's
+    rule): `prefix` is handed in, never chosen here.
 
     `payload` is what goes inside the brackets: a mapping this serialises, or
     the JSON text a writer already built — `note` is also a screen's
@@ -72,13 +72,13 @@ def wrap(prefix: str, payload: Mapping[str, Any] | str) -> str:
 def _marker_end(content: str, start: int) -> int:
     """The index just past a marker's closing bracket, or -1 if it is torn.
 
-    **A payload's own brackets must not end the marker.**  The end used to be the
-    first `]` after the prefix, and both writers put a `json.dumps` object there:
-    an agent task's name is model-chosen free text and `json.dumps` does not
-    escape `]`, so a task named `parse [draft] config` produced a marker that
-    stopped inside its own payload and the raw JSON tail was drawn over the
-    message.  The same line broke the promise the docstring above makes — a `]`
-    inside the *message body* ended a torn marker early and ate the first words
+    **A payload's own brackets must not end the marker.**  The first `]` after
+    the prefix cannot be the end, because writers put a `json.dumps` object
+    there: an agent task's name is model-chosen free text and `json.dumps` does
+    not escape `]`, so a task named `parse [draft] config` produces a marker
+    that stops inside its own payload and draws the raw JSON tail over the
+    message.  The same line breaks the promise the docstring above makes — a `]`
+    inside the *message body* ends a torn marker early and eats the first words
     the person wrote.  Both callers are display paths, so neither is data loss;
     both are a wrong line, which is the kind nothing reports.
 

@@ -117,11 +117,9 @@ def test_a_source_named_twice_is_attached_once(tmp_path) -> None:
 def test_an_unknown_suffix_is_refused_rather_than_guessed(tmp_path) -> None:
     """The header decides how the far end decodes the bytes.
 
-    An SVG was sent as `image/png` here while `media/adapters._data_uri`
-    *refused* an unknown suffix for the same question — two routes to a provider
-    disagreeing about one thing.  Refusing is the one rule both follow now: a
-    guessed type is bytes the model cannot read, and the refusal names the
-    suffix.
+    A guessed type is bytes the model cannot read, so both this path and
+    `media/adapters._data_uri` refuse an unknown suffix for the same question,
+    and the refusal names the suffix.
     """
     path = image(tmp_path, name="diagram.svg", data=b"<svg/>")
     pairs, refusals = attachments.resolve([path.as_posix()])
@@ -380,9 +378,10 @@ def test_the_note_names_the_source_it_knows() -> None:
     """The note is what the *record* keeps, so it must not invent a media type.
 
     A `data:` URL names its type in the header and a remote URL is named by
-    itself, but a part with no readable source was rendered as a bare `image` —
-    a claim about a picture this function never saw, in the one sentence a
-    restored run reads back (SDD Appendix C).  What it knows, it names.
+    itself, but a part with no readable source must not be rendered as a bare
+    `image`: that would be a claim about a picture this function never saw, in
+    the one sentence a restored run reads back (SDD Appendix C).  What it knows,
+    it names.
     """
     typed = attachments.image_note(
         {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}

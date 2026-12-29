@@ -12,19 +12,19 @@ partitions the runs and nothing else: one hub serves every conversation and
 cannot tell them apart, so which tools are installed — and which of them the
 model has loaded — is a property of the machine.
 
-**The hub opens this file, and holds nothing else of it.**  The catalogue used
-to be served over MCP by a plugin of its own; it is an in-process `ToolStore`
-now (`slife.plugins.toolhub.server.Catalogue`), because a store has one writer and one writer
-is what a SQLite lock already is (SDD §2.4).  The split that survives is
-the one that matters: which tools exist is the hub's decision, what is known
-about them is this file's record.
+**The hub opens this file, and holds nothing else of it.**  The catalogue is an
+in-process `ToolStore` (`slife.plugins.toolhub.server.Catalogue`), because a
+store has one writer and one writer is what a SQLite lock already is (SDD §2.4).
+The split is the one that matters: which tools exist is the hub's decision, what
+is known about them is this file's record.
 
-**It was `slife.libs.store.db`'s until the two halves stopped sharing anything but a
-logger.**  What is left in common is the record of what the model has *loaded*,
-and that is a column here rather than a fact about a conversation.  A module
-holding both makes every question about one of them a question about a file that
-is mostly about the other — the runs are a history nothing can reconstruct,
-and this is a set of rows the servers can be asked again.
+**It is its own module, separate from `slife.libs.store.db`**, because the two
+halves share nothing but a logger.  What is common is the record of what the
+model has *loaded*, and that is a column here rather than a fact about a
+conversation.  A module holding both makes every question about one of them a
+question about a file that is mostly about the other — the runs are a history
+nothing can reconstruct, and this is a set of rows the servers can be asked
+again.
 """
 
 from __future__ import annotations
@@ -115,8 +115,8 @@ CLI = "cli"
 #: accept.  A `job` is the model's own code made into a tool, so it is a
 #: function category: it is callable and loadable, unlike a skill or a command.
 #: The DDL is checked at open and a file that is not this build's is rebuilt
-#: rather than migrated — which is what adding `cli` did, and what adding `job`
-#: does again.
+#: rather than migrated — so adding a category such as `cli` or `job` rebuilds
+#: the file.
 CATEGORIES = FUNCTION_CATEGORIES | {SKILL, CLI}
 
 #: `tool.status` — the row's whole closed domain, and three MUTUALLY EXCLUSIVE
@@ -160,11 +160,12 @@ NOT_APPLICABLE = "n/a"
 #: point is that the `_` mark answers *who calls it* — the model's list and the
 #: unload rule are asked separately.  Here the two answers happen to line up,
 #: because what makes a tool a harness tool is a pair, and a pair has to name a
-#: tool the request declares.  All three are here for that one reason.
+#: tool the request declares.  Both are here for that one reason.
 #:
 #: Spelled rather than imported for the reason `PLUGIN` is spelled in two
 #: modules: the hub must not be importable from the catalogue's half, and the db
 #: must not import a server.
+#:
 #: The fixed part of the model-visible harness tools.  The selected
 #: `messages.live_context` policy adds its own (`MessagesPolicy.model_visible_tools()`),
 #: passed in by the hub as `visible` — the two harness pairs it writes are
@@ -486,9 +487,9 @@ def _search_dict(
 
     `similarity` is how close the row is **by meaning**, and every row on a page
     has one — `search` fills it in for the rows the meaning leg never returned,
-    which used to be the rows with no number at all.  A caller that has none
-    still gets no key rather than an invented `0.0`, which would read as "found
-    by meaning, and it is a bad match".
+    which would otherwise be the rows with no number at all.  A caller that has
+    none still gets no key rather than an invented `0.0`, which would read as
+    "found by meaning, and it is a bad match".
 
     `matched_in` is the other half and is not a score: the row's own text holds
     every word the caller gave, which is certain where a similarity is graded —
@@ -501,10 +502,10 @@ def _search_dict(
     """
     found: dict[str, Any] = {column: str(row[column]) for column in _SEARCH_COLUMNS}
     schema = str(row["schema"] or "")
-    # `n/a` is the spelling this column carried before absence became the empty
-    # string.  A search can still reach a row whose source has not answered
-    # since, so it still reads as "no schema"; the model's list cannot see one,
-    # because a row there was merged by this build and its schema is `''`.
+    # `n/a` is the other spelling of "no schema" beside the empty string.  A
+    # search can still reach a row whose source has not answered since, so it
+    # still reads as "no schema"; the model's list cannot see one, because a
+    # row there was merged by this build and its schema is `''`.
     found["schema_bytes"] = 0 if schema in ("", "n/a") else len(schema)
     if similarity is not None:
         found["similarity"] = similarity
@@ -536,11 +537,12 @@ def tool_row(
     """One tool as the catalogue's row — the one spelling of the merge contract.
 
     **Two callers build this row**: the hub for its own plugins' tools, and a
-    family plugin for the tools of a server somebody else runs.  They had copies
-    that already disagreed (`ensure_ascii`, the field the schema came off, `if
-    schema` against `if parameters`), and a new column would have to be added to
-    both.  A name is opaque here; `remote_name` is what the far end calls it and
-    the schema is the model's JSON Schema as text — empty when there is none.
+    family plugin for the tools of a server somebody else runs.  One spelling
+    keeps their copies from disagreeing (`ensure_ascii`, the field the schema
+    came off, `if schema` against `if parameters`), and a new column is added
+    here once rather than to both.  A name is opaque here; `remote_name` is what
+    the far end calls it and the schema is the model's JSON Schema as text —
+    empty when there is none.
     """
     return {
         "name": name,
@@ -608,11 +610,11 @@ class ToolStore:
         #: **`None` is not the empty set, and the difference is destructive.**
         #: `None` is a caller that has not said which sources the config carries,
         #: which is a different fact from a set that happens to be empty — and
-        #: the boot pass below is the thing that can tell them apart.  It was a
-        #: default of `()`, so omitting the argument *was* the destructive case:
-        #: every `plugin`/`mcp`/`rest` row in this file was deleted as the store
-        #: opened, with its vectors and its keyword rows, and `tool_search` then
-        #: answered about a catalogue nothing had gone wrong with.
+        #: the boot pass below is the thing that can tell them apart.  Treating
+        #: omission as `()` would delete every `plugin`/`mcp`/`rest` row in this
+        #: file as the store opened, with its vectors and its keyword rows, and
+        #: `tool_search` would then answer about a catalogue nothing had gone
+        #: wrong with.
         self.known: frozenset[str] | None = (
             None if known is None else frozenset(str(name) for name in known)
         )
@@ -654,13 +656,11 @@ class ToolStore:
         **`write=True` queues this process's writers.**  The file has one
         writing *process* by design — the hub — but not one writing *coroutine*:
         a start-up asks every source for its list at once, so a dozen merges
-        reach the file together.  SQLite arbitrated that with
-        `storage.sqlite_busy`, a wall-clock promise a loaded machine can break —
-        a Windows runner starved two of sixteen writers past it, and `database
-        is locked` was read as a catalogue that was not working, which fails the
-        whole list.  A lock makes our own writers queue instead of racing the
-        timeout; the timeout stays for what it was written for, the file's
-        *other* processes.
+        reach the file together.  SQLite's `storage.sqlite_busy` is a wall-clock
+        promise a loaded machine can break — a starved writer past it raises
+        `database is locked`, which reads as a catalogue that is not working and
+        fails the whole list.  A lock makes our own writers queue instead of
+        racing the timeout; the timeout stays for the file's *other* processes.
         """
         lock = self._write_lock if write else contextlib.nullcontext()
         with lock, connection_to(self.path) as connection:
@@ -681,14 +681,12 @@ class ToolStore:
         the hub every other home is served by.
 
         **The file has to say which file it is, because the path cannot.**  The
-        test used to be the file identity — `(st_dev, st_ino)` — and that pair
-        is reused: a file created in a directory that has just lost one is
-        handed the freed inode straight back, so the empty replacement presents
-        the identity this store recorded for the catalogue it replaced, the
-        rebuild is skipped, and every statement fails on the table that was
-        never created (ubuntu CI; this machine's filesystem did not reuse it,
-        which is why the test above passes here).  The marker `_ensure_schema`
-        writes into the file is what decides.
+        file identity — `(st_dev, st_ino)` — is reused: a file created in a
+        directory that has just lost one is handed the freed inode straight
+        back, so an empty replacement presents the identity this store recorded
+        for the catalogue it replaced, the rebuild is skipped, and every
+        statement fails on the table that was never created.  The marker
+        `_ensure_schema` writes into the file is what decides.
 
         The stat is still the first look, and it catches the one thing the
         marker cannot: a *different* catalogue copied over the path.  Its marker
@@ -797,9 +795,9 @@ class ToolStore:
         )
         # **One transaction, because SQLite does not roll DDL back** — a `DROP`
         # issued with no transaction open runs in autocommit, so a rebuild that
-        # failed halfway through its list of five left some tables gone and the
-        # rest standing, which is a catalogue with no keyword index and rows
-        # nothing can read.  The `executescript` that follows commits this.
+        # failed halfway through its list of five would leave some tables gone
+        # and the rest standing, which is a catalogue with no keyword index and
+        # rows nothing can read.  The `executescript` that follows commits this.
         begin_rebuild(connection)
         for table in ("tool_fts", "tool", "tool_chunk", "tool_vec", "meta"):
             connection.execute(f"DROP TABLE IF EXISTS {table}")
@@ -970,11 +968,11 @@ class ToolStore:
                 incoming[name] = remote
                 # **The text columns go through `storable`.**  A lone surrogate
                 # in a description is the same answer text the run store
-                # normalises, and one of them used to fail the whole insert —
-                # which stores none of the source's tools rather than one bad
-                # one.  The name is left as written: it is the identity the
-                # model calls, and a name that cannot be encoded is the source's
-                # protocol violation rather than this row's prose.
+                # normalises, and without normalising it one would fail the
+                # whole insert — storing none of the source's tools rather than
+                # one bad one.  The name is left as written: it is the identity
+                # the model calls, and a name that cannot be encoded is the
+                # source's protocol violation rather than this row's prose.
                 fields = {
                     "name": name,
                     "description": storable(str(row.get("description") or "")),
@@ -1148,11 +1146,9 @@ class ToolStore:
         **The operator's list decides, and nothing else does.**  A name in
         `tool_schema.tool_load.autoload` starts in the model's list, and neither the budget
         nor the model's own unload will take it back; everything else — a
-        plugin's tools included — is on demand.  A plugin used to be loaded in
-        full because its tools were few; they are not few any more, and one of
-        its tools a model never calls is a prompt spent on every request.  The
-        list is also why the old `autoload: true` on a server is gone: the
-        decision belongs to a tool, not to the server that happens to offer it.
+        plugin's tools included — is on demand: one of its tools a model never
+        calls is a prompt spent on every request, so the decision belongs to a
+        tool, not to the server that happens to offer it.
 
         The required names are in that list by construction (`REQUIRED_AUTOLOAD`;
         the config refuses a list without them), so the tools the system works by
@@ -1310,20 +1306,13 @@ class ToolStore:
         was still holding and calling them.
 
         **`known` is therefore every name the config carries, and not the peers
-        alone** — more so than when the wrong answer was a mark.  A source held
-        by a plugin is named over the wire, but this runs *before* any wire — so
-        a boot pass told about the plugins only reads every `mcp:` entry as a
-        source that has gone, and the window it opens is not the moment the
-        docstring above admits to: it lasts until the holding plugin has
-        started, connected to that entry and declared it, which for a section of
-        twenty `npx` servers is tens of seconds.  Inside it a search reports
-        those tools `error` and `func_tool_load` refuses them — "its owner is not
-        answering", about a server that is answering — and when the declaration
-        lands it re-enables every row one at a time, so the log of a restart is
-        "239 changed" about a catalogue nothing changed.  A deletion is worse
-        than that mark was: a mark the next declaration writes back costs a
-        noisy restart, and a deletion costs a restart that re-embeds every one
-        of those tools.  `slife.plugins.toolhub.server.configured_sources` is the set; what
+        alone.**  A source held by a plugin is named over the wire, but this
+        runs *before* any wire — so a boot pass told about the plugins only
+        reads every `mcp:` entry as a source that has gone: what it deletes is
+        missing until the holding plugin has started, connected to that entry
+        and declared it, which for a section of twenty `npx` servers is tens of
+        seconds, and every one of those tools then has to be re-embedded.
+        `slife.plugins.toolhub.server.configured_sources` is the set; what
         this must not be given is a source the config has *dropped*, because
         that is precisely the stale row this exists to forget.
 
@@ -1336,7 +1325,7 @@ class ToolStore:
         asking a server again (it re-embeds them).  A store that was told
         nothing does not run this on the way up at all — `ToolStore.__init__`
         has the argument — but a *caller* naming this method has asked for the
-        pass, so it keeps the meaning an empty set has always had.
+        pass, so it keeps the meaning an empty set carries.
         """
         if self.known is None:
             # **Not told is not told "none".**  Collapsing `None` to an empty set
@@ -1362,7 +1351,7 @@ class ToolStore:
         """Load the names `tool_schema.tool_load.autoload` names that are not loaded yet.
 
         **The list is a floor, not an overwrite.**  A name on it is loaded if it
-        was unloaded — including one the model unloaded in an earlier session,
+        was unloaded — including one the model unloaded in an earlier start,
         because every process starts from this baseline.  A name already loaded
         is left untouched, and a name the list does *not* name keeps whatever
         state it has: the loaded set is the model's after the first start, and
@@ -1412,12 +1401,12 @@ class ToolStore:
     ) -> None:
         """Apply an edited `tool_load` or source list to a store already open.
 
-        **The hub keeps one store per home for as long as it lives**, so an edit
-        to the caller's `slife.yaml` used to reach every reader except this one:
-        the budget and the boot pass were fixed at construction, and restarting
-        the *agent* reuses the shared hub — so the edit only took effect when the
-        machine's daemons were restarted, which is not something a person editing
-        one home's file can do for the hub serving the others.
+        **The hub keeps one store per home for as long as it lives**, and the
+        budget and the boot pass are fixed at construction: restarting the
+        *agent* reuses the shared hub, so without this an edit to the caller's
+        `slife.yaml` would only take effect when the machine's daemons were
+        restarted, which is not something a person editing one home's file can
+        do for the hub serving the others.
 
         The pass is `seed_autoload`'s, so an edited list loads what it names and
         leaves every other state alone, exactly as it would at a start; `reset`
@@ -1574,12 +1563,12 @@ class ToolStore:
         rows `injectable` answers with — so a server that is down, or a row the
         config switched off, cannot absorb the budget by being counted and not
         injected.  **The names in `tool_schema.tool_load.autoload` are never victims**, and
-        neither is anything else: a plugin's tools used to be exempt by
-        category, which made the loaded set grow with every plugin and left the
-        budget unable to meet its own cap.  The operator's list is now the whole
-        of the protection — the tools loaded because somebody said so — and
-        everything else is a candidate once it is no longer being called
-        (SDD §7.1, and `seed_autoload` for the baseline this reads).
+        neither is anything else: an exemption by category would let the loaded
+        set grow with every plugin and leave the budget unable to meet its own
+        cap.  The operator's list is the whole of the protection — the tools
+        loaded because somebody said so — and everything else is a candidate
+        once it is no longer being called (SDD §7.1, and `seed_autoload` for
+        the baseline this reads).
 
         **The count is of everything held, protected tools included**, and it
         is worth knowing what it means at the edges: a
@@ -1757,12 +1746,12 @@ class ToolStore:
         """Tools matching the *words* and the *sentences* given, best first.
 
         **Two inputs, because the two legs want different things**, and giving
-        them the same string was the one thing that could not work: the keyword
-        leg asks for every term it is handed, so a sentence — "take a screenshot
-        of a web page" — demands six words at once and matches nothing, which is
-        most of why a sentence-shaped search was really a semantic search.  The
-        words go to `keywords` and meaning goes to `sentences`, either may be
-        empty, and the fusion is the same one it always was.
+        them the same string cannot work: the keyword leg asks for every term it
+        is handed, so a sentence — "take a screenshot of a web page" — demands
+        six words at once and matches nothing, which is why a sentence-shaped
+        search is really a semantic search.  The words go to `keywords` and
+        meaning goes to `sentences`, either may be empty, and the fusion
+        combines them the same way.
 
         **The fusion decides the shortlist; the page is ordered by what the caller
         can see.**  Within one question the two legs are fused by rank, for the
@@ -1771,9 +1760,10 @@ class ToolStore:
         construction — so a row both legs found outranks one only one of them did.
         Across questions there is no such evidence, and the page order is not the
         fusion's anyway: it is *the words first, then the meaning*, both of which
-        are on the page for the reader to check.  Ranking across questions instead
-        gave each of them an alternating half of the page, so a second question
-        the caller appended cost the first one five of its ten rows.
+        are on the page for the reader to check.  Ranking across questions
+        instead would give each of them an alternating half of the page, so a
+        second question the caller appends would cost the first one five of its
+        ten rows.
 
         **Several sentences are several *questions*, not one longer query.**  Not
         one string glued together, because that dilutes the vector; and not
@@ -1781,16 +1771,16 @@ class ToolStore:
         **another question is another chance to be found, and cannot cost a row
         that an earlier one already found** — which the ordering above is what
         makes true, since adding a question can only add rows to the shortlist and
-        a row's place no longer depends on which question found it.  They are one
+        a row's place does not depend on which question found it.  They are one
         `embed` call whatever there are of them; the model is asked for a batch.
 
         **Both empty is refused, and the browse is `page`.**  A list of what
         exists is a different question with a different shape: it ranks nothing,
         it filters rather than matches, and it pages by `offset`.  Answering it
-        here used to be a convenience, and it made one method two answers — the
-        tool refused what the store quietly performed, and the store's version
-        had the search's `limit` and none of a page's arithmetic.  One browse,
-        in the method that is not looking for anything.
+        here would make one method two answers — a tool refusing what the store
+        quietly performed, and the store's version carrying the search's `limit`
+        and none of a page's arithmetic.  One browse, in the method that is not
+        looking for anything.
 
         The filters narrow and never decide: a search with a category is about
         that category, and one with `status='disabled'` is how "it exists but is
@@ -1861,16 +1851,17 @@ class ToolStore:
 
         # **`MAX_SQL_VARS` is not a depth cap.**  It bounds how many values one
         # statement binds, and both the KNN's `k` and the keyword `LIMIT` are
-        # plain numbers.  Capping the depth starved `unloaded_only` searches: a
-        # machine with ~900 chunks of loaded tools filled the page with rows the
-        # filter then dropped, and the answer was a confident empty page while
-        # matching unloaded tools existed beyond it.
+        # plain numbers.  Capping the depth starves `unloaded_only` searches: a
+        # machine with ~900 chunks of loaded tools fills the page with rows the
+        # filter then drops, and the answer is a confident empty page while
+        # matching unloaded tools exist beyond it.
         # **The page, and no widening.**  The filters are applied inside the
         # semantic leg's KNN (its rowid restriction, `_nearest`), so a filtered-
         # out chunk occupies no place and `over` stays a multiple of what the
-        # caller asked for.  Widening by the filtered chunks instead grew with
-        # the corpus without bound and could pass `sqlite-vec`'s 4096-candidate
-        # ceiling, which fails the whole search rather than answering it.
+        # caller asked for.  Widening by the filtered chunks instead would grow
+        # with the corpus without bound and could pass `sqlite-vec`'s
+        # 4096-candidate ceiling, which fails the whole search rather than
+        # answering it.
         over = limit * _OVERFETCH
         keyword_hits: list[int] | None = None
         if expression:
@@ -1985,8 +1976,7 @@ class ToolStore:
         **`status` and `load_status` are here although the model's tool does not
         offer them.**  They are the closed domains a caller diagnosing a
         catalogue asks by — "what is switched off", "what is not in the list" —
-        and they were this browse's filters before the browse moved here from
-        `search`.
+        and this browse exposes them.
 
         **A `limit` of zero or less is the default page, not one row and not the
         cap.**  The same convention every listing in this system uses
@@ -2033,11 +2023,12 @@ class ToolStore:
         **The line prints four of the five columns a row is indexed by** — name,
         description, category and source_id — so `schema` is unshown, and
         `{name description category source_id}` is the scope whose miss means
-        "the words are behind the line".  It used to be `{name description}`,
-        and that was wrong about the renderer: a row whose words are in its
-        category or its source_id was reported `rest`, and a reader told the
-        evidence is behind the line looks for it in the parameters — the same
-        uncheckable mark this function exists to prevent, one step along.
+        "the words are behind the line".  A narrower scope
+        (`{name description}`) would be wrong about the renderer: a row whose
+        words are in its category or its source_id would be reported `rest`, and
+        a reader told the evidence is behind the line looks for it in the
+        parameters — the same uncheckable mark this function exists to prevent,
+        one step along.
         `schema` carries something substantial — a tool's parameters, or for a
         skill the whole playbook (`tool_document` argues the column, and this is
         not the place it is what it says).
@@ -2107,14 +2098,14 @@ class ToolStore:
         to the limit afterwards still returns the best rows inside the filter.
 
         **And they are the *rows*', not the match's.**  `_tool_filters` builds
-        unqualified clauses naming columns of `tool`, and `tool_fts` declares two
-        of those names itself (`name`, `source_id`, `category`, `schema`), so a
-        `JOIN tool` that put both tables in scope made every filtered keyword
-        search fail with `ambiguous column name: category` — a crash, on the
-        documented path ("a search with a category is about that category"),
+        unqualified clauses naming columns of `tool`, and `tool_fts` declares
+        four of those names itself (`name`, `source_id`, `category`, `schema`),
+        so a `JOIN tool` that puts both tables in scope makes every filtered
+        keyword search fail with `ambiguous column name: category` — a crash, on
+        the documented path ("a search with a category is about that category"),
         whose working siblings are the browse and the meaning leg.  A subquery
         keeps one table in scope for the `MATCH` and one for the filters, which
-        is also the whole of what the join was for.
+        is also the whole of what the join is for.
         """
         weights = ", ".join(str(weight) for weight in BM25_WEIGHTS)
         where = filter_clause(clauses)
@@ -2138,11 +2129,11 @@ class ToolStore:
     ) -> tuple[list[list[float]], list[list[tuple[int, float]]]]:
         """`(the query vectors, one ranked list each)`, out of **one** `embed`.
 
-        A batch, which is what `search`'s docstring has always claimed and what
-        a call per sentence did not do: three sentences were three round trips to
-        the model, with the answer to each never looked at while the next was
-        asked for.  Blank sentences are dropped before the call, so the caller's
-        list and the answer line up by position.
+        A batch, not a call per sentence: three sentences in one request rather
+        than three round trips to the model, with the answer to each never
+        looked at while the next is asked for.  Blank sentences are dropped
+        before the call, so the caller's list and the answer line up by
+        position.
 
         The vectors come back as well as the lists because the number a result
         shows is the meaning number of *every* row on the page, including rows
@@ -2151,10 +2142,9 @@ class ToolStore:
 
         Each rowid carries `as_similarity(d)` — **a similarity, not a distance**,
         converted in `_nearest` and not again here.  That is what `_nearest`
-        warns about below, and this method used to be the thing it was warning
-        about: it took an already-converted similarity under a variable named
-        `distance` and inverted it a second time, so the nearest tool carried the
-        lowest score in a result a model reads.
+        warns about below: inverting an already-converted similarity under a
+        variable named `distance` would give the nearest tool the lowest score
+        in a result a model reads.
 
         The **raw** sentences, not normalized ones: normalization is the keyword
         leg's rule, and it inserts a space between every pair of CJK characters,
@@ -2200,22 +2190,21 @@ class ToolStore:
 
         **The filters are a `rowid IN (…)` restriction on the KNN**, the form
         `sqlite-vec` applies before it ranks (a plain `WHERE` on the virtual
-        table is refused).  Filtering its answer afterwards let rejected
+        table is refused).  Filtering its answer afterwards would let rejected
         chunks spend the `k` places and drop out, so a sentences-only search
-        whose nearest chunks all belonged to filtered-out rows answered an
-        empty page while matching rows existed beyond them; widening `k` by
-        the rejected chunks repaid that but grew with the corpus, past the
+        whose nearest chunks all belonged to filtered-out rows would answer an
+        empty page while matching rows existed beyond them; widening `k` by the
+        rejected chunks would repay that but grow with the corpus, past the
         extension's 4096-candidate ceiling.  The name subquery keeps one table
         in scope, so a clause naming `name` cannot be ambiguous with
         `tool_chunk`'s.
 
         **Rows from two models cannot be ranked against each other, and this
-        does not have to check.**  It used to say it skipped a vector of another
-        width, and nothing did: what makes that impossible is `ensure_index`,
+        does not have to check.**  What makes that impossible is `ensure_index`,
         which drops and rebuilds the whole table when the identity changes — so
-        one table is one model's, and the width is fixed by its DDL.  A second
-        guarantee here would be a second thing to keep true, for a state the
-        first one cannot reach.
+        one table is one model's, and the width is fixed by its DDL.  A check
+        here would be a second thing to keep true, for a state the first one
+        cannot reach.
         """
         with self._connect() as connection:
             # **A store nobody has indexed has no vector table, and that is an
@@ -2351,8 +2340,7 @@ class ToolStore:
 
         The rebuild is `slife.libs.store.index.rebuild_vector_index`'s.  The
         other two callers use its default `index_meta`; this one passes
-        `meta_table="meta"`, because the catalogue's file has called its table
-        `meta` since before the other two existed.
+        `meta_table="meta"`, because this file names its table `meta`.
         """
         identity = _vector_identity(embedder)
         with self._connect(write=True) as connection:
@@ -2402,9 +2390,10 @@ class ToolStore:
                 return
             # **The DDL goes inside the transaction.**  `sqlite3`'s legacy
             # control does not open one for a `DROP`/`CREATE`, so a failure
-            # between the drop and the stamp commit left `tool_fts` empty with
-            # the old version recorded — the exact DDL-rollback hazard
-            # `begin_rebuild` exists for, and the other two rebuilds use it.
+            # between the drop and the stamp commit would leave `tool_fts`
+            # empty with the old version recorded — the exact DDL-rollback
+            # hazard `begin_rebuild` exists for, and the other two rebuilds
+            # use it.
             begin_rebuild(connection)
             connection.execute("DROP TABLE IF EXISTS tool_fts")
             connection.execute(_FTS_SCHEMA)
@@ -2433,15 +2422,15 @@ class ToolStore:
         which is how the same query fills the index back in.
 
         **A row whose document is empty owes no vector, and is not one of
-        these.**  `merge` refuses a blank name, but a row written by an older
-        build — or copied into the file — can still carry one, and
-        `tool_document` of it is empty: `embed_chunks` drops every paragraph
-        that strips to empty, so no sync could ever place a vector for it.  It
-        would be selected again for ever, and `sync_indexes` would spin while
-        the hub awaited it.  The filter is in Python for the reason the bound
-        is: a `LIMIT` before it would count rows it is about to drop, and a
-        batch of empty rows would end the caller's loop with rows still owed
-        behind them (`MessageStore._messages_without_vectors` states the rule).
+        these.**  `merge` refuses a blank name, but a row copied into the file
+        — or constructed by hand — can still carry one, and `tool_document` of
+        it is empty: `embed_chunks` drops every paragraph that strips to empty,
+        so no sync could ever place a vector for it.  It would be selected
+        again for ever, and `sync_indexes` would spin while the hub awaited it.
+        The filter is in Python for the reason the bound is: a `LIMIT` before
+        it would count rows it is about to drop, and a batch of empty rows would
+        end the caller's loop with rows still owed behind them
+        (`MessageStore._messages_without_vectors` states the rule).
 
         `limit` is how many one call may carry, and the caller loops until this
         returns nothing (`sync_indexes`).  Bounded because a first run is every
@@ -2520,11 +2509,12 @@ def _injectable_sql(sources: Sequence[str], visible: Iterable[str] = ()) -> str:
     about who calls it, and this filter is a *policy about the list* that mostly
     coincides with it.)
 
-    **The exceptions are the harness pairs** — `_check_new_input` and the
-    selected policy's two harness tools, each written into the conversation as
-    a tool pair.  A pair names a tool, and a request whose history calls a tool
-    its `tools` array does not declare is a 400 from the Responses and Messages
-    backends.  A tool the model reads in its own history but cannot call would
+    **The exceptions are the harness pairs** — `_check_new_input`,
+    `_check_new_answer` and the selected policy's two harness tools, each
+    written into the conversation as a tool pair.  A pair names a tool, and a
+    request whose history calls a tool its `tools` array does not declare is a
+    400 from the Responses and Messages backends.  A tool the model reads in its
+    own history but cannot call would
     be inconsistent with itself, so each is injected, callable, and named the
     same way it is named here — and what qualifies one for this exception is
     being a pair.
@@ -2590,9 +2580,10 @@ def _write_tool_vectors(
 def _clear_vectors(connection: sqlite3.Connection, names: Sequence[str]) -> None:
     """Forget the vectors of these tool rows, keeping the rows themselves.
 
-    `slife.libs.store.index.clear_vectors` with this corpus's names on it — the one place
-    the catalogue calls it for several rows at once (`reset`), which is why the
-    key is a list here and a single row in the two writers.
+    `slife.libs.store.index.clear_vectors` with this corpus's names on it — the
+    one place the catalogue calls it, for however many rows a deletion removed
+    (`_delete`), which is why the key is a list here and a single row in the
+    two writers.
     """
     clear_vectors(
         connection,

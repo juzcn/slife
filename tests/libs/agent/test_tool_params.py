@@ -173,11 +173,10 @@ async def test_a_timeout_bounds_a_call_that_has_no_bound_of_its_own() -> None:
 async def test_an_unreadable_timeout_is_reported_and_the_tool_never_runs() -> None:
     """**A bound nobody can read is not "no bound".**  The call is the answer.
 
-    It used to run the tool anyway, unbounded, with a debug line nobody reads —
-    a number the model wrote, silently ignored, and a call that could outlive
-    anything the model meant.  Now the tool is never dispatched and the sentence
-    names the parameter and the value, so the model can write one this system
-    can honour.
+    Running the tool anyway, unbounded, would ignore a number the model wrote
+    and let a call outlive anything the model meant.  The tool is never
+    dispatched and the sentence names the parameter and the value, so the model
+    can write one this system can honour.
     """
     ran: list[str] = []
 
@@ -268,8 +267,8 @@ async def test_a_bare_timeout_is_stripped_even_when_timeout_was_also_given() -> 
     The harness's `_timeout` wins, but winning is not the same as excusing the
     other key: a tool that does not declare `timeout` refuses the whole call for
     an argument its schema does not have, so the bare key has to come out
-    whether or not `_timeout` was written.  The call that writes both is exactly
-    the one where it used to stay.
+    whether or not `_timeout` was written.  The call that writes both is the one
+    where the bare key must still come out.
     """
     seen: list[dict[str, Any]] = []
 
@@ -474,9 +473,9 @@ async def test_the_cap_drops_a_delivered_result_before_an_undelivered_one(
     """**A result nobody has read is the last one the cap may take.**
 
     `check_async` promises an undelivered result stays readable, and the cap is
-    for the results nobody polls.  The prune dropped the oldest finished task
-    whatever its delivery, so at the 100-task cap a completed answer whose
-    hand-back had failed vanished and the tool answered "no async task".
+    for the results nobody polls.  Pruning the oldest finished task whatever its
+    delivery would mean that at the 100-task cap a completed answer whose
+    hand-back had failed vanishes and the tool answers "no async task".
     """
 
     async def delivers(_text: str, _channel: str) -> bool:
@@ -544,12 +543,13 @@ async def test_a_background_result_is_windowed_before_it_is_handed_back() -> Non
 
     A background call's answer reaches the conversation as a *message* — a run
     of its own, several runs later — which is the one road a tool result takes
-    that the loop's own fit does not cover.  So the whole output entered the
-    conversation and its run log and was carried by every later request, and one
-    call's answer was bounded or unbounded depending only on whether that
-    delivery landed.  The fit is over the body alone: the marker and the
-    sentence that name the call this answers are how the model pairs the result
-    with the call that asked for it, and a truncation may not take them away.
+    that the loop's own fit does not cover.  Without this fit the whole output
+    enters the conversation and its run log and is carried by every later
+    request, and one call's answer is bounded or unbounded depending only on
+    whether that delivery landed.  The fit is over the body alone: the marker and
+    the sentence that name the call this answers are how the model pairs the
+    result with the call that asked for it, and a truncation may not take them
+    away.
     """
     big = "\n".join(f"line {number} of a tool output" for number in range(1, 400))
     fitted: list[tuple[str, int]] = []
@@ -591,14 +591,14 @@ async def test_a_background_result_is_windowed_before_it_is_handed_back() -> Non
 
 @pytest.mark.asyncio
 async def test_a_background_timeout_says_which_call_and_which_bound() -> None:
-    """The foreground's sentence, on the road that used to say nothing.
+    """The foreground's sentence, on the background road.
 
-    `_background` wrapped its call in `asyncio.wait_for`, whose `TimeoutError`
-    carries no message — and `slife.libs.harness.async_tasks._runner` renders
-    whatever escapes a task as `Error: {type}: {exc}`, so the conversation read
-    literally `Error: TimeoutError: `: no tool, no bound, and nothing the model
-    could act on.  A bound that fired is news it acts on, and the sentence that
-    carries it is the one the foreground path already writes.
+    `asyncio.wait_for`'s `TimeoutError` carries no message — and
+    `slife.libs.harness.async_tasks._runner` renders whatever escapes a task as
+    `Error: {type}: {exc}`, so the conversation would read literally
+    `Error: TimeoutError: `: no tool, no bound, and nothing the model could act
+    on.  A bound that fired is news it acts on, and the sentence that carries it
+    is the one the foreground path writes.
     """
     handed: list[str] = []
     never = asyncio.Event()
@@ -831,10 +831,9 @@ def test_read_approval_parses_the_three_shapes() -> None:
 def test_a_bad_approval_is_a_sentence_not_a_local_approval() -> None:
     """**A shape the reader does not understand must not become "ask me".**
 
-    The classic reading was `bool(...)`, so a list, a number, or an object with
-    a missing key would all have asked the local window — a delegated request
-    silently downgraded.  Each is a sentence now, and the loop dispatches
-    nothing.
+    `bool(...)` would turn a list, a number, or an object with a missing key
+    into a local window request — a delegated request silently downgraded.
+    Each is refused with a sentence, and the loop dispatches nothing.
     """
     for value in (
         [1],
@@ -944,10 +943,10 @@ def test_the_marker_is_one_shape_for_every_status() -> None:
 
 @pytest.mark.asyncio
 async def test_check_and_cancel_refuse_a_task_they_do_not_have() -> None:
-    """**A miss is a refusal and not an answer.**  The sentence used to be
-    *returned*, so a call naming a task nobody had ever made was recorded as a
-    call that succeeded — an `ok` with "Error:" in its text — and the distinction
-    is the registry's to make (`ToolRegistry.execute` renders this one bare)."""
+    """**A miss is a refusal and not an answer.**  Returning the sentence would
+    record a call naming a task nobody ever made as a call that succeeded — an
+    `ok` with "Error:" in its text — and the distinction is the registry's to
+    make (`ToolRegistry.execute` renders this one bare)."""
     for tool in (check_async, cancel_async):
         with pytest.raises(ToolFailed, match="nosuch"):
             await tool({"task_id": "nosuch"})
@@ -969,10 +968,10 @@ def test_a_timeout_written_as_text_is_refused_too() -> None:
     """**A number-shaped string is still text**, and the contract says text
     fails (SDD §7.7).
 
-    `float("5")` succeeds, so the old reading honoured `_timeout: "5"` as five
-    seconds while refusing `_timeout: "soon"` — the same wrong shape answered
-    two ways.  A model that wrote an object's spelling of a number is a call
-    the harness cannot know it meant, and the refusal is the answer.
+    `float("5")` succeeds, so reading `_timeout: "5"` as five seconds while
+    refusing `_timeout: "soon"` would answer the same wrong shape two ways.  A
+    model that wrote an object's spelling of a number is a call the harness
+    cannot know it meant, and the refusal is the answer.
     """
     for value in ("5", "1.5", " 5 ", "soon"):
         seconds, error = read_timeout(value)
@@ -989,10 +988,10 @@ def test_a_timeout_written_as_text_is_refused_too() -> None:
 def test_an_endless_timeout_is_refused_like_any_other_bad_number() -> None:
     """**`1e999` is valid JSON and is not a duration anyone can honour.**
 
-    It arrives as `inf`, and it used to pass through as a bound until `int(inf)`
-    raised `OverflowError` out of a run.  It is now refused like every other
-    value that is not a positive, finite number, and the call is answered with
-    the sentence instead of being run.
+    It arrives as `inf`, and passing it through as a bound would let `int(inf)`
+    raise `OverflowError` out of a run.  It is refused like every other value
+    that is not a positive, finite number, and the call is answered with the
+    sentence instead of being run.
     """
     for value in (1e999, float("inf"), "inf"):
         seconds, error = read_timeout(value)
@@ -1012,7 +1011,7 @@ def test_a_timeout_beyond_float_range_is_refused_not_crashed() -> None:
     """**A 310-digit integer is valid JSON and overflows `float`.**
 
     `1e999` arrives as `inf`, but an integer literal past float range arrives as
-    an `int`, and `float(int)` raises `OverflowError` — which used to escape the
+    an `int`, and `float(int)` raises `OverflowError` — which would escape the
     refusal path and die the run.  It is the same unreadable duration in the
     integer spelling, refused like every other.
     """
@@ -1052,12 +1051,12 @@ async def test_a_finished_call_whose_delivery_is_in_flight_is_not_settled() -> N
     is one a poll can land in.
 
     `_runner` records the ending before it awaits the hand-back, so a task can be
-    `FINISHED` while its answer is still on its way.  `check_async` read that as
-    "finished, and its result could not be handed back" — telling the model a
-    delivery that was about to land had failed, and *popping* the task, so the
-    copy of the answer was gone if that delivery then failed.  `cancel_async` was
-    worse: it cancelled the handle, which aborted a completed call's delivery
-    mid-flight and reported "cancelled, so it has no result".
+    `FINISHED` while its answer is still on its way.  Reading that as
+    "finished, and its result could not be handed back" would tell the model a
+    delivery that was about to land had failed, and popping the task would lose
+    the copy of the answer if that delivery then failed.  Cancelling the handle
+    would be worse: it aborts a completed call's delivery mid-flight and reports
+    "cancelled, so it has no result".
 
     The JSON says the same thing one field at a time: the call is `finished` and
     nothing has been delivered *yet* — and the result is not offered, because a
@@ -1104,8 +1103,8 @@ def test_a_valid_timeout_is_not_lost_to_a_malformed_bare_one() -> None:
     """**A stray key is stripped, not an excuse to refuse the call.**
 
     `_timeout` is the harness's own spelling and wins when both are given; a
-    bare `timeout: "30s"` the model appended anyway used to be read strictly
-    even when `_timeout: 30` was right there, so a valid bound turned into
+    bare `timeout: "30s"` the model appended anyway must not be read strictly
+    when `_timeout: 30` is right there, which would turn a valid bound into
     "the tool was not run".
     """
     spec = ToolSpec(name="render", description="", parameters={"properties": {}})

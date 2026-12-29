@@ -103,10 +103,10 @@ normal outcome.
 This is the full surface, including the tools the model does not call itself.
 `server` is the key in `servers:`; `tool` is that server's own tool name.
 
-- **An agent turn** — the complete loop, with its context and tools:
+- **An agent run** — the complete loop, with its context and tools:
   `call("agent", "send_message", {"agent": "jack", "prompt": ..., "subagent": "job-<something>"})`.
   The result's `data` is the whole `send_message` payload; `text` is the answer.
-  **Never send to the conversation that is running the job** — that turn is
+  **Never send to the conversation that is running the job** — that run is
   waiting on you, and it deadlocks. Always pass a distinct `subagent`; a job's
   own run id is a good suffix.
 - **A raw model call** — one completion, no loop:
@@ -293,7 +293,7 @@ cannot check" before searching.
 - Parameters and defaults are JSON-serialisable; no `*args` / `**kwargs`.
 - Return a value; never rely on `print`.
 - One public function per file; helpers start with `_`.
-- Do not send an agent turn to the conversation running the job; give it its own
+- Do not send an agent run to the conversation running the job; give it its own
   `subagent`.
 - Reserved names (`job_list`, `job_set`, `job_remove`, `job_run`, `job_read`) and
   names beginning with `_` are refused.

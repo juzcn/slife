@@ -22,6 +22,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
+from slife.libs.agent.context import RUN_PROMPT_PREFIX
 from slife.libs.agent.messages import Message
 from slife.libs.agent.tokens import estimate_message_tokens, estimate_text_tokens
 from slife.libs.agent.tools import (
@@ -30,6 +31,7 @@ from slife.libs.agent.tools import (
     HARNESS_CALL_PREFIX,
     is_harness_call,
 )
+from slife.libs.harness.markers import strip as strip_marker
 
 #: The prefix a message of the running run carries in its address.
 CURRENT_PREFIX = "cur."
@@ -62,8 +64,12 @@ def _content_text(content: Any) -> str:
 
 
 def message_text(message: Mapping[str, Any]) -> str:
-    """The text a row carries: prose, tool calls, and thinking when there is no prose."""
-    text = _content_text(message.get("content"))
+    """The text a row carries: prose, tool calls, and thinking when there is no prose.
+
+    The run-prompt lead is not part of the message a person sent, so it is
+    stripped here as it is before a row is stored.
+    """
+    text = strip_marker(_content_text(message.get("content")), RUN_PROMPT_PREFIX)
     parts: list[str] = [text] if text else []
     calls = message.get("tool_calls")
     if isinstance(calls, list):
@@ -177,7 +183,9 @@ def _live_rows(
             mid = current_address(index - opening)
         rows.append(row_of(mid, message.to_record()))
     if with_fixed and rows:
-        first = rows[0].id if rows[0].id.startswith(CURRENT_PREFIX) else ""
+        first = next(
+            (row.id for row in rows if row.id.startswith(CURRENT_PREFIX)), ""
+        )
         mark = {first, rows[-1].id} if first else {rows[-1].id}
         rows = [
             replace(row, fixed=True) if row.id in mark else row for row in rows
@@ -233,7 +241,9 @@ def rows_from_wire(
             mid = current_address(index - at)
         rows.append(row_of(str(mid), message))
     if rows:
-        first = rows[0].id if rows[0].id.startswith(CURRENT_PREFIX) else ""
+        first = next(
+            (row.id for row in rows if row.id.startswith(CURRENT_PREFIX)), ""
+        )
         mark = {first, rows[-1].id} if first else {rows[-1].id}
         rows = [
             replace(row, fixed=True) if row.id in mark else row for row in rows

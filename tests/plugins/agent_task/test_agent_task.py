@@ -1,12 +1,12 @@
-"""The agent task: one turn of the agent's own, run on a description, answered
-by a message.
+"""The agent task: one run of the agent's own, started from a description,
+answered by a message.
 
-Everything here runs over FastMCP's **in-memory transport**.  A task is a turn —
+Everything here runs over FastMCP's **in-memory transport**.  A task is a run —
 a model call, a tool list, a restore, a rebuild and a hand-over — so the peers
 that would make those calls are handed in as clients: the real toolhub, the real
 context store on the deterministic embedder, a scripted backend, and a window
 that records what it is handed.  Those are `build_server`'s seams, and they are
-the agent server's seams because a task is the same turn.
+the agent server's seams because a task is the same run.
 
 **The window is a recorder rather than the terminal's own plugin**, and that is
 a deliberate split: what is under test here is *what this plugin sends* — the
@@ -18,7 +18,7 @@ else.
 
 The properties under test throughout: a task is the agent's own work — its
 identity, a clone of its context, its tools — it answers by a message rather
-than by a return value, and it is one turn with exactly one rebuild in it.
+than by a return value, and it is one run with exactly one rebuild in it.
 """
 
 from __future__ import annotations
@@ -129,9 +129,9 @@ def config(compact_at: float | None = None) -> Config:
 class DecisionModel:
     """The context plugin's one model call, scripted — and counted.
 
-    Keeping every turn in hand and recalling nothing is SDD §5.5's no-change
+    Keeping every message in hand and recalling nothing is SDD §5.5's no-change
     answer: what is in hand is the answer, so nothing is fetched and nothing is
-    written.  Counting the calls is how "one turn, one rebuild" is asserted
+    written.  Counting the calls is how "one run, one rebuild" is asserted
     rather than assumed, and the two are the same fact.
     """
 
@@ -206,7 +206,7 @@ class Store:
 class UnreadableStore:
     """A context plugin answering with the shapes this task server refuses.
 
-    The turn runtime's `restore` reads the store's answer as a thing it must be
+    The run runtime's `restore` reads the store's answer as a thing it must be
     able to trust, and a store this build started never returns one it cannot
     read — so a test of the refusal hands in the shape a *daemon from another
     build* does, by name.
@@ -234,7 +234,7 @@ class Window:
     refuse: bool = False
     #: Raise something that is *not* a refusal — a call that did not come back.
     #: The words may or may not have landed, and that uncertainty is the whole
-    #: of what makes this different from `refuse`: the terminal looks its session
+    #: of what makes this different from `refuse`: the terminal looks its window
     #: up before posting anything, so a refusal proves nothing was written.
     broken: bool = False
     handed: list[dict[str, Any]] = field(default_factory=list)
@@ -253,11 +253,11 @@ class Window:
 
 @dataclass
 class AgentServer:
-    """A recorder standing in for `slife-agent`, and the turns it was asked to run.
+    """A recorder standing in for `slife-agent`, and the runs it was asked to perform.
 
     One tool, `send_message`, because that is the road a subagent's task answer
-    takes (`handover.to_subagent`): the answer becomes a turn of the subagent's
-    own conversation, and the tool's answer is that turn's final text, which the
+    takes (`handover.to_subagent`): the answer becomes a run of the subagent's
+    own conversation, and the tool's answer is that run's final text, which the
     plugin does not use — only whether the call returned.
     """
 
@@ -327,7 +327,7 @@ def build(
 
     `real_window` is for the one test that needs `slife-tui` itself rather than
     a recorder; everything else is handed a `Window`.  `agent_server` is the
-    other destination — a subagent's answer becomes a turn of its own
+    other destination — a subagent's answer becomes a run of its own
     conversation through the agent server's `send_message` — and `cabinet` is
     the harness's own peer — a dump writer, and the `[Image:…]` key route — and
     `cfg` is for a test that needs a section the keyword overrides do not reach
@@ -503,12 +503,12 @@ async def settle(
 
     **The bound is a wall clock, not a count of polls.**  A count makes the
     budget depend on how fast each poll is answered, and a loaded CI runner
-    spent 400 of them before a turn of two one-second sleeps had finished.  A
+    spent 400 of them before a run of two one-second sleeps had finished.  A
     deadline asks the question the test means: has the task stopped by now.
 
     **And the wall clock has to outlast the runner's stalls, not the task's
     work.**  A task's first two calls — `restore` and `rebuild` — carry no
-    timeout of their own (the context store is a peer of the turn, not a
+    timeout of their own (the context store is a peer of the run, not a
     probe), and a Windows CI worker has been measured taking 43 s to set up a
     neighbouring test and 35 s to run a hub listing.  Thirty seconds was less
     than one such stall: the task was still working when `settle` gave up, and
@@ -529,7 +529,7 @@ async def settle(
 
 
 async def wait_for_call(built: Built) -> None:
-    """Wait until the turn has reached the model, so a watch joins mid-turn."""
+    """Wait until the run has reached the model, so a watch joins mid-run."""
     deadline = time.monotonic() + 30.0  # timeouts: a test's patience
     while time.monotonic() < deadline:
         if built.backend.calls:
@@ -555,7 +555,7 @@ async def wait_for_rebuild(frames: list[Any], *, timeout: float = 10.0) -> Any:
     """The rebuild's answer, polled — the harness auto call's note.
 
     The auto path writes the pair and emits the tool's own answer as a
-    `MessageCutIn`; that line is what a watcher replays from the turn's start.
+    `MessageCutIn`; that line is what a watcher replays from the run's start.
     """
     deadline = time.monotonic() + timeout  # timeouts: a test's patience
     while time.monotonic() < deadline:
@@ -648,13 +648,13 @@ async def test_a_task_needs_a_description_that_stands_alone(
     hub: Client, store: Store
 ) -> None:
     """The description is the task's whole context, and the refusal says so —
-    the model's chance to fix it is the same turn."""
+    the model's chance to fix it is the same run."""
     async with Client(build(hub=hub, context=store).mcp) as client:
         with pytest.raises(ToolError, match="needs a description"):
             await ask(client, AGENT_TASK_START, {"name": "x", "description": "   "})
 
 
-# ── one task, one turn ───────────────────────────────────────────────────────
+# ── one task, one run ───────────────────────────────────────────────────────
 
 
 async def test_the_task_runs_as_the_agent_on_the_description(
@@ -748,8 +748,8 @@ async def test_a_task_of_an_unattended_agent_appends_the_task_after_its_prompt(
 async def test_the_context_is_rebuilt_exactly_once(
     hub: Client, store: Store, window: Window
 ) -> None:
-    """One turn, so one rebuild — and *not* zero, which is the thing that would
-    be wrong: a context that was never chosen is the one turn in this system
+    """One run, so one rebuild — and *not* zero, which is the thing that would
+    be wrong: a context that was never chosen is the one run in this system
     whose context nobody decided (SDD §5.5)."""
     built = build(text_turn("done"), hub=hub, context=store, window=window)
     await start(built)
@@ -771,8 +771,8 @@ async def test_the_context_it_runs_on_is_the_agents_own(
     has been about rather than from nothing.
 
     Which is the whole difference between delegating and asking a stranger: the
-    description is what the caller chose to write down, and the turns in the log
-    are everything else the agent already knows.  A turn is written into the
+    description is what the caller chose to write down, and the messages in the log
+    are everything else the agent already knows.  A message is written into the
     store under the *agent's* key — as the agent server writes one — and the task
     is asserted to have run on it.
     """
@@ -811,16 +811,16 @@ async def test_the_context_it_runs_on_is_the_agents_own(
 async def test_a_store_answer_without_turn_ids_is_refused_rather_than_adopted(
     hub: Client, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """`rows` was tolerated where `messages` beside it was validated.
+    """`rows` must be validated like `messages` beside it.
 
-    So an answer carrying messages and no ids was adopted as a context whose
-    turns nothing could name, and the task's turn and the store disagreed about
-    what it held from that point on — the identical deformation the agent
-    server's `_adopt` was fixed for.  Both halves of one answer are read the same
-    way: a missing or null `message_ids` is refused, naming the payload
-    (SDD Appendix C: a value that cannot be read is not a value that is
-    absent).  A task has no record to corrupt, so the refusal is the task's own
-    failed answer rather than a store that quietly kept the context it had.
+    Otherwise an answer carrying messages and no ids is adopted as a context
+    whose messages nothing can name, and the task's run and the store disagree
+    about what it held from that point on — the identical deformation the agent
+    server's `_adopt` refuses.  Both halves of one answer are read the same way:
+    a missing or null `message_ids` is refused, naming the payload (SDD
+    Appendix C: a value that cannot be read is not a value that is absent).  A
+    task has no record to corrupt, so the refusal is the task's own failed
+    answer rather than a store that quietly kept the context it had.
     """
     caplog.set_level(logging.WARNING, logger="slife.plugins.agent_task.server")
     built = build(
@@ -974,12 +974,12 @@ async def test_a_cancelled_task_holds_no_handle(
     """A task that was called off holds nothing, like the two that stop cleanly.
 
     The three endings share one `finally` for the two things a task holds — the
-    `asyncio.Task` and the answer beside it — and the cancelled path used to
-    re-raise *before* it, from its own `except`, so a cancelled task kept its
-    finished handle for as long as the registry remembered it: a finished
-    `asyncio.Task` holds its result, and that result is the loop's frames.  What
-    is released here is the same megabytes the comment is about, so it is
-    asserted on the object rather than through a tool.
+    `asyncio.Task` and the answer beside it — and the cancelled path must reach
+    it too: re-raising *before* it from its own `except` would keep a cancelled
+    task's finished handle for as long as the registry remembered it, because a
+    finished `asyncio.Task` holds its result and that result is the loop's
+    frames.  What is released here is the same megabytes the comment is about,
+    so it is asserted on the object rather than through a tool.
     """
     import slife.plugins.agent_task.server as module
 
@@ -1027,8 +1027,8 @@ async def test_two_tasks_may_not_share_one_name(hub: Client, store: Store) -> No
             "one",
             # **One chunk**, because `text_turn` splits its text a character at
             # a time and the delay is paid per chunk: three characters at a
-            # second each is a turn of four seconds for a test that wants a turn
-            # still running when the next call arrives.
+            # second each is a run of four seconds for a test that wants a run
+            # still in flight when the next call arrives.
             chunks=["one"],
             delay=1.0,  # timeouts: the value this test is built around, not a budget
         ),  # timeouts: the value this test is built around, not a budget
@@ -1101,14 +1101,14 @@ async def test_two_tasks_decide_privately_and_leave_the_conversation_alone(
 
     Two tasks of one agent may decide differently about the same conversation.
     Each decision is the task's own: the
-    first keeps one of the two turns, the second clears its clone.  What the
-    store holds afterwards is **unchanged**: the two turns the agent saved, in
-    the order it saved them.  A task records nothing, so a turn that leaves no
+    first keeps one of the two messages, the second clears its clone.  What the
+    store holds afterwards is **unchanged**: the two messages the agent saved, in
+    the order it saved them.  A task records nothing, so a run that leaves no
     record must not change what the conversation comes back to.
 
-    The lock this test used to exercise is gone with the write it protected:
-    `restore` is a read and `rebuild` publishes nothing, so the two tasks can
-    interleave their pre-turn work without either seeing the other's decision.
+    No lock is needed: `restore` is a read and `rebuild` publishes nothing, so
+    the two tasks can interleave their pre-run work without either seeing the
+    other's decision.
     """
     from slife.libs.host.paths import agent_dir
     from slife.libs.store.db import MessageStore
@@ -1183,18 +1183,18 @@ async def test_two_tasks_decide_privately_and_leave_the_conversation_alone(
     assert kept == ids, "a task does not move the conversation's live context"
 
     # Each task ran on its own decision: the first kept alpha, the second
-    # cleared its clone.  The opening prompt names the task, so the calls are
-    # identified without relying on scheduling order.
-    by_name: dict[str, str] = {}
-    for messages, _tools in built.backend.calls:
-        text = "\n".join(str(message.content) for message in messages)
-        for name in ("one", "two"):
-            if f"Agent task: {name}" in text:
-                by_name[name] = text
-    assert "alpha is here" in by_name["one"]
-    assert "beta is here" not in by_name["one"], "the first task's own keep-list"
-    assert "alpha is here" not in by_name["two"]
-    assert "beta is here" not in by_name["two"], "the second task's own clear"
+    # cleared its clone.  A task's model call carries the context its own
+    # rebuild chose, so the calls are identified by what they hold.
+    runs: list[str] = [
+        "\n".join(str(message.content) for message in messages)
+        for messages, _tools in built.backend.calls
+    ]
+    assert len(runs) == 2, "one model call per task"
+    with_alpha = [text for text in runs if "alpha is here" in text]
+    without_alpha = [text for text in runs if "alpha is here" not in text]
+    assert len(with_alpha) == 1 and len(without_alpha) == 1
+    assert "beta is here" not in with_alpha[0], "the first task's own keep-list"
+    assert "beta is here" not in without_alpha[0], "the second task's own clear"
 
 
 # ── stopping one ─────────────────────────────────────────────────────────────
@@ -1204,7 +1204,7 @@ async def test_cancelling_a_running_task_takes_its_answer_with_it(
     hub: Client, store: Store, window: Window
 ) -> None:
     """A task that was called off has nothing to report, so nothing is handed
-    over — SDD §5.6's rule for a cancelled turn, one level down."""
+    over — SDD §5.6's rule for a cancelled run, one level down."""
     built = build(
         text_turn(
             "never sent",
@@ -1293,11 +1293,12 @@ async def test_a_hand_over_that_did_not_come_back_is_not_repeated(
     broken_window: Window,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """**The measured bug this rule comes from.**  A call that did not come back
-    says nothing about whether it wrote: the words may be down the window's
-    stream already, and sending them again is how one answer arrives *twice* —
-    which the agent then acts on twice.  So the unknown case is logged and not
-    repeated, and the task is `failed` rather than a doubled `finished` one.
+    """**A call that did not come back says nothing about whether it wrote.**
+
+    The words may be down the window's stream already, and sending them again is
+    how one answer arrives *twice* — which the agent then acts on twice.  So the
+    unknown case is logged and not repeated, and the task is `failed` rather
+    than a doubled `finished` one.
     """
     caplog.set_level(logging.ERROR, logger="slife.plugins.agent_task.server")
     built = build(
@@ -1321,12 +1322,12 @@ async def test_a_refusing_window_is_the_end_of_that_answer(
     caplog: pytest.LogCaptureFixture,
     a_quick_ladder: None,
 ) -> None:
-    """And the same for the other answer: a refusal proves nothing was written,
-    which used to be the licence to run the answer through the agent server.
+    """And the same for the other answer: a refusal proves nothing was written.
 
-    There is no such road now — a fallback that runs the work where the window is
-    not is exactly "carry on without the window" — so a refusal is a failed
-    delivery like any other, and the task ends `failed`.
+    There is no road that runs the answer through the agent server — a fallback
+    that runs the work where the window is not is exactly "carry on without the
+    window" — so a refusal is a failed delivery like any other, and the task
+    ends `failed`.
     """
     caplog.set_level(logging.ERROR, logger="slife.plugins.agent_task.server")
     built = build(
@@ -1432,13 +1433,15 @@ async def test_a_name_that_has_been_started_again_is_a_different_task(
 
 
 async def test_an_async_calls_status_is_carried_not_read_off_its_words() -> None:
-    """`_runner` used to set `FAILED if result.startswith("Error") else FINISHED`.
+    """`_runner` answers the pair a foreground call comes back as, not a
+    verdict read off the answer's spelling.
 
-    Which made a verdict out of a spelling, in both directions: a tool that
-    failed with text not beginning `"Error"` was recorded `finished`, and an
-    answer that happened to begin `"Error"` was recorded `failed` — and that
-    status is the whole of what `agent_task_status`/`agent_task_list` answer
-    from.  The coroutine now answers the pair a foreground call comes back as
+    A status built from `result.startswith("Error")` would make a verdict out
+    of a spelling, in both directions: a tool that failed with text not
+    beginning `"Error"` would be recorded `finished`, and an answer that
+    happened to begin `"Error"` would be recorded `failed` — and that status is
+    the whole of what `agent_task_status`/`agent_task_list` answer from.  The
+    coroutine answers the pair a foreground call comes back as
     (`ToolRegistry.execute`), so `ok` decides and the words decide nothing
     (SDD Appendix C, "a failure is not a verdict").
 
@@ -1494,14 +1497,14 @@ async def test_an_async_calls_status_is_carried_not_read_off_its_words() -> None
 async def test_a_hand_back_that_could_not_land_says_why(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """`contextlib.suppress(Exception)` dropped the reason a hand-back failed.
+    """A hand-back that failed keeps its reason.
 
-    The task still recorded `delivered=False`, which is the fact — but nothing
-    said *why*, so a delivery that could not land left a silence with no cause
-    beside it.  The exception is now logged at `warning`, naming the task, and
-    the suppress is kept: a hand-back that cannot land is a result `check_async`
-    can still offer rather than an error with no reader (SDD Appendix C, "a
-    failure is not a verdict" — said out of band).
+    The task records `delivered=False`, which is the fact, and the exception is
+    logged at `warning`, naming the task, so a delivery that cannot land does
+    not leave a silence with no cause beside it.  The suppress is kept: a
+    hand-back that cannot land is a result `check_async` can still offer rather
+    than an error with no reader (SDD Appendix C, "a failure is not a verdict"
+    — said out of band).
     """
     import slife.libs.harness.async_tasks as async_tasks
 
@@ -1536,7 +1539,7 @@ async def test_a_watch_opens_with_the_brief_and_replays_a_turn_it_joined(
 ) -> None:
     """A task has no stored conversation, so the brief is its history.
 
-    The turn in flight is in the tap, and a watcher that joins after the model
+    The run in flight is in the tap, and a watcher that joins after the model
     has been called is handed the context decision and the deltas it already
     produced — not just the tail.  The tap's start is the `TaskBrief`, which is
     the one frame a task's own caller never needs and a watcher cannot infer.
@@ -1577,7 +1580,7 @@ async def test_a_watched_task_turn_coalesces_its_text_deltas(
     """The task's own observer publishes through the same coalescer.
 
     A watcher gets the text as the leading delta plus a merged run — not one
-    frame per streamed token — and the turn's result is still the whole answer.
+    frame per streamed token — and the run's result is still the whole answer.
     """
     text = "abcdefgh"
     release = asyncio.Event()
@@ -1639,7 +1642,7 @@ async def test_a_watch_of_a_stopped_task_says_what_happened(
 
     The task is still in the registry until the retired cap forgets it, so the
     screen opens on the brief with the final status and the sentence its ending
-    carried.  There are no events to replay: a task's turn is gone with the
+    carried.  There are no events to replay: a task's run is gone with the
     coroutine that ran it.
     """
     built = build(text_turn("done"), hub=hub, context=store, window=window)
@@ -1681,7 +1684,7 @@ async def test_cancelling_a_watched_task_closes_with_cancelled(
 async def test_a_cancelled_runs_finally_leaves_the_replacements_watch_alone(
     hub: Client, store: Store, window: Window, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """**The old turn's ending must not end the new task's watch.**
+    """**The old run's ending must not end the new task's watch.**
 
     `agent_task_cancel` writes `cancelled` synchronously, but the cancelled
     coroutine's `finally` runs later — and the name is startable again the
@@ -1753,7 +1756,7 @@ async def test_a_cancelled_runs_finally_leaves_the_replacements_watch_alone(
     assert old_handle is not None
 
     # The name is free again: a second task under it, with its own tap.  It
-    # runs its turn and parks in its hand-over, still `running`.
+    # performs its run and parks in its hand-over, still `running`.
     await start(built)
     assert made[1].tap is not made[0].tap
     await asyncio.wait_for(second_entered.wait(), timeout=10)
@@ -1766,7 +1769,7 @@ async def test_a_cancelled_runs_finally_leaves_the_replacements_watch_alone(
             await old_handle
 
         # A watcher joining after the old finally still replays the new
-        # task's turn from its start — the tap the old drop would have taken.
+        # task's run from its start — the tap the old drop would have taken.
         async with watching(built) as (frames2, call2):
             await wait_for_rebuild(frames2)
             second_release.set()
@@ -1791,7 +1794,7 @@ async def test_a_cancelled_runs_finally_leaves_the_replacements_watch_alone(
     assert window.handed[0]["text"].endswith("new answer")
 
 
-# ── the turn a task stands in for ────────────────────────────────────────────
+# ── the run a task stands in for ────────────────────────────────────────────
 
 SUBAGENT = "scout"
 
@@ -1810,7 +1813,7 @@ def a_subagent(*, role: str = "researcher") -> None:
 
 
 def tool_turn(*calls: ToolCall, usage: Usage | None = None) -> ScriptedTurn:
-    """One scripted model response that calls tools, then a text turn follows."""
+    """One scripted model response that calls tools, then a text run follows."""
     return ScriptedTurn(
         result=StreamChatResult(
             text="",
@@ -1825,7 +1828,7 @@ def tool_turn(*calls: ToolCall, usage: Usage | None = None) -> ScriptedTurn:
 def tool_result(messages: list[Any], name: str) -> Any:
     """The result of the call to *name* in one model call's message list.
 
-    The turn opens with `_context_select`'s harness pair, so the first tool
+    The run opens with `_context_select`'s harness pair, so the first tool
     message is not the one a test about `_check_new_input` or `attach_image`
     wants; the pair's id is what tells them apart.
     """
@@ -1907,9 +1910,9 @@ async def test_a_subagents_task_runs_on_the_subagents_own_conversation(
 ) -> None:
     """**The maker is a conversation, not an agent name.**
 
-    A subagent that starts a task is asking for a turn of *its* conversation:
+    A subagent that starts a task is asking for a run of *its* conversation:
     `subagent.j2` with its role, the subagent's context, and the subagent's plan.
-    The answer comes back to that same conversation as a turn of the subagent's
+    The answer comes back to that same conversation as a run of the subagent's
     own — through the agent server's `send_message` — and never to the maker's
     window: the maker did not start the task and would not know what its answer
     answers.
@@ -1958,7 +1961,7 @@ async def test_a_subagents_task_runs_on_the_subagents_own_conversation(
         "scout settled on three retries" in str(message.content) for message in messages
     ), "the task ran on the subagent's context, not the agent's"
     # The answer went back to the subagent's own conversation, not the maker's
-    # window, and the turn it starts there is unattended like every subagent turn.
+    # window, and the run it starts there is unattended like every subagent run.
     assert window.handed == [], "a subagent's task answer went to the maker's window"
     assert len(agent_server.turns) == 1
     delivered = agent_server.turns[0]
@@ -2023,7 +2026,7 @@ async def test_a_task_has_no_cut_in_and_takes_nothing_from_the_maker(
     """`_check_new_input` in a task answers "nothing waiting" — and reaches no
     agent server.
 
-    A task is one user message and one turn: it has no inbox, and the message
+    A task is one user message and one run: it has no inbox, and the message
     queue the agent server holds is its maker's, not the task's.  The tool keeps
     its declaration (the hub advertises it to every model), and its body is the
     task's own — so the agent server's `_check_new_input`, which would take the
@@ -2050,7 +2053,7 @@ async def test_a_task_has_no_cut_in_and_takes_nothing_from_the_maker(
 async def test_async_is_refused_because_a_task_is_one_turn(
     store: Store, window: Window, hub: Client
 ) -> None:
-    """**A background result with no later turn to land in is refused.**
+    """**A background result with no later run to land in is refused.**
 
     `check_async` is the agent server's tool, and the task's registry is another
     process's — a backgrounded call would run here and no reader would ever
@@ -2083,20 +2086,22 @@ async def test_async_is_refused_because_a_task_is_one_turn(
 async def test_a_task_compacts_itself_at_the_threshold(
     store: Store, window: Window
 ) -> None:
-    """**A task is one turn with no record**, so a turn that overflows has no
-    next turn to recover on.  The same automatic pass the agent server runs
-    keeps it alive: the harness asks, the selector drops, the answer arrives.
+    """**A task is one run with no record**, so a run that overflows has no
+    later run to recover on.  The same automatic pass the agent server runs
+    keeps it alive: the harness asks, the selector drops an earlier exchange,
+    the answer arrives.
 
     The names the hub declares for `_context_trim` stay the hub's; the body is
     the task's own, so the agent server's compaction is never reached.
     """
     reached: list[str] = []
     hub = hub_declaring_them(reached)
+    low = Usage(prompt_tokens=10, completion_tokens=1)
     high = Usage(prompt_tokens=500, completion_tokens=100)
     async with hub:
         built = build(
             tool_turn(
-                ToolCall(id="c1", name=CHECK_NEW_INPUT, arguments={}), usage=high
+                ToolCall(id="c1", name=CHECK_NEW_INPUT, arguments={}), usage=low
             ),
             tool_turn(
                 ToolCall(id="c2", name=CHECK_NEW_INPUT, arguments={}), usage=high
@@ -2118,8 +2123,11 @@ async def test_a_task_compacts_itself_at_the_threshold(
         if message.role == "assistant"
         for call in message.tool_calls
     ]
-    assert not any(call.id in {"c1", "c2"} for call in calls), (
-        "the dropped exchanges are out of the view the last call ran on"
+    assert not any(call.id == "c1" for call in calls), (
+        "the dropped exchange is out of the view the last call ran on"
+    )
+    assert any(call.id == "c2" for call in calls), (
+        "the frontier exchange is fixed and stays in the view"
     )
     assert not any(
         message.role == "assistant" and "[MESSAGE:" in str(message.content)
@@ -2132,7 +2140,7 @@ async def test_a_task_compacts_itself_at_the_threshold(
 async def test_a_task_reads_its_own_context_usage(store: Store, window: Window) -> None:
     """**The status read is the task's own last measurement.**
 
-    A task is the other live turn on the conversation id the agent server would
+    A task is the other live run on the conversation id the agent server would
     resolve; leaving the read to the hub would measure a conversation this task
     is not running.  The answer is the task's own loop's `total_tokens` and its
     own threshold, not an estimate.
@@ -2163,7 +2171,7 @@ async def test_a_task_reads_its_own_context_usage(store: Store, window: Window) 
 
 @pytest.mark.asyncio
 async def test_a_task_stops_asking_a_failed_selector(hub, window) -> None:
-    """**A task is one turn, so a failing selector must not be asked again.**
+    """**A task is one run, so a failing selector must not be asked again.**
 
     The threshold stays crossed after the first failure; without the hold the
     task would pay for the same failing provider at every iteration it has
@@ -2288,8 +2296,7 @@ async def test_an_oversized_result_is_dumped_into_the_makers_cabinet(
     subagents', and either way its cabinet is the maker's: an oversized result
     is saved whole there, and the conversation carries the head with its
     `[DUMP:…]` address — `dump_read` and `dump_grep` are the routes back, the
-    same two tools the agent server's own turn leaves.  The cut this replaces
-    was the era before a task had a cabinet at all.
+    same two tools the agent server's own run leaves.
     """
     from slife.plugins.toolhub.server import build_server as build_hub
 

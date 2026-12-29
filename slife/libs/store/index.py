@@ -7,16 +7,14 @@ the same mechanism in all three: an FTS5 table for the words, a `sqlite-vec`
 table for the vectors, a chunk table that says which row a chunk belongs to, and
 an `index_meta` row that records what the two were built *with*.
 
-**It lives here rather than in whichever store was written first.** It used to
-be `slife.libs.store.db`'s, and the cabinet reached into that module for twenty-two names
-— so the store that owns the runs was also the store that owned the
-machinery, and every change to it was a change to a file about runs. The
-cost of that was not tidiness: a rule stated once is a rule the other copy can
-be missing without anything saying so. `_rowid` below is the case in point — a
-missing rowid is a fault rather than a zero, and the copy that read it as `0`
-was the one nobody had looked at. What is shared is the
-mechanism; what stays with each store is the corpus — the document a row is
-indexed by (`searchable_text`, `embed_text`, `tool_document`, `search_text`,
+**It lives here because the mechanism is shared, not because a store owns it.**
+Putting it in one store's module makes that store own the machinery, and every
+change to it a change to a file about that store; a rule stated once is a rule
+the other copy can be missing without anything saying so. `_rowid` below is the
+case in point — a missing rowid is a fault rather than a zero, and a copy that
+reads it as `0` hides the fault. What is shared is the mechanism; what stays
+with each store is the corpus — the document a row is indexed by
+(`searchable_text`, `embed_text`, `tool_document`, `search_text`,
 `vector_text`), the shape an answer is dressed in, and the legs its search
 runs.
 
@@ -38,8 +36,8 @@ inside the writer's transaction rather than after it.
 
 The three corpora differ in more than names, and each difference is a parameter
 here rather than a copy: the table names, the key a chunk points at (`message_id`,
-the catalogue's `name`, `doc_id`), the meta table (only the catalogue renamed
-it, to `meta`), and whether a row's vectors are cleared before they are written.
+the catalogue's `name`, `doc_id`), the meta table (only the catalogue names it
+`meta`), and whether a row's vectors are cleared before they are written.
 That last one is not a preference: `tool_chunk.id` and `cabinet_chunk.id` are
 reused rowids, and a `vec0` primary key that a stale vector still holds is a
 `UNIQUE constraint failed` on the next write of the same row.
@@ -148,8 +146,8 @@ def chunks(values: Sequence[Any]) -> Iterator[Sequence[Any]]:
 #: `max` can collect the best of several measurements without a branch.
 #:
 #: **One sentinel, not two**: seeding the collection with `0.0` and the leg
-#: with `-1.0` reported a row the vector leg scored below zero as `0.0` — a
-#: number `_nearest` never measured, on the line a model reads.
+#: with `-1.0` would report a row the vector leg scored below zero as `0.0` —
+#: a number `_nearest` never measured, on the line a model reads.
 NO_SIMILARITY = -1.0
 
 
@@ -296,10 +294,10 @@ def begin_rebuild(connection: sqlite3.Connection) -> None:
     mode where that is reachable.**  `connect_to` leaves the interpreter's
     legacy transaction control in place, which opens a transaction implicitly
     before a `DELETE`/`INSERT`/`UPDATE` and never before a `CREATE`/`DROP` — so
-    a rebuild that leads with `DROP TABLE IF EXISTS <vec>` and then fails left
-    the vectors table dropped *in autocommit* while the `DELETE` and the
-    recorded identity after it were rolled back.  What that file is, is an
-    index with chunk rows and no vectors, and a fingerprint saying it is whole —
+    a rebuild that leads with `DROP TABLE IF EXISTS <vec>` and then fails would
+    leave the vectors table dropped *in autocommit* while the `DELETE` and the
+    recorded identity after it are rolled back.  What that file is, is an index
+    with chunk rows and no vectors, and a fingerprint saying it is whole —
     the one state the store cannot detect and cannot rebuild, since the identity
     it compares is the one that was written.
 
@@ -380,10 +378,11 @@ def _rowid(cursor: sqlite3.Cursor, *, what: str) -> int:
 
     **`or 0` is not a default here, it is a wrong fact.**  A rowid is what names
     a row to the keyword index, the vector index and the live-context list, so
-    an INSERT that did not happen used to leave several rows agreeing on `0` —
-    a run nothing could ever find, in an index that counted as complete.
-    `lastrowid` is `None` only when the statement recorded nothing, which is a
-    fault rather than a case to carry on from (SDD Appendix C).
+    an INSERT that did not happen with a fallback of `0` would leave several
+    rows agreeing on `0` — a run nothing could ever find, in an index that
+    counted as complete.  `lastrowid` is `None` only when the statement recorded
+    nothing, which is a fault rather than a case to carry on from (SDD
+    Appendix C).
     """
     rowid = cursor.lastrowid
     if rowid is None:
@@ -411,9 +410,8 @@ def filter_clause(clauses: list[str]) -> str:
     """Those clauses as a query's own `WHERE`, or nothing to filter by.
 
     The stores need both forms — one filters a match and then a rowid list,
-    another browses and then filters — and each spelled the two out by hand.
-    One of the six was a copy of this and the other five are the same expression
-    with a different leading word.
+    another browses and then filters — and they are the same expression with a
+    different leading word.
     """
     return f"WHERE {' AND '.join(clauses)}" if clauses else ""
 
@@ -442,13 +440,11 @@ def time_window(
 ) -> tuple[list[str], list[Any]]:
     """`(clauses, params)` for a window on one time axis.
 
-    **Clauses and not a `WHERE`**, because there are three readers of this one
-    rule now and they compose it differently: the browse puts it alone, both
-    legs of a search put it beside a predicate of their own, and the cabinet
-    puts it on one of its kinds' axes.  A second spelling of
-    `julianday(x) >= julianday(?)` would be a second place for the comparison
-    and the grammar to drift apart — the cabinet had one, and the two had
-    already diverged in their comments rather than their code.
+    **Clauses and not a `WHERE`**, because three readers compose it
+    differently: the browse puts it alone, both legs of a search put it beside
+    a predicate of their own, and the cabinet puts it on one of its kinds'
+    axes.  A second spelling of `julianday(x) >= julianday(?)` would be a second
+    place for the comparison and the grammar to drift apart.
 
     `axis` is the column; `day` says it holds days rather than instants.  **A
     day axis takes the day part of the bound**, and its `until` is exclusive
@@ -499,9 +495,9 @@ def time_window(
                 params.append(bound)
             else:
                 # **A date-only `until` stops *before* the next midnight.**  It
-                # was advanced by one day to name the end of its day, and
-                # comparing `<=` then included the first instant of the
-                # following day — a row saved at exactly midnight belonged to a
+                # is advanced by one day to name the end of its day, and
+                # comparing `<=` would then include the first instant of the
+                # following day — a row saved at exactly midnight belongs to a
                 # day the caller excluded.  A datetime names an instant and
                 # stays inclusive.
                 clauses.append(
@@ -529,11 +525,11 @@ def rows_in_order(
     **One function, because two stores ask one question.**  A search's order
     comes from a fusion in Python and its rows come from a table, so the ids
     travel as an `IN` list and the order is put back here — SQLite would return
-    them in whatever order it liked.  The catalogue and the cabinet each had
-    their own copy of that, differing in the table's name, the column the id is
-    called and which store opens the connection; the last of those is why this
-    takes a connection rather than opening one, because the catalogue reads on a
-    thread hop and the cabinet reads inline.
+    them in whatever order it liked.  The catalogue and the cabinet differ in
+    the table's name, the column the id is called and which store opens the
+    connection; the last of those is why this takes a connection rather than
+    opening one, because the catalogue reads on a thread hop and the cabinet
+    reads inline.
 
     `select` is the whole `SELECT … FROM …` head (it is the part that differs),
     `column` the id's name *in SQL* — qualified where the query needs it — and
@@ -549,11 +545,11 @@ def rows_in_order(
     one place that binds it.**  A search's shortlist is the union of a leg's ids
     per question and is not bounded by anything the caller passed, and a
     statement with more values than SQLite accepts raises `OperationalError`.
-    The truncation that used to answer that — keep the top of the list — was
-    worse than it looked: the ranking was already complete, the caller's list is
-    already in its final order, and a page that had quietly lost its tail is the
-    one thing a caller cannot tell from a short page.  The run store binds its
-    own page in the same chunks for the same reason.
+    The alternative — keeping the top of the list — is worse than it looks: the
+    ranking is already complete, the caller's list is already in its final
+    order, and a page that has quietly lost its tail is the one thing a caller
+    cannot tell from a short page.  The run store binds its own page in the same
+    chunks for the same reason.
     """
     wanted = list(ordered)
     if not wanted:
@@ -602,8 +598,9 @@ def vector_identity(embedder: Embedder) -> str:
     every stored vector the wrong vector for its run, which is the same failure
     as changing the model and takes the same rebuild.
 
-    The catalogue's index asks the same question of the same three things,
-    and used to have a byte-identical copy of this to ask it with.
+    The catalogue's index asks the same question of the same three things, and
+    appends its own document contract in
+    `slife.libs.store.catalogue._vector_identity`.
     """
     return f"{textindex.RULES_VERSION}|{embedder.identity}|{embedder.dimension}"
 
@@ -626,9 +623,9 @@ def rebuild_vector_index(
 
     **The `DROP` and the `CREATE` are inside one transaction** (`begin_rebuild`),
     and that is the half worth stating twice: SQLite rolls a `CREATE` back and
-    not a `DROP`, so without it a `CREATE` that failed left the vectors table
-    gone, the `DELETE` undone, and a recorded identity describing an index that
-    is not there.
+    not a `DROP`, so without it a `CREATE` that failed would leave the vectors
+    table gone, the `DELETE` undone, and a recorded identity describing an index
+    that is not there.
 
     **The rebuild drops the vectors without re-embedding anything.**  Putting
     them back is the store's sync, which runs at startup before anything is
@@ -642,7 +639,7 @@ def rebuild_vector_index(
     `also_delete` is the cabinet's: its marker table records "this row has been
     tried", and a rowid a `vec0` table has freed is reused, so a document taking
     an old id would be read as one the vector pass had already finished with.
-    `meta_table` is the catalogue's, which renamed the table `meta`.
+    `meta_table` is the catalogue's, which names its table `meta`.
     """
     # **The comparison is inside the transaction too.**  It is a read, and what
     # it decides is whether to delete the vectors a concurrent save may be
@@ -651,9 +648,9 @@ def rebuild_vector_index(
     # **A recorded identity whose table is gone is a rebuild, not a no-op.**
     # The identity is written in the same transaction as the table, so the pair
     # disagreeing means the table went outside a rebuild.  Returning early on
-    # the matching identity left the table absent, the surviving chunk rows
-    # looking "already placed", and the advice "restart to rebuild" false — a
-    # restart could never repair it.
+    # the matching identity would leave the table absent, the surviving chunk
+    # rows looking "already placed", and the advice "restart to rebuild" false —
+    # a restart could never repair it.
     begin_rebuild(connection)
     if index_meta(connection, meta_table).get(
         "vector_identity", ""
@@ -812,18 +809,18 @@ def embed_chunks(
     paragraph that long is machine output, and its tail is what the keyword leg
     is for.
 
-    **`limit` bounds the *packing*, and is not a cut applied to the end.**  The
-    window used to be packed to `chars` and then sliced to `limit`, which is the
-    same thing only when the two are equal: every caller passes the embedder's
+    **`limit` bounds the *packing*, and is not a cut applied to the end.**
+    Packing the window to `chars` and then slicing it to `limit` is the same
+    thing only when the two are equal: every caller passes the embedder's
     `max_chars` (`MessageStore.save_messages`, the run sync, the catalogue, the
     cabinet), and that is the endpoint's own input limit, so an endpoint with a
-    small one packs a window it will not see the end of.  Everything between the
-    cut and the window's end then sat in **no chunk at all** — not in the vector
-    index, and not in anything else built from these chunks — in silence, since
-    the row still has a vector and still counts as indexed.  Worse than the
-    truncation the docstring above names, which at least holds the head of the
-    paragraph.  So when the limit is the smaller of the two, the window is
-    bounded by it and the paragraphs go to the next chunk instead.
+    small one would pack a window it will not see the end of.  Everything
+    between the cut and the window's end would then sit in **no chunk at all** —
+    not in the vector index, and not in anything else built from these chunks —
+    in silence, since the row still has a vector and still counts as indexed.
+    Worse than the truncation the docstring above names, which at least holds
+    the head of the paragraph.  So when the limit is the smaller of the two, the
+    window is bounded by it and the paragraphs go to the next chunk instead.
 
     **The overlap is given up before the paragraph is.**  A carry that leaves no
     room for the paragraph being packed would put that paragraph's tail past
@@ -1031,11 +1028,10 @@ def meanings_by_cosine(
     reason this is a `max` and not the first vector it meets.
 
     One function for both stores: the catalogue and the cabinet ask exactly this
-    question of their own tables, and the cabinet used to answer it a third way
-    — a second KNN, `k` = `MAX_PAGE` — which is a page of the *nearest* rows
-    handed to a filter for the rows the first page did not hold, so it answered
-    with almost nothing and the rows the caller's own words found went without
-    the number that orders the page.
+    question of their own tables.  A second KNN for the rows the first page did
+    not hold — `k` = `MAX_PAGE` — is a page of the *nearest* rows handed to a
+    filter, so it answers with almost nothing and the rows the caller's own
+    words found go without the number that orders the page.
     """
     best: dict[int, float] = {}
     for row in rows:
@@ -1105,8 +1101,8 @@ def fuse_shortlist(
 
     **The union is not capped here.**  `MAX_SQL_VARS` bounds how many values one
     statement may bind, and the final read binds in chunks (`rows_in_order`);
-    truncating the union before the caller's filters run hid matching rows
-    behind a page of rows the filter was about to drop.  Every row gets its
+    truncating the union before the caller's filters run would hide matching
+    rows behind a page of rows the filter is about to drop.  Every row gets its
     number, the word-matched ones included —
     without one they would be the strongest evidence on the page reading as the
     weakest.  A row several sentences found takes the **nearest** of them, and

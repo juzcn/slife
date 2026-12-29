@@ -46,7 +46,7 @@ a reader does belongs in the design document.
 | **Agent** | An identity named by `--agent NAME`. One name has one live holder per machine. |
 | **Conversation id** | `(agent, subagent)`: the identity a call is for. |
 | **Conversation** | One agent's own history, or one of its subagents'. |
-| **Run** | One round of the conversation loop: the delivered input, the model's tool calls, and the answer. The conversation itself is one continuous stream of messages with no turn boundary. |
+| **Run** | One execution of the conversation loop: the delivered input, the model's tool calls, and the answer. The conversation itself is one continuous stream of messages with no turn boundary. |
 | **Plan** | The model's list of steps for one conversation, stored beside it and replayed every run. |
 | **Channel** | Where a message arrived: `tui`, `wechat`, `peer_agent:<peer>`, `peer_agent_group:<group>:<sender>`, `agent:<name>`, `subagent:<name>`, `subagent_group:<group>:<sender>`, `agent-task:<name>`, or `async-tool:<name>`. |
 | **Marker** | The machine-readable prefix a sender adds to a message, e.g. `[Wechat:{…}]`. Stored with the message, removed only for display. |
@@ -467,7 +467,7 @@ The status bar opens with the run's name: `jack`, or `jack.coder.dev` while the
 run holds post `coder` in profile `dev`. It reports the context size left by
 the last model call and its fraction of the **prompt budget** (the model's
 window minus its `max_tokens`, which the provider counts against the same
-window). At the start of each run,
+window). After each delivered input (including the run's first),
 `_context_select`'s answer names what the context decision kept and what it
 recalled. It also reports `tools 26/358`: the hub's loaded set, then the
 catalogue's size. Skills, jobs, and CLI entries count in the total, and so do
@@ -485,7 +485,7 @@ run, and repeats the read while a server is still connecting — a cold start's
 
 ### Clearing the context
 
-`Ctrl+N` clears the current conversation's context without deleting its runs:
+`Ctrl+N` clears the current conversation's context without deleting its history:
 the window empties, the plan strip is cleared, and the next message starts from
 the system prompt alone. The stored live context is cleared too, so a restarted
 window does not bring the old context back. A run in flight and any messages
@@ -515,7 +515,7 @@ Images are available only when the model's entry lists `image` under `input`.
 The live conversation carries the pixels; the message log keeps the sentence, the
 tool call and answer, and an `[Image:…]` reference to a cabinet copy. A later
 run calls `attach_image` with the reference's key or the image's URL. A
-provider that refuses an image drops it and says so; that run's row is
+provider that refuses an image drops it and says so; that message row is
 note-only. A transient failure — a timeout, a dropped connection, a rate limit,
 a 5xx — keeps the picture for the retry.
 
@@ -725,17 +725,18 @@ config surface rather than a separate mode, so a policy definition measured
 here is the one the agent runs. With `trace.enabled: true`, the context plugin
 writes one JSONL event per rebuild under the trace path — event id, slife
 version, policy name, kind and settings, the decision, embedding and reranker
-model facts, ranked candidates with similarity and rerank scores, per-run
-costs, budget arithmetic, selection and rendered estimate — outside `messages.db`.
+model facts, ranked candidates with similarity and rerank scores, the head,
+carried-tail and base token costs, budget arithmetic, selection and rendered
+estimate — outside `messages.db`.
 
 `python -m slife.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...]
 [--labels FILE]` replays those events offline through the named `messages`
 definitions — ceiling, `min_similarity`, `rerank_min_score`, cost, fit and
 render (or, for `message_granularity`, the recalled funnel re-gate, closure,
 message budget and budget trim) — and writes
-the report named by `eval.out`: decision counts, the run-corpus profile and
-composition, per-policy overflow, token, run, over-budget, headroom and match
-counts with bootstrap intervals, and paired comparisons across policies.
+the report named by `eval.out`: decision counts, the message-corpus profile and
+composition, per-policy overflow, token, message, over-budget, headroom and
+match counts with bootstrap intervals, and paired comparisons across policies.
 `keyword_weight` and `recall_page_limit` come from the recorded retrieval and a
 definition that changes them is flagged; an event is replayed only by its own
 kind. `--labels` adds relevance-labeled recall metrics, `--csv` and `--outcomes`
@@ -807,13 +808,14 @@ assistant message of a run enters as the result of `_check_new_answer` (the
 harness writes both pairs itself). After every message delivered by
 `_check_new_input` (including the run's first input) the harness asks the
 decision model which saved messages to keep and which earlier messages to
-recall from the log (`keep`/`recall`), then runs on those selections plus the
-run's own messages. The model can call `_context_select`
-itself. The budget is the prompt budget (the window minus `max_tokens`); the
-kept messages are the conversation's in-hand context and run as chosen, and
-the recall may spend what they leave below the selected
-`messages.live_context` policy's `ceiling` (in `context.yaml`) — when they
-already use it, no recall runs and the report says so.
+recall from the log (`keep`/`recall`), screens the recalled messages when any
+came back, then runs on those selections plus the run's own messages. The model
+can call `_context_select` itself. The budget is the prompt budget (the window
+minus `max_tokens`); the selected `messages.live_context` policy's `ceiling`
+(in `context.yaml`) caps the rebuilt kept messages at `ceiling × prompt budget`
+minus the fixed head and the running run's messages, and kept messages over
+that budget are trimmed earliest-first by whole tool exchange; the report notes
+`budget trimmed N message(s)`.
 
 A run over the `messages.live_context` surface's shared `compact_at` (default 0.9) of that budget
 hides what it no longer needs from its own view with `_context_trim`; the
@@ -1339,23 +1341,6 @@ reads its own `machine.yaml` instead. A data directory (a **home**) contains:
 
 The tool catalogue sits beside the agent directories because it belongs to the
 whole home, not to one agent.
-
-### Migrating old `turns.db` logs
-
-Older builds stored one row per exchange in `agents/**/turns.db`; the current
-build stores one row per message in `agents/**/messages.db`. The one-off script
-converts existing logs, keeping the live context and leaving the old file in
-place:
-
-```bash
-uv run python scripts/migrate_turns_to_messages.py --from ../slife2 --to .
-```
-
-`--from` and `--to` default to `../slife2` and `.`; `--include-eval` also takes
-`eval-*` scratch agents (skipped by default), `--cabinet` copies each agent's
-`cabinet/` so `[Image:…]`/`[DUMP:…]` references resolve, and `--force`
-overwrites an existing `messages.db`. The search indexes are left empty and
-rebuilt by the context plugin at the next start.
 
 ### The runtime directory
 

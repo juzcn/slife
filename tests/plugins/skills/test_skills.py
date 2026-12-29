@@ -195,8 +195,9 @@ async def test_a_manifest_that_is_not_utf8_is_the_same_unreadable_file(
     It has to fail the way every other unreadable manifest does — the skill is
     *kept*, with an empty header — because `UnicodeDecodeError` is a
     `ValueError` and the `except OSError` guards around the read miss it: the
-    raw codec error escaped `scan` into `catalogue`, and a single such file then
-    failed `list_sources` for the whole hub, every turn, until somebody found it.
+    raw codec error would escape `scan` into `catalogue`, and a single such file
+    would then fail `list_sources` for the whole hub, every run, until somebody
+    found it.
     """
     skill(root, "fine", header="name: fine\n")
     folder = root / "gbk"
@@ -551,9 +552,9 @@ def test_a_missing_program_is_told_how_to_be_fixed_not_how_to_set_a_key(
 ) -> None:
     """**A program is not a credential, and the fix is not the same sentence.**
 
-    `skills:` carries `env:` and nothing that can put anything on `PATH`, so the
-    old hint — chosen by `primaryEnv` alone, whatever kind of need was unmet — sent
-    a reader whose only shortfall was `ffmpeg` to `credstore set` (or to
+    `skills:` carries `env:` and nothing that can put anything on `PATH`, so a
+    hint chosen by `primaryEnv` alone, whatever kind of need was unmet, would
+    send a reader whose only shortfall was `ffmpeg` to `credstore set` (or to
     `skills:`), a fix that cannot install anything.
     """
     skill(

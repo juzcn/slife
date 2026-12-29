@@ -612,8 +612,8 @@ async def test_the_first_keep_pages_every_row_even_when_kept_rows_exceed_budget(
         "the first page's kept rows spent the message budget, but paging "
         "continues under the decision input budget"
     )
-    assert answer.data["state"]["kept"] == []
-    assert answer.data["trimmed"] == 4
+    assert answer.data["state"]["kept"] == [4]
+    assert answer.data["trimmed"] == 3
 
 
 @pytest.mark.asyncio
@@ -1093,7 +1093,7 @@ async def test_a_trim_page_failure_keeps_the_whole_view() -> None:
         )
 
     n = 30
-    config = _config(window=950, decision_output=100)
+    config = _config(window=900, decision_output=100)
     async with Client(
         build_context(config, embedder=EMBEDDER, select=selector)
     ) as client:
@@ -1119,7 +1119,7 @@ async def test_a_trim_page_failure_keeps_the_whole_view() -> None:
                 "state": {"kept": list(ids)},
                 "hidden": [],
                 "carried": 2,
-                "prompt_window": 950,
+                "prompt_window": 900,
             },
         )
     assert calls >= 2, "the trim was paged"

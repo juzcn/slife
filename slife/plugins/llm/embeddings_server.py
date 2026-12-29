@@ -25,10 +25,10 @@ embed of one character, whose length *is* the answer.
 
 **The input limit is discovered too, and refused when it cannot be.**  The
 width can be *measured*; an input limit cannot be measured without sending the
-oversized input, which is the failure this module's history records — a rejected
-chunk, and an indexer stalled on that run for ever.  So the limit comes from
-the table or the endpoint's listing, and a model whose endpoint reports neither
-is refused rather than handed a default (SDD Appendix C).
+oversized input, which is the failure this module avoids — a rejected chunk,
+and an indexer stalled on that run for ever.  So the limit comes from the
+table or the endpoint's listing, and a model whose endpoint reports neither is
+refused rather than handed a default (SDD Appendix C).
 """
 
 from __future__ import annotations
@@ -154,11 +154,10 @@ class EmbeddingClient:
         **A model this module does not know is not assumed to accept 8192
         tokens.**  The width *can* be measured — a one-character probe's length
         is the answer — but an input limit cannot be measured without sending
-        the oversized input, which is the exact failure this module's history
-        records: a chunk past the limit is rejected, and the indexer stalls on
-        that run for ever.  So the limit is asked for, and a model whose
-        endpoint does not report one is refused rather than handed a guess
-        (SDD Appendix C).
+        the oversized input, which is the exact failure to avoid: a chunk past
+        the limit is rejected, and the indexer stalls on that run for ever.  So
+        the limit is asked for, and a model whose endpoint does not report one
+        is refused rather than handed a guess (SDD Appendix C).
 
         Raises:
             RuntimeError: If neither the table nor the endpoint answers — either
@@ -440,13 +439,13 @@ class _HeldEmbedding(Leased):
 class LiveEmbedding:
     """The active embedding provider, re-read when the config changes.
 
-    **The process used to pin its provider at boot**, so an `embeddings:` edit
-    — the model, its base URL or its key — was silently ineffective until a
-    restart, and `describe()` went on answering the old identity a store's
-    check compares against (invariant 9).  `load_cached` hands back the same
-    `Config` object while the file is untouched and a new one when it is not,
-    which is the signal the chat backends' `LiveProviders` uses and this one
-    uses the same way.
+    **The provider is resolved per call, not pinned at boot**, so an
+    `embeddings:` edit — the model, its base URL or its key — takes effect
+    without a restart, and `describe()` answers the identity a store's check
+    compares against (invariant 9).  `load_cached` hands back the same `Config`
+    object while the file is untouched and a new one when it is not, which is
+    the signal the chat backends' `LiveProviders` uses and this one uses the
+    same way.
 
     **A retired client is closed when its last call ends**, not when the edit
     lands: a call in flight is a request somebody billed for, and closing its
@@ -674,13 +673,11 @@ def build_server(config: Config, *, client: EmbeddingClient | None = None) -> Fa
 def main(argv: list[str] | None = None) -> int:
     """Serve the embeddings endpoint.  `slife.libs.host.launcher` starts this.
 
-    **The shared `main` and not this module's own**, which is what it used to be:
-    the eleven lines below were spelled out here and in
-    `slife.plugins.agent.server`, and they were the same eleven lines every other
-    plugin calls `serve_plugin` for.  What is this server's own is the `note` —
-    which endpoint its vectors come from is the one fact a person cannot get
-    from anywhere else on this machine, since the provider is resolved from a
-    `embeddings:` section that no other process reads.
+    **The shared `main`, the same `serve_plugin` every other plugin calls.**  What
+    is this server's own is the `note` — which endpoint its vectors come from is
+    the one fact a person cannot get from anywhere else on this machine, since
+    the provider is resolved from an `embeddings:` section that no other process
+    reads.
     """
     return serve_plugin(
         argv,

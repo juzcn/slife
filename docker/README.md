@@ -83,9 +83,9 @@ The one-shot mode starts the whole stack, then acts as an A2A peer: it sends
 the prompt to the headless window as a `task_request`, waits for the model's
 own `task_response`, prints that terminal reply, and stops the stack. The probe
 is `slife.clients.a2a`; the entrypoint's one-shot calls `slife probe --prompt
-'…'`, and so can a shell in the image. Nothing reads the run store: the answer
-is the task's terminal frame, and the window's progress frames are its own
-business. The answer is on stdout; the agent and task id are on stderr.
+'…'`, and so can a shell in the image. Nothing reads the message store: the
+answer is the task's terminal frame, and the window's progress frames are its
+own business. The answer is on stdout; the agent and task id are on stderr.
 
 `slife probe --channel agent-task` asks through an agent task, whose delivered
 `agent-task:<name>` message is the answer; `--channel tui` submits directly to

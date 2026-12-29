@@ -253,12 +253,10 @@ async def _place(written: str, target: Path) -> None:
     **The old file is replaced by a complete one or not at all.**  The move is
     `Path.replace`, a rename in the destination's own directory: every adapter
     writes into `outputs_dir`, and the caller sets that to `target.parent`, so
-    source and target are on one filesystem by construction.  The previous
-    order removed `target` first and then moved, so a failed move left the
-    caller with neither the old file nor the new one; and the `shutil.move`
-    fallback it kept could copy half a file over the old one before failing.
-    A same-directory replace is atomic, so a refusal leaves the old document
-    exactly as it was and the artifact at its generated name.
+    source and target are on one filesystem by construction.  A same-directory
+    replace is atomic, so a refusal leaves the old document exactly as it was
+    and the artifact at its generated name; removing `target` first would leave
+    the caller with neither the old file nor the new one on a failed move.
     """
 
     def move() -> None:

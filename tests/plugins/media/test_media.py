@@ -344,11 +344,11 @@ async def test_a_subagents_input_resolves_in_its_own_work_directory() -> None:
 async def test_a_failed_move_keeps_the_file_that_was_there(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """**The old artifact is replaced by a complete one or not at all.**
+    """**An existing artifact is replaced by a complete one or not at all.**
 
-    `_place` used to remove the destination and then move, so a move that failed
-    — a Windows sharing violation, an antivirus hold — left the caller with
-    neither the file they had nor the one the tool just made.  A same-directory
+    Removing the destination and then moving would leave the caller with neither
+    the file they had nor the one the tool just made if the move failed — a
+    Windows sharing violation, an antivirus hold.  A same-directory
     `Path.replace` is the atomic operation both are, and a refusal leaves the
     old document exactly as it was.
     """
@@ -375,11 +375,11 @@ def test_a_transcript_write_replaces_whole_or_leaves_the_old_file(
 ) -> None:
     """**A write that failed is not a write that happened.**
 
-    `_write_transcript` used `write_text`, which truncates the destination
-    before writing — so a full disk or a character UTF-8 cannot encode left the
-    previous transcript gone and the call reporting failure.  The text goes to a
-    temporary file beside it and is renamed over it; a failure removes the
-    temporary file and the old transcript stands.
+    `write_text` truncates the destination before writing — so a full disk or a
+    character UTF-8 cannot encode would leave the previous transcript gone and
+    the call reporting failure.  The text goes to a temporary file beside it and
+    is renamed over it; a failure removes the temporary file and the old
+    transcript stands.
     """
     target = tmp_path / "transcripts" / "meeting.txt"
     target.parent.mkdir()
@@ -411,8 +411,8 @@ async def test_a_text_file_is_read_for_speech() -> None:
 
 @pytest.mark.asyncio
 async def test_a_text_file_in_another_encoding_is_a_refusal() -> None:
-    """A `UnicodeDecodeError` is not an `OSError`; it used to escape the tool as
-    a raw codec traceback instead of a sentence the model can act on."""
+    """A `UnicodeDecodeError` is not an `OSError`; it must become a sentence the
+    model can act on, not escape the tool as a raw codec traceback."""
     script = agent_dir("jack") / "script.txt"
     script.parent.mkdir(parents=True, exist_ok=True)
     script.write_bytes("中文".encode("gb18030"))
@@ -458,9 +458,9 @@ class Says(FakeAdapter):
 async def test_a_long_transcript_is_answered_whole() -> None:
     """**A transcript is a tool output like any other.**  The tool does not
     estimate, page or clip it; the harness's byte bound is the one place a
-    result is fitted, and a task's turn cuts it there.  The failure this pins is
-    the old one: a page cut to a token budget whose marker made `offset +
-    len(text)` skip the marker's characters.
+    result is fitted, and a task's run cuts it there.  The failure this pins: a
+    page cut to a token budget whose marker makes `offset + len(text)` skip the
+    marker's characters.
     """
     whole = "字" * 9000
     async with Client(server_for(Says(whole))) as client:
@@ -560,8 +560,8 @@ async def test_no_media_section_is_a_sentence_not_a_crash() -> None:
 async def test_an_unknown_api_is_a_sentence_not_a_raw_error() -> None:
     """**A config with `api: typo` loads cleanly** — the loader only requires the
     key to be there — and then fails at the first call, where `create_adapter`
-    raises.  Resolving the adapter *outside* `_run` let that failure escape as a
-    raw exception instead of the sentence SDD §12.2 promises, so the
+    raises.  Resolving the adapter *outside* `_run` would let that failure
+    escape as a raw exception instead of the sentence SDD §12.2 promises, so the
     resolution is inside the guard and this checks the sentence is what arrives.
     """
     section = {
@@ -684,9 +684,8 @@ def test_the_kinds_are_what_a_provider_declares() -> None:
 async def test_the_media_providers_are_the_callers_not_the_starters() -> None:
     """**A shared server answers with the caller's `media:`.**
 
-    The startup snapshot this replaced served the first home's providers to
-    every other home sharing the process — the exact leak a shared plugin
-    must not have.
+    A startup snapshot would serve the first home's providers to every other
+    home sharing the process — the exact leak a shared plugin must not have.
     """
     starter = replace(load(), media=settings())
     theirs = replace(load(), media=settings(THEIRS))
@@ -768,8 +767,8 @@ async def test_an_image_request_has_the_vendors_shape(
 ) -> None:
     """The tool accepts three spellings; DashScope validates one of them.
 
-    Forwarded verbatim, `1024x1024` was the spelling its API does not take —
-    after the local check that exists to keep a vendor 400 from being paid for.
+    Forwarded verbatim, `1024x1024` is a spelling its API does not take — after
+    the local check that exists to keep a vendor 400 from being paid for.
     """
     adapter = dashscope()
     seen: dict[str, Any] = {}
@@ -821,10 +820,10 @@ async def test_dashscope_refuses_a_size_outside_its_range(
 ) -> None:
     """**The vendor's numbers, refused in the vendor's name.**
 
-    The range used to be checked at the tool, before the provider was resolved,
-    so `generate_image(model="…/dall-e-2", size="512*512")` was refused with
-    DashScope's floor attributed to the selected provider.  The check now lives
-    in the adapter that knows the bounds, and it is the *effective* size that is
+    The range is checked in the adapter that knows the bounds, not at the tool
+    before the provider is resolved (which would refuse
+    `generate_image(model="…/dall-e-2", size="512*512")` with DashScope's floor
+    attributed to the selected provider), and it is the *effective* size that is
     checked — a configured `params.size` gets the same answer as a written one.
     Either way the refusal arrives before the request, not after the call is
     billed.
@@ -883,7 +882,7 @@ async def test_an_openai_image_below_dashscopes_floor_reaches_the_wire(
 ) -> None:
     """`512*512` is a size dall-e-2 takes; DashScope's floor is not OpenAI's.
 
-    The tool used to refuse it locally with DashScope's numbers attributed to
+    The tool must not refuse it locally with DashScope's numbers attributed to
     the selected provider.  The grammar passes, and the vendor is the judge of
     its own range.
     """
@@ -1076,9 +1075,9 @@ async def test_an_audio_format_the_adapter_does_not_know_is_refused(tmp_path) ->
 async def test_an_image_format_the_adapter_does_not_know_is_refused(tmp_path) -> None:
     """The same rule `slife.libs.agent.attachments` follows for the same question.
 
-    That module used to guess `image/png` for an unknown suffix while this one
-    refused it — two routes to a provider disagreeing about one thing.  Both
-    refuse now, and this pins the side that was already right.
+    Guessing `image/png` for an unknown suffix while this one refuses it would
+    be two routes to a provider disagreeing about one thing.  Both refuse, and
+    this pins the rule.
     """
     picture = tmp_path / "diagram.svg"
     picture.write_bytes(b"<svg/>")
@@ -1120,8 +1119,8 @@ async def test_a_payload_that_is_not_base64_is_a_failure_not_a_traceback(
     that is not base64 and `TypeError` for a field that is not a string at all,
     and `slife.plugins.media.server._run` converts only `NotImplementedError`,
     `MediaAdapterError` and `FileNotFoundError`.  So a vendor answering with a
-    truncated `b64_json` (or an `audio.data` that is an object) reached the model
-    as a raw traceback instead of the sentence SDD §12.2 promises —
+    truncated `b64_json` (or an `audio.data` that is an object) must not reach
+    the model as a raw traceback instead of the sentence SDD §12.2 promises —
     exactly the class of answer `_json_object` exists to eliminate one line up.
     """
     images = OpenAICompatAdapter(settings().providers["test"])
@@ -1149,12 +1148,12 @@ async def test_a_provider_with_no_key_sends_no_authorization_header() -> None:
 
     Unlike the LLM and embeddings servers, this plugin's `api_key` defaults to
     `""` (`MediaProviderSettings`) — a media provider is commonly a server on
-    this machine, where a key is not part of the config at all.  What the header
-    used to be in that case was `Authorization: Bearer ` — a credential *present
-    and empty*, which a gateway is entitled to read as a bad credential and
-    answer 401 to, so the local endpoint that wanted no key was refused by a
-    header nobody asked for.  A key that is configured still travels, and a
-    `${...}` that did not resolve is still refused rather than sent.
+    this machine, where a key is not part of the config at all.  With no key,
+    the header must not be `Authorization: Bearer ` — a credential *present and
+    empty*, which a gateway is entitled to read as a bad credential and answer
+    401 to, so the local endpoint that wanted no key would be refused by a
+    header nobody asked for.  A key that is configured travels, and a `${...}`
+    that did not resolve is refused rather than sent.
     """
     unkeyed = MediaProviderSettings(
         name="local", api="openai-images", base_url="https://x/v1"
@@ -1193,10 +1192,10 @@ async def test_a_poll_cuts_a_hung_request_at_the_deadline(
 ) -> None:
     """**The caller's `timeout` bounds each request, not only the gaps.**
 
-    The clock was checked at the top of the loop and the request carried its own
-    180 s transport timeout, so `timeout: 5` could take minutes when one GET
-    hung near the boundary.  The sleep was not clipped either, so the deadline
-    was overshot by a whole poll period.
+    Checking the clock only at the top of the loop while the request carries its
+    own 180 s transport timeout would let `timeout: 5` take minutes when one GET
+    hangs near the boundary.  An unclipped sleep would overshoot the deadline by
+    a whole poll period.
     """
     import slife.helpers.timeouts as _T
 
@@ -1246,7 +1245,7 @@ async def test_a_submit_answer_whose_output_is_not_an_object_is_a_refusal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`_json_object` only guarantees the top level; a nested value of the
-    wrong shape reached `.get` and escaped as `AttributeError`."""
+    wrong shape must not reach `.get` and escape as `AttributeError`."""
     adapter = dashscope()
 
     async def bad_request(method: str, url: str, *, extra_headers=None, json_body=None):
@@ -1385,8 +1384,8 @@ async def test_an_openai_image_size_is_written_with_its_own_separator(
 ) -> None:
     """The tool documents `WIDTH*HEIGHT`; OpenAI validates `WIDTHxHEIGHT`.
 
-    Forwarded verbatim, the spelling the tool itself teaches was a 400 from the
-    images API after the size check had called it valid.
+    Forwarded verbatim, the spelling the tool itself teaches is a 400 from the
+    images API after the size check has called it valid.
     """
     adapter = OpenAICompatAdapter(settings().providers["test"])
     seen: dict[str, Any] = {}
@@ -1419,9 +1418,9 @@ async def test_an_openai_image_size_survives_the_servers_extra_params(
     """The server merges the caller's raw size into `extra_params`, so the
     adapter's normalization must be the last word on `size`.
 
-    Applied before the merge, the documented `WIDTH*HEIGHT` was overwritten by
-    the raw spelling and reached the vendor verbatim — a 400 for every `*`-spelled
-    size, the very failure `_size_for` exists to prevent.
+    Applied before the merge, the documented `WIDTH*HEIGHT` is overwritten by
+    the raw spelling and reaches the vendor verbatim — a 400 for every
+    `*`-spelled size, the very failure `_size_for` exists to prevent.
     """
     adapter = OpenAICompatAdapter(settings().providers["test"])
     seen: dict[str, Any] = {}
@@ -1455,11 +1454,11 @@ async def test_an_openai_image_size_survives_the_servers_extra_params(
 async def test_the_openai_call_outranks_the_config(monkeypatch, tmp_path) -> None:
     """**The call wins, as it does for every adapter.**
 
-    `body.update(extra_params)` put the configured `params:` last: a config
-    saying `n: 4` billed four images while only the first was saved, and a
-    configured `model` or `prompt` replaced the caller's own.  `merge_params`
-    is the one place that rule is written, and this is the adapter that had
-    not read it.
+    `body.update(extra_params)` puts the configured `params:` last: a config
+    saying `n: 4` would bill four images while only the first was saved, and a
+    configured `model` or `prompt` would replace the caller's own.
+    `merge_params` is the one place that rule is written, and this is the
+    adapter that uses it.
     """
     adapter = OpenAICompatAdapter(settings().providers["test"])
     seen: dict[str, Any] = {}

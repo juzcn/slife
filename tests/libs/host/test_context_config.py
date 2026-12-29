@@ -261,7 +261,7 @@ def test_the_load_policy_defaults_to_the_required_names(tmp_path: Path) -> None:
     `tool_schema.tool_load.autoload` names the tools that start in the model's
     list, and a plugin's tools are not there by default.  What must be there is
     the set the system works by; a config that leaves one out is refused here
-    rather than at the first turn whose harness pair names a tool the request
+    rather than at the first run whose harness pair names a tool the request
     does not declare.
     """
     loaded = load_context_config(_write(tmp_path, MINIMAL))

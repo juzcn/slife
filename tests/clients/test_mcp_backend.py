@@ -15,10 +15,10 @@ from fakes import evaluate
 from fastmcp import Client
 
 from slife.clients.model import MCPBackend
-from slife.libs.model.base import Chunk, Finish, Streamer, ToolCallDelta
 from slife.libs.agent.loop import AgentLoop
 from slife.libs.agent.messages import Message, ToolCall, ToolSpec
 from slife.libs.agent.tools import Tool, ToolRegistry
+from slife.libs.model.base import Chunk, Finish, Streamer, ToolCallDelta
 from slife.plugins.llm.server_common import build_llm_server
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
@@ -142,7 +142,7 @@ async def test_a_provider_failure_surfaces_from_the_result() -> None:
 
 
 async def test_cancelling_the_drain_cancels_the_call() -> None:
-    """A cancelled turn must not leave the tool call running."""
+    """A cancelled run must not leave the tool call running."""
 
     async def streamer(provider, messages, tools, model):
         yield Chunk(text="first")
@@ -161,7 +161,7 @@ async def test_cancelling_the_drain_cancels_the_call() -> None:
             break  # walk away mid-stream
 
         assert [c.text for c in received] == ["first"]
-        # **Abandoned the way a cancelled turn abandons it.**  A `break` merely
+        # **Abandoned the way a cancelled run abandons it.**  A `break` merely
         # leaves the generator suspended, so the `finally` that cancels the call
         # has not run yet — and this test asserted `(CancelledError, Exception)`
         # around a bounded `wait_for`, so the one outcome it was written to catch
@@ -229,9 +229,9 @@ async def test_two_concurrent_calls_on_one_client_do_not_mix() -> None:
     The agent server opens one client per model *server* and keeps it for the
     process, so the moment a server has two loops — the ordinary case, and
     exactly what a subagent fan-out is — two `stream_chat` calls are in flight on
-    one session at once.  Nothing in this project had ever exercised that: the
-    agent server's own tests inject a backend, so the turn runtime's cache path
-    never ran with anything concurrent.
+    one session at once.  The agent server's own tests inject a backend, so the
+    run runtime's cache path needs this test to exercise that concurrency
+    explicitly.
 
     Each request carries its own progress callback, so the chunks should be
     multiplexed rather than mixed.  The streamer yields one character at a time

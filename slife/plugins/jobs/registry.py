@@ -82,11 +82,12 @@ def load_module(path: Path, name: str) -> types.ModuleType:
         exec(code, module.__dict__)  # noqa: S102 — job files are code, by design
     except BaseException as exc:  # noqa: BLE001 — `sys.exit()` is a failed job
         # **Model-written code can raise `SystemExit`/`KeyboardInterrupt`**, and
-        # both are `BaseException`: a job file that calls `sys.exit()` escaped
-        # the loader's `except Exception`, so `job_set` never reached its
-        # restore-previous path and the jobs plugin's `scan_jobs_dir` could take
-        # the process down.  A job's exit is the job failing, not the server's.
-        # `CancelledError` is not the job's to raise and is re-raised untouched.
+        # both are `BaseException`: without catching them, a job file that calls
+        # `sys.exit()` would escape the loader's `except Exception`, so `job_set`
+        # would never reach its restore-previous path and the jobs plugin's
+        # `scan_jobs_dir` could take the process down.  A job's exit is the job
+        # failing, not the server's.  `CancelledError` is not the job's to raise
+        # and is re-raised untouched.
         if isinstance(exc, asyncio.CancelledError):
             raise
         sys.modules.pop(module_name, None)
@@ -166,10 +167,10 @@ def result_text(result: Any) -> str:
     structured form is the fallback for a return the SDK kept only there.
 
     **A non-text block is described, not dropped.**  A job returning an image or
-    another MCP block used to answer `""` with `ok: true` — an empty success the
-    model cannot act on, where `slife.clients.gateway.flatten` names what came
-    back.  One rule, one place: this reads blocks the same way the hub's own
-    proxy does.
+    another MCP block would otherwise answer `""` with `ok: true` — an empty
+    success the model cannot act on, where `slife.clients.gateway.flatten` names
+    what came back.  One rule, one place: this reads blocks the same way the
+    hub's own proxy does.
     """
     blocks = getattr(result, "content", None) or ()
     if blocks:

@@ -190,7 +190,7 @@ async def test_a_name_the_catalogue_does_not_hold_is_told_to_search() -> None:
 async def test_a_catalogue_still_starting_is_told_to_retry() -> None:
     """**A row that is still being written is not a capability the machine lacks.**
 
-    The hub merges one source's tools at a time, and a session's first run can
+    The hub merges one source's tools at a time, and a conversation's first run can
     land inside that pass: the tool's server has answered and its row has not
     been written yet.  Answering "no such tool" there sends the model searching
     for a name it is about to have; the next move is to ask again.

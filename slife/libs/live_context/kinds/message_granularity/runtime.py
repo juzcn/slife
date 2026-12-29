@@ -1184,6 +1184,7 @@ class MessageGranularityRuntime:
             shown = {row.id for row in page.rows}
             material = DecisionMaterial(
                 messages=[{"role": "user", "content": page.document}],
+                selectable=[row.id for row in page.rows if not row.fixed],
                 usage=usage_text,
             )
             try:

@@ -16,8 +16,8 @@ here and are **not in the corpus**.
 text in the file their row points at; the row holds the key, the metadata and
 the address, and **no copy of the text**.  Only the agent-written kinds are
 vectorized (their whole file text); a saved file is keyword text, and a dump is
-not searched.  What is kept is the *design* that made those things one
-directory, and what is dropped is the machinery slife does without:
+not searched.  What the cabinet keeps is the *design* that puts those things in
+one directory; what it leaves out is the machinery slife does without:
 
 **A dump is the harness's, and it is here because it is text.**  A result too
 large for the conversation is truncated for the model and kept whole for
@@ -212,9 +212,9 @@ CABINET_DIR = "cabinet"
 PICTURES_DIR = "pictures"
 
 #: Bump when the **vectorized kinds** or what their vectors are built from
-#: change.  It rides in the vector identity, so an index built under the old
+#: change.  It rides in the vector identity, so an index built under different
 #: rules is dropped and rebuilt rather than ranked against the new one: only the
-#: agent-written documents (note, diary, report) are vectors now, and their
+#: agent-written documents (note, diary, report) are vectorized, and their
 #: text is the whole of their file.
 VECTOR_RULES_VERSION = "agent-written-v1"
 
@@ -492,16 +492,16 @@ def mirror_stem(key: str) -> str:
 
     **Disjoint as a *path*, which is why case decides it and the separator is
     `~`.**  A path is not a string: on a case-insensitive filesystem — Windows,
-    macOS — `Readme.md` and `readme.md` are one file, so "the readable half is
-    only used when `slug(key) == key`" was not enough: `Readme` and `readme` both
-    satisfy it, took both halves of that rule, and shared the file this function
-    exists to keep apart.  A key is therefore readable as itself only when it is
-    *already* spelled the way every case-insensitive lookup of it resolves —
-    casefolded — which makes the readable family a set no two of whose members
-    can collide, and sends every other key to the digest half.  The readable half
-    of a digest-carrying name is still the key's own slug, so `Python~ab12cd34.md`
-    is still read by a person; one key spelled two ways is two files, which is
-    what the collision cost.  `~` is not a character `slug` can keep, so no
+    macOS — `Readme.md` and `readme.md` are one file, so a readable half used
+    whenever `slug(key) == key` is not enough: `Readme` and `readme` both satisfy
+    it and would share the file this function exists to keep apart.  A key is
+    therefore readable as itself only when it is *already* spelled the way every
+    case-insensitive lookup of it resolves — casefolded — which makes the
+    readable family a set no two of whose members can collide, and sends every
+    other key to the digest half.  The readable half of a digest-carrying name
+    is still the key's own slug, so `Python~ab12cd34.md` is still read by a
+    person; one key spelled two ways is two files, the cost of keeping the
+    collision apart.  `~` is not a character `slug` can keep, so no
     digest-carrying name can equal a readable one either, and within the digests
     a collision needs two keys whose slugs *and* whose digests agree.
 
@@ -568,7 +568,6 @@ def _write_mirror(root: Path, relative: str, text: str) -> None:
         except BaseException:
             with contextlib.suppress(OSError):
                 tmp.unlink()
-            raise
             raise
 
 
@@ -822,9 +821,10 @@ class CabinetStore:
         # hold — the state a failed placement leaves, and one the pass cannot
         # reach itself, since `cabinet_embedded` is exactly what stops it being
         # selected again — would be silently absent from the meaning leg while
-        # the store reported itself whole.  That is the report `cabinet.py` logs
-        # on startup, and the reason the docstring calls this the last thing the
-        # pass does.  A document with nothing to embed is not one of these; see
+        # the store reports itself whole.  That is the report
+        # `slife.plugins.cabinet.server` logs on startup, and the reason the
+        # docstring calls this the last thing the pass does.  A document with
+        # nothing to embed is not one of these; see
         # `_documents_without_vectors`.
         missing = await asyncio.to_thread(self._documents_without_vectors)
         documents = await asyncio.to_thread(self.count)
@@ -997,9 +997,9 @@ class CabinetStore:
         The one case it can be wrong is the rules that built it having changed
         (`textindex.RULES_VERSION`) — a row cannot otherwise be missing from it,
         because the two are written together.  A file with no stamp at all is
-        that case rather than an older file, which is why there is no migration
-        here: a cabinet this build cannot read is reported by `sync`, not
-        quietly upgraded.
+        that case rather than a file this build did not write, which is why
+        there is no migration here: a cabinet this build cannot read is reported
+        by `sync`, not quietly upgraded.
         """
         with self._connect() as connection:
             connection.execute("DELETE FROM cabinet_fts")
@@ -1188,15 +1188,15 @@ class CabinetStore:
         # text the run store stores be stored here.
         text = storable(text)
         # **The key is normalised too.**  A lone surrogate in a subject is the
-        # same input class the text's comment names; binding the raw key raised
-        # `UnicodeEncodeError` out of the SELECT, and the mirror stem's UTF-8
-        # encode raised the same way.
+        # same input class the text's comment names; binding the raw key would
+        # raise `UnicodeEncodeError` out of the SELECT, and the mirror stem's
+        # UTF-8 encode would raise the same way.
         key = storable(key)
         # **Every text column the caller owns is normalised the same way.**  A
-        # lone surrogate in a title, tag, summary, source or period reached the
-        # stored row only through `storable` in `_store`, while the row handed
-        # back still carried the raw surrogate — so the write committed and the
-        # answer then failed to serialise, and a read answered different text
+        # lone surrogate in a title, tag, summary, source or period that reached
+        # the stored row through `storable` in `_store` while the row handed
+        # back still carried the raw surrogate would let the write commit and
+        # the answer then fail to serialise, and a read answer different text
         # from the write.  The row is normalised once here, before anything is
         # written or returned.
         title = storable(title)
@@ -1280,8 +1280,9 @@ class CabinetStore:
                 # it open on Windows — raises here and takes the row, its
                 # keyword text and its vectors back with it, so a create can be
                 # retried and an update leaves the old document whole.  The
-                # other order left the row committed over a file that was
-                # absent or the old one, which nothing afterwards could repair.
+                # other order would leave the row committed over a file that
+                # was absent or the old one, which nothing afterwards could
+                # repair.
                 _write_mirror(self.root, str(row["mirror"]), text)
         return self._with_path(row)
 
@@ -1418,9 +1419,10 @@ class CabinetStore:
             )
             # **The file goes inside the transaction, before the commit.**  The
             # stem is a function of the key, so a concurrent re-create of the same
-            # key lands on the same file — unlinking after the commit deleted the
-            # live successor's file, the worse evil.  Here a refused unlink rolls
-            # the whole remove back and the document stays whole (`_unlink_document`).
+            # key lands on the same file — unlinking after the commit would delete
+            # the live successor's file, the worse evil.  Here a refused unlink
+            # rolls the whole remove back and the document stays whole
+            # (`_unlink_document`).
             if mirror := str(row.get("mirror") or ""):
                 _unlink_document(self.root / mirror)
             if kind in (FILE, IMAGE) and (saved := str(row.get("file_path") or "")):
@@ -1460,15 +1462,15 @@ class CabinetStore:
         tags = storable(tags)
         with self._connect() as connection:
             # **The read is inside the write lock, and the write uses what it
-            # read.**  The row and its file were read on one connection and the
-            # summary written on another, so a `note_update` committing a new
-            # text and keyword text in between was overwritten by the older
-            # text, and a `remove` left the UPDATE hitting no row while
-            # `_index` inserted an orphan entry the tool then called success.
-            # `BEGIN IMMEDIATE` takes the lock before the read — a deferred
-            # transaction would open at the UPDATE and leave the same window —
-            # so the row and its text are read as they will be written, and a
-            # document that is gone answers `None` rather than a phantom.
+            # read.**  Reading the row and its file on one connection and
+            # writing the summary on another would let a `note_update`
+            # committing a new text and keyword text in between be overwritten
+            # by the older text, and a `remove` leave the UPDATE hitting no row
+            # while `_index` inserted an orphan entry the tool then called
+            # success.  `BEGIN IMMEDIATE` takes the lock before the read — a
+            # deferred transaction would open at the UPDATE and leave the same
+            # window — so the row and its text are read as they will be written,
+            # and a document that is gone answers `None` rather than a phantom.
             connection.execute("BEGIN IMMEDIATE")
             found = connection.execute(
                 "SELECT * FROM cabinet_doc WHERE kind = ? AND key = ?", (kind, key)
@@ -1480,10 +1482,10 @@ class CabinetStore:
             row["tags"] = tags or row.get("tags") or ""
             # **`updated_at` is the document's own time, not the annotation's.**
             # Notes report and sort by it ("when it was last written"), so
-            # describing one re-dated it — a `cabinet_summarize` moved an old note
-            # above a newer one in `note_list` and changed the `time` the model
-            # reads.  The summary and tags are found by the keyword index, which
-            # is rewritten below; the time axis is not theirs.
+            # describing one would re-date it — a `cabinet_summarize` moving an
+            # old note above a newer one in `note_list` and changing the `time`
+            # the model reads.  The summary and tags are found by the keyword
+            # index, which is rewritten below; the time axis is not theirs.
             connection.execute(
                 "UPDATE cabinet_doc SET summary = ?, tags = ? WHERE id = ?",
                 (
@@ -1524,9 +1526,9 @@ class CabinetStore:
         `text_of` raises for the readers, which is right — a document whose text
         is gone is not an empty one.  But this is the *index* path, and it runs
         over the whole corpus when a cabinet is opened: one file a person
-        deleted or renamed used to raise out of `sync`, so every cabinet tool for
-        that agent failed with a raw `FileNotFoundError`, and the pass stopped
-        before indexing anything after it.  The index reads the document as
+        deleted or renamed would raise out of `sync`, so every cabinet tool for
+        that agent would fail with a raw `FileNotFoundError`, and the pass would
+        stop before indexing anything after it.  The index reads the document as
         having no text (its row and metadata are still indexed), the warning
         names the row, and `document_text` still refuses the file by name where
         a person can act on it.
@@ -1607,7 +1609,7 @@ class CabinetStore:
         clauses, values = time_window(since, until, axis=spec.time, day=spec.day)
         if category:
             # A category is model text bound into the query like any other; a
-            # lone surrogate there reached SQLite as a UTF-8 binding failure.
+            # lone surrogate there would reach SQLite as a UTF-8 binding failure.
             category = storable(category)
             # **Escaped, or the filter is not the query it says it is.**  A
             # category is a folder name and `LIKE` reads two of the characters a
@@ -1621,8 +1623,8 @@ class CabinetStore:
         # **One window for every listing.**  A page start is bound to SQLite,
         # and it holds a signed 64-bit integer: a model can write more digits
         # than that, and the bind raises `OverflowError` out of a call that
-        # means "past the end".  `page_window` floors, caps and states the
-        # rule once; this store had a hand copy of it.
+        # means "past the end".  `page_window` floors, caps and states the rule
+        # once.
         limit, start = page_window(limit, offset, unset=1, cap=MAX_PAGE)
         with self._connect() as connection:
             # **One read snapshot for the count and the page**, because two
@@ -1730,9 +1732,9 @@ class CabinetStore:
         where = filter_clause(clauses)
 
         if not keywords and not any(sentence.strip() for sentence in sentences):
-            # **The order is the axis the row's `time` reports.**  A kind-
-            # filtered browse ordered by `updated_at` while each row's `time` is
-            # that kind's own axis, so a diary page could show 2020 above 2030
+            # **The order is the axis the row's `time` reports.**  Ordering a
+            # kind-filtered browse by `updated_at` while each row's `time` is
+            # that kind's own axis would let a diary page show 2020 above 2030
             # and disagree with `diary_list` about the same documents.  With no
             # kind there is no shared axis but the document's timestamp, and
             # that is what the window uses too.
@@ -2253,7 +2255,7 @@ def _unlink_document(path: Path) -> None:
     **The file goes before the row's delete commits, and a refused unlink takes
     the whole remove back.**  A mirror's stem is a function of the key, so a
     concurrent re-create of the same key lands on the same file: unlinking after
-    the commit deleted the live successor's file, the worse evil.  Inside the
+    the commit would delete the live successor's file, the worse evil.  Inside the
     transaction, a filesystem that refuses the unlink (an editor holding the file
     open on Windows) rolls the remove back and the document stays whole.  A file
     already gone is not a refusal — a document whose text is missing is damaged,

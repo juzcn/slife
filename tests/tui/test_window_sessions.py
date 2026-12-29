@@ -1,11 +1,11 @@
-"""The session name, as the four tools take it.
+"""The conversation name, as the four tools take it.
 
-`conversation_key` does not normalise, so a name with stray whitespace used to
-address a different session than the one `attach` registered: `attached`
-stripped the name and the other three tools did not.  One rule at the wire —
-all four take it stripped — driven here over the plugin's own surface on the
-in-memory transport (`tests/plugins/tui/test_tui_control.py` holds the socket
-half and the rest of the contract).
+`conversation_key` does not normalise, so a name with stray whitespace must not
+address a different conversation than the one `attach` registered: `attached` strips
+the name and the other three tools must too.  One rule at the wire — all four
+take it stripped — driven here over the plugin's own surface on the in-memory
+transport (`tests/plugins/tui/test_tui_control.py` holds the socket half and
+the rest of the contract).
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
 @contextlib.asynccontextmanager
 async def attached(server: Any, agent: str) -> AsyncGenerator[list[Handover]]:
-    """A window holding its session open, and the hand-overs it was handed."""
+    """A window holding its conversation open, and the hand-overs it was handed."""
     seen: list[Handover] = []
 
     async with Client(server) as window:
@@ -75,13 +75,12 @@ async def submitted(client: Client, agent: str, **payload: Any) -> None:
 
 
 async def test_the_four_tools_take_one_name_the_same_way() -> None:
-    """A whitespace attach is the session the clean name asks about and writes to.
+    """A whitespace attach is the conversation the clean name asks about and writes to.
 
-    The probe is the fix itself: `submitted` retries while the clean name is
-    refused, and before the rule was one it was refused for ever — the session
-    was filed under the stray spelling, and `attached` (the one tool that
-    stripped) said nobody was there.  The note takes the other spelling, and
-    both hand-overs land on the one stream.
+    The probe is the rule itself: `submitted` retries while the clean name is
+    refused; if `attached` is the only tool that strips, the conversation is filed
+    under the stray spelling and is refused for ever.  The note takes the other
+    spelling, and both hand-overs land on the one stream.
     """
     server = control.build_server()
     async with attached(server, " jack ") as seen, Client(server) as channel:

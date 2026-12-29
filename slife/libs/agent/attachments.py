@@ -70,9 +70,8 @@ logger = logging.getLogger(__name__)
 #: this table does not hold is **refused**, not guessed: the header decides how
 #: the far end decodes the payload, so a wrong one is bytes nobody can read.
 #: `media/adapters._data_uri` refuses an unknown suffix for the same question,
-#: and two routes to a provider may not disagree about one thing — the earlier
-#: guess here (`image/png` for an SVG or an ICO) is the disagreement this table
-#: now closes.
+#: and two routes to a provider may not disagree about one thing — a guess
+#: (`image/png` for an SVG or an ICO) is the disagreement this table closes.
 MEDIA_TYPES: dict[str, str] = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -129,12 +128,12 @@ def _encode(source: str, base: Path | None = None) -> tuple[str, str]:
     bytes the far end cannot decode, and the two routes must not disagree.
 
     **The reason comes back with the failure, and that is the point of the
-    pair.**  This used to answer `""` and leave `resolve` to work out *why* from
-    a second `is_file` and a second `stat` — two policies about one file, and the
-    one that produced the URL was not the one that explained it.  A failure is
-    still a value rather than an exception, because one unreadable source among
-    five must not cost the other four — dropping a whole batch on the first
-    missing file is the outcome this shape rules out.
+    pair.**  Returning only the URL and leaving `resolve` to work out *why* from
+    a second `is_file` and a second `stat` would be two policies about one file,
+    and the one that produced the URL would not be the one that explained it.  A
+    failure is still a value rather than an exception, because one unreadable
+    source among five must not cost the other four — dropping a whole batch on
+    the first missing file is the outcome this shape rules out.
     """
     if source.startswith(("data:", "http://", "https://")):
         return source, ""
@@ -377,9 +376,8 @@ def _image_part(url: str) -> dict[str, Any]:
     **One site, because the module's whole argument is that the two routes must
     not come to different conclusions.**  `inject` and `parts` are the two ways
     a picture reaches a conversation — a tool adding one mid-run and a caller
-    naming one up front — and between them this literal was written twice.  It
-    is a wire shape rather than a policy, so the two would not have disagreed
-    about anything yet; the next field that joins it is where they would.
+    naming one up front — and one literal keeps both on the same wire shape; the
+    next field that joins it is where two spellings would diverge.
     """
     return {"type": "image_url", "image_url": {"url": url}}
 
@@ -680,9 +678,9 @@ def image_note(part: dict[str, Any]) -> str:
     **A type it cannot read is named, not guessed.**  A `data:` URL names its
     media type in the header, and a remote URL is named by itself; a part whose
     source is neither — one the record kept without an address, or a `data:` URL
-    with no type — was rendered as a bare `image`, a claim about a picture this
-    function never had, in the one place a restored run reads back (SDD Appendix C).  It
-    says the source is unnamed instead.
+    with no type — cannot be rendered as a bare `image`, a claim about a picture
+    this function never had, in the one place a restored run reads back (SDD
+    Appendix C).  It says the source is unnamed instead.
     """
     media_type, _, payload = str(image_url(part) or "").partition(";base64,")
     media_type = media_type.removeprefix("data:") or "an unnamed source"

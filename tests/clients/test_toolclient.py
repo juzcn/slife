@@ -30,11 +30,11 @@ from slife.clients.toolclient import (
     remote_tools,
     tool_lookup,
 )
+from slife.libs.agent.messages import ToolCall
+from slife.libs.agent.tools import ToolAnswer, ToolRegistry
 from slife.libs.host.config import Config, ToolServerSettings, default_config
 from slife.libs.host.paths import DATA_ENV_VAR, catalogue_db
 from slife.libs.plugin.protocol import UnreadableAnswer
-from slife.libs.agent.messages import ToolCall
-from slife.libs.agent.tools import ToolAnswer, ToolRegistry
 from slife.plugins.context.server import build_server as build_context
 from slife.plugins.toolhub.server import build_server as build_hub
 from tests.fakes import StubEmbedder, plugin_transports, with_tool_load
@@ -291,7 +291,7 @@ async def test_a_listed_tool_without_a_name_fails_the_list() -> None:
 
     `UpstreamTool.from_wire` fills every missing field with `""` or `{}`, which
     is a tolerance for text and a silent hole for the one field that is an
-    identity: a hub daemon from another build answering `{"tools": [{}]}` used to
+    identity: a hub daemon from another build answering `{"tools": [{}]}` would
     arrive as a tool whose name was the empty string.  The element that broke the
     shape is the evidence of the wrong build, so it is the element that is quoted
     (SDD Appendix C).
@@ -311,7 +311,7 @@ async def test_a_call_this_build_cannot_read_is_a_version_mismatch(junk: Any) ->
     sentence `remote_tools` raises, naming the build and `slife down`.  The
     registry re-raises it rather than rendering "fake__echo failed without
     saying why" — a hub from another build is a harness failure, not a tool that
-    refused, and it must fail the turn (SDD Appendix C).
+    refused, and it must fail the run (SDD Appendix C).
     """
 
     class Unreadable(FakeHub):
@@ -364,23 +364,23 @@ def hub_with_upstream() -> FastMCP:
 
 @pytest.mark.asyncio
 async def test_the_two_halves_agree_over_a_real_hop() -> None:
-    """One turn's round trip, both contracts: the hub's payload and the loop's tools.
+    """One run's round trip, both contracts: the hub's payload and the loop's tools.
 
     The names, the schemas and the dispatch are all crossing MCP here rather
     than being read off a dict this file wrote itself.  The start-up ask below
-    is the setup a real start does before the window opens; the turn-path ask
+    is the setup a real start does before the window opens; the run-path ask
     that follows is what the loop actually sees.
     """
     async with Client(hub_with_upstream()) as hub:
-        # **The start-up ask first, because a turn's ask is not the one that
+        # **The start-up ask first, because a run's ask is not the one that
         # builds the catalogue.**  `slife` makes this `wait=True` call before
-        # the window opens (`open_catalogue`); the turn-path `remote_tools`
+        # the window opens (`open_catalogue`); the run-path `remote_tools`
         # below reads what it built and only starts a refresh in the background.
         # Entering the hub runs the same pass in its lifespan, but that pass's
-        # settle is bounded and can miss a plugin on a loaded machine — which
-        # left the declared `fake__echo` out of the first answer and made this
+        # settle is bounded and can miss a plugin on a loaded machine — leaving
+        # the declared `fake__echo` out of the first answer and making this
         # test flaky under a full-suite run.  Asking as start-up does is the
-        # ordering every real turn sees.
+        # ordering every real run sees.
         await remote_catalogue(hub, wait=True)
         registry = ToolRegistry(await remote_tools(hub))
         # In the catalogue's order, which is the name's.  **Ours are bare** —
@@ -388,8 +388,8 @@ async def test_the_two_halves_agree_over_a_real_hop() -> None:
         # set of tools here — and `fake__echo`, an entry under `mcp:`, is the
         # one name that says whose it is.  What is here is what the config
         # starts loaded: the required names, plus the two this test put on the
-        # list.  The plugin admin tools are on demand now, which is the whole
-        # of what changed about a plugin's set.
+        # list.  The plugin admin tools are on demand rather than in the
+        # starting set.
         assert [spec.name for spec in registry.specs] == [
             "fake__echo",
             "func_tool_load",
@@ -485,22 +485,20 @@ async def test_the_identity_reaches_the_db_through_the_hub(
 def test_the_hub_reaches_the_store_and_nothing_below_it() -> None:
     """各司其职, as a property of the import graph rather than a promise.
 
-    This guard used to be its own opposite — "the hub holds no database", when
-    the catalogue was served by a plugin and the hub asked for it over MCP.  The
-    catalogue is a *file this process opens* now, so the hub holds one, and what
-    is worth guarding is where the line moved to rather than that it moved:
-    `slife.libs.store.catalogue` is a store, and the hub imports the store and not the
-    machinery under it.  A `sqlite3` import here would be the hub writing SQL of
-    its own, which is the overlap this test exists to catch — the same failure
-    it always caught, one level down.
+    The hub serves the catalogue as a *file this process opens*, so what is
+    worth guarding is where the line sits: `slife.libs.store.catalogue` is a
+    store, and the hub imports the store and not the machinery under it.  A
+    `sqlite3` import here would be the hub writing SQL of its own, which is the
+    overlap this test exists to catch — the same failure at one level down: the
+    hub reaching past the store into the database.
 
-    **Read off the module, not off its text**, which is what the guard used to
-    do: "no sqlite3" read off a source file is as true of a comment as of an
-    import, and "the store, not the module" was a claim about a spelling rather
-    than about what the hub reaches.  An import is a name bound in the module's
-    own namespace and a class shared with the rest of the build, so those are
-    what is asserted — and a `ToolStore` that stopped being the catalogue's own
-    would be a second catalogue, which is the drift this is really about.
+    **Read off the module, not off its text**: "no sqlite3" read off a source
+    file is as true of a comment as of an import, and "the store, not the module"
+    would be a claim about a spelling rather than about what the hub reaches.  An
+    import is a name bound in the module's own namespace and a class shared with
+    the rest of the build, so those are what is asserted — and a `ToolStore` that
+    stopped being the catalogue's own would be a second catalogue, which is the
+    drift this is really about.
     """
     import slife.libs.store.catalogue as catalogue
     import slife.plugins.toolhub.server as hub

@@ -96,10 +96,6 @@ def _image_fields(url: str) -> dict[str, Any] | None:
     to this process: no request leaves this one, and there is no address a
     prompt could aim at this machine.
 
-    (This function used to refuse a remote URL, on the argument that fetching one
-    was a capability this plugin should not have.  The premise was wrong for this
-    form of it: the provider fetches.)
-
     A `data:` URL that names a type and carries no payload has no bytes to read
     as a base64 source, so it is dropped — and *named*, by the type it claimed,
     for the reason `content_parts` names everything it drops: an attachment
@@ -339,7 +335,7 @@ def to_anthropic_messages(
             for call in message.tool_calls:
                 # **A damaged call's original text has no place here.**  This
                 # wire's `input` is an object by protocol, so a call whose
-                # arguments were not one replays as `{}` — the regression the
+                # arguments were not one replays as `{}` — the difference the
                 # chat and Responses wires avoid by sending `raw_arguments`.
                 # A tool's error result is text on this wire too, which is the
                 # channel a refusal reaches the agent through.
@@ -412,9 +408,9 @@ def thinking_parameter(
     # **Both bounds, because the API has both.**  `budget_tokens` must be at
     # least `MIN_THINKING_BUDGET` *and* smaller than `max_tokens`, so the two
     # constraints leave a valid budget only when the cap is above the floor.
-    # The clamp used to guard the second alone — `max(1024, …)` then `min(…,
-    # max_tokens - 1)` — so a model with `max_tokens: 1024`, the very value the
-    # comment here names, came out at 1023 and 400'd on every call.
+    # Clamping the second alone — `max(1024, …)` then `min(…, max_tokens - 1)` —
+    # would compute 1023 for a model with `max_tokens: 1024`, below the floor,
+    # and every call would 400.
     budget = min(
         max(MIN_THINKING_BUDGET, int(max_tokens * THINKING_BUDGET_SHARE)),
         max_tokens - 1,
@@ -511,17 +507,17 @@ def build_request(
     # Only what was configured: `None` means say nothing, not "use a default".
     #
     # **Sampling rides in `extra_body`, and that is not a style choice.**  The
-    # SDK's typed surface dropped `temperature` and `top_p` when the first-party
-    # API stopped accepting them — `anthropic` 1.11's `messages.create` has
-    # neither — so passing one as an argument is a `TypeError` raised *here*,
-    # before anything is sent, on every call of every conversation, with a
-    # message about a keyword rather than about the model.  Through `extra_body`
-    # the configured value reaches the wire, which is the whole of what this
-    # function promises: a provider that refuses sampling answers in its own
-    # words, naming the field, and one that accepts it — every gateway a
-    # `anthropic-messages` entry in this config can point at — behaves exactly as
-    # it did before.  Measured against `api.deepseek.com/anthropic`: the typed
-    # form raises before the request is built, the `extra_body` form answers.
+    # SDK's typed surface has neither `temperature` nor `top_p` — `anthropic`
+    # 1.11's `messages.create` takes neither — so passing one as an argument is
+    # a `TypeError` raised *here*, before anything is sent, on every call of
+    # every conversation, with a message about a keyword rather than about the
+    # model.  Through `extra_body` the configured value reaches the wire, which
+    # is the whole of what this function promises: a provider that refuses
+    # sampling answers in its own words, naming the field, and one that accepts
+    # it — every gateway a `anthropic-messages` entry in this config can point
+    # at — receives exactly the configured value.  Measured against
+    # `api.deepseek.com/anthropic`: the typed form raises before the request is
+    # built, the `extra_body` form answers.
     sampling = {
         field: value
         for field, value in (
@@ -606,8 +602,8 @@ def translate(
 
     `reasoning` is the per-stream state that assembles thinking blocks
     (`ThinkingBlocks`); without one — a caller translating a single event — the
-    readable `thinking` still streams and no opaque block is built, which is
-    the old behaviour rather than a silent reading of the wrong thing.
+    readable `thinking` still streams and no opaque block is built, rather than
+    a silent reading of the wrong thing.
     """
     events: list[ProviderEvent] = []
     kind = getattr(event, "type", "")

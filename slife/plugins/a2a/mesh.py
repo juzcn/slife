@@ -146,9 +146,8 @@ _POST_EXT = "slife/post"
 #: news — this is what lets a receiver tell "our coder" from another
 #: profile's.
 _PROFILE_EXT = "slife/profile"
-#: What a card says when its post has no charter — the word every card carried
-#: before `organization:` existed, kept for the classic profile and for peers
-#: from another implementation.
+#: What a card says when its post has no charter — the default for the classic
+#: profile and for peers from another implementation.
 DEFAULT_CARD_DESCRIPTION = "slife agent — A2A mesh peer"
 
 
@@ -270,7 +269,7 @@ class AgentCard:
     ``"idle"`` for constructed-but-unset cards.
 
     ``presence_assumed`` is true when the card carried no ``a2a-status``
-    property and ``online`` was read from that omission.  The result is still
+    property and ``online`` is read from that omission.  The result is still
     the roster's answer — an implementation that does not publish presence is
     treated as present while its card exists — but it is an assumption, and a
     reader that can tell it from a claim is owed the difference.
@@ -359,10 +358,10 @@ def _decode_payload(msg) -> dict | None:
     (SDD Appendix C).  An empty body is how a publisher retires a card
     (``_handle_discovery``), so it is ``None`` without a word.  A body that is
     not JSON is somebody else's process sending this build something it cannot
-    read, and the caller drops it either way — so a silent ``None`` left the
-    topic with no evidence at all of the message that was thrown away.  It is
-    named here, at warning, with the topic it came off; the payload itself is
-    not quoted, because it is a peer's bytes and may be anything.
+    read, and the caller drops it either way — so a silent ``None`` would leave
+    the topic with no evidence at all of the message that was thrown away.  It
+    is named here, at warning, with the topic it came off; the payload itself
+    is not quoted, because it is a peer's bytes and may be anything.
 
     Both still answer ``None``, because dropping is each caller's answer —
     what changes is that only one of them is a fact nobody needs to hear.
@@ -388,7 +387,7 @@ class _Route:
     every round of every tracked send (four times the send cap), so a terminal
     can arrive when the send and the row are both gone; without its peer and
     kind the conversation cannot be told which task the answer is about, and
-    the reply was dropped with only a log line.
+    the reply would be dropped with only a log line.
     """
 
     task_id: str
@@ -708,8 +707,8 @@ class MeshResponder(Responder):
                 # A retry that replaced this round cancels it (`Responder.
                 # _start_run`), and the new round has already taken the id in
                 # `_runs` by the time this handler runs.  Reading that as the
-                # peer withdrawing told the agent to abandon work the peer had
-                # actually retried, and `_note_withdrawn` then made a later
+                # peer withdrawing would tell the agent to abandon work the peer
+                # had actually retried, and `_note_withdrawn` would make a later
                 # `task_response` read as "withdrawn by …".  Only a round that
                 # is still the registered one can have been cancelled by the
                 # peer path; anything else is the machinery's own ending.
@@ -832,8 +831,8 @@ def _card_instance(data: dict | None) -> str:
     """The mesh instance id a card advertises — ``""`` when it carries none.
 
     Read from ``capabilities.extensions`` (where the SDK's ``build_card``
-    nests them).  A card from another implementation, or from an older Slife,
-    simply has none: not ours, but also not evidence of a twin.
+    nests them).  A card from another implementation, or one that carries no
+    extension, simply has none: not ours, but also not evidence of a twin.
     """
     caps = (data or {}).get("capabilities")
     if not isinstance(caps, dict):
@@ -988,8 +987,8 @@ class A2AMesh:
         agent's own mesh, which is every caller but the local network's.
 
         **`description` and `staffing` are the post's, and only the remote
-        network passes them.**  A subagent is not a post and keeps the card it
-        always had: the default description and no staffing extension.
+        network passes them.**  A subagent is not a post and keeps the default
+        card: the default description and no staffing extension.
         """
         self._config = config
         self._topics = TopicSpace(
@@ -1330,9 +1329,9 @@ class A2AMesh:
 
         **Every other teardown ends the ladders, and tells the conversation**
         (`_end_send`).  `_deliver`'s contract is that the ladder's ending reaches
-        the conversation and not just the log; a cancellation was the one exit
-        that reached nobody, leaving the task row `pending` for ever over a
-        message `peer_agent_send_message` had promised a result for.
+        the conversation and not just the log; a cancellation is the one exit
+        that would otherwise reach nobody, leaving the task row `pending` for
+        ever over a message `peer_agent_send_message` promised a result for.
         """
         self._closing = True
         self._reviving = reviving
@@ -1397,10 +1396,10 @@ class A2AMesh:
 
         **An acknowledged send is told as one.**  `delivered` says a reply
         arrived — the peer has the request — so the notice says that and says
-        not to send it again; the old words ("not known whether the peer
-        received it… send it again") invited a second copy of work the peer was
-        already doing.  The *outcome* stays `UNREACHABLE` because the result
-        will not arrive: the teardown drops the routes a terminal would use.
+        not to send it again, rather than inviting a second copy of work the
+        peer is already doing.  The *outcome* stays `UNREACHABLE` because the
+        result will not arrive: the teardown drops the routes a terminal would
+        use.
 
         **The record is left alone, and that is `_deliver`'s rule rather than an
         omission.**  No terminal arrived, so the peer's real ending is unknown,
@@ -1801,14 +1800,14 @@ class A2AMesh:
             kind, content = "", ""
         if send is not None:
             # **A reply arrived, but "arrived" is not "classified".**  Setting
-            # `delivered` before `classify_reply` made an unreadable answer
-            # indistinguishable from an acknowledged one: the ladder stopped,
-            # nothing was settled, and `task_list` reported the task `pending`
-            # for ever.  `delivered` still stops the ladder — republishing would
-            # ask again for work that was answered — and the unreadable answer
-            # becomes the task's ending, which is the one fact this process can
-            # state about it (SDD Appendix C: a value that cannot be read is not
-            # read as success).
+            # `delivered` before `classify_reply` would make an unreadable
+            # answer indistinguishable from an acknowledged one: the ladder
+            # would stop, nothing would be settled, and `task_list` would report
+            # the task `pending` for ever.  `delivered` still stops the ladder —
+            # republishing would ask again for work that was answered — and the
+            # unreadable answer becomes the task's ending, which is the one fact
+            # this process can state about it (SDD Appendix C: a value that
+            # cannot be read is not read as success).
             send.delivered = True
             send.updated = time.monotonic()
         if not kind:
@@ -1907,9 +1906,9 @@ class A2AMesh:
         **Three caches, one order.**  The send knows the peer; a pruned send
         leaves the store's record; both pruned leaves the correlation route,
         which carries the peer and kind for exactly this case.  The three
-        settle paths each wrote the order out — and `_interrupted` had drifted,
-        hardcoding `"task"` where the route says `"message"`, so a bare message
-        that paused was reported as a task line.
+        settle paths share the order rather than writing it out, so one cannot
+        drift — hardcoding `"task"` where the route says `"message"` would
+        report a bare message that paused as a task line.
         """
         if send is not None:
             return send.agent, "message" if not send.record else "task"
@@ -2188,8 +2187,8 @@ class A2AMesh:
         reply, confirming delivery while the task keeps running.
 
         **Exhaustion is told to the conversation, not just to the log.**  A
-        warning here left the send dead and the conversation waiting for an
-        arrival ``peer_agent_send_message`` had promised it ("The result will arrive in
+        warning here would leave the send dead and the conversation waiting for
+        an arrival ``peer_agent_send_message`` promises it ("The result will arrive in
         this conversation"), with the task row ``pending`` for ever.  So the
         ladder's last word takes the same callback a terminal reply does
         (:attr:`on_task_completion`) with the failure's own words, and the
@@ -2336,7 +2335,7 @@ class A2AMesh:
         An approval request registers its waiter before it publishes, so the
         id has to be known before the send; the extra variables classify the
         task as an approval and carry its class and call id.  A caller that
-        supplies neither gets exactly the send this method always made.
+        supplies neither gets the ordinary send.
         """
         task_id = task_id or str(uuid.uuid4())
         session = uuid.uuid4().hex[:12]
@@ -2597,9 +2596,9 @@ class A2AMesh:
         owner = send.agent if send is not None else record.agent_name
         if owner != agent:
             # **The task belongs to the peer it was sent to.**  Publishing a
-            # withdrawal to a caller-supplied name without this check told the
-            # wrong peer, recorded the row cancelled, and let the real peer run
-            # on — the sibling `continue_task` refuses the same mistake.
+            # withdrawal to a caller-supplied name without this check would tell
+            # the wrong peer, record the row cancelled, and let the real peer
+            # run on — the sibling `continue_task` refuses the same mistake.
             # **The record is the owner when the send is gone.**  The store is
             # process-wide and its rows outlive `_sends`: a non-reviving
             # teardown clears the sends, the FIFO cap evicts the oldest, and
@@ -2995,11 +2994,10 @@ class A2AMesh:
                 continue  # a cancelled/ended send is no longer open
             if send.interrupt:
                 # **An interrupted task stays open until it is answered.**  It
-                # used to disappear from this listing after
-                # `pacing.a2a_task_ttl`, while `continue_task` still accepted
-                # the id and the peer still held the question — so the one read
-                # a model has for "what is waiting on me" stopped naming a task
-                # that was."
+                # remains listed past `pacing.a2a_task_ttl`, because
+                # `continue_task` still accepts its id and the peer still holds
+                # the question — dropping it would leave the one read a model
+                # has for "what is waiting on me" not naming a task that is.
                 rows.append(
                     {
                         "task_id": task_id,

@@ -50,10 +50,10 @@ from openai.types.responses import (
     ResponseTextDoneEvent,
 )
 
+from slife.libs.agent.messages import Message, ToolCall, ToolSpec, Usage
 from slife.libs.host.config import Config, ModelSettings, ProviderSettings
 from slife.libs.model.base import Chunk, Finish, Streamer, ToolCallDelta
 from slife.libs.model.wire import decode_chunk
-from slife.libs.agent.messages import Message, ToolCall, ToolSpec, Usage
 from slife.plugins.llm import openai_server
 from slife.plugins.llm.anthropic_server import (
     DEFAULT_MAX_TOKENS,
@@ -139,8 +139,8 @@ def test_openai_text_delta() -> None:
 
 def test_openai_a_refusal_is_the_answer() -> None:
     """**The protocol's refusal channel is output, not an absence.**  Reading
-    only `content` made a refusal `text=""`, and the loop then failed the turn
-    saying the provider answered with nothing — the model's only words
+    only `content` would make a refusal `text=""`, and the loop would then fail
+    the run saying the provider answered with nothing — the model's only words
     discarded, on the one path where it did answer."""
     event = _oa(
         choices=[
@@ -179,14 +179,14 @@ def test_openai_tool_call_fragments_carry_index_id_and_name() -> None:
 
 
 def test_openai_a_gateway_streaming_the_deprecated_function_call_is_read() -> None:
-    """**The old spelling of the same call, and it used to vanish.**
+    """**The old spelling of the same call, and it must not vanish.**
 
     `delta.function_call` is what the API streamed before `tool_calls` existed —
     one call, no index, no id — and a gateway that still speaks it (or a proxy
     translating for an endpoint that does) carries the model's whole call there.
-    Reading only `tool_calls` meant the call disappeared: no tool ran, the turn
-    was recorded as a plain answer, and nothing anywhere said a call had been
-    made.  No warning fired either — the field is one the SDK declares, so
+    Reading only `tool_calls` would make the call disappear: no tool ran, the
+    run was recorded as a plain answer, and nothing anywhere said a call had
+    been made.  No warning fires either — the field is one the SDK declares, so
     `_reasoning`'s unknown-field report has nothing to say about it.
 
     Translated rather than named, because the field is legible: it holds what
@@ -346,8 +346,8 @@ def test_openai_usage_on_a_chunk_that_also_carries_a_choice() -> None:
 
     DeepSeek attaches token counts to the final chunk *with* a choice, where
     OpenAI sends them separately with an empty `choices` list.  Handling only
-    the documented OpenAI shape reported zero tokens against a real DeepSeek
-    endpoint -- a live call is what surfaced it.
+    the documented OpenAI shape would report zero tokens against a real
+    DeepSeek endpoint.
     """
     event = _oa(
         choices=[{"index": 0, "delta": {}, "finish_reason": "stop"}],
@@ -501,8 +501,8 @@ def test_anthropic_output_tokens_are_a_running_total() -> None:
 
     One `message_delta` is what the API sends, and a gateway that sends several
     repeats the running total in each.  Added up as they arrive, a two-delta
-    stream would report twice the tokens the turn produced — in the number the
-    status bar shows and the turn's own row records as the bill.
+    stream would report twice the tokens the run produced — in the number the
+    status bar shows and the run's own row records as the bill.
     """
     counted, seen = as_delta(Chunk(usage=Usage(completion_tokens=22)), 0)
     assert counted.usage == Usage(completion_tokens=22)
@@ -554,7 +554,7 @@ def test_anthropic_assembles_a_signed_thinking_block_across_events() -> None:
     """**The block, not just its text, is what the API requires back.**
 
     With thinking on, the second call of a tool loop is a 400 unless the
-    previous assistant turn returns its thinking blocks unmodified beside the
+    previous assistant run returns its thinking blocks unmodified beside the
     tool results.  The text streams as deltas and the signature arrives in an
     event of its own afterwards, so the block is assembled across the stream —
     which is why the translation carries per-stream state.
@@ -671,9 +671,9 @@ def test_system_messages_are_hoisted_out_of_the_list() -> None:
 def test_a_system_turn_carrying_blocks_is_still_a_prompt(caplog) -> None:
     """**Taken, and not dropped.**
 
-    The system prompt is a string parameter here, so a system turn carrying
+    The system prompt is a string parameter here, so a system run carrying
     content parts has to have its text taken out of them — and reading only
-    `str` content meant such a turn contributed nothing at all, with no word
+    `str` content meant such a run contributed nothing at all, with no word
     anywhere: a prompt the caller wrote left the request (SDD Appendix C).  A
     block the API has no field for is left out, and said.
     """
@@ -705,7 +705,7 @@ def test_a_system_turn_carrying_blocks_is_still_a_prompt(caplog) -> None:
 
 
 def test_tool_results_and_following_text_merge_into_one_user_turn() -> None:
-    """Strict endpoints 400 on two same-role turns in a row."""
+    """Strict endpoints 400 on two same-role runs in a row."""
     _, messages = to_anthropic_messages(
         [
             Message(role="user", content="2+2?"),
@@ -743,13 +743,12 @@ def test_parallel_tool_results_merge_into_one_user_turn() -> None:
 
 
 def test_a_non_string_tool_result_is_rendered_not_emptied() -> None:
-    """The defect: a result that was not a string became `""`.
+    """**A result that is not a string must not become `""`.**
 
     Anthropic's `tool_result.content` is legitimately a block list, so this is a
-    shape a caller can really send — and replacing it with `""` dropped the
-    tool's whole output from the request with nothing said, under a comment that
-    called a non-string result a bug upstream and then guessed at it anyway.  It
-    is *rendered* now, so the model still sees what the tool answered.
+    shape a caller can really send — replacing it with `""` would drop the
+    tool's whole output from the request with nothing said.  It is *rendered*,
+    so the model still sees what the tool answered.
     """
     _, messages = to_anthropic_messages(
         [
@@ -1086,7 +1085,7 @@ def test_responses_keeps_a_complete_call_with_no_arguments() -> None:
     """An empty argument string is a **zero-argument call**, not no call.
 
     The back-fill skipped the item when its arguments were empty, and the id
-    and name live only in that item — so the call vanished and the turn
+    and name live only in that item — so the call vanished and the run
     recorded a plain answer.
     """
     event = _completed(
@@ -1135,15 +1134,16 @@ def _message_item(text: str) -> dict[str, Any]:
 
 
 def test_responses_fills_in_the_text_that_never_streamed() -> None:
-    """**The text half of the argument back-fill, and it was missing.**
+    """**The text half of the argument back-fill.**
 
-    The turn's answer is assembled from `response.output_text.delta` and from
-    nothing else, so an endpoint that assembles the text and sends it whole —
+    The run's answer must not be assembled from `response.output_text.delta`
+    and nothing else: an endpoint that assembles the text and sends it whole —
     a gateway implementing this API partially, which this module treats as real
-    for `store` — left the text parts empty.  A `Finish` still arrives from
-    `response.completed`, so the cut-stream check passes and the turn is stored
-    and displayed with the *authoritative* answer `""`: a blank reply recorded
-    as the model's whole output, with nothing anywhere saying a thing was lost.
+    for `store` — would leave the text parts empty.  A `Finish` still arrives
+    from `response.completed`, so the cut-stream check passes and the run is
+    stored and displayed with the *authoritative* answer `""`: a blank reply
+    recorded as the model's whole output, with nothing anywhere saying a thing
+    was lost.
     """
     event = _completed(output=[_message_item("forty-two")])
 
@@ -1207,13 +1207,14 @@ def _reasoning_item(summary: str) -> dict[str, Any]:
 
 
 def test_responses_reads_the_reasoning_a_gateway_sends_whole() -> None:
-    """**The reasoning half of the text back-fill, and it was missing.**
+    """**The reasoning half of the text back-fill.**
 
-    The thinking parts were assembled from the reasoning *deltas* and from
-    nothing else, so an endpoint that assembles the summary and sends it whole
-    — the same partial gateway the text back-fill exists for — left them empty
-    while the `Finish` arrived anyway: the answer was right and the model's
-    working was simply absent, with nothing anywhere saying a thing was lost.
+    The thinking parts must not be assembled from the reasoning *deltas* and
+    nothing else: an endpoint that assembles the summary and sends it whole —
+    the same partial gateway the text back-fill exists for — would leave them
+    empty while the `Finish` arrived anyway: the answer would be right and the
+    model's working simply absent, with nothing anywhere saying a thing was
+    lost.
     """
     assert responses_translate(_reasoning_summary_done("six sevens")) == [
         Chunk(thinking="six sevens")
@@ -1352,7 +1353,7 @@ def test_responses_an_unknown_incomplete_reason_is_passed_through() -> None:
 def test_responses_a_failed_response_raises_with_the_providers_words() -> None:
     """Not an empty result — that is indistinguishable from a working answer.
 
-    A blank reply would be recorded as a turn that succeeded, and the
+    A blank reply would be recorded as a run that succeeded, and the
     only symptom would be nothing at all.  Raising is what the rest of the
     system is built for: the backend re-raises and the TUI prints the message.
     """
@@ -1397,7 +1398,7 @@ def test_responses_a_completed_response_carrying_an_error_raises() -> None:
 
 
 def test_responses_an_unknown_event_is_not_an_error() -> None:
-    """The event list grows; a new `response.*` event is not a failed turn."""
+    """The event list grows; a new `response.*` event is not a failed run."""
     event = ResponseCompletedEvent.model_validate(
         {"type": "response.completed", "sequence_number": 1, "response": _resp()}
     )
@@ -1437,7 +1438,7 @@ def test_responses_a_system_turn_of_parts_contributes_its_text() -> None:
     `Message.content` permits a list of parts, and the chat-completions adapter
     passes a non-string through and the Anthropic one extracts its text and
     *warns* about what it cannot carry — with a comment naming exactly this
-    failure.  This adapter read only `str` content, so a system turn carrying
+    failure.  This adapter read only `str` content, so a system run carrying
     blocks contributed nothing at all, with no word anywhere: a prompt the caller
     wrote left the request and the model answered a question nobody had asked
     (SDD Appendix C).
@@ -1458,7 +1459,7 @@ def test_responses_a_system_turn_of_parts_contributes_its_text() -> None:
     assert items == [{"role": "user", "content": "hi"}]
 
 
-def test_responses_a_system_turn_names_the_part_it_cannot_carry(
+def test_responses_a_system_run_names_the_part_it_cannot_carry(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A block `instructions` has no field for is dropped *and named* — the
@@ -1483,7 +1484,7 @@ def test_responses_a_system_turn_names_the_part_it_cannot_carry(
     )
     assert instructions == "be nice", "the text beside it is still the prompt"
     assert any(
-        "system turn carries input_image" in record.getMessage()
+        "system run carries input_image" in record.getMessage()
         for record in caplog.records
     ), "the part that could not be carried left no trace"
 
@@ -1527,10 +1528,10 @@ def test_responses_a_remote_image_url_is_passed_on_and_not_fetched() -> None:
     A remote `http(s)` URL is a valid `input_image.image_url`, and the Responses
     API downloads it on its own side — so passing it through is exactly what
     "not fetching" looks like, and it is the third kind of attachment the file
-    tunnel exists to make work (SDD §12.1).  This used to be dropped, on the
-    same wrong premise the Anthropic adapter once had: dropping it silently lost
+    tunnel exists to make work (SDD §12.1).  Dropping it silently would lose
     the image the caller sent, with nothing anywhere reporting the loss — an
-    attached picture reached the model on two backends and vanished on this one.
+    attached picture would reach the model on two backends and vanish on this
+    one.
     """
     _, items = to_responses_input(
         [
@@ -1573,11 +1574,11 @@ def test_responses_something_that_is_neither_inline_nor_a_url_is_dropped() -> No
 def test_responses_a_source_that_is_neither_data_nor_http_is_dropped_but_named(
     caplog,
 ) -> None:
-    """The same silent drop the *part type* one function up once was.
+    """The same drop as the *part type* one function up, but named.
 
     A source that is neither `data:` nor http(s) is no `input_image` this API
     takes, so it is dropped rather than sent to 400 on every call carrying it —
-    but dropping it with no word loses the caller's attachment with nothing
+    but dropping it with no word would lose the caller's attachment with nothing
     anywhere saying so.  The scheme is logged; the drop stands.
     """
     part = {"type": "image_url", "image_url": {"url": "file:///etc/passwd"}}
@@ -1639,10 +1640,11 @@ def test_responses_tool_results_are_their_own_items() -> None:
 
 
 def test_responses_render_a_non_string_tool_result_rather_than_emptying_it() -> None:
-    """The same defect as the Anthropic adapter's, and the same fix.
+    """The same rule as the Anthropic adapter's.
 
-    A result that was not a string became `""`, so the tool's whole output left
-    the request with nothing saying it had.  It is rendered to JSON text now.
+    A result that is not a string must not become `""`, or the tool's whole
+    output leaves the request with nothing saying it had.  It is rendered to
+    JSON text.
     """
     _, items = to_responses_input(
         [Message(role="tool", content=[{"matches": 2}], tool_call_id="c1")]
@@ -1678,13 +1680,13 @@ def test_responses_an_assistant_turn_is_its_text_then_its_calls() -> None:
 def test_responses_a_damaged_call_replays_its_own_arguments() -> None:
     """**A call the wire could not read goes back as the wire carried it.**
 
-    `ToolCall.to_wire` preserves `raw_arguments` for the chat wire, and this
-    adapter used to re-serialise the empty dict instead: a replayed history
-    then held a call the model never made, and the decision tools' one repair
-    round — which sends the refused answer as the model's own call — showed the
-    model `{}` where its text should be.  The chat and Responses wires carry one
-    conversation now; the Anthropic wire's `input` is an object by protocol and
-    cannot carry damaged text at all.
+    `ToolCall.to_wire` preserves `raw_arguments` for the chat wire; re-serialising
+    the empty dict instead would make a replayed history hold a call the model
+    never made, and the decision tools' one repair round — which sends the
+    refused answer as the model's own call — would show the model `{}` where its
+    text should be.  The chat and Responses wires carry one conversation; the
+    Anthropic wire's `input` is an object by protocol and cannot carry damaged
+    text at all.
     """
     damaged = ToolCall(
         id="c1",
@@ -1767,7 +1769,7 @@ def test_accumulator_joins_a_name_the_provider_sent_in_pieces() -> None:
 
 
 def test_accumulator_does_not_double_a_name_the_provider_repeats() -> None:
-    """The case the overwrite got right, which accumulating must not break.
+    """The case the overwrite handled, which accumulating must not break.
 
     A provider that restates the whole name on every fragment — rather than
     sending it once — still yields the name once.
@@ -1798,12 +1800,12 @@ def test_accumulator_synthesises_an_id_when_the_provider_sent_none() -> None:
 
 
 def test_accumulator_marks_arguments_that_never_parsed() -> None:
-    """**The call is answered, not the turn ended, and the tool is not run.**
+    """**The call is answered, not the run ended, and the tool is not run.**
 
     The provider cut the JSON short or mangled it; the call keeps its id and
     name and carries the sentence the registry reports, with the fragment as it
     arrived.  An empty argument dict would dispatch the tool on defaults the
-    model never sent, and a `ValueError` would take the whole turn down over one
+    model never sent, and a `ValueError` would take the whole run down over one
     call (SDD Appendix C: the call is not dispatched, and the error is its
     answer).
     """
@@ -1821,7 +1823,7 @@ def test_accumulator_marks_arguments_that_are_not_an_object() -> None:
     """Valid JSON that is not an object is as unreadable as JSON that never
     parsed.  `[]`, `"x"` and `null` all parse, and a call's arguments are an
     object by the protocol — reading one as `{}` is the substitution the
-    unparseable case refuses, and both now fail the call rather than the turn."""
+    unparseable case refuses, and both fail the call rather than the run."""
     for raw in ("[]", '"x"', "null"):
         accumulator = ToolCallAccumulator()
         accumulator.add(
@@ -1948,7 +1950,7 @@ async def test_a_split_surrogate_pair_reaches_the_result_whole() -> None:
 async def test_the_decision_options_reach_the_streamer() -> None:
     """The two per-call options cross the MCP hop, and only when set.
 
-    The decision calls are the only caller that sets them; a turn's own call
+    The decision calls are the only caller that sets them; a run's own call
     sends neither and a scripted four-argument streamer still works.
     """
     seen: dict[str, str] = {}
@@ -1994,7 +1996,7 @@ async def test_the_decision_options_reach_the_streamer() -> None:
 async def test_a_resolved_credential_is_masked_from_the_result() -> None:
     """A provider that echoes the key it was given is not put in front of the model.
 
-    The result is the tool output and is what the turn stores; the progress
+    The result is the tool output and is what the run stores; the progress
     stream is display only and keeps its chunk boundaries.
     """
     from slife.libs.host import secrets
@@ -2030,7 +2032,7 @@ async def test_a_stream_that_ends_without_a_finish_is_not_a_whole_answer() -> No
     finished one are the same shape at this layer.  Nothing compared them, and
     the partial text was returned with `stop_reason: ""`, which the loop turns
     into "stop": a truncated answer appended to the history and shown as the
-    turn's answer, with zero tokens and no word anywhere that the provider had
+    run's answer, with zero tokens and no word anywhere that the provider had
     gone silent.
 
     Every one of the three wires does signal the end — `finish_reason` on the
@@ -2058,7 +2060,7 @@ async def test_a_connection_failure_carries_its_transport_cause(caplog) -> None:
 
     The SDK's top-level words are one sentence for a dead socket, a DNS stall
     and a server that closed before its headers; the cause is the half a person
-    acts on.  It reaches the log line and the error the turn reads, and a
+    acts on.  It reaches the log line and the error the run reads, and a
     transport failure says that no HTTP status exists.
     """
     import httpx2
@@ -2191,7 +2193,7 @@ async def test_a_retryable_status_is_not_marked_as_a_refusal(status: int) -> Non
 async def test_stream_chat_returns_the_assembled_reasoning() -> None:
     """Assembled the same way the text is, and for the same reason.
 
-    The chunks go to the reader to be watched; the *result* is what the turn
+    The chunks go to the reader to be watched; the *result* is what the run
     keeps, and a consumer that reassembled the reasoning out of the progress
     stream would be reading the record off a channel that is allowed to drop
     fragments.  One accumulator, both fields.
@@ -2417,11 +2419,11 @@ def test_openai_sends_only_what_was_configured() -> None:
 
 
 def test_a_call_can_override_the_configured_temperature() -> None:
-    """The decision calls send 0; the turn's own calls keep the config.
+    """The decision calls send 0; the run's own calls keep the config.
 
     A decision is a selection, not prose, so sampling only adds variance to the
     same answer.  The override is per call, so the model's configured
-    temperature still governs every ordinary turn.
+    temperature still governs every ordinary run.
     """
     tuned = ModelSettings(model="m", temperature=0.7)
     assert openai_build_request([], [], tuned, temperature=0.0)["temperature"] == 0.0
@@ -2478,7 +2480,7 @@ def test_openai_thinking_is_opt_in() -> None:
 def test_the_decision_options_are_per_call() -> None:
     """A forced tool and thinking off are the call's, not the model's config.
 
-    The decision calls force one tool and disable thinking; the turn's own
+    The decision calls force one tool and disable thinking; the run's own
     calls keep the configured value, so neither field may leak into a request
     that did not ask for it.
     """
@@ -2632,11 +2634,12 @@ def test_anthropic_disabled_keeps_sampling_and_drops_reasoning_blocks() -> None:
 def test_thinking_enabled_without_a_cap_is_refused() -> None:
     """**The budget is a share of a number the config has to have said.**
 
-    An absent `max_tokens` used to become 8192 inside the adapter, which is this
-    module inventing an output budget for somebody else's model — and the
-    thinking budget is half of it, so the invented number decided how long the
-    model could think.  `thinking: enabled` with no cap is a configuration that
-    cannot be satisfied, and SDD Appendix C's rule is to name it where it is used.
+    An absent `max_tokens` must not become 8192 inside the adapter: that would
+    be this module inventing an output budget for somebody else's model — and
+    the thinking budget is half of it, so the invented number would decide how
+    long the model could think.  `thinking: enabled` with no cap is a
+    configuration that cannot be satisfied, and SDD Appendix C's rule is to name
+    it where it is used.
     """
     asked = ModelSettings(model="m", reasoning=True, thinking="enabled")
 
@@ -2647,13 +2650,13 @@ def test_thinking_enabled_without_a_cap_is_refused() -> None:
 
 
 def test_an_unrecognised_thinking_value_is_refused_not_ignored() -> None:
-    """A typo in `compat.thinking` used to send nothing, silently.
+    """**A typo in `compat.thinking` must not send nothing silently.**
 
-    The field has a closed set of spellings, so an unrecognised value fell
-    through the adapter's match to `case _` and read as "omit" — the operator's
-    intent to ask for thinking dropped with no word while the request went out
-    unchanged, the deformation SDD Appendix C names.  The value is refused now, naming it
-    and the spellings this adapter knows.
+    The field has a closed set of spellings, so an unrecognised value must not
+    fall through the adapter's match to `case _` and read as "omit" — the
+    operator's intent to ask for thinking would be dropped with no word while
+    the request went out unchanged, the deformation SDD Appendix C names.  The
+    value is refused, naming it and the spellings this adapter knows.
     """
     settings = ModelSettings(model="m", reasoning=True, thinking="enabledd")
     with pytest.raises(ValueError) as raised:
@@ -2667,14 +2670,14 @@ def test_an_unrecognised_thinking_value_is_refused_not_ignored() -> None:
 def test_the_openai_request_only_names_arguments_the_sdk_has() -> None:
     """Every key this module builds is one `chat.completions.create` accepts.
 
-    The bug this pins is the one that shipped: the request body is assembled as
-    a dict and handed to the SDK as `**kwargs`, so a key the SDK does not have is
-    a `TypeError` at the call site — invisible to a test that only reads the dict,
-    and fatal on *every* call of *every* conversation.  `compat.thinking:
-    enabled` was exactly that: it is not part of the typed surface, so it has to
-    reach the wire through `extra_body`, and this is what makes the next such
-    field fail here instead of in a conversation.  Comparing the built request
-    against the *installed* signature is the whole fact, and it needs no endpoint.
+    The request body is assembled as a dict and handed to the SDK as `**kwargs`,
+    so a key the SDK does not have is a `TypeError` at the call site — invisible
+    to a test that only reads the dict, and fatal on *every* call of *every*
+    conversation.  `compat.thinking: enabled` is not part of the typed surface,
+    so it has to reach the wire through `extra_body`, and this is what makes the
+    next such field fail here instead of in a conversation.  Comparing the built
+    request against the *installed* signature is the whole fact, and it needs no
+    endpoint.
     """
     import inspect
 
@@ -2718,7 +2721,7 @@ def keys_in(value: Any) -> set[str]:
 def test_openai_renames_reasoning_for_a_model_that_reasons() -> None:
     """The one place what we carry differs from what a provider is sent.
 
-    `thinking` is ours: the turn log stores messages, and a conversation read
+    `thinking` is ours: the message log stores messages, and a conversation read
     back with the reasoning stripped has a hole in it.  This wire has no such
     name and DeepSeek's is `reasoning_content`, so here it is renamed — and the
     empty string below is the load-bearing part.  A reasoner that is asked to
@@ -2815,12 +2818,12 @@ def test_anthropic_sampling_rides_in_extra_body() -> None:
     """The SDK no longer *types* `temperature`, so it cannot be an argument.
 
     `anthropic` 1.11's `messages.create` has neither `temperature` nor `top_p`
-    — they went when the first-party API stopped accepting them — so a model
-    entry that configures one used to raise a `TypeError` from this process on
-    every call: a message about a keyword, before anything was sent, with
-    nothing naming the model that was misconfigured.  `extra_body` is the
-    hatch a field the SDK no longer types reaches the wire through, and what
-    the config asked for is what the provider is asked for.
+    — the first-party API does not accept them — so a model entry that
+    configures one would raise a `TypeError` from this process on every call: a
+    message about a keyword, before anything was sent, with nothing naming the
+    model that was misconfigured.  `extra_body` is the hatch a field the SDK no
+    longer types reaches the wire through, and what the config asked for is what
+    the provider is asked for.
 
     Measured against `api.deepseek.com/anthropic` (`anthropic-messages`, a
     gateway): the typed form raises, this one answers.
@@ -2856,7 +2859,7 @@ def test_anthropic_cache_control_is_opt_in() -> None:
     """Automatic prefix caching is one top-level field, and only when asked.
 
     Every call re-sends the conversation, so without the field the same prefix
-    is paid for on every turn.  It stays opt-in because a gateway that speaks
+    is paid for on every run.  It stays opt-in because a gateway that speaks
     this wire need not implement the field, and one that does not answers a
     request carrying it with a 400.
     """
@@ -2899,13 +2902,12 @@ def test_an_unrecognised_cache_control_value_is_refused_not_ignored() -> None:
 def test_the_anthropic_request_only_names_arguments_the_sdk_has() -> None:
     """Every key this module builds is one `messages.create` accepts.
 
-    The bug this pins is the one that shipped: a request body is assembled as a
-    dict and handed to the SDK as `**kwargs`, so a key the SDK does not have is
-    a `TypeError` at the call site — invisible to a test that only reads the
-    dict, and fatal on every call.  Comparing the built request against the
-    *installed* signature is what makes that class of drift fail here instead
-    of in a conversation, and it needs no endpoint: the signature is the whole
-    fact.
+    A request body is assembled as a dict and handed to the SDK as `**kwargs`,
+    so a key the SDK does not have is a `TypeError` at the call site —
+    invisible to a test that only reads the dict, and fatal on every call.
+    Comparing the built request against the *installed* signature is what makes
+    that class of drift fail here instead of in a conversation, and it needs no
+    endpoint: the signature is the whole fact.
     """
     import inspect
 
@@ -3051,14 +3053,14 @@ def test_anthropic_thinking_budget_leaves_room_to_answer() -> None:
 
     **Both of the API's bounds, and the second one is the trap.**  A budget has
     to be at least 1024 *and* strictly smaller than `max_tokens`, so the two
-    together leave a window only when the cap is above the floor.  The clamp
-    guarded the second alone — `max(1024, half)` then `min(…, cap - 1)` — and so
-    answered 1023 for a `max_tokens: 1024` model, which is a 400 on every call.
+    together leave a window only when the cap is above the floor.  Clamping the
+    second alone — `max(1024, half)` then `min(…, cap - 1)` — would answer 1023
+    for a `max_tokens: 1024` model, which is a 400 on every call.
 
     **A cap that cannot hold a budget is a configuration fault, and is refused.**
-    It used to turn thinking off with a warning, so `reasoning: true` was
-    quietly not honoured and the caller was told nothing — a weaker path standing
-    in for the capability that was asked for (SDD Appendix C).  The refusal names the two
+    Turning thinking off with a warning would leave `reasoning: true` quietly
+    not honoured and the caller told nothing — a weaker path standing in for the
+    capability that was asked for (SDD Appendix C).  The refusal names the two
     numbers.
     """
     request = anthropic_build_request(
@@ -3132,8 +3134,8 @@ def test_responses_replays_reasoning_items_before_the_answer() -> None:
 def test_a_model_dump_that_cannot_take_the_replay_shape_fails() -> None:
     """**One dump shape, not a fallback.**  The SDK's models accept
     `exclude_none`/`exclude_unset`; an object whose `model_dump` does not is not
-    one of them.  The old `except TypeError: dump()` silently stopped excluding
-    the fields the replay exists to leave out."""
+    one of them.  An `except TypeError: dump()` fallback would silently stop
+    excluding the fields the replay exists to leave out."""
 
     class Stubborn:
         def model_dump(self) -> dict[str, Any]:
@@ -3266,7 +3268,7 @@ def test_responses_store_is_absent_unless_the_config_asks() -> None:
 def test_reasoning_is_read_whatever_the_gateway_calls_it() -> None:
     """There is no standard field name, and a missed one is invisible.
 
-    Nothing errors when the spelling is wrong: the answer is correct, the turn
+    Nothing errors when the spelling is wrong: the answer is correct, the run
     succeeds, and the only symptom is a line in the transcript that should have
     been there.  So every name in use is read, and the SDK's `extra` bag is
     checked too — an unrecognised field lands there rather than being dropped,
@@ -3369,11 +3371,10 @@ def test_content_parts_become_text_and_image_blocks() -> None:
 def test_a_remote_image_url_is_passed_on_and_not_fetched_here() -> None:
     """Anthropic downloads it, and **no request leaves this process**.
 
-    This used to be dropped, on the argument that fetching a URL a prompt named
-    is a capability this plugin has no business having.  The premise was wrong
-    for this form of it: the Messages API takes a `url` source and fetches it on
-    its own side, so passing it on is exactly what "not fetching" looks like —
-    and dropping it silently was the one outcome worse than either.
+    The Messages API takes a `url` source and fetches it on its own side, so
+    passing it on is exactly what "not fetching" looks like — dropping it
+    silently would lose the image with nothing reporting the loss, the one
+    outcome worse than either.
 
     It is what makes the third kind of attachment — a URL — work at all.
     """
@@ -3397,7 +3398,7 @@ def test_something_that_is_neither_inline_nor_a_url_is_dropped() -> None:
 
 
 def test_a_source_that_is_neither_data_nor_http_is_dropped_but_named(caplog) -> None:
-    """The same silent drop the *part type* one function up once was.
+    """The same drop as the *part type* one function up, but named.
 
     A source the Messages API cannot read is a 400 on every call that carries
     it, so the block cannot be built and the attachment is dropped — but
@@ -3575,7 +3576,7 @@ async def test_a_client_is_not_closed_under_a_stream_that_is_reading_it(
 async def test_an_interrupted_turn_closes_the_stream_it_was_reading() -> None:
     """**An abandoned stream must not keep the provider generating.**
 
-    A turn interrupted while the consumer is suspended at `report_progress`
+    A run interrupted while the consumer is suspended at `report_progress`
     raises out of `stream_chat_impl` with the adapter still suspended at its
     `yield`, holding the SDK's open response and the pool's lease.  An
     `async for` left that way closes nothing: the cleanup would run only when
@@ -3629,7 +3630,7 @@ async def test_closing_a_stream_closes_the_sdk_response_and_releases_the_pool(
     monkeypatch,
 ) -> None:
     """The frame's half of the same rule: `aclose` on the streamer — what an
-    interrupted turn triggers — must close the SDK response the loop was
+    interrupted run triggers — must close the SDK response the loop was
     reading and release the pool's lease.  An `async for` left by a thrown
     GeneratorExit does not close its iterator, so the response is closed in a
     `finally`; and a lease still held would keep a retired pool from closing
@@ -3661,10 +3662,10 @@ async def test_closing_a_stream_closes_the_sdk_response_and_releases_the_pool(
 
     events = streamer("p", [], [], "m")
     assert await events.__anext__() == Chunk(text="hi")
-    await events.aclose()  # the turn is interrupted mid-answer
+    await events.aclose()  # the run is interrupted mid-answer
     assert responses[0].closed is True, "the provider's connection is let go"
 
-    # The lease went with it: a config edit now closes the replaced client at
+    # The lease went with it: a config edit closes the replaced client at
     # once, which a pool still held by the abandoned stream could never do.
     current[0] = _config("https://second.test/v1")
     fresh = streamer("p", [], [], "m")
@@ -3678,7 +3679,7 @@ def test_the_sdk_clients_never_retry_a_call_behind_the_callers_back() -> None:
     """Both SDKs default to two retries, and a retried request may already
     have reached the provider — a second generation billed for one answer.
     The factory states the policy once for every chat backend: a failed call
-    fails the turn, and the caller retries deliberately (SDD §2.7)."""
+    fails the run, and the caller retries deliberately (SDD §2.7)."""
     provider = ProviderSettings(
         api="openai-completions",
         base_url="https://example.test/v1",
@@ -3724,9 +3725,9 @@ def test_a_protocol_no_provider_uses_stops_with_an_answer(
 ) -> None:
     """Rather than starting a server that can answer nothing.
 
-    `serve_backend` is the branch both model servers used to spell out
-    separately and identically, and this is the branchy half of it — untested
-    while it was duplicated, which is the other reason to have one copy.
+    `serve_backend` is the branch both model servers share, and this is the
+    branchy half of it — tested through one copy, which is one reason to keep
+    it single.
     """
     _point_at(tmp_path, monkeypatch)
     from slife.plugins.llm import anthropic_server
@@ -3747,8 +3748,8 @@ def test_the_matching_protocol_serves_every_provider_of_it(
     `serve` is replaced rather than run, because the real one blocks on a
     socket — what is being asserted is what reaches it.  **The seam is
     `slife.libs.plugin.protocol.serve`**, which is where every server in this
-    system is started from: `server_common` used to be its own copy of that
-    call, and a test that patched the copy proved something about the copy.
+    system is started from: patching a copy instead would prove something about
+    the copy.
     """
     from slife.libs.plugin import protocol
     from slife.plugins.llm import openai_server

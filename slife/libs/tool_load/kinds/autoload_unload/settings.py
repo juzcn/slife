@@ -44,8 +44,7 @@ class AutoloadUnloadSettings:
     configuration that leaves one out fails the start rather than quietly
     producing a model that cannot manage its own list.  The selected
     `messages.live_context` policy's own tools are added by the config loader
-    from the policy; the operator's own entries are added to the working set
-    the shipped `context.yaml` names every session.
+    from the policy, beside the operator's own entries.
     """
 
     threshold: int = DEFAULT_TOOL_LOAD

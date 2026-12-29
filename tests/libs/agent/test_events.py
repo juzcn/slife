@@ -69,7 +69,7 @@ def test_an_approval_delegation_round_trips() -> None:
 
 def test_a_count_with_the_wrong_type_drops_the_line_instead_of_raising() -> None:
     """**A readable line with the wrong type is still unreadable.**  `int("many")`
-    used to raise out of `decode` and into the progress callback, where the
+    must not raise out of `decode` into the progress callback, where the
     registered answer is to drop the line."""
     assert decode(json.dumps({"t": "tools", "n": "many", "l": 1})) is None
     assert decode(json.dumps({"t": "tools", "n": True, "l": 1})) is None

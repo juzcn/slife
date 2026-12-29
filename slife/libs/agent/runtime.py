@@ -519,9 +519,9 @@ class RunRuntime:
         **Only what it opened.**  An injected client belongs to whoever handed
         it in.  Closing is not enough without clearing: a lifespan is not the
         process's lifetime over the in-memory transport, so a client left here
-        after being closed is one the next session is handed already shut, and
-        every run of that session fails at its first hop.  Clearing is what
-        lets `memory()` and `hub()` open again.
+        after being closed is one the next connection is handed already shut,
+        and every run of it fails at its first hop.  Clearing is what lets
+        `memory()` and `hub()` open again.
 
         No lock is taken: a close racing an open is the lifespan's own
         boundary, and a cancellation arriving here must still win.

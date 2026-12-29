@@ -10,17 +10,16 @@ missing broker is a missing dependency rather than a preference — the plugin
 brings one up, and a broker that will not serve is a start that fails loudly
 instead of a tool surface quietly attached to nothing.
 
-**And it is stopped by the take-down, because otherwise nothing ever would.**  The
-first version of this left it running — "a broker is a machine's, not a run's" —
-and what that produced in practice was a live mosquitto whose parent process had
-died: an orphan that `slife down` did not know about, at a port the next start
-would then find "already listening" and adopt without owning.  So a broker is
-started by `ensure` **and recorded** (`BROKER_NAME`, at the broker's own
-`mqtt://` address), and `stop` below reads that record — which is what makes it
-stoppable *and* what keeps it out of the take-down when it is somebody else's: no
-record, no signalling.  The two halves live in this module because the policy
-about whose broker it is (local, concrete address, started by us) is the same
-question in both directions.
+**And it is stopped by the take-down, because otherwise nothing ever would.**  A
+broker left running becomes a live mosquitto whose parent process has died: an
+orphan that `slife down` does not know about, at a port the next start would
+find "already listening" and adopt without owning.  So a broker is started by
+`ensure` **and recorded** (`BROKER_NAME`, at the broker's own `mqtt://`
+address), and `stop` below reads that record — which is what makes it stoppable
+*and* what keeps it out of the take-down when it is somebody else's: no record,
+no signalling.  The two halves live in this module because the policy about
+whose broker it is (local, concrete address, started by us) is the same question
+in both directions.
 
 **A hard failure is the launcher's, and it is the right one.**  `slife` starts
 every plugin together and refuses to start at all if one of them will not come

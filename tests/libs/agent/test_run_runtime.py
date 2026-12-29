@@ -225,7 +225,7 @@ async def test_each_endpoint_gets_its_own_context_and_hub_connection(
 async def test_close_lets_its_peers_reopen_and_leaves_injected_ones_alone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A closed client must also be forgotten, or the next session is handed
+    """A closed client must also be forgotten, or the next run is handed
     one already shut; an injected client belongs to whoever handed it in."""
     import slife.libs.agent.runtime as runtime_module
 

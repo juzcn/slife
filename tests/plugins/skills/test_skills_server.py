@@ -2,10 +2,9 @@
 
 The server is a plugin like any other, so what is worth testing is not that MCP
 works — `tests/plugins/mcp_tools/test_mcp_tools.py` does that for the shape —
-but the two decisions it owns and the hub used to: that `skill_use` is
-*derived* from a signature rather
-than hand-written, and that `list_sources` answers with the folder's whole
-list, which is what makes a deleted skill stop being a hit.
+but the two decisions it owns: that `skill_use` is *derived* from a signature
+rather than hand-written, and that `list_sources` answers with the folder's
+whole list, which is what makes a deleted skill stop being a hit.
 
 The tools that *change* that folder are
 `tests/plugins/skills/test_skills_tools.py`, because they are about the only
@@ -115,9 +114,8 @@ async def test_the_reader_is_the_one_marked_tool_and_the_declaration_is_not(
 async def test_the_schema_is_read_off_the_signature(isolated_runtime: Path) -> None:
     """What the model sees is derived, which is why it cannot drift.
 
-    `skill_use` used to be a hand-written parameters dict beside a
-    hand-written description, because the hub had no function to decorate.  Now
-    it has one, and the argument it takes is the schema.
+    `skill_use`'s parameters dict and description are derived from the function
+    the hub decorates, so the argument it takes is the schema.
     """
     skill(isolated_runtime, "one")
     async with Client(build_server(default_config())) as client:
@@ -241,9 +239,9 @@ async def test_an_unknown_name_is_a_failure_the_model_can_see(
     `slife.clients.gateway` splits a peer's refusal from a transport fault on exactly
     that flag, and `slife.plugins.toolhub.server` reads a raised `ToolError` as a value with
     `ok` false — the tool panel renders `ok` false as a failed call, which is
-    what a refusal is.  `skill_set` and `skill_remove` now answer the same way:
-    they used to return a `[refused]` sentence, which arrived with `ok` true and
-    reached the transcript as a success.
+    what a refusal is.  `skill_set` and `skill_remove` answer the same way: a
+    `[refused]` sentence would arrive with `ok` true and reach the transcript as
+    a success.
     """
     skill(isolated_runtime, "one")
     async with Client(build_server(default_config())) as client:
@@ -261,10 +259,11 @@ async def test_the_two_names_read_one_entry_and_agree(
 
     A skill answers to its frontmatter name and to its directory, and `skills:`
     may be keyed by either — so an operator who wrote both, with a different
-    value under each, used to see the skill's requirements reported as met by
-    `skill_list` and unmet by `skill_use`: the two read the entry with different
-    precedence.  Now both go through `skills.entry_for`, the declared name wins
-    (as it does in `find`), and the two answers cannot disagree.
+    value under each, must not see the skill's requirements reported as met by
+    `skill_list` and unmet by `skill_use`: reading the entry with different
+    precedence in the two tools would disagree.  Both go through
+    `skills.entry_for`, the declared name wins (as it does in `find`), and the
+    two answers cannot disagree.
     """
     monkeypatch.delenv("SOME_KEY", raising=False)
     folder = isolated_runtime / "skills" / "the-folder"
@@ -367,7 +366,7 @@ def test_an_unreadable_manifest_is_a_row_that_says_so(
     real_read_text = Path.read_text
 
     def refuse(self: Path, *args: object, **kwargs: object) -> str:
-        # Only this file: `data_dir` now walks ancestor manifests, and a
+        # Only this file: `data_dir` walks ancestor manifests, and a
         # blanket refusal would make the checkout marker unreadable too.
         if self == manifest:
             raise OSError("cannot read")

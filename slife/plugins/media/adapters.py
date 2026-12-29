@@ -99,10 +99,10 @@ def _size_for(size: str, separator: str) -> str:
 
     The tool documents `WIDTH*HEIGHT`; OpenAI validates `WIDTHxHEIGHT` and
     DashScope documents `WIDTH*HEIGHT`.  Forwarded verbatim, the documented
-    spelling was a vendor 400 after the local validation the size check exists
-    to avoid — and a caller writing the other spelling got the mirror image.
-    The adapter is the party that knows its vendor, so this is where the one
-    input becomes the one the API takes.
+    spelling would be a vendor 400 after the local validation the size check
+    exists to avoid — and a caller writing the other spelling would get the
+    mirror image.  The adapter is the party that knows its vendor, so this is
+    where the one input becomes the one the API takes.
     """
     found = _SIZE_PARTS.match(size)
     return f"{found.group(1)}{separator}{found.group(2)}" if found else size
@@ -146,15 +146,15 @@ def _decoded(encoded: Any, field: str) -> bytes:
 def _json_object(response: Any, what: str) -> dict[str, Any]:
     """A response body decoded to a JSON object, or a `MediaAdapterError`.
 
-    **Both adapters answered a `200` with `response.json()` and then indexed the
-    result**, which is a family of ways to raise something `slife.plugins.media.server`
-    does not convert: a body that is not JSON (`ValueError`), a body that is JSON
-    but not an object (`AttributeError` on `.get`), and a key that is missing or
-    the wrong shape (`IndexError`, `TypeError`).  `_run` runs only
-    `MediaAdapterError` into the sentence SDD §12.2 promises, so
-    anything else reached the model as a raw traceback instead — and the fix
-    belongs here, once, because both adapters have the same body to read and two
-    copies of this is how they come to differ.
+    **A `200` answered with `response.json()` and then indexed would raise a
+    family of things `slife.plugins.media.server` does not convert**: a body
+    that is not JSON (`ValueError`), a body that is JSON but not an object
+    (`AttributeError` on `.get`), and a key that is missing or the wrong shape
+    (`IndexError`, `TypeError`).  `_run` runs only `MediaAdapterError` into the
+    sentence SDD §12.2 promises, so anything else reaches the model as a raw
+    traceback instead — and the conversion belongs here, once, because both
+    adapters have the same body to read and two copies of this is how they come
+    to differ.
 
     `what` names the API in the message, so a person reading it knows which call
     answered "something that is not JSON".
@@ -179,10 +179,9 @@ class _HttpClientMixin:
     Both adapters would otherwise carry verbatim copies of this — the same
     double-checked lock, the same headers — so it is one class here and the
     adapters inherit it.
-    **The ``__init__`` came with the client**, because both adapters had written
-    it out identically: the settings, the client, the saver, in that order.  A
-    docstring that used to say "call :meth:`_init_http_client` from ``__init__``"
-    was an instruction to copy three lines, which is what the second copy was.
+    **The ``__init__`` lives with the client**, so both adapters get the same
+    settings, client and saver in that order, with no second copy to keep in
+    step.
 
     **One client for the adapter's life**, because a render is several calls to
     one host and a client per call would handshake for each of them.  The lock
@@ -207,12 +206,12 @@ class _HttpClientMixin:
     async def _ensure_client(self) -> httpx2.AsyncClient:
         """The adapter's client, created on first use.
 
-        **A credential that did not resolve is refused here, not sent.**  The
-        `Authorization` header used to be built from `api_key` unchecked, and
-        that value is left *verbatim* by `resolve_secret` when neither the
-        environment nor the keyring had the name — so an unset
-        `${DASHSCOPE_API_KEY}` went to the vendor as the literal text
-        `Bearer ${DASHSCOPE_API_KEY}`, and what came back was a 401 naming
+        **A credential that did not resolve is refused here, not sent.**
+        `resolve_secret` leaves such a value *verbatim* when neither the
+        environment nor the keyring had the name, so building the
+        `Authorization` header from `api_key` unchecked would send an unset
+        `${DASHSCOPE_API_KEY}` to the vendor as the literal text
+        `Bearer ${DASHSCOPE_API_KEY}`, and what comes back is a 401 naming
         nobody's mistake.  Every other reader of a credential in this system
         refuses first and says which name is missing; this is the same answer,
         one capability later (`slife.libs.host.config.unresolved_reference`).
@@ -224,13 +223,13 @@ class _HttpClientMixin:
         provider is commonly a server on this machine or this network (an
         OpenAI-compatible images API in front of a local model), where `api_key`
         is simply not part of the config: `MediaProviderSettings.api_key_ref`
-        defaults to `""`.  The header this used to send in that case was
-        `Authorization: Bearer ` — a credential field *present and empty*, which
-        a gateway is entitled to read as a bad credential and answer 401, so a
-        local endpoint that wanted no key was refused by a header nobody asked
-        for.  Sending nothing is what "this endpoint needs no key" looks like on
-        the wire.  An empty key is therefore the one state that is not a mistake;
-        a reference that did not resolve still is, and is refused above.
+        defaults to `""`.  An `Authorization: Bearer ` header in that case would
+        be a credential field *present and empty*, which a gateway is entitled
+        to read as a bad credential and answer 401, so a local endpoint that
+        wanted no key would be refused by a header nobody asked for.  Sending
+        nothing is what "this endpoint needs no key" looks like on the wire.  An
+        empty key is therefore the one state that is not a mistake; a reference
+        that did not resolve still is, and is refused above.
         """
         if self._client is None:
             async with self._client_lock:
@@ -646,7 +645,7 @@ class DashScopeAIGCAdapter(_HttpClientMixin):
         there are two callers and they are not the same kind of file: audio goes
         out as `input_audio` for a transcript, and an image goes out as a
         reference for image-to-image.  One table for both would refuse a `.png`
-        with a sentence about audio formats, which is what it used to say.
+        with a sentence about audio formats.
 
         **The read goes off the event loop**, and here that is the point rather
         than a formality: an audio file handed to `transcribe_audio` is
@@ -709,9 +708,10 @@ class DashScopeAIGCAdapter(_HttpClientMixin):
             params["size"] = _size_for(size, "*")
         elif isinstance(params.get("size"), str):
             # **The vendor's separator is the last word either way.**  A
-            # `params.size` from the model's config went out verbatim while the
-            # call's own argument was normalised — the same field, two
-            # spellings, and the vendor 400 that `_size_for` exists to prevent.
+            # `params.size` from the model's config would otherwise go out
+            # verbatim while the call's own argument is normalised — the same
+            # field, two spellings, and the vendor 400 that `_size_for` exists
+            # to prevent.
             params["size"] = _size_for(params["size"], "*")
         # The range is this vendor's fact, checked here rather than at the tool:
         # the tool serves every adapter, and DashScope's floor is not another
@@ -774,10 +774,10 @@ class DashScopeAIGCAdapter(_HttpClientMixin):
         extra_params: dict[str, Any] | None = None,
     ) -> str:
         # **The call outranks the config, as it does for the other three.**
-        # This was `data.update(extra_params)`, which put the configured
-        # `params:` last: a model entry saying `voice: longxiaochun` overrode a
-        # caller's `voice="zhiyan"`, the audio came back in the other voice, and
-        # the tool reported success — the caller's own argument silently
+        # `data.update(extra_params)` would put the configured `params:` last: a
+        # model entry saying `voice: longxiaochun` would override a caller's
+        # `voice="zhiyan"`, the audio would come back in the other voice, and
+        # the tool would report success — the caller's own argument silently
         # dropped.  `merge_params` is the one place that rule is written.
         given: dict[str, Any] = {"text": text}
         if voice:
@@ -825,7 +825,7 @@ class DashScopeAIGCAdapter(_HttpClientMixin):
         **`format` is the file's own suffix.**  The vendor marks it required and
         says to set it to match the actual audio; the data URI's MIME describes
         the same bytes, but the docs give no rule that the two agree.  A fixed
-        `wav` therefore mislabelled every mp3 and m4a.  `sample_rate` is
+        `wav` would therefore mislabel every mp3 and m4a.  `sample_rate` is
         optional and not guessed here: this adapter reads a file, not a header.
         """
         # `~` and the disk read in one hop, the same way `_reference` does it:
@@ -888,10 +888,10 @@ class OpenAICompatAdapter(_HttpClientMixin):
                 "an image to work from (this adapter draws from text alone)"
             )
         # **The call outranks the config**, the rule `merge_params` keeps for
-        # every adapter.  `body.update(extra_params)` put the configured
-        # `params:` last: a config saying `n: 4` billed four images while only
-        # the first was saved, and a configured `model` or `prompt` replaced
-        # the caller's own.
+        # every adapter.  `body.update(extra_params)` would put the configured
+        # `params:` last: a config saying `n: 4` would bill four images while
+        # only the first was saved, and a configured `model` or `prompt` would
+        # replace the caller's own.
         given: dict[str, Any] = {"model": model, "prompt": prompt, "n": 1}
         if size:
             given["size"] = size

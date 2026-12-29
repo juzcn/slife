@@ -160,9 +160,8 @@ def settings(**overrides: Any) -> A2ASettings:
     return A2ASettings(**base)
 
 
-#: The marker's `type` vocabulary.  It lived in the server beside a reader no
-#: shipped code called; the writer still writes these words, so the tests keep
-#: the list and the reader.
+#: The marker's `type` vocabulary, as the writer writes it; the tests keep this
+#: list and a reader for it.
 A2A_TYPES = (
     "task_request",
     "task_input",
@@ -213,13 +212,13 @@ def quick_retry(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_the_marker_carries_from_and_not_agent_name() -> None:
     """`from`, not `agent_name`: the latter is the receiver's *own* identity,
     so a marker carrying it had receivers misreading the sender as themselves.
-    The *keys* are unchanged for the reason `[Wechat:{…}]`'s are: a habit is a
-    thing that does not have to be relearned.
+    The *keys* match `[Wechat:{…}]`'s for the same reason: a habit does not
+    have to be relearned.
 
     **The spelling does not.**  Capitals are this build's convention for the
     other kind of bracket — the one that says "this is what the process knows,
-    not what was said" (`[TURN:{…}]`).  This marker is content, so it is
-    word-shaped like every other one a row carries, and the case now says the
+    not what was said" (`[RUN-FAILED:{…}]`).  This marker is content, so it is
+    word-shaped like every other one a row carries, and the case says the
     same thing the marker's life does.
 
     **And it says `Peer`, not `Agent`.**  The name is read on the line that says
@@ -311,7 +310,7 @@ def test_a_presence_line_is_only_for_real_transitions() -> None:
     online = AgentCard(agent_name=AgentName(PEER), status="online")
     assert format_presence_line(online, "online") == "⚡ jill online"
     assert format_presence_line(online, "offline") == "✗ jill offline"
-    # A heartbeat from an already-known peer is not worth anybody's turn.
+    # A heartbeat from an already-known peer is not worth anybody's run.
     assert format_presence_line(online, "status_change") is None
 
 
@@ -368,8 +367,8 @@ async def test_a_member_is_not_woken_by_another_organizations_post_change(
 
 @pytest.mark.asyncio
 async def test_an_org_agent_is_woken_by_a_peer_post_change(window) -> None:
-    """**A turn, not a note.**  The prompt's staffing sentence is re-rendered
-    at a turn boundary, so a member is handed a message — the next turn is
+    """**A run, not a note.**  The prompt's staffing sentence is re-rendered
+    at a run boundary, so a member is handed a message — the next run is
     where it reads the new roster."""
     from slife.libs.host.runtime import AgentClaim, write_claim
 
@@ -426,11 +425,10 @@ def test_a_corrupt_payload_is_named_where_an_empty_one_is_not(
 ) -> None:
     """**An empty body is normal; a body that is not JSON is somebody's bug.**
 
-    Both used to answer `None` in silence, so a peer sending a body this build
-    cannot read — a different profile, a different version — was dropped with
-    nothing anywhere saying which topic it came off.  The empty case stays
-    quiet, because a deleted card is exactly that and it is ordinary; the
-    corrupt one is a warning naming the topic.
+    The empty case stays quiet, because a deleted card is exactly that and it
+    is ordinary; a body this build cannot read — a different profile, a
+    different version — is a warning naming the topic it came off, not a
+    silent `None`.
     """
     topic = "a2a/v1/event/org/unit/broadcast"
     with caplog.at_level(logging.WARNING, logger="slife.plugins.a2a.mesh"):
@@ -505,7 +503,7 @@ def test_a_peer_clocking_off_keeps_the_organization_on_the_event() -> None:
     """**The leave is the organization's news too.**
 
     A leave drops `slife/post` and `slife/profile` together — they are one
-    binding — so the card no longer says which organization lost a holder.
+    binding — so the card does not say which organization lost a holder.
     The event carries the profile the agent *was* in; without it the member
     filter in `on_agent_change` reads the leave as another organization's
     business and drops it.
@@ -650,10 +648,10 @@ async def test_a_reply_for_a_pruned_task_is_delivered_rather_than_dropped() -> N
 
     The task store is process-local and drops the oldest *pending* record once
     it is past its cap, so a peer slow enough to answer finishes a task this
-    process no longer holds.  The routing table still had the send, and with it
-    the agent the completion belongs to — the reply was dropped there in
-    silence, which loses a peer's result and leaves the conversation that asked
-    waiting for an answer that had already arrived.
+    process no longer holds.  The routing table still has the send, and with it
+    the agent the completion belongs to — the reply must be delivered there,
+    not dropped in silence, which would lose a peer's result and leave the
+    conversation that asked waiting for an answer that had already arrived.
     """
     mesh = A2AMesh(default_config().peer_agent, AGENT)
     corr = "corr-pruned"
@@ -692,9 +690,9 @@ async def test_a_terminal_reply_outliving_both_caches_is_still_delivered() -> No
 
     The correlation table is sized for every round of every tracked send, so a
     terminal can arrive after both the 500-send cache and the 500-record store
-    have pruned its task.  The branch used to log and drop it; the agent and
-    kind now ride the route, so the conversation still gets the line and knows
-    whose answer it is.
+    have pruned its task.  The agent and kind ride the route, so the
+    conversation still gets the line and knows whose answer it is instead of
+    logging and dropping it.
     """
     mesh = A2AMesh(default_config().peer_agent, AGENT)
     corr = "corr-outlived"
@@ -798,9 +796,9 @@ def test_a_fifo_cache_forgets_the_oldest_past_its_cap() -> None:
 def test_the_correlation_cap_holds_a_route_for_every_ladder_rung() -> None:
     """One send publishes under the primary correlation and each retry's own.
 
-    Sizing the table at two routes per send evicted the oldest primary entries
-    before the peers could answer on them, and the result was dropped as an
-    unknown correlation while the send still looked open.
+    Sizing the table at two routes per send would evict the oldest primary
+    entries before the peers can answer on them, and the result would be dropped
+    as an unknown correlation while the send still looked open.
     """
     assert _MAX_CORR_ENTRIES >= _MAX_ATTEMPTS * _MAX_TRACKED_SENDS
 
@@ -828,10 +826,9 @@ async def test_an_attempt_that_never_left_keeps_no_route() -> None:
 async def test_the_artifact_and_routing_caches_are_capped_by_the_cache_itself(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Both attributes grew a hand-rolled `pop(next(iter(...)))` a few lines from
-    the `FIFOCache` that already does exactly that — and that `_sends` and
-    `_withdrawn` beside them use.  The class is where the cap is stated now, so
-    the assertion is on the class: a plain dict here is the drift coming back.
+    """Both attributes use the `FIFOCache` that states the cap in one place, as
+    `_sends` and `_withdrawn` beside them do.  The assertion is on the class: a
+    plain dict here would drift from the shared cap.
     """
     mesh = A2AMesh(default_config().peer_agent, AGENT)
     assert isinstance(mesh._pending, FIFOCache)
@@ -905,9 +902,9 @@ def test_open_tasks_lists_both_directions_and_skips_a_message(tmp_path: Path) ->
 
 def test_a_paused_send_is_listed_however_long_ago_it_paused(tmp_path: Path) -> None:
     """**A task waiting for a person stays open until it is answered.**  The
-    listing hid an interrupted send after `pacing.a2a_task_ttl`, while
-    `continue_task` still accepted it and the peer still held the question — so
-    the one read for "what is waiting on me" stopped naming it."""
+    listing must not hide an interrupted send after `pacing.a2a_task_ttl` while
+    `continue_task` still accepts it and the peer still holds the question — so
+    the one read for "what is waiting on me" keeps naming it."""
     import time
 
     import slife.helpers.timeouts as _T
@@ -958,13 +955,10 @@ def test_the_task_store_forgets_terminal_records_first() -> None:
     it before it spends a pending one — which is the record a late result still
     has to be routed to.
 
-    The test that claimed to check this never did.  It filled the store with
-    *pending* records and marked its own record completed after the last prune,
-    so the sort's terminal-first clause was never consulted — every record the
-    prune could see was pending — and its final assertion was unfailable besides
-    (the record it looked for was the newest, and a prune takes the oldest).
     The finished record is seeded before the prune that has to choose, and it is
     the *newest* record in the store: only the terminal-first clause can pick it.
+    A store of pending records could not exercise that clause, because every
+    record the prune sees would be pending.
     """
     store = TaskStore()
     for index in range(TaskStore.MAX_RECORDS - 1):
@@ -989,11 +983,10 @@ def test_the_task_store_forgets_terminal_records_first() -> None:
 def test_the_task_store_evicts_a_paused_task_after_live_work() -> None:
     """**The cap's order is one policy for both A2A tables.**
 
-    The inbound table already put an interrupted task after a live round,
-    because its peer is waiting on an answer somebody has to give.  The outbound
-    store's own copy of the order put every non-terminal record in one class, so
-    the oldest paused task went before a newer send still waiting for its first
-    reply.  Both now read `capacity.prune_to_cap`.
+    An interrupted task goes after a live round, because its peer is waiting on
+    an answer somebody has to give; a live send still waiting for its first
+    reply goes before the oldest paused task.  Both tables read the same order
+    from `capacity.prune_to_cap`.
     """
     store = TaskStore()
     for index in range(TaskStore.MAX_RECORDS - 1):
@@ -1064,9 +1057,9 @@ def test_two_servers_starting_together_spawn_one_broker() -> None:
     """**The two a2a servers start in one wave, and the broker must be one too.**
 
     `peer_agent:` and `subagent:` are separate processes.  Without the start
-    lock both probed an absent broker and both spawned a mosquitto; the one
-    that lost the bind exited 1 — "Address already in use" — and its server
-    failed the whole start.  The fake keeps the winner inside `start` long
+    lock both would probe an absent broker and both spawn a mosquitto; the one
+    that loses the bind exits 1 — "Address already in use" — and its server
+    fails the whole start.  The fake keeps the winner inside `start` long
     enough for the loser to have probed if the lock were absent.
     """
     started: list[str] = []
@@ -1211,8 +1204,8 @@ def test_the_broker_a_start_brought_up_is_stopped_by_the_record_it_wrote() -> No
 
     The record is the *permission*: it is written when — and only when — this
     machine's slife starts a broker, so a take-down can tell the one it owns
-    from a system service at the same address, and from a pid that now belongs to
-    somebody else.
+    from a system service at the same address, and from a pid that has since
+    been reused by somebody else.
     """
     killed: list[int] = []
     answers = iter([False, True])
@@ -1249,13 +1242,14 @@ def test_the_broker_a_start_brought_up_is_stopped_by_the_record_it_wrote() -> No
 def test_a_broker_that_did_not_exit_keeps_the_record_that_finds_it() -> None:
     """**A record cleared too early is a live broker nothing can find again.**
 
-    `stop` cleared the record and *then* read `kill`'s answer, so the one case
-    that most needs the record — a mosquitto that would not exit — was the case
-    that lost it.  The next `slife down` reads no record, probes the port and
-    answers "not started by slife; left alone": a sentence about somebody
-    else's daemon, about a process this one started and could not stop.  The
-    launcher's own stop keeps the record for exactly this reason, and the answer
-    says so, because the operator reading it is the one who has to go and look.
+    `stop` must read `kill`'s answer before clearing the record: the one case
+    that most needs the record — a mosquitto that would not exit — is the case
+    that would lose it.  The next `slife down` would read no record, probe the
+    port and answer "not started by slife; left alone": a sentence about
+    somebody else's daemon, about a process this one started and could not stop.
+    The launcher's own stop keeps the record for exactly this reason, and the
+    answer says so, because the operator reading it is the one who has to go and
+    look.
     """
     answers = iter([False, True])
 
@@ -1326,9 +1320,9 @@ class Window:
     """A recorder standing in for `slife-tui`, and what it was handed.
 
     Two tools, because the window has two kinds of arrival (`slife.plugins.tui.server`):
-    a `submit` becomes a turn, and a `note` is drawn as a line and goes no
+    a `submit` becomes a run, and a `note` is drawn as a line and goes no
     further.  They are recorded apart so a test can say which one a thing was —
-    which is the whole of what presence's delivery is now decided by.
+    which is the whole of what presence's delivery is decided by.
     """
 
     client: Client | None = None
@@ -1509,19 +1503,20 @@ async def test_no_wire_peer_can_forge_a_line_in_the_channel_a_message_arrives_on
     `safe_name`'s own docstring gives the reason — these fields come off the
     wire with nothing having validated them, and a control character in one lets
     a peer "break out of a single display line in a handed-over message, the
-    TUI, or logs" — and only one of the four callbacks applied it.  The other
-    three pass their peer into `session.post` untouched, and that string is the
-    second half of `channel_for`: what the window renders verbatim as the bubble
-    prefix (`slife.tui.widgets.channel_prefix`), what the turn row stores, and
-    what the writer's log lines name.  So a peer calling itself `jill` plus a
-    newline and `✗ offline` forged an arrival line and a departure line in every
-    window showing the agent's conversation.  The marker itself is safe —
-    `json.dumps` escapes the control characters — which is why this asserts on
-    the channel, the stored peer and the log rather than on the text.
+    TUI, or logs" — and applying it in only one of the four callbacks leaves the
+    other three passing their peer into `session.post` untouched.  That string
+    is the second half of `channel_for`: what the window renders verbatim as the
+    bubble prefix (`slife.tui.widgets.channel_prefix`), what the message row
+    stores, and what the writer's log lines name.  So a peer calling itself
+    `jill` plus a newline and `✗ offline` would forge an arrival line and a
+    departure line in every window showing the agent's conversation.  The marker
+    itself is safe — `json.dumps` escapes the control characters — which is why
+    this asserts on the channel, the stored peer and the log rather than on the
+    text.
 
     Three callbacks in one test because they are one rule: the fourth
-    (`on_agent_change`) already scrubs, and a rule applied by three of four
-    callers is the bug.
+    (`on_agent_change`) scrubs, and a rule applied by three of four callers is
+    the bug.
     """
     session = wired(window=window)
     session.mesh.on_inbound_task(FORGED_PEER, "hello", TASK)
@@ -1583,12 +1578,12 @@ async def test_the_line_a_presence_note_logs_is_scrubbed_too(
 ) -> None:
     """The fourth callback, and the one whose `what` is a sentence rather than a name.
 
-    `on_agent_change` scrubbed the peer it *stores* and left the raw
+    `on_agent_change` must scrub the peer it *stores* too, not leave the raw
     `card.agent_name` in the delivery's own description — which reaches a log
     line on the one path a presence note has when nobody is looking
-    (`a2a_note_no_window … line=<what>`).  A name carrying a newline forged that
-    line, which is the third reader `safe_name`'s docstring names and the same
-    defect the three arrival callbacks were fixed for.
+    (`a2a_note_no_window … line=<what>`).  A name carrying a newline forges that
+    line, the third reader `safe_name`'s docstring names and the same rule the
+    three arrival callbacks follow.
 
     The window is not the exposure here: `format_presence_line` renders the
     scrubbed name, so what is asserted is the log alone.
@@ -1662,7 +1657,7 @@ async def test_a_send_the_requester_ladder_gave_up_on_tells_the_conversation(
     The tool promises that a result will arrive in this conversation, so a send
     that dies on the retry ladder with one `warning` leaves the model waiting
     for an arrival nothing will bring — and the task row `pending` for ever.
-    The ladder's last word now takes the completion callback a terminal reply
+    The ladder's last word takes the completion callback a terminal reply
     takes, wearing the failure's own words and marked `failed` so the envelope
     does not call it an answer.  The record is left `pending` on purpose: no
     reply arrived, so the peer's real ending is unknown, and a late terminal
@@ -1695,10 +1690,9 @@ async def test_a_first_publish_that_fails_does_not_start_the_ladder(
 ) -> None:
     """A send the caller was told failed must not be retried behind their back.
 
-    `send_message` created the ladder before awaiting the first publish, so a
-    dropped link raised "not connected" while the ladder published the same
-    task a moment later — the peer executed work the model had been told was
-    never sent.
+    `send_message` must not raise "not connected" for a dropped link while the
+    ladder publishes the same task a moment later — the peer would execute work
+    the model had been told was never sent.
     """
     mesh = A2AMesh(default_config().peer_agent, AGENT)
     published: list[tuple] = []
@@ -1832,9 +1826,9 @@ async def test_a_name_probe_that_failed_is_not_a_free_name(
 
     `_probe_own_name` answers the one verdict nothing else on the wire can:
     whether another agent already holds this name.  Answering `None` when its
-    own connection failed read as "the name is free", and a name held in
+    own connection failed would read as "the name is free", and a name held in
     duplicate is exactly the case the check exists for — every task sent to it
-    would be executed twice.  The failure is the connect's now, named for the
+    would be executed twice.  The failure is the connect's, named for the
     broker the probe could not ask.
     """
 
@@ -1887,11 +1881,11 @@ async def test_a_failed_retry_publish_is_a_warning_naming_the_task_and_attempt(
 ) -> None:
     """**An attempt that failed is not an attempt that has not run.**
 
-    Each failed rung of the retry ladder was a `debug` line with a `continue`,
-    so the attempt's failure was invisible until the whole budget ran out — and
-    the two failures tell an operator different things: one peer that never
-    hears, against a broker this process cannot publish to at all.  The warning
-    names the task and which rung it was on.
+    A failed rung of the retry ladder must not be only a `debug` line with a
+    `continue`: the attempt's failure must be visible before the whole budget
+    runs out, and the two failures tell an operator different things — one peer
+    that never hears, against a broker this process cannot publish to at all.
+    The warning names the task and which rung it was on.
     """
     mesh = A2AMesh(default_config().peer_agent, AGENT)
     send = _OutboundSend("task-a-retry-that-failed", PEER, "session", "{}")
@@ -1970,16 +1964,16 @@ async def test_a_reconnect_does_not_destroy_a_send_still_on_the_ladder(
 ) -> None:
     """**A broker blip must not eat a message the conversation was promised.**
 
-    A connect attempt on a mesh whose link had just dropped began with
-    `disconnect()`, which cancelled every `_deliver` task and cleared the
-    correlation routes — so a send that was between two rungs of its ladder
-    (with both `peer_agent_send_message`'s promise that the result will arrive
-    in this conversation and the retry profile still standing) died there: no terminal
-    reply could route afterwards (`a2a_reply_unknown_corr`, its correlation
-    gone), no `UNREACHABLE` notice came out of the ladder, and the task row
-    stayed `pending` for ever.  The teardown a *reconnect* makes is a revival —
-    the mesh is being rebuilt, not abandoned — so the ladder rides over it and
-    the message goes out when the link is back.
+    A connect attempt on a mesh whose link has just dropped must not begin with
+    `disconnect()`: that cancels every `_deliver` task and clears the
+    correlation routes — so a send between two rungs of its ladder (with both
+    `peer_agent_send_message`'s promise that the result will arrive in this
+    conversation and the retry profile still standing) would die there: no
+    terminal reply could route afterwards (`a2a_reply_unknown_corr`, its
+    correlation gone), no `UNREACHABLE` notice would come out of the ladder,
+    and the task row would stay `pending` for ever.  The teardown a *reconnect*
+    makes is a revival — the mesh is being rebuilt, not abandoned — so the
+    ladder rides over it and the message goes out when the link is back.
 
     The connect is driven to its teardown and no further: the name probe is what
     runs next, and a name held elsewhere is a `RuntimeError` with no broker to
@@ -2013,7 +2007,7 @@ async def test_a_reconnect_does_not_destroy_a_send_still_on_the_ladder(
 async def test_a_teardown_that_ends_a_send_tells_the_conversation(
     window: Window,
 ) -> None:
-    """**A cancellation was the one exit that reached nobody.**
+    """**A cancellation must not be the exit that reaches nobody.**
 
     `_deliver`'s contract is that the ladder's ending is told to the
     conversation and not only to the log — a task row stays `pending` for ever
@@ -2113,13 +2107,13 @@ class _OneMessageBroker:
 async def test_a_handler_bug_in_the_outbound_loop_is_logged_not_read_as_a_drop(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """**A bug in a reply handler used to look exactly like a dropped line.**
+    """**A bug in a reply handler must not look like a dropped line.**
 
-    `AttributeError` and `ValueError` were caught beside `MqttError` and thrown
-    away as transport noise — which is what a handler reading a key a body no
-    longer carries raises.  So the client reconnected with nobody the wiser, and
-    the clause below, written to log exactly this class of failure, could never
-    see one.
+    `AttributeError` and `ValueError` from a handler reading a key a body does
+    not carry are not transport noise: catching them beside `MqttError` and
+    throwing them away would reconnect the client with nobody the wiser, and the
+    clause below, written to log exactly this class of failure, would never see
+    one.
     """
     mesh = A2AMesh(default_config().peer_agent, AGENT)
 
@@ -2150,11 +2144,11 @@ async def test_a_reply_the_classifier_cannot_read_is_the_tasks_ending() -> None:
 
     `classify_reply` reads `.get` off whatever `result`, `statusUpdate` or
     `error` holds, so a list, a number or a string there raises
-    `AttributeError` — which used to escape to the outbound loop and cost a
-    live connection, the roster and a resubscribe for one malformed reply.
-    The raise is caught beside the call and routed where an unclassifiable
-    reply already goes: the task ends `failed` with the sentence that says
-    this build cannot read it, and the send is forgotten (SDD Appendix C).
+    `AttributeError`; letting it escape to the outbound loop would cost a live
+    connection, the roster and a resubscribe for one malformed reply.  The
+    raise is caught beside the call and routed where an unclassifiable reply
+    already goes: the task ends `failed` with the sentence that says this build
+    cannot read it, and the send is forgotten (SDD Appendix C).
     """
     mesh = A2AMesh(default_config().peer_agent, AGENT)
     done: list[tuple[Any, ...]] = []
@@ -2194,11 +2188,11 @@ async def test_a_malformed_reply_does_not_reconnect_the_outbound_client(
 ) -> None:
     """**One malformed reply is one task's ending, not one reconnect.**
 
-    The classifier's raise used to reach `_run_outbound`'s handler clause,
-    which logs it and then leaves the client — so the loop dialled again,
-    cleared the roster and resubscribed over a reply it could have settled.
-    The reply is settled here instead, and the client the loop opened is the
-    only one it needed.
+    The classifier's raise must not reach `_run_outbound`'s handler clause,
+    which logs it and then leaves the client — the loop would dial again, clear
+    the roster and resubscribe over a reply it could have settled.  The reply is
+    settled here instead, and the client the loop opened is the only one it
+    needed.
     """
     mesh = A2AMesh(default_config().peer_agent, AGENT)
     task_id = "task-malformed-on-the-loop"
@@ -2246,11 +2240,11 @@ async def test_a_member_does_not_receive_its_own_broadcast(
     call, a queue entry, a channel and only then the `sender` comparison that
     throws it away.  No Local is the promise that it never arrives.
 
-    **Two exact topics, not the old wildcard.**  `broadcast` is everyone's and
-    `member:<own>` is this member's alone; the wildcard would have delivered
-    every group's traffic to every member of the namespace.  The readiness
-    card comes from the responder's *other* connection, and replies come from a
-    peer, so neither of those subscriptions is No Local.
+    **Two exact topics, not a wildcard.**  `broadcast` is everyone's and
+    `member:<own>` is this member's alone; a wildcard would deliver every
+    group's traffic to every member of the namespace.  The readiness card comes
+    from the responder's *other* connection, and replies come from a peer, so
+    neither of those subscriptions is No Local.
     """
     mesh = A2AMesh(default_config().peer_agent, AGENT, subagent=subagent)
     broker = _OneMessageBroker(
@@ -2280,7 +2274,7 @@ async def test_a_member_does_not_receive_its_own_broadcast(
 async def test_a_presence_change_is_drawn_and_a_heartbeat_is_not(
     window: Window,
 ) -> None:
-    """A note, and not a message: no turn, no channel, and nothing for the model.
+    """A note, and not a message: no run, no channel, and nothing for the model.
 
     This is where presence stopped being something the conversation is told.  A
     peer coming online asks the model for nothing — the peer that wants to be
@@ -2306,7 +2300,7 @@ async def test_a_presence_line_with_no_window_to_draw_it_goes_nowhere() -> None:
 
     A message that reached no conversation is a hard failure, because a message
     *is* work for the conversation.  A line about a moment is not: running a
-    model turn for one costs a call to tell somebody a fact they cannot act on,
+    model run for one costs a call to tell somebody a fact they cannot act on,
     so it is dropped and the log says so (`a2a_note_no_window`).
     """
     session = wired()
@@ -2329,7 +2323,7 @@ async def test_an_empty_result_pushes_nothing(window: Window) -> None:
 @pytest.mark.asyncio
 async def test_a_message_is_handed_to_the_window(window: Window) -> None:
     """SDD §5.4's policy, and there is one road in it: the window is where a message
-    becomes a turn somebody sees, and a conversation with no window is not a
+    becomes a run somebody sees, and a conversation with no window is not a
     conversation with fewer readers — it is one nobody is running."""
     session = wired(window=window)
     session.mesh.on_inbound_task(PEER, "hello", TASK)
@@ -2342,13 +2336,13 @@ async def test_a_message_is_handed_to_the_window(window: Window) -> None:
 async def test_a_refusing_window_is_a_failure_and_nothing_else_is_tried(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The fallback is gone, so a refusal is the end of that message.
+    """A refusal is the end of that message, not a fallback.
 
-    It used to be handed to the agent server — a turn nobody was watching, run
+    It is not handed to the agent server — a run nobody was watching, started
     because the window was not there — which is the one outcome a channel whose
-    whole point is the terminal must not have.  What a caller gets now is a
-    failure it cannot mistake for success, logged where the peer it belongs to is
-    named, and **settled as rejected**: the peer already has the `submitted`
+    whole point is the terminal must not have.  A caller gets a failure it
+    cannot mistake for success, logged where the peer it belongs to is named,
+    and **settled as rejected**: the peer already has the `submitted`
     acknowledgment, so its retry ladder has stopped and nothing but this terminal
     would tell it the message never landed.
     """
@@ -2398,9 +2392,9 @@ async def test_a_bare_message_is_completed_only_when_the_window_takes_it(
 ) -> None:
     """**`completed` means the conversation has it**, not that the process did.
 
-    A bare message has no answer to wait for, so its round used to end at the
-    enqueue — before any window was asked.  It now ends where its delivery does,
-    and the writer is the one that says so.
+    A bare message has no answer to wait for, so its round ends where its
+    delivery does — after the window is asked — and the writer is the one that
+    says so.
     """
     settled: list[tuple[str, str, str]] = []
 
@@ -2471,8 +2465,8 @@ async def test_one_bad_message_does_not_end_the_writer(
     window: Window,
 ) -> None:
     """The writer is one task per agent and nothing watches it until shutdown,
-    so a raise escaping the loop used to kill it *silently*: the mesh still
-    looked connected, and every later arrival queued behind a writer that no
+    so a raise escaping the loop would kill it *silently*: the mesh would still
+    look connected, and every later arrival would queue behind a writer that no
     longer existed.  One undeliverable message is dropped, logged, and the loop
     goes on to the next."""
     caplog.set_level(logging.ERROR, logger="slife.plugins.a2a.server")
@@ -2630,10 +2624,10 @@ async def test_a_message_whose_hand_over_did_not_come_back_is_still_rejected(
 # ── the orphan notice, which is nobody's but this plugin's ──────────────────
 #
 #  The one message here that no peer will ever re-send, and the one the plugin
-#  says unprompted.  What it must not do is wait for the peers a *turn* needs at
+#  says unprompted.  What it must not do is wait for the peers a *run* needs at
 #  the moment it is found: the hub waits for every plugin, so it is up after
 #  this one, and a hand-over awaited from the lifespan would be either lost or
-#  running a 600-second turn inside a 90-second readiness deadline.
+#  running a 600-second run inside a 90-second readiness deadline.
 
 
 async def writer_until(
@@ -2648,12 +2642,12 @@ async def writer_until(
     `drain_until_idle` is the wrong tool for a retry: a notice that came back
     "nothing was written" leaves the queue while it waits, so an empty queue is
     not the end of the story — which is the whole point of the retry.  It is
-    also the wrong tool for a turn whose side effect is what the test waits
-    for: the queue is empty as soon as the item is dequeued, and the turn runs
+    also the wrong tool for a run whose side effect is what the test waits
+    for: the queue is empty as soon as the item is dequeued, and the run happens
     after that.  Waiting on the effect is what makes the assertion about the
-    turn rather than about how loaded the machine was.
+    run rather than about how loaded the machine was.
 
-    `agent` is the peer a member's turn needs; `window` is the peer an agent's
+    `agent` is the peer a member's run needs; `window` is the peer an agent's
     delivery needs.  A test that needs neither passes neither.
     """
     task = asyncio.create_task(
@@ -2748,7 +2742,7 @@ async def test_the_mesh_tools_are_the_models_and_nothing_else_is() -> None:
         "and a removal's is the agent server's"
     )
     # **Schema over prompt**: the prompt says what the conversation is; the one
-    # thing no conversation can state about itself is that ending a turn sends
+    # thing no conversation can state about itself is that ending a run sends
     # nothing, so the tool that *is* the reply says so.
     assert "A reply is this call" in by_name[PEER_SEND_MESSAGE].description
     # The remote roster is not authoritative, so its schema says the id is
@@ -2771,7 +2765,7 @@ async def test_the_local_instance_serves_the_local_network() -> None:
     on the A2A mesh" teaches a model the opposite of what its name says.
 
     **And the subagent network's words are a *member's*, not only its maker's.**
-    A subagent reads this description in the very turn a message is run for it —
+    A subagent reads this description in the very run a message triggers for it —
     its answer to a task is a call to this tool — so "one of your subagents"
     would be false for half its readers: a subagent has none, and what it
     addresses is its maker and its siblings.  What is said is *member*, and the
@@ -2936,7 +2930,7 @@ async def test_a_task_response_settles_the_task_in_the_same_call(
     `peer_agent_task_response`; the tool resolves that round's bridge
     (`A2AMesh.task_response`) before it returns, so the peer's status leaves in
     the same call.  The harness only ever delivered the inbound message — it
-    has no part in settling a task (`_drain` no longer speaks for a turn).
+    has no part in settling a task (`_drain` does not speak for a run).
     """
     settled: list[tuple[str, str, str]] = []
 
@@ -3088,7 +3082,7 @@ async def test_a_post_already_taken_cannot_be_taken_again(monkeypatch) -> None:
         self._connected = True
 
     monkeypatch.setattr(A2AMesh, "list_agents", list_agents)
-    # A take is a domain act now: the tool connects (or confirms) the member
+    # A take is a domain act: the tool connects (or confirms) the member
     # so the roster it checks is a live one.  This test's transport is the
     # monkeypatched roster, so connect is the no-dial version too.
     monkeypatch.setattr(A2AMesh, "connect", connect)
@@ -3616,11 +3610,11 @@ async def test_an_edited_mesh_address_reaches_a_member_that_already_exists(
     """**The address is read per call, and an existing member moves with it.**
 
     `mesh_for` runs when a session is first built, so an edited `peer_agent:`
-    used to reach only members built afterwards; an existing one kept its old
-    broker and namespace until a restart, and two members of one network could
-    not hear each other.  The member is rebuilt on the address the config names
-    at its next call, and the abandoned mesh is torn down rather than left
-    answering on a network this process has left.
+    must reach an existing member too; otherwise it keeps its old broker and
+    namespace until a restart, and two members of one network cannot hear each
+    other.  The member is rebuilt on the address the config names at its next
+    call, and the abandoned mesh is torn down rather than left answering on a
+    network this process has left.
     """
     joined: list[tuple[str, str]] = []
     left: list[str] = []
@@ -3744,7 +3738,7 @@ def test_a_window_leaving_is_not_the_last_word_when_a_tool_is_still_waiting() ->
     while an answer was still on its way.
 
     `USED` is not released by the call that took it — a task's result may come
-    many turns later, and nothing inside this process knows when the last one
+    many runs later, and nothing inside this process knows when the last one
     has arrived — so it is the caller's to add and the window's departure to
     end (`Session.leave_later`), never `release`'s here.
     """
@@ -3770,10 +3764,10 @@ async def test_two_windows_showing_one_agent_are_two_holds(
     """**Two holders of one reason are two reasons to stay** (`Session.hold`).
 
     This is the case the set could not express, and the one the reason table had
-    to become a count for: the *second* `join` for an agent used to be a no-op,
-    so whichever of the two calls finished first was answered "that was the last
-    reason" — and the mesh went down underneath a window that was still showing
-    the agent.  Nothing brings it back: the survivor is parked in `_hold_open`,
+    to become a count for: the *second* `join` for an agent must not be a no-op,
+    or whichever of the two calls finished first would be answered "that was the
+    last reason" — and the mesh would go down underneath a window that was still
+    showing the agent.  Nothing brings it back: the survivor is parked in `_hold_open`,
     which only pings, and `join` never re-checks the connection.  The agent then
     reads `✗ offline` on the broker for the life of that window and every task a
     peer sends to it is lost.
@@ -3896,9 +3890,9 @@ async def test_a_withdrawal_that_could_not_be_published_is_not_recorded(
 ) -> None:
     """The row is the caller's evidence, so it may only follow a real publish.
 
-    Writing `cancelled` first meant a dropped mesh raised to the caller while the
-    row said the task was withdrawn; every retry then took the early return and
-    never published at all.
+    Writing `cancelled` first would mean a dropped mesh raises to the caller
+    while the row says the task was withdrawn; every retry then takes the early
+    return and never publishes at all.
     """
     mesh = A2AMesh(default_config().peer_agent, AGENT)
     published: list[tuple] = []
@@ -3927,12 +3921,13 @@ async def test_a_cancel_stops_the_requester_retry_ladder(
 ) -> None:
     """**A rung asleep between attempts is still a rung.**
 
-    `cancel_task` recorded the row and published the withdrawal, but the
-    requester ladder kept its own schedule: the next rung published the same
-    request after the cancellation and started work on a peer that had just
-    come back — while the row said `cancelled`, so the peer's ending was
-    discarded.  The ladder is stopped before the withdrawal is published, and
-    the wait for its loops is what makes "nothing publishes after this" true.
+    `cancel_task` records the row and publishes the withdrawal, and the
+    requester ladder must stop before that: otherwise its next rung would
+    publish the same request after the cancellation and start work on a peer
+    that had just come back — while the row said `cancelled`, so the peer's
+    ending was discarded.  The ladder is stopped before the withdrawal is
+    published, and the wait for its loops is what makes "nothing publishes after
+    this" true.
     """
     mesh = A2AMesh(default_config().peer_agent, AGENT)
     published: list[tuple[str, str]] = []
@@ -3961,14 +3956,14 @@ async def test_a_cancel_stops_the_requester_retry_ladder(
 async def test_a_withdrawal_is_recorded_so_a_late_answer_cannot_undo_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """**Cancelling published the withdrawal and told nobody's record.**
+    """**Cancelling must record the withdrawal.**
 
-    `cancel_task` answered "cancelled" without recording it, so the row stayed
-    `pending` — which made `TaskStore.record_result`'s guard ("a result arriving
-    after the caller was told about a cancel must not flip the record back")
-    unreachable from the tool path, and a peer that finished anyway pushed "Peer
-    X completed async task" over the cancellation the model had already been
-    given.
+    A `cancel_task` that answers "cancelled" without recording it leaves the row
+    `pending` — which makes `TaskStore.record_result`'s guard ("a result
+    arriving after the caller was told about a cancel must not flip the record
+    back") unreachable from the tool path, and a peer that finishes anyway
+    pushes "Peer X completed async task" over the cancellation the model was
+    already given.
     """
     mesh = A2AMesh(default_config().peer_agent, AGENT)
 
@@ -3994,13 +3989,13 @@ async def test_a_cancel_reads_the_owner_off_the_row_when_the_send_is_gone(
 ) -> None:
     """**The row outlives the send, and still names the peer.**
 
-    The ownership guard fired only while the send was in `_sends` — but the
-    store is process-wide: a non-reviving teardown clears the sends, the FIFO
-    cap evicts the oldest, and another agent's mesh never held the send at
-    all.  With the send gone, a cancel naming the wrong peer published the
-    withdrawal to that peer and recorded the row cancelled while the real
-    peer kept working.  The record's agent is the owner when the send is
-    gone, and the refusal is the same sentence.
+    The ownership guard must not depend on the send still being in `_sends` —
+    the store is process-wide: a non-reviving teardown clears the sends, the
+    FIFO cap evicts the oldest, and another agent's mesh never held the send at
+    all.  With the send gone, a cancel naming the wrong peer would publish the
+    withdrawal to that peer and record the row cancelled while the real peer
+    kept working.  The record's agent is the owner when the send is gone, and
+    the refusal is the same sentence.
     """
     mesh = A2AMesh(default_config().peer_agent, AGENT)
     published: list[tuple] = []
@@ -4042,9 +4037,9 @@ async def test_a_cancel_reads_the_owner_off_the_row_when_the_send_is_gone(
 
 @dataclass
 class AgentServer:
-    """A recorder standing in for `slife-agent`, and the turns it was handed.
+    """A recorder standing in for `slife-agent`, and the runs it was handed.
 
-    One tool, because a turn is one tool on that server (`send_message`), and
+    One tool, because a run is one tool on that server (`send_message`), and
     what a member's delivery has to be right about is *which conversation* it
     asked for and what it said.  The answer is not relayed anywhere
     (`run_message`), so nothing here needs to be more than an answer.
@@ -4090,7 +4085,7 @@ async def agent_server() -> AsyncIterator[AgentServer]:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("answer", [{"answer": "hi"}, "hi"])
 async def test_a_turn_answer_this_build_cannot_read_is_a_failure(answer: Any) -> None:
-    """**Unreadable evidence is not a silent turn.**
+    """**Unreadable evidence is not a silent run.**
 
     The TUI's own `send_message` reader refuses a payload without `text`; this
     road reads the same answer for its log line, and `""` would report a member
@@ -4178,13 +4173,12 @@ def local_build(**overrides: Any) -> FastMCP:
 async def test_a_task_to_a_subagent_is_a_turn_in_the_subagents_own_conversation(
     tmp_path: Path, agent_server: AgentServer, window: Window
 ) -> None:
-    """**The road, and the bug it fixes.**  `subagent_send_message` promised a
-    result in the conversation for every message and never delivered one: the
-    request was published to the member's request topic and *nobody was
-    subscribed to it*, so the requester ladder ran out and the sender was told
-    the subagent had never been reached.
+    """**The road.**  `subagent_send_message` promises a result in the
+    conversation for every message: publishing only to the member's request
+    topic would leave *nobody subscribed to it*, so the requester ladder would
+    run out and the sender would be told the subagent had never been reached.
 
-    A subagent has no window and never gets one, so the turn is run here, on the
+    A subagent has no window and never gets one, so the run happens here, on the
     agent server, addressed by the conversation id the message named.  The pair is what
     matters: `subagent` is the *member*, and the prompt arrives wearing the
     **agent's** envelope — `[Agent:…]` and `agent:<maker>` — because a subagent
@@ -4209,14 +4203,14 @@ async def test_a_task_to_a_subagent_is_a_turn_in_the_subagents_own_conversation(
 async def test_a_withdrawal_reaches_a_working_member_as_a_message(
     tmp_path: Path,
 ) -> None:
-    """**A turn is not a task, so a withdrawal is told, not executed.**
+    """**A run is not a task, so a withdrawal is told, not executed.**
 
     The responder settles the task as cancelled when it accepts the withdrawal;
     what reaches the work is the same marker a peer's model gets, and the model
-    owes no response.  Nothing here cancels the member's call: one turn can fold
-    in several tasks' messages, a task can outlive the turn that started it, and
+    owes no response.  Nothing here cancels the member's call: one run can fold
+    in several tasks' messages, a task can outlive the run that started it, and
     a call carrying a task's message is not that task's work.  The peer network
-    has always worked this way; the local one now says the same thing.
+    works this way; the local one says the same thing.
     """
     started = asyncio.Event()
     note_seen = asyncio.Event()
@@ -4270,7 +4264,7 @@ async def test_a_subagent_can_tell_its_agent_from_a_sibling(
 
     A subagent's conversation is entered by its maker and by a sibling.
     `[Agent:…]`/`agent:<maker>` and `[Subagent:…]`/`subagent:<sibling>` are what
-    a model and a person reading the same turn use to tell them apart — the
+    a model and a person reading the same run use to tell them apart — the
     question a single `Subagent` word could not answer.  The maker is the mesh's
     unit (`Net.namespace`), so `source == session.agent` is the identity and not
     a naming convention.
@@ -4299,14 +4293,14 @@ async def test_a_prose_answer_to_a_task_does_not_complete_it(
     """**The harness injects the message; it does not answer for the member.**
 
     A task is completed by the member's own `subagent_send_message` or
-    `task_response` call.  A turn that ends in prose has said nothing to the
+    `task_response` call.  A run that ends in prose has said nothing to the
     peer, so the task stays `pending` — the model's failure made visible
     rather than a fallback that speaks for it.
 
-    The fallback this replaced completed the sender's bridge with the turn's
-    final text.  On 2026-10-17 that made silence impossible between two
-    members: every "received / I will not send any more messages" became the
-    peer's next message, and the two ran ~2,200 turns over 3h13m.
+    A fallback that completed the sender's bridge with the run's final text
+    would make silence impossible between two members: every "received / I will
+    not send any more messages" would become the peer's next message, and the
+    two would run ~2,200 runs over 3h13m.
     """
     completed: list[tuple[str, str, str]] = []
 
@@ -4335,11 +4329,11 @@ async def test_a_prose_answer_to_a_task_does_not_complete_it(
 async def test_a_task_less_message_is_not_answered_by_the_harness(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, agent_server: AgentServer
 ) -> None:
-    """A bare message's turn ends where it ends; the harness sends nothing.
+    """A bare message's run ends where it ends; the harness sends nothing.
 
     The model's own `subagent_send_message` is the reply road.  Echoing the
-    turn's text back instead is what let two members acknowledge each other
-    for ever: a turn could not decline to answer, because any final text
+    run's text back instead is what let two members acknowledge each other
+    for ever: a run could not decline to answer, because any final text
     became the next message.
     """
     sent: list[tuple[str, str, dict[str, Any]]] = []
@@ -4365,11 +4359,11 @@ async def test_a_task_less_message_is_not_answered_by_the_harness(
 async def test_a_members_turn_that_failed_is_logged_and_not_carried_on(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A member's turn that failed has *not* happened, and nothing claims it did.
+    """A member's run that failed has *not* happened, and nothing claims it did.
 
-    The message was received — the responder acked it — and the turn did not run:
+    The message was received — the responder acked it — and the run never started:
     a provider that answered 500, a store that refused.  So the peer is owed an
-    answer this process no longer holds a turn for, and the line names the
+    answer this process does not hold a run for, and the line names the
     conversation it was for.
     """
     failed = AgentServer(refuse=True)
@@ -4386,7 +4380,7 @@ async def test_a_members_turn_that_failed_is_logged_and_not_carried_on(
             )
 
         with caplog.at_level(logging.ERROR, logger="slife.plugins.a2a.server"):
-            # The turn's failure is the thing waited for; an empty queue only
+            # The run's failure is the thing waited for; an empty queue only
             # says the item was dequeued, and the fake agent server's round trip
             # can outlast `drain_until_idle`'s one-pass grace under load.
             await writer_until(session, said, agent=failed)
@@ -4491,9 +4485,9 @@ async def test_a_local_send_to_a_name_that_is_not_a_member_is_refused_before_pub
     `membership` is the directory set: a name outside it is not a peer that may
     appear later, it is a typo or a removed member.  Publishing anyway could
     only spend the requester ladder and end in a notice attributed to a member
-    that never existed — the fake-success failure Jack's black-box run found
-    (2026-10-20).  The refusal happens before the mesh is dialled, so it costs
-    no broker traffic and names the members the model can address.
+    that never existed — a fake success.  The refusal happens before the mesh is
+    dialled, so it costs no broker traffic and names the members the model can
+    address.
     """
     places: list[str] = []
     published: list[str] = []
@@ -4646,16 +4640,16 @@ async def test_the_local_roster_takes_its_own_place_and_lists_the_members(
 ) -> None:
     """**The roster is the membership, not the cache — and the caller is on it.**
 
-    `subagent_list` answered with the broker's retained cards, so a
-    subagent that had been made and not yet messaged was simply absent from the
-    list of "your subagents" — the one question the tool is for.  A card is a
-    *presence*, and the absence of one here means "nothing is listening yet",
-    which is a thing a model can act on: a message to it wakes it.  The names
-    come from the same look the send path takes, so the two agree by
-    construction.
+    `subagent_list` answers with the membership, not the broker's retained
+    cards: a subagent that has been made and not yet messaged is absent from the
+    list of "your subagents" if it reads cards — the one question the tool is
+    for.  A card is a *presence*, and the absence of one here means "nothing is
+    listening yet", which is a thing a model can act on: a message to it wakes
+    it.  The names come from the same look the send path takes, so the two agree
+    by construction.
 
     **And the first read connects.**  On a cold start nothing holds a local
-    agent's place, so a read that only built the session reported the caller
+    agent's place, so a read that only built the session would report the caller
     itself `offline` with `not connected to the broker`; that is the cold-start
     lie this test pins.  The caller is online after the read, and an unwoken
     member is still offline — the two facts the roster is made of.
@@ -4693,7 +4687,7 @@ async def test_a_removed_subagents_retained_card_is_not_listed(
     It cannot take itself onto or off the mesh — its maker places it when a
     message is sent — so its directory is the whole of whether it exists.
     `subagent_remove` forgets the session and deletes the directory, but the
-    broker keeps the offline card published on the way out; the roster used to
+    broker keeps the offline card published on the way out; the roster must not
     list that card as a member that had left.  It is not a member any more.
     """
 
@@ -4846,9 +4840,9 @@ async def test_a_members_own_roster_lists_it_once(
 async def test_a_machine_with_no_subagent_network_is_told_its_own_section() -> None:
     """**The refusal names the section that would turn this network on.**
 
-    One module serves both, and the sentence naming the switch was the remote
-    network's: a machine with a `a2a_subagent:` section and no mesh was told
-    there is no `a2a_peer_agent:` section — a key it does not have.
+    One module serves both, and the sentence must name the right switch: a
+    machine with a `a2a_subagent:` section and no mesh must not be told there is
+    no `a2a_peer_agent:` section — a key it does not have.
     """
     server = build_server(net=LOCAL, connecting=False)
     async with Client(server) as client:
@@ -5365,9 +5359,9 @@ def test_an_unreadable_group_entry_quarantines_the_file_not_just_the_entry(
     """**One bad entry is damage to the file, not a group to skip.**
 
     The file is machine-written, so an entry this build cannot read is a file
-    this build did not write.  Skipping it left the other groups in memory and
-    the next successful save rewrote the file without it — damage made
-    permanent by the first event after load (SDD Appendix C).
+    this build did not write.  Skipping it would leave the other groups in
+    memory and the next successful save would rewrite the file without it —
+    damage made permanent by the first event after load (SDD Appendix C).
     """
     path = tmp_path / "groups.yaml"
     path.write_text(
@@ -5977,7 +5971,7 @@ async def test_a_quarantined_groups_file_refuses_every_group_tool(
 async def test_a_peer_group_and_a_local_group_stay_in_their_own_lists(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The shape reported from a live session: each tool listed the other
+    """The shape reported from a live process: each tool listed the other
     network's groups, and a disbanded group stayed listed because the other
     process kept writing its stale copy back.
 
@@ -6207,15 +6201,15 @@ async def test_the_group_set_schema_spells_out_the_roster_contract() -> None:
 async def test_a_subagent_turn_is_submitted_while_the_previous_one_runs(
     tmp_path: Path,
 ) -> None:
-    """**The member road submits a turn; it does not await it.**
+    """**The member road submits a run; it does not await it.**
 
     That is what the agent server's cut-in needs: `send_message` appends to the
-    conversation's inbox before taking the lock, and a running turn's
-    `_check_new_input` takes the head at its next iteration.  The writer used to
-    await `run_message`, so the inbox stayed empty and every group message became
-    its own turn — the difference between a subagent and an agent, whose window
-    submits immediately.  The gate makes the first turn unmissable: both calls
-    must have started before either is released, in queue order.
+    conversation's inbox before taking the lock, and the `_check_new_input` of
+    a run in flight takes the head at its next iteration.  The writer must
+    not await `run_message`: that would leave the inbox empty and make every
+    group message its own run — the difference between a subagent and an agent,
+    whose window submits immediately.  The gate makes the first run unmissable:
+    both calls must have started before either is released, in queue order.
     """
     started: list[str] = []
     release = asyncio.Event()
@@ -6257,10 +6251,10 @@ async def test_a_subagent_turn_is_submitted_while_the_previous_one_runs(
 
 
 def test_the_inbound_cap_evicts_a_paused_task_last() -> None:
-    """**The cap is terminal-first, and interrupted work last.**  The key put a
-    `working` round and an `interrupted` one in the same class, so the older
-    paused task — the one whose peer is waiting on a person — was evicted before
-    a newer live round."""
+    """**The cap is terminal-first, and interrupted work last.**  A `working`
+    round and an `interrupted` one must not share a class: the older paused task
+    — the one whose peer is waiting on a person — must not be evicted before a
+    newer live round."""
     from slife.plugins.a2a.inbound_store import MAX_INBOUND, InboundStore
 
     store = InboundStore()

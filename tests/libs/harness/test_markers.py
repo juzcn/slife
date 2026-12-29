@@ -30,8 +30,8 @@ pytestmark = pytest.mark.unit
 
 def test_wrap_builds_the_shape_the_reader_scans() -> None:
     """**The builder and the reader agree by construction.**  What `wrap` writes,
-    `strip` takes back off — including a payload whose own brackets ended a
-    naive marker early, the damage `_marker_end` was rebuilt for.
+    `strip` takes back off — including a payload whose own brackets would end a
+    naive marker early.
     """
     built = markers.wrap("[Test:", {"name": "parse [draft] config", "n": 1})
     assert built == '[Test:{"name": "parse [draft] config", "n": 1}]'
@@ -74,9 +74,9 @@ def test_a_payload_with_a_bracket_in_it_does_not_end_the_marker_early() -> None:
 
     An agent task's name is model-chosen free text and goes into the payload
     verbatim (`slife.plugins.agent_task.server.marker`), so a task named
-    `parse [draft] config` produced a marker whose own payload bracket ended it:
-    the raw JSON tail was drawn over the message.  Both callers are display
-    paths, so this was a wrong line rather than lost data — which is exactly the
+    `parse [draft] config` would produce a marker whose own payload bracket ends
+    it and draw the raw JSON tail over the message.  Both callers are display
+    paths, so the damage is a wrong line rather than lost data — exactly the
     kind nobody reports.
     """
     from slife.plugins.agent_task import server as agent_task
@@ -95,11 +95,11 @@ def test_a_payload_with_a_bracket_in_it_does_not_end_the_marker_early() -> None:
 def test_a_torn_marker_does_not_eat_the_start_of_the_message() -> None:
     """**A bracket in the body is not the marker's end.**
 
-    The promise above — a torn row is shown whole, because a display that eats
-    the rest of a message is worse than one that shows a marker it could not
-    read — was broken by the same line: the end was the first `]` after the
-    prefix, and for a marker whose JSON was truncated that bracket is inside the
-    person's own words.
+    Treating the first `]` after the prefix as the end would break the promise
+    above — a torn row is shown whole, because a display that eats the rest of a
+    message is worse than one that shows a marker it could not read: for a
+    marker whose JSON is truncated that bracket is inside the person's own
+    words.
     """
     torn = f'{MARKER_PREFIX}{{"task_id": "x"'
     body = f"{torn}] the person's words"

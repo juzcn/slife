@@ -14,12 +14,11 @@ config's shape.
 
 **The comment preservation is not decoration.**  `pyproject.toml` claims ruamel
 for exactly this — "so a rewrite does not eat the file's explanation of itself"
-— and until this module existed that claim had never been tested, because
-nothing in slife had ever written the file: `slife.libs.host.config` opens it with
-`YAML(typ="safe")`, which drops comments on the floor.  So this one loads the
-document in round-trip mode and edits it *as a document*: a key added under
-`mcp:` is a key added to the mapping that is already there, and every comment
-around it stays where the operator put it.
+— while `slife.libs.host.config` opens the file with `YAML(typ="safe")`, which
+drops comments on the floor.  So this module loads the document in round-trip
+mode and edits it *as a document*: a key added under `mcp:` is a key added to
+the mapping that is already there, and every comment around it stays where the
+operator put it.
 
 **A write is validated by the reader before it counts.** The rendered document
 is staged beside the file and the whole staged copy goes back through
@@ -136,9 +135,9 @@ def _stage(path: Path, text: str) -> Path:
         except OSError as exc:
             # **Said out loud, because the mode is a promise this makes.**
             # SDD §11.8 states the swap as preserving the file's mode;
-            # swallowing this left the config at `mkstemp`'s `0600`, which
-            # *tightens* a file somebody had made group-readable — an
-            # unreadable config for another user of the same machine, and
+            # swallowing this would leave the config at `mkstemp`'s `0600`,
+            # which *tightens* a file somebody had made group-readable — an
+            # unreadable config for another user of the same machine, with
             # nothing anywhere to say why (SDD Appendix C).
             logger.warning("%s: the file's mode was not kept: %s", path, exc)
     return tmp
@@ -161,15 +160,15 @@ def _edit(
     model is a valid string — so a caller that knows its value passes a
     predicate here, and it must raise `ConfigError` to refuse.
 
-    **The candidate is judged before it is published.**  The file used to be
-    swapped in first and rolled back when the loader refused it, which put the
-    refused document on disk for the window between the two swaps — and on
-    Windows the rollback itself could be refused by a reader holding the file
-    it was restoring.  Instead the rendered text is staged beside the file, the
-    staged copy is loaded — same directory, so the home's `context.yaml` and
-    every relative resolution are the ones the installed file would get — and
-    only a candidate the loader (and `check`) accept is renamed onto the path.  A refused edit
-    therefore never touches the file at all.
+    **The candidate is judged before it is published.**  Swapping the file in
+    first and rolling back when the loader refused it would put the refused
+    document on disk for the window between the two swaps — and on Windows the
+    rollback itself could be refused by a reader holding the file it was
+    restoring.  Instead the rendered text is staged beside the file, the staged
+    copy is loaded — same directory, so the home's `context.yaml` and every
+    relative resolution are the ones the installed file would get — and only a
+    candidate the loader (and `check`) accept is renamed onto the path.  A
+    refused edit therefore never touches the file at all.
     """
     with exclusive(config_key(path), timeout=_T.timeouts.storage.filelock):
         before = path.read_text(encoding="utf-8") if path.exists() else ""
@@ -291,16 +290,15 @@ def _section(
 ) -> CommentedMap | None:
     """The top-level mapping *section*, created when it is missing.
 
-    **A malformed value is refused and not replaced.**  It used to be replaced
-    by an empty mapping, on the argument that every caller has already decided
-    to write here and that the reader is the one to complain — and the reader
-    does (`slife.libs.host.config` refuses a section that is not a mapping), but that is
-    a complaint at the *next start* about a value this call has already
-    destroyed.  The operator's `mcp: "oops"` became `mcp: {}` on the way past,
-    and the tool that did it reported success; the write is refused now, naming
-    the section, because a value that cannot be read is not a value that is
-    absent (SDD Appendix C) — and the one place that difference is *data loss*
-    rather than a wrong answer is here.
+    **A malformed value is refused and not replaced.**  Replacing it with an
+    empty mapping would defer to the reader (`slife.libs.host.config` refuses a
+    section that is not a mapping), but that is a complaint at the *next start*
+    about a value this call has already destroyed: the operator's `mcp: "oops"`
+    would become `mcp: {}` on the way past, and the tool that did it would
+    report success.  The write is refused, naming the section, because a value
+    that cannot be read is not a value that is absent (SDD Appendix C) — and
+    the one place that difference is *data loss* rather than a wrong answer is
+    here.
     """
     current = document.get(section)
     if isinstance(current, dict):
@@ -346,7 +344,7 @@ def upsert(
     rest alone is a *different* operation, and the one that has to read first:
     `set_enabled`.
 
-    The entry's key order and comments are the caller's now — an entry written
+    The entry's key order and comments are the caller's: an entry written
     fresh is rendered in the order it was built.  What survives from the file is
     that entry's comment in the *section*, the explanation a person put above it,
     and the one above the entry *after* it, because that is where ruamel keeps
@@ -366,7 +364,7 @@ def upsert(
         current = cast(CommentedMap, _section(document, section))
         # A fresh mapping rather than an update of the one that is there: what
         # is written is exactly what was handed in, and nothing the caller did
-        # not name survives from whatever the entry used to say.
+        # not name survives from whatever the entry held before.
         _swap_entry(current, name, values)
 
     _edit(target, mutate)
@@ -470,17 +468,17 @@ def _tail_of(container: CommentedMap, name: str) -> tuple[Any, Any, int]:
     key, not the mapping itself.  Everything below is the consequence of that
     one fact, which is not documented anywhere ruamel points a reader at.
 
-    **A last value that is a block sequence is the case that walk used to stop
-    on**, and stopping there loses the block rather than misplacing it.
+    **A last value that is a block sequence is the case the walk must not stop
+    on**, because stopping there loses the block rather than misplacing it.
     `mcp:` entries end in `args:` and `providers:` entries end in `models:` —
     the shape `slife.yaml` itself is written in — and the comment introducing
     the entry *below* one of those is trailing the sequence, not the key that
-    holds it: `while isinstance(node, dict)` read `slow-one`'s own mapping,
-    found `ca.items["args"]` empty, took nothing, and the sequence that really
-    held "Describes filesystem" went out with the replaced or deleted entry.
-    So the walk goes into a sequence too and reports the slot that kind of node
-    uses (`_TRAILING_SLOT`), and `_take_intro`/`_put_intro` read and write that
-    one rather than always the third.
+    holds it: a walk that stopped at mappings would read `slow-one`'s own
+    mapping, find `ca.items["args"]` empty, and take nothing, so the sequence
+    that really held "Describes filesystem" would go out with the replaced or
+    deleted entry.  So the walk goes into a sequence too and reports the slot
+    that kind of node uses (`_TRAILING_SLOT`), and `_take_intro`/`_put_intro`
+    read and write that one rather than always the third.
 
     The walk ends on a node that keeps no comments at all — a plain `dict` or
     `list`, which is what a value handed in by `upsert` is until ruamel writes
@@ -587,11 +585,11 @@ def _move_intro(container: CommentedMap, name: str, change: Callable[[], None]) 
     """Run *change* on one entry and keep the block introducing the next one after it.
 
     **`set_enabled` changes which key is last**, and ruamel keeps the next
-    entry's comment trailing the old last value.  Adding `enabled: false` after
-    an `args:`-ending entry left that comment between the sequence and the new
-    switch — inside the entry, describing nothing — and removing a last
-    `enabled:` key took it away with the key.  So the token is lifted, the
-    change runs, and the token is re-hung where the entry now ends.
+    entry's comment trailing the last value.  Adding `enabled: false` after an
+    `args:`-ending entry would leave that comment between the sequence and the
+    new switch — inside the entry, describing nothing — and removing a last
+    `enabled:` key would take it away with the key.  So the token is lifted,
+    the change runs, and the token is re-hung where the entry now ends.
 
     **The inline comment is not the block.**  If the old last value carried
     `# keep me` on its line and survives the change, that head goes back where
@@ -658,8 +656,8 @@ def _put_first(
     (`ca.items[section][3]`) — and the renderer prefers the parent's.
     `_empty_section` found the same slot from the other direction, clearing it
     so a deleted entry's comment would not print inside an emptied section; this
-    one writes it.  Setting only one leaves the comment that was already there,
-    which is the bug this is here to fix.
+    one writes it.  Setting only one would leave the comment that was already
+    there.
     """
     token = None
     if block is not None:
@@ -746,12 +744,13 @@ def _commented(value: Any) -> Any:
 
     **A plain `list` or `dict` stops the walk in `_tail_of`.**  `upsert` and
     `update_entry` hand `_swap_entry` plain Python values, and ruamel renders
-    them but keeps no comment slots for them: `_put_intro` then wrote the block
-    introducing the *next* entry onto the edited entry's last key, and the
-    renderer printed it at the head of that plain container — inside `args:`,
-    above its first item, where it describes nothing.  A later `remove` of the
-    entry took it with the container.  The conversion is recursive for the same
-    reason: the last value may itself be a list of mappings (`models:`).
+    them but keeps no comment slots for them: `_put_intro` would write the
+    block introducing the *next* entry onto the edited entry's last key, and
+    the renderer would print it at the head of that plain container — inside
+    `args:`, above its first item, where it describes nothing.  A later
+    `remove` of the entry would take it with the container.  The conversion is
+    recursive for the same reason: the last value may itself be a list of
+    mappings (`models:`).
     """
     if isinstance(value, Mapping):
         return CommentedMap((key, _commented(one)) for key, one in value.items())
@@ -879,9 +878,9 @@ def update_entry(
         existed = name in values
         raw = values.get(name)
         if raw is not None and not isinstance(raw, dict):
-            # Handed to `change` as "not there yet" this used to *become* the
-            # entry `change` returns, which is the operator's value replaced by
-            # a tool's idea of it (SDD Appendix C).
+            # Handed to `change` as "not there yet" it would *become* the
+            # entry `change` returns, replacing the operator's value with a
+            # tool's idea of it (SDD Appendix C).
             raise ConfigError(
                 f"`{section}.{name}:` is not a mapping, so there is no entry to "
                 "change — fixing it would replace what is there."
@@ -960,10 +959,10 @@ def set_tui_display(value: str, *, path: Path | None = None) -> None:
 def _read(target: Path) -> dict[str, Any]:
     """The file, as plain data — *refused* rather than defaulted when unreadable.
 
-    Both readers below the writers need exactly this, and each spelled it out:
-    read the text, parse it safely, refuse a non-mapping.  One copy, because the
-    three failure messages are what a person sees and three copies is how they
-    come to disagree about which file they are describing.
+    Both readers below the writers need exactly this: read the text, parse it
+    safely, refuse a non-mapping.  One copy, because the three failure messages
+    are what a person sees and three copies would be how they come to disagree
+    about which file they are describing.
 
     The two refusal sentences are `config._read_mapping_file`'s, so the same
     broken file reads the same sentence whichever reader reports it.
@@ -974,10 +973,11 @@ def _read(target: Path) -> dict[str, Any]:
     """
     text = target.read_text(encoding="utf-8")
     try:
-        # **Only a null document is empty.**  `or {}` read `[]`, `""`, `false`
-        # and `0` as an empty file, so a listing answered `{}` for a file the
-        # loader refuses — the "a section that has four entries reported as
-        # one that has none" disagreement this reader exists to prevent.
+        # **Only a null document is empty.**  `or {}` would read `[]`, `""`,
+        # `false` and `0` as an empty file, so a listing would answer `{}` for a
+        # file the loader refuses — the "a section that has four entries
+        # reported as one that has none" disagreement this reader exists to
+        # prevent.
         document = YAML(typ="safe").load(text)
     except YAMLError as exc:
         raise ConfigError(f"cannot read {target}: {exc}") from exc

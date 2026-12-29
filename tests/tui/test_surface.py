@@ -83,10 +83,10 @@ def form_wire() -> dict[str, Any]:
 def row_buttons_wire() -> dict[str, Any]:
     """Two buttons in a Row, beside a field in the same Row.
 
-    The row is the shape that used to clip: a `Row` was a `1fr`-tall
-    `Horizontal`, and its children were sized against a height and width that
-    did not match the content, so buttons landed outside the drawn area.  The
-    renderer's groups are what this pins.
+    A `Row` must size its children against the content: a `1fr`-tall
+    `Horizontal` with children sized against a height and width that do not
+    match the content would put buttons outside the drawn area.  The renderer's
+    groups are what this pins.
     """
     messages = [
         {
@@ -639,9 +639,9 @@ async def test_fast_typing_does_not_echo_forever() -> None:
 
     A `Changed` write notifies the binding; applying the notification back to
     the `Input` sets its value, which posts another `Changed`.  With more than
-    one keystroke queued the echoes crossed and the window spun forever
-    (`_text_field`'s `echo` flag is the fix).  Here the three changes are made
-    in one turn, as a fast typist produces them.
+    one keystroke queued the echoes would cross and the window would spin
+    forever (`_text_field`'s `echo` flag prevents it).  Here the three changes
+    are made in one pass, as a fast typist produces them.
     """
     app = Host(form_wire())
     async with app.run_test(size=(100, 40)) as pilot:
@@ -1269,9 +1269,9 @@ def linked_choice_wire() -> dict[str, Any]:
 async def test_a_single_choice_follows_another_write_to_its_path() -> None:
     """**The picker is bound to its path, like the multi-select variant.**
 
-    Without the binding, another control writing the same path left the
+    Without the binding, another control writing the same path would leave the
     `Select` showing the old value while the action context resolved the new
-    one — the form submitted a value it did not display.
+    one — the form submits a value it does not display.
     """
     app = Host(linked_choice_wire())
     async with app.run_test(size=(100, 40)) as pilot:
@@ -1290,10 +1290,10 @@ async def test_a_single_choice_follows_another_write_to_its_path() -> None:
 
 
 async def test_a_second_surface_replaces_and_cancels_the_first() -> None:
-    """**One question at a time.**  The panel's `show` overwrote its renderer
-    without removing the old body; the first form stayed mounted and its
-    buttons answered the second call id, while the first call waited out its
-    deadline for a question that could no longer be answered.
+    """**One question at a time.**  The panel's `show` must not overwrite its
+    renderer without removing the old body: the first form would stay mounted,
+    its buttons would answer the second call id, and the first call would wait
+    out its deadline for a question that could no longer be answered.
     """
     app, client = window()
     async with app.run_test(size=(100, 40)) as pilot:

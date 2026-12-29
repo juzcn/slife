@@ -7,12 +7,11 @@ mutex is recursive within a thread and an in-process test would prove nothing.
 
 **And that one thing is what the marker has to say.**  `integration` is I/O,
 network or subprocess, and the claim tests here spawn real interpreters and read
-their standard output — so the module was mislabelled `unit`, which is the lane
-documented as "no I/O, no subprocess", and put several seconds of interpreter
-startup into the lane somebody runs precisely because it is the fast one.  The
-tests that need none of that stay with the file: they are the tables this
-launcher is built from (which server each protocol is, what waits for what) and
-a lane is a fact about a file rather than a chance to grade its tests.
+their standard output, so the module is in `integration` rather than the lane
+documented as "no I/O, no subprocess".  The tests that need none of that stay
+with the file: they are the tables this launcher is built from (which server each
+protocol is, what waits for what) and a lane is a fact about a file rather than a
+chance to grade its tests.
 """
 
 from __future__ import annotations
@@ -86,9 +85,8 @@ def test_there_is_one_plugin_per_job(tmp_path) -> None:
     process of its own.  Four providers on three protocols is three model
     processes, not four.  Note which way the list is ordered, too — it is
     `API_BACKENDS` order, then the local plugins.  That order is what a *reader*
-    gets and what anything sequential would fall back on; it is no longer the
-    order they start in, which comes from `launcher.NEEDS` — the two edges are
-    asserted just below.
+    gets and what anything sequential would fall back on; the order they start
+    in comes from `launcher.NEEDS` — the two edges are asserted just below.
     """
     config = load(_config_with_every_protocol(tmp_path))
     names = [spec.name for spec in launcher.specs(config)]
@@ -223,11 +221,11 @@ def test_the_hub_waits_for_every_plugin_it_can() -> None:
     The hub asks *every* plugin for its tools — including the ones with nothing
     to offer the model, because what a server has is not knowable without asking
     — and `list_tools` refuses while any of them is not answering
-    (`slife.plugins.toolhub.server`), so a plugin that comes up after the hub is a first turn
+    (`slife.plugins.toolhub.server`), so a plugin that comes up after the hub is a first run
     that cannot run.  What it may not wait for is the plugins that wait for
     *it*, and this is the assertion that keeps that the only exception: it fails
-    for a plugin nobody has decided about, which is exactly what `a2a` was — the
-    hub asks it for four tools, and the hand-written tuple said otherwise.
+    for a plugin nobody has decided about — the hub asks `a2a` for four tools, and
+    a hand-written tuple that said otherwise would let it come up after the hub.
     """
     waited_for = set(launcher.NEEDS["toolhub"])
     assert waited_for <= set(LOCAL_SERVERS)
@@ -345,12 +343,10 @@ def test_the_work_is_reported_in_the_order_it_finishes() -> None:
 def test_the_servers_started_are_the_ones_the_registry_describes(tmp_path) -> None:
     """What a `status` line prints is `PLUGINS`, and nothing else adds to it.
 
-    **This used to hold two lists together** — `config.LOCAL_SERVERS` and
-    `launcher.SERVER_MODULES` — which is the test that stops existing when the
-    two become one: there is no second list to disagree with the first, and a
-    row is what a spec is built from (`launcher.spec_for`).  What is left worth
-    asserting is that the launcher neither invents a server nor drops one, which
-    is what a derived table can still get wrong.
+    There is no second list to disagree with the first: a row is what a spec is
+    built from (`launcher.spec_for`).  What is left worth asserting is that the
+    launcher neither invents a server nor drops one, which is what a derived
+    table can still get wrong.
     """
     config = load(_config_with_every_protocol(tmp_path))
     started = [spec.name for spec in launcher.specs(config)]
@@ -369,7 +365,7 @@ def test_the_hub_asks_exactly_what_the_launcher_starts(tmp_path) -> None:
     it asks has to be the set that exists: a plugin the launcher starts and
     the hub does not ask is a whole server's worth of tools nobody can see, and
     one the hub asks and nothing starts is a connection that can only fail —
-    which, a plugin being required, fails the tool list of every turn.
+    which, a plugin being required, fails the tool list of every run.
     """
     config = load(_config_with_every_protocol(tmp_path))
     started = {
@@ -497,8 +493,8 @@ def test_every_peer_each_server_reaches_starts_before_it() -> None:
     hands over fails.  Which peer each one reaches is the table's business and
     the reasons are written down beside it, one entry at a time, so this is the
     place they are held to the code: an entry that outlives the call it
-    described fails here, which is what `wechat`'s did — it was the agent server
-    for a release after the delivery became the window's (SDD §9.1).
+    described fails here — `wechat`'s must name the window, not the agent server
+    (SDD §9.1).
     """
     names = [spec.name for spec in launcher.specs(default_config())]
     assert names[-5:] == [
@@ -592,10 +588,8 @@ async def test_probe_refuses_to_run_inside_an_event_loop() -> None:
     """A programming error must not look like an absent server.
 
     `asyncio.run` raises when a loop is already running, and an
-    `except Exception` around it turns "you called this wrong" into "nothing is
-    running" — a wrong answer that looks exactly like a right one.  That is what
-    this used to do, quietly, with a `coroutine was never awaited` warning as
-    the only sign.
+    `except Exception` around it would turn "you called this wrong" into
+    "nothing is running" — a wrong answer that looks exactly like a right one.
     """
     with pytest.raises(RuntimeError, match="cannot run inside an event loop"):
         launcher.probe(
@@ -642,8 +636,8 @@ def test_a_server_that_is_not_listening_is_not_a_probe_defect(
 ) -> None:
     """**The ordinary "nothing is there" is not our bug.**  fastmcp raises a
     bare `RuntimeError("Client failed to connect…")` from `__aenter__`; reading
-    that as a probe defect logged a warning and a traceback for every server
-    that was simply down.  The probe goes through `open_server`, which asks the
+    that as a probe defect would log a warning and a traceback for every server
+    that is simply down.  The probe goes through `open_server`, which asks the
     port first and raises `ConnectionError` — the debug path."""
     real_dialer("slife.libs.host.launcher")
     closed = replace(SPEC, url="http://127.0.0.1:1/mcp", port=1)
@@ -668,11 +662,11 @@ async def test_open_catalogue_refuses_to_run_inside_an_event_loop() -> None:
 def test_open_catalogue_asks_the_hub_for_this_homes_tools(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """**The ask is a turn's ask**, made once with this process's home on it.
+    """**The ask is a run's ask**, made once with this process's home on it.
 
     `agents/tools.db` is the hub's file — one writer, and the writer is the
     process that opened it — so a home's catalogue cannot be made by writing it
-    here.  What makes it is asking the hub the question a turn asks
+    here.  What makes it is asking the hub the question a run asks
     (`list_tools`), which is what `open_catalogue` is: the same call, the same
     reader (`slife.clients.toolclient.remote_catalogue`), and **the catalogue's
     count** rather than the length of the list that came back — the two are
@@ -743,12 +737,11 @@ def test_a_spawned_server_is_told_where_the_data_directory_is(
         slife-llm-anthropic: this config has no anthropic-messages provider
 
     **What is asserted is the value, not the module that wrote it**, and the two
-    are not the same test: the expectation here used to be
-    `str(launcher.data_dir())` — the very call `_argv` makes — so it held for any
-    answer at all, including the checkout the process happened to be sitting in.
-    The two halves are what the docstring claims: the child is handed *this*
-    test's home when the variable names one, and an absolute path to the
-    checkout when it does not.
+    are not the same test: expecting `str(launcher.data_dir())` — the very call
+    `_argv` makes — would hold for any answer at all, including the checkout the
+    process happened to be sitting in.  The two halves are what the docstring
+    claims: the child is handed *this* test's home when the variable names one,
+    and an absolute path to the checkout when it does not.
     """
     spec = next(
         s for s in launcher.specs(default_config()) if s.name.startswith("llm:")
@@ -834,8 +827,8 @@ def test_status_reads_the_record_the_way_down_does(
 
     `down` refuses to stop it for exactly that reason, so `status` calling the
     same process merely "running" is two commands disagreeing about one
-    process — and the "(not started by slife)" branch in the CLI's output was
-    unreachable, which is how the disagreement stayed invisible.
+    process — and the "(not started by slife)" branch in the CLI's output is
+    unreachable, so the disagreement stays invisible.
     """
     monkeypatch.setattr(launcher, "probe", lambda *a, **k: True)
     monkeypatch.setattr(launcher, "specs", lambda config: [SPEC])
@@ -966,10 +959,9 @@ def test_a_start_wave_reaps_a_dead_child_without_racing_on_it(
 
     `ensure_all` puts a whole wave through `ensure` at once, so the reap at the
     top of it runs on every thread.  Two threads that both saw an exited child
-    in their snapshot then both removed it, and the loser's `list.remove(x): x
-    not in list` came out of a start as a traceback — ubuntu and macOS CI,
-    2026-11-17, on a loaded runner where the overlap was wide.  Windows
-    happened not to lose that race.
+    in their snapshot would both remove it, and the loser's `list.remove(x): x
+    not in list` would come out of a start as a traceback.  Windows does not
+    take that branch.
 
     **The barrier is inside `poll`, which is where the window is**: a `poll`
     that waits is what lets two threads hold the same child at once.  Under
@@ -1012,8 +1004,8 @@ def test_the_spawn_command_uses_this_interpreter(
 
 def test_the_spawn_command_pins_the_endpoint_path() -> None:
     """**The child re-reads `servers.<name>.path` otherwise.**  The parent
-    probes the snapshot's URL; an edit between load and spawn moved the child's
-    bind and left the probe on a 404 until the start budget expired.
+    probes the snapshot's URL; an edit between load and spawn would move the
+    child's bind and leave the probe on a 404 until the start budget expired.
     """
     argv = launcher._argv(replace(SPEC, path="/custom"))
     assert argv[argv.index("--path") + 1] == "/custom"
@@ -1137,8 +1129,8 @@ def test_others_running_is_only_about_whose_pid_it_is(
     matches (or is absent), so the only question left for `others_running` is
     whose pid each surviving record bears.  A record naming our own pid has
     therefore already been proved to be this process, and one naming any other
-    pid is somebody else by definition; the removed "is this me" disjunct could
-    not have changed the answer, which is why it was unreachable.
+    pid is somebody else by definition; an "is this me" disjunct could not change
+    the answer.
     """
     ours = runtime.ClientRecord(pid=os.getpid(), agent="me")
     theirs = runtime.ClientRecord(pid=os.getpid() + 1, agent="other", start_token="x")
@@ -1203,13 +1195,13 @@ def test_the_claim_is_cleared_on_the_way_out() -> None:
 
 
 def test_a_timeout_inside_the_claim_is_not_a_name_someone_holds() -> None:
-    """**The claim's `except TimeoutError` used to wrap the caller's whole body.**
+    """**The claim's `except TimeoutError` must not wrap the caller's whole body.**
 
-    The `try` opened before `with exclusive(...)` and closed after it, so the
-    `yield` — every line of slife's start-up and of `app.run()` — was inside it.
-    A `TimeoutError` from anywhere in there (`toolclient.remote_tools` asks the
-    hub under `work.hub`) came out as `AgentInUse("slife", …) from None`, which
-    is the one sentence a person would act on — "agent 'slife' is already
+    A `try` that opens before `with exclusive(...)` and closes after it puts the
+    `yield` — every line of slife's start-up and of `app.run()` — inside it.  A
+    `TimeoutError` from anywhere in there (`toolclient.remote_tools` asks the
+    hub under `work.hub`) would come out as `AgentInUse("slife", …) from None`,
+    which is the one sentence a person would act on — "agent 'slife' is already
     running (pid …)" — said about a name nothing held, with the real failure
     discarded by the `from None` on top of it.  The lock's own timeout is the
     only thing that can mean that, and the name is free.
@@ -1281,8 +1273,8 @@ def test_stop_says_ownership_is_unproven_rather_than_calling_it_reuse(
     assert any("could not be proven" in o.detail for o in outcomes)
     assert not any("pid reused" in o.detail for o in outcomes)
     # **And the record stays**, because no evidence cleared it.  Dropping it
-    # here left a live daemon nothing could find: `status` said "external" and
-    # every later `down` refused to touch it.
+    # here would leave a live daemon nothing could find: `status` would say
+    # "external" and every later `down` would refuse to touch it.
     assert runtime.read_record(SPEC.url) is not None
 
 

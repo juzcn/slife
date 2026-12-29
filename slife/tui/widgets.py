@@ -789,8 +789,8 @@ class ChatView(VerticalScroll):
     ) -> None:
         """The one rendering of a message somebody sent.
 
-        `add_user` is the only writer of this shape now; the mid-run message is
-        a harness note (`add_note`, `new_call=True`) rather than a user line.
+        `add_user` is the only writer of this shape; a mid-run message is a
+        harness note (`add_note`, `new_call=True`) rather than a user line.
         """
         if not is_own_channel(channel):
             text = strip_marker(text, *MARKERS)
@@ -819,7 +819,7 @@ class ChatView(VerticalScroll):
         """A line from the harness rather than from anyone in the conversation.
 
         **The brackets are applied here, and every harness line wears them.**
-        `[restored 3 runs]`, `[interrupted]`, `[⚡ jill online]` — the shape is
+        `[restored 3 messages]`, `[interrupted]`, `[⚡ jill online]` — the shape is
         what tells a reader this line is not somebody speaking, so it belongs to
         the one widget that draws them rather than to each producer.  A caller
         passing text that already carried them would be a caller spelling the

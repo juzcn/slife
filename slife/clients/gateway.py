@@ -37,7 +37,7 @@ slife's plugins, the launcher starts them, and the required gate asks a failed
 one again itself — a second clock under that path would only make it slower.
 
 **A listing ages, because the peer can no longer be asked to say it changed.**
-Change notifications moved onto `subscriptions/listen` at 2026-07-28, a stream
+Change notifications live on `subscriptions/listen` at 2026-07-28, a stream
 the *client* has to open, and measured against the installed FastMCP 4.0.11
 there is no way to open one from here: `Client` exposes no such call, a
 FastMCP **server** advertises `tools.listChanged: false` and answers the listen
@@ -237,10 +237,10 @@ def transport_for(settings: ToolServerSettings, *, cwd: str) -> Any:
     closes so the same transport can be re-entered.  Nothing here can: every
     connection builds its own transport (`Connection._establish`), so a kept
     child has no owner left to reuse it — a connect that times out at
-    `ready.connect_tools` (the cold `uvx`/`npx` case) left its install running,
-    and the retry began a second one beside it.  `keep_alive=False` makes the
-    session's close stop the child; a *re-list* is unaffected, because it reuses
-    the live client rather than closing it.
+    `ready.connect_tools` (the cold `uvx`/`npx` case) would leave its install
+    running, and the retry would begin a second one beside it.  `keep_alive=False`
+    makes the session's close stop the child; a *re-list* is unaffected, because
+    it reuses the live client rather than closing it.
 
     HTTP keeps the document: its headers and URL are resolved here and it has no
     child to attribute anything to.
@@ -276,7 +276,7 @@ def make_client(transport: Any, handler: MessageHandler) -> Client:
     that holds: the layer that awaits owns the bound, and a client library must
     not set a total for every caller that borrows it.
 
-    What bounds a call now is the caller's own: the loop wraps the dispatch in
+    What bounds a call is the caller's own: the loop wraps the dispatch in
     the `_timeout` the model stated or the tool declared (and, with neither, in
     nothing, which is what `SDD` §12.4 says a foreground call gets).  The
     two awaits here that *no* caller bounds — a listing, and the hub's ask for a
@@ -695,8 +695,8 @@ class Connection:
                 # management call that reconfigures or releases the entry closes
                 # the connection, which cancels the one attempt every waiter
                 # shares — and `shield` raises that cancellation in each waiter.
-                # Re-raising it cancelled the model's tool call for something it
-                # did not do.  A waiter that is itself being cancelled has
+                # Re-raising it would cancel the model's tool call for something
+                # it did not do.  A waiter that is itself being cancelled has
                 # `cancelling()` non-zero and still propagates.
                 me = asyncio.current_task()
                 if me is not None and me.cancelling():
@@ -1023,8 +1023,8 @@ class Connection:
         before the call, rather than read out of an exception afterwards.  No
         exception can carry that claim: `ConnectionClosedError` covers both a
         send onto a torn-down link and a request that was in flight when the
-        link went, and reading the second as the first is what ran a model's
-        file write twice.
+        link went, and reading the second as the first would run a model's file
+        write twice.
 
         **A transport failure and a refusal are still told apart**, because they
         want different things: a refusal is the peer's answer, and the link is

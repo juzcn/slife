@@ -537,11 +537,11 @@ async def test_a_damaged_anchor_is_replaced_by_the_next_fire() -> None:
     """**The update repairs an anchor the parser refuses.**
 
     `moment_of` raises on a stamp that is not a time — a hand-edited ledger —
-    and the Python check that used to sit in front of the update called it on
-    the caller's snapshot first.  A damaged anchor therefore raised before the
-    SQL that is designed to replace it (`julianday(last_due) IS NULL`), and the
-    repair the docstring promises could never happen.  The database makes the
-    decision, and it can read a stamp the parser cannot.
+    and a Python check in front of the update would call it on the caller's
+    snapshot first: a damaged anchor would raise before the SQL that is designed
+    to replace it (`julianday(last_due) IS NULL`), and the repair the docstring
+    promises could never happen.  The database makes the decision, and it can
+    read a stamp the parser cannot.
     """
     async with Client(build()) as client:
         await write(client)
@@ -565,8 +565,8 @@ async def test_a_connection_is_closed_on_the_way_out(tmp_path: Path) -> None:
     """`with sqlite3.connect(...)` commits; it does not close.
 
     A connection per call that is never closed is a handle leak, and on Windows
-    it is a file another process cannot delete — the rule the turn store and the
-    cabinet already state, which the ledger now keeps through the same shared
+    it is a file another process cannot delete — the rule the message store and the
+    cabinet already state, which the ledger keeps through the same shared
     lifetime (`connection_to`).
     """
     store = ScheduleStore(tmp_path / "schedule.db", tmp_path)
@@ -623,7 +623,7 @@ async def test_a_task_that_has_come_due_starts_the_work_as_an_agent_task(
     window: Window, tasks: Tasks
 ) -> None:
     """A fire asks whether a window is showing the agent, then starts the work
-    itself — no turn, no model, and the run names the task doing it."""
+    itself — no conversation run, no model, and the run names the task doing it."""
     async with Client(build(window, tasks)) as client:
         await write(client, cron=EVERY_MINUTE)
 
@@ -731,11 +731,11 @@ async def test_the_poll_settles_finished_runs_before_it_fires_again(
 ) -> None:
     """A finished run is settled before the next fire starts.
 
-    The ids no longer alias — each run's task is named after its due time
-    (`agent_task_name`) — but a finished run left `pending` is one the ledger
-    cannot close until it asks again, and the agent-task registry keeps only
-    the most recently ended tasks.  Reconciling before the fires closes the
-    finished one while its task is still answerable.
+    Each run's task is named after its due time (`agent_task_name`), so ids do
+    not alias — but a finished run left `pending` is one the ledger cannot close
+    until it asks again, and the agent-task registry keeps only the most
+    recently ended tasks.  Reconciling before the fires closes the finished one
+    while its task is still answerable.
     """
     async with Client(build(window)) as client:
         await write(client, cron=EVERY_MINUTE)
@@ -892,13 +892,13 @@ async def test_a_ledger_that_does_not_say_whose_it_is_is_skipped(
 async def test_a_ledger_that_cannot_be_opened_is_an_error_not_a_quiet_skip(
     window: Window, tasks: Tasks, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """**The clock serving the other agents is what used to hide this one.**
+    """**The clock serving the other agents must not hide this one.**
 
     `schedule_list` reads the caller's own ledger, so an operator asking about
     another agent sees a healthy clock while that agent's tasks never fire
     again.  The skip stays — one damaged file must not stop the loop, which is
-    the whole point of one pass over every agent — and it moves to an error
-    naming the file, which is the only place it can be seen.
+    the whole point of one pass over every agent — and it is an error naming
+    the file, which is the only place it can be seen.
     """
     async with Client(build(window, tasks)) as client:
         await write(client, name="mine", agent=AGENT)
@@ -1001,8 +1001,8 @@ async def test_two_run_now_calls_at_once_start_one_task(tasks: Tasks) -> None:
     whose first step is a call to another process.  The read is made before the
     id is attached, so a second call in that window reads "no task yet" and
     dispatches too.  The agent-task plugin refuses the second start (one name,
-    one running task), and that refusal used to *settle the first call's run
-    failed* while the work went on — a ledger saying the run did not happen
+    one running task), and that refusal must not *settle the first call's run
+    failed* while the work goes on — a ledger saying the run did not happen
     beside an answer on its way to the conversation.
 
     `RunLocks` is one lock per task for the process that serves every agent: the
@@ -1039,12 +1039,13 @@ async def test_two_run_now_calls_at_once_start_one_task(tasks: Tasks) -> None:
 
 
 async def test_a_run_lock_is_dropped_when_nobody_holds_it(tmp_path: Path) -> None:
-    """**One `asyncio.Lock` per task name ever used was a table that never shrank.**
+    """**A lock per task name ever used would be a table that never shrank.**
 
-    The registry serves a process's whole life, so a task that was removed kept
-    its lock until a restart.  A lease is taken before the wait and given back
-    after the release, and the last one drops both entries: a caller holds or
-    waits for one, or nobody does — and nobody means there is nothing to keep.
+    The registry serves a process's whole life, so a task that is removed must
+    not keep its lock until a restart.  A lease is taken before the wait and
+    given back after the release, and the last one drops both entries: a caller
+    holds or waits for one, or nobody does — and nobody means there is nothing
+    to keep.
     """
     locks = RunLocks()
     store = SimpleNamespace(home=tmp_path, agent="jack")
@@ -1233,7 +1234,7 @@ async def test_the_poll_asks_after_the_task_has_ended(
 async def test_run_now_backfills_the_run_that_was_missed(
     tasks: Tasks, window: Window
 ) -> None:
-    """The same run — same identity, same due time — and now it has work behind
+    """The same run — same identity, same due time — and it has work behind
     it."""
     async with Client(build(tasks=tasks, window=window)) as client:
         await write(client, cron=ONCE_A_YEAR)
@@ -1275,10 +1276,11 @@ async def test_run_now_does_not_start_work_for_a_settled_run_at_this_instant(
 ) -> None:
     """**The no-`due_at` path checks the row before it dispatches too.**
 
-    It only returned early for a `pending` row with a task id; a `missed`
-    (or `failed`) row at the same second fell through, `agent_task_start` ran
-    the work, and the compare-and-sets in `record`/`attach` silently no-opped —
-    so the answer stayed "missed" about work that was really running.
+    It must not return early only for a `pending` row with a task id: a
+    `missed` (or `failed`) row at the same second would fall through,
+    `agent_task_start` would run the work, and the compare-and-sets in
+    `record`/`attach` would silently no-op — so the answer would stay "missed"
+    about work that is really running.
     """
     from slife.plugins.schedule import server as schedule_server
 
@@ -1301,8 +1303,8 @@ async def test_run_now_does_not_start_work_for_a_settled_run_at_this_instant(
 
 async def test_writing_a_task_answers_with_the_whole_description() -> None:
     """**A listing cuts a row; the answer to writing it is the task.**  The
-    returned row carried the 120-character cut, so a model copying it back into
-    a whole-task `schedule_set` silently lost the tail."""
+    returned row must not carry the 120-character cut, or a model copying it back
+    into a whole-task `schedule_set` silently loses the tail."""
     long = "x" * 200
     async with Client(build()) as client:
         written = await write(client, description=long)
@@ -1339,13 +1341,14 @@ async def test_skipping_a_run_is_an_answer_rather_than_a_gap() -> None:
 async def test_skipping_a_run_that_is_being_done_is_refused(tasks: Tasks) -> None:
     """**A run that is happening is not one that did not happen.**
 
-    `pending` with an `agent_task_id` is work in flight, and the skip used to take
-    it: the row went `skipped` — `ran_at` cleared, the error blanked, the note
-    filed — while the background task ran on and its answer was delivered anyway.
-    Nothing could put it back, either: `reconcile` selects `pending` rows and only
-    those, so it would never look at that row again, and `schedule_run_now` for
-    its due time hit `reopen`'s "a run that ended is not reopened".  The ledger
-    was left permanently wrong about a run that did happen.
+    `pending` with an `agent_task_id` is work in flight, and the skip must not
+    take it: the row would go `skipped` — `ran_at` cleared, the error blanked,
+    the note filed — while the background task runs on and its answer is
+    delivered anyway.  Nothing could put it back, either: `reconcile` selects
+    `pending` rows and only those, so it would never look at that row again, and
+    `schedule_run_now` for its due time hits `reopen`'s "a run that ended is not
+    reopened".  The ledger would be left permanently wrong about a run that did
+    happen.
     """
     async with Client(build(tasks=tasks)) as client:
         await write(client)
@@ -1377,7 +1380,7 @@ async def test_a_run_is_found_by_the_moment_rather_than_its_spelling() -> None:
     all, and the answer was "there is no run due at …", which is what a *real*
     no-match answers.  `slife.helpers.timeutil` is the module that exists to stop a
     model-written bound doing that, and this is the schedule plugin asking it the
-    same question the turn log asks.
+    same question the message log asks.
 
     A bare `Z` on the same instant is the spelling that means the same test on
     every machine: the row was written in this machine's local time, so the two
@@ -1454,10 +1457,11 @@ async def test_a_due_at_in_no_grammar_is_told_apart_from_a_run_that_is_gone(
 
     `slife.helpers.timeutil`'s own rule, and the reason it raises rather than passing an
     unreadable bound through: a string nobody understood must not produce the
-    same answer as a real no-match.  Before this, prose for a `due_at` answered
-    "there is no run due at 'the day it was due'" — which reads as *the run is
-    gone*, and sends a reader looking for a fault in the ledger instead of in the
-    argument it was handed.  Both tools take the argument, so both say it.
+    same answer as a real no-match.  Without this, prose for a `due_at` would
+    answer "there is no run due at 'the day it was due'" — which reads as *the
+    run is gone*, and sends a reader looking for a fault in the ledger instead
+    of in the argument it was handed.  Both tools take the argument, so both say
+    it.
     """
     async with Client(build(tasks=tasks)) as client:
         await write(client)
@@ -1588,10 +1592,11 @@ async def test_a_dispatch_the_startup_sweep_could_not_resolve_is_retried(
     """**The peer the startup sweep could not reach is asked again.**
 
     The launcher starts this plugin in the same wave as the agent-task plugin,
-    so the sweep can run while that peer is still binding its port.  The marked
-    run used to stay `pending` for the life of the process — `reconcile` cannot
-    see it (it has no task id), and only another restart resolved it.  The
-    resolution is remembered and retried on later passes.
+    so the sweep can run while that peer is still binding its port.  Without the
+    retry the marked run would stay `pending` for the life of the process —
+    `reconcile` cannot see it (it has no task id), and only another restart
+    would resolve it.  The resolution is remembered and retried on later
+    passes.
     """
     async with Client(build()) as client:
         await write(client)
@@ -1754,7 +1759,7 @@ async def test_a_ledger_from_another_build_is_refused_not_migrated() -> None:
 async def test_the_sweep_announces_nothing_because_the_ledger_is_where_you_look() -> (
     None
 ):
-    """Printing unsettled runs into every turn's prompt would be one plugin
+    """Printing unsettled runs into every run's prompt would be one plugin
     reaching into a prompt another plugin owns; the shipped `AGENTS.md` tells
     the model to read the ledger instead. What the agent gets is a ledger it
     can read — which is what makes "did it run?" a question with an answer
@@ -1805,11 +1810,11 @@ async def test_the_clock_survives_a_pass_that_raises(
 ) -> None:
     """**A raise from a pass must not stop the loop for every agent.**
 
-    The guard used to wrap the whole `while True`, so an exception from
-    `poll_once` — a stray or truncated ledger, a row with an anchor that will not
-    parse — left the loop, was logged once, and the coroutine *returned*: the
-    clock never ran again until the process restarted, and every agent's tasks
-    went quiet.
+    The guard must not wrap the whole `while True`: an exception from
+    `poll_once` — a stray or truncated ledger, a row with an anchor that will
+    not parse — would leave the loop, be logged once, and the coroutine
+    *return*: the clock would never run again until the process restarted, and
+    every agent's tasks would go quiet.
     """
     real = schedule_server.poll_once
     calls = 0
@@ -1826,8 +1831,8 @@ async def test_the_clock_survives_a_pass_that_raises(
 
     clock = asyncio.create_task(poll_forever(lambda: default_config()))
     try:
-        # The old code stopped after the first raise, so the second call is the
-        # whole assertion: the clock asked again.
+        # A guard that stopped after the first raise would make the second call
+        # fail; the whole assertion is that the clock asked again.
         await until(lambda: calls >= 2)
     finally:
         clock.cancel()
@@ -1871,10 +1876,10 @@ async def test_a_damaged_anchor_is_repaired_and_its_siblings_still_fire(
     """**A hand-edited anchor is repaired per task, not skipped for ever.**
 
     `due` parses the anchor before it asks cron anything, so a `last_due` that is
-    not a time raised *upstream* of `record` — the one place the ledger's repair
+    not a time raises *upstream* of `record` — the one place the ledger's repair
     (`advance`'s `julianday(last_due) IS NULL` branch) runs from.  Left to the
-    per-ledger guard it took every task of the agent with it, on every pass.  The
-    poll now asks for the repair itself: the damaged task is skipped for the pass,
+    per-ledger guard it takes every task of the agent with it, on every pass.  The
+    poll asks for the repair itself: the damaged task is skipped for the pass,
     its siblings in the same ledger fire, and the next pass reads a whole anchor
     and fires it too.
     """
@@ -1954,8 +1959,8 @@ async def test_a_ledger_in_another_home_is_fired_in_that_home(
     paths.register_home(other)
 
     # A run left in flight, so this pass has something to *ask* the task server
-    # about as well as something to fire — the two halves of one passthat have
-    # to happen in the same home, and the two the walk used to get wrong.
+    # about as well as something to fire — the two halves of one pass that have
+    # to happen in the same home, and the two this walk must keep together.
     with paths.in_home(other):
         store = ScheduleStore.adopt(ledger, other)
         assert store is not None
@@ -2054,9 +2059,9 @@ async def test_the_callers_own_damaged_ledger_is_a_tool_error() -> None:
 async def test_a_programming_error_in_the_walk_is_not_read_as_an_unopenable_file(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """**Only a file's failures are the file's.**  The broad `except Exception`
-    turned a bug in `adopt` into an operator-facing "could not be opened" and
-    skipped it — the one shape that hides the clock's own defect."""
+    """**Only a file's failures are the file's.**  A broad `except Exception`
+    would turn a bug in `adopt` into an operator-facing "could not be opened" and
+    skip it — the one shape that hides the clock's own defect."""
     paths.schedule_db("jack").write_bytes(b"not a sqlite database")
 
     def bug(cls, path, home):
@@ -2075,10 +2080,11 @@ async def test_a_dispatch_whose_peer_cannot_be_reached_closes_the_run(
 ) -> None:
     """**Opening the agent-task peer is part of the dispatch.**
 
-    `tasks_server` used to sit outside the `try`, so a port that is not listening
-    escaped as a raw non-`ToolError` *and* left the run `pending` with an empty
-    `agent_task_id` — the state `in_flight` skips and the sweep only reaches at
-    startup.  The failure has to leave a run something can resolve.
+    `tasks_server` must be opened inside the `try`: outside it, a port that is
+    not listening escapes as a raw non-`ToolError` *and* leaves the run
+    `pending` with an empty `agent_task_id` — the state `in_flight` skips and
+    the sweep only reaches at startup.  The failure has to leave a run
+    something can resolve.
 
     **What raises is the connection, so the connection is the subject** —
     `real_dialer` puts the real `open_server` back, because the suite's
@@ -2111,10 +2117,10 @@ async def test_run_now_backfills_a_run_that_failed_after_its_task_started(
     """A run that failed *after* its background task started still names that
     task, and a backfill must not read the stale id as "already in flight".
 
-    `reopen` used to leave `agent_task_id` in place, so the row came back
-    `pending` **with** a task: `schedule_run_now`'s in-flight guard saw exactly
-    that pair and answered without dispatching anything, so the backfill did
-    nothing and the next reconcile settled it `failed` again.
+    `reopen` must clear `agent_task_id`: leaving it in place would bring the row
+    back `pending` **with** a task, `schedule_run_now`'s in-flight guard would
+    see exactly that pair and answer without dispatching anything, so the
+    backfill does nothing and the next reconcile settles it `failed` again.
     """
     async with Client(build(tasks=tasks)) as client:
         await write(client)
@@ -2161,7 +2167,7 @@ async def test_skipping_a_run_that_already_ran_does_not_rewrite_the_ledger(
     tasks: Tasks,
 ) -> None:
     """`ran` and `skipped` are the two endings, and the last tool call must not
-    be able to rewrite history: a skip on a finished run used to clear its
+    be able to rewrite history: a skip on a finished run must not clear its
     `ran_at` and file it as `skipped`."""
     async with Client(build(tasks=tasks)) as client:
         await write(client)
@@ -2276,10 +2282,10 @@ async def test_the_ledger_orders_runs_by_the_instant_and_not_by_the_string() -> 
     only while every row shares one offset — and the rows either side of a
     daylight-saving change are exactly the ones that do not. `01:30:00+01:00` is
     00:30Z and `01:15:00+00:00` is 01:15Z, so the older run is the greater
-    string: `schedule_runs` showed the wrong order and, with its `LIMIT` on top,
-    dropped the genuinely newest runs off the page — and `store.newest`, which is
-    the whole of what `schedule_run_skip` with no `due_at` closes, answered with
-    a run that was not the newest open one.
+    string: sorting as strings would show the wrong order and, with `LIMIT` on
+    top, drop the genuinely newest runs off the page — and `store.newest`, which
+    closes what `schedule_run_skip` with no `due_at` names, would answer with a
+    run that was not the newest open one.
     """
     async with Client(build()) as client:
         await write(client)
@@ -2419,9 +2425,9 @@ async def test_next_run_does_not_promise_a_fall_back_repeat() -> None:
     """**The same rule, on the reader a person sees.**
 
     `latest_fire` suppresses the second occurrence of a wall reading; the
-    `next_run` the task listing prints was a bare `croniter.get_next`, so it
-    promised a fire the poll would never run.  The reading is skipped while its
-    first occurrence is at or behind the anchor.
+    `next_run` the task listing prints must not be a bare `croniter.get_next`,
+    which would promise a fire the poll never runs.  The reading is skipped
+    while its first occurrence is at or behind the anchor.
     """
     fired = datetime.fromisoformat("2026-10-25T01:00+01:00")
     assert next_run("0 1 * * *", fired, "Europe/London") == datetime.fromisoformat(

@@ -2,7 +2,7 @@
 
 The tool writes nothing for an in-flight annotation; the recorder applies the
 captured values when the run is saved.  Those values follow the tool's own
-argument rule — `None`/omitted keeps, `""` clears — so a later call in one turn
+argument rule — `None`/omitted keeps, `""` clears — so a later call in one run
 can remove what an earlier call in it set.  The annotation lands on the run's answer row.
 """
 

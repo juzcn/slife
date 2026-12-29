@@ -12,7 +12,7 @@ import pytest
 
 from slife.lab import replay
 from slife.lab.cases import Exchange
-from slife.lab.trace import read_events, trace_file, write_event
+from slife.lab.trace import read_events, write_event
 from slife.libs.host.context_config import load_context_config
 from slife.libs.store.db import MessageStore
 from tests.fakes import StubEmbedder

@@ -9,14 +9,14 @@ one sentence: **the window, and only the window.**
 **The window is the conversation, because the window is what runs it.**  An agent
 is served by a window — a terminal or `--headless`, and both attach — so a
 conversation with no window is not a conversation with fewer readers; it is one
-nobody is running.  There used to be a second road for that case (the agent server
-ran the run anyway, and a window that opened later restored it), and it was
-wrong in the way every fallback is: it made "the window is gone" a *state to
-carry on in*, so work nobody could see went ahead anyway — spending the model,
-advancing a conversation no one was reading, and answering a peer that believed
-it had been heard.  A delivery that cannot be made is now a **hard failure**
-(`DeliveryFailed`), and each caller says what that means for the work it was
-trying to hand over.  None of them carries on as though it had landed.
+nobody is running.  A second road for that case — the agent server running the
+run anyway, and a window that opened later restoring it — is wrong in the way
+every fallback is: it makes "the window is gone" a *state to carry on in*, so
+work nobody can see goes ahead anyway — spending the model, advancing a
+conversation no one is reading, and answering a peer that believed it had been
+heard.  A delivery that cannot be made is a **hard failure** (`DeliveryFailed`),
+and each caller says what that means for the work it was trying to hand over.
+None of them carries on as though it had landed.
 
 **A subagent is the one destination that is not a window.**  It is defined as
 never having one (SDD §4.5), so its messages become runs the only way they
@@ -403,7 +403,7 @@ class DeliveryFailed(RuntimeError):
     own terms (a run ends `failed`, an answer is `undelivered`, a peer's message
     is not answered).  An exception rather than a fourth return value because a
     caller that forgot to look at a value would go on as though the hand-over had
-    happened, which is exactly the failure this module was rebuilt to stop.
+    happened, which is exactly the failure this module exists to stop.
 
     It carries the agent and the reason, since those are what a caller logs or
     records — not the words, which are the conversation's business.

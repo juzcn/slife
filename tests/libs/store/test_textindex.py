@@ -134,10 +134,11 @@ def test_an_operator_word_is_a_word_and_not_an_operator() -> None:
 def test_an_alphanumeric_latin1_or_ideographic_mark_is_a_token(word: str) -> None:
     """**The separator class cuts exactly what `unicode61` cuts.**
 
-    `{-¿` treated `ª ² ³ µ ¹ º ¼ ½ ¾` as punctuation, and `　-〿` treated the
-    ideographic letters/numbers the same way.  The index holds each as a token,
-    so a query made only of one was refused as empty and `5µm` became the terms
-    `5` and `m` — a search that matched nothing for a word the text contains.
+    `{-¿` treating `ª ² ³ µ ¹ º ¼ ½ ¾` as punctuation, and `　-〿` treating the
+    ideographic letters/numbers the same way, would leave the index holding each
+    as a token while a query made only of one is refused as empty and `5µm`
+    becomes the terms `5` and `m` — a search that matches nothing for a word the
+    text contains.
     """
     assert terms(word) == [normalize(word)]
 
@@ -166,12 +167,12 @@ def test_a_lone_surrogate_is_repaired_before_it_reaches_sqlite() -> None:
     """**A query is UTF-8 at the bind, like the text it is matched against.**
 
     A provider's JSON can hand a lone surrogate in a tool argument, and stored
-    text already repairs one (`storable`); the query did not, so `message_search`
-    and `cabinet_search` raised `UnicodeEncodeError` out of the store instead
-    of answering.  The repair is the same one, applied where the expression is
-    built.
+    text already repairs one (`storable`); the query must repair it too, or
+    `message_search` and `cabinet_search` raise `UnicodeEncodeError` out of the
+    store instead of answering.  The repair is the same one, applied where the
+    expression is built.
     """
     expression = match_expression(["bad\ud800term"])
 
-    expression.encode("utf-8")  # the SQLite bind that used to raise
+    expression.encode("utf-8")  # the SQLite bind this expression must survive
     assert "�" in expression
