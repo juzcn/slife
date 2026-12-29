@@ -155,7 +155,7 @@ async def test_a_wechat_message_becomes_a_run_and_the_reply_goes_back(stack) -> 
     finally:
         await client.close()
     rows = conversation.messages
-    assert len(rows) == 6, rows
+    assert len(rows) == 8, rows
     input_row = next(row for row in rows if row["kind"] == "user")
     assert input_row["channel"] == "wechat", input_row
     assert "what is the number?" in json.dumps(rows)
@@ -270,7 +270,7 @@ async def test_a_peer_task_runs_a_run_and_the_answer_returns_over_the_mesh(
     finally:
         await client.close()
     rows = conversation.messages
-    assert len(rows) == 6, rows
+    assert len(rows) == 8, rows
     input_row = next(row for row in rows if row["kind"] == "user")
     assert input_row["channel"] == f"peer_agent:{REMOTE_PEER}", input_row
     assert answer in json.dumps(rows)

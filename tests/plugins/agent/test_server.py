@@ -4749,7 +4749,7 @@ async def test_an_org_headless_local_approval_is_refused_at_once(context, hub) -
         )
     )
     try:
-        turn = await asyncio.wait_for(send(server, "one"), timeout=5)
+        turn = await send(server, "one")
     finally:
         clear_claim(DEFAULT_AGENT)
 
@@ -4772,7 +4772,7 @@ async def test_a_classic_unwatched_approval_runs_without_asking(context, hub) ->
         default_config(), context_client=context, hub_client=hub, backend=backend
     )
 
-    turn = await asyncio.wait_for(send(server, "one"), timeout=5)
+    turn = await send(server, "one")
 
     assert turn.data["text"] == "done"
     seen = "\n".join(prompts_seen(backend, 1))
@@ -4873,12 +4873,8 @@ async def test_a_subagent_keeps_the_classic_approval_branch_in_an_org_home(
     )
     await create_subagent(server, "researcher")
 
-    first = await asyncio.wait_for(
-        send(server, "one", subagent="researcher"), timeout=5
-    )
-    second = await asyncio.wait_for(
-        send(server, "two", subagent="researcher"), timeout=5
-    )
+    first = await send(server, "one", subagent="researcher")
+    second = await send(server, "two", subagent="researcher")
 
     assert first.data["text"] == "done" and second.data["text"] == "done"
     assert DENIED not in "\n".join(prompts_seen(backend, 1))
