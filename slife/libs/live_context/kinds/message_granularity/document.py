@@ -123,20 +123,19 @@ def row_of(
     mid: str,
     message: Mapping[str, Any],
     *,
-    kind: str = "",
     fixed: bool = False,
     at: str = "",
 ) -> Row:
     """One row from an address and a message.
 
-    *kind* is the row's rendered class: the store's `kind` column for a saved
-    message (which the caller reads), or the classifier's answer for a live one
-    (`message_kind`).
+    The row is a rendering: `kind` is classified from the message itself and
+    `at` comes from the envelope's `_at`, never from the message store's
+    columns.
     """
     return Row(
         id=mid,
         role=str(message.get("role") or ""),
-        kind=kind or message_kind(message),
+        kind=message_kind(message),
         tokens=estimate_message_tokens(message),
         text=message_text(message),
         message=message,

@@ -261,23 +261,22 @@ def test_the_document_carries_time() -> None:
             {"role": "system", "content": "You are jack."},
             {"role": "user", "content": "protocol"},
             {"_mid": "7", "role": "user", "content": "saved"},
+            {
+                "_mid": "8",
+                "role": "user",
+                "content": "saved later",
+                "_at": "2026-12-29T10:00:41+08:00",
+            },
             {"role": "user", "content": "now", "_at": "2026-12-30T08:07:09+08:00"},
         ],
         carried=1,
     )
-    assert "at" not in json.loads(render_row(rows[0])), (
-        "a saved row's time comes from its row's created_at, not its body"
+    assert "at" not in json.loads(render_row(rows[0])), "no `_at`, no rendered time"
+    assert json.loads(render_row(rows[1]))["at"] == "2026-12-29T10:00+08:00", (
+        "a row renders the `_at` its envelope carries, to the minute"
     )
-    assert json.loads(render_row(rows[1]))["at"] == "2026-12-30T08:07+08:00", (
+    assert json.loads(render_row(rows[2]))["at"] == "2026-12-30T08:07+08:00", (
         "a running-run message carries the time it was written"
-    )
-    timed = row_of(
-        "7",
-        {"role": "user", "content": "saved"},
-        at="2026-12-29T10:00:41+08:00",
-    )
-    assert json.loads(render_row(timed))["at"] == "2026-12-29T10:00+08:00", (
-        "seconds are cut: the document shows time to the minute"
     )
     header = header_text(
         head=HEAD,

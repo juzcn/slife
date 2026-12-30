@@ -31,7 +31,6 @@ from slife.libs.store.db import (
     MAX_AGENT_NAME,
     MessageStore,
     MissingMessages,
-    RowMeta,
     StaleSchema,
     UnreadableMessages,
     message_kind,
@@ -939,12 +938,7 @@ async def test_derived_fields_go_to_the_rows_columns_not_its_body(tmp_path) -> N
         for record in records
         for key in record.message
     ), "no derived field is kept in the message body"
-    meta = store.meta(ids)
-    assert meta[ids[0]] == RowMeta(kind="input", created_at="2026-12-29T10:00:00+08:00")
-    assert meta[ids[1]] == RowMeta(
-        kind="assistant", created_at="2026-12-29T10:00:05+08:00"
-    )
-    assert store.meta([999]) == {}
+    assert (by_id[ids[0]].kind, by_id[ids[1]].kind) == ("input", "assistant")
     # Without an envelope time the row still takes the run's time: start for
     # the input row, end for the rest.
     plain = await store.save_messages(
@@ -956,8 +950,10 @@ async def test_derived_fields_go_to_the_rows_columns_not_its_body(tmp_path) -> N
         created_at="2026-12-29T10:02:00+08:00",
         completed_at="2026-12-29T10:03:00+08:00",
     )
-    assert store.meta(plain)[plain[0]].created_at == "2026-12-29T10:02:00+08:00"
-    assert store.meta(plain)[plain[1]].created_at == "2026-12-29T10:03:00+08:00"
+    plain_records, _ = store.messages()
+    by_id = {record.message_id: record for record in plain_records}
+    assert by_id[plain[0]].created_at == "2026-12-29T10:02:00+08:00"
+    assert by_id[plain[1]].created_at == "2026-12-29T10:03:00+08:00"
 
 
 @pytest.mark.asyncio

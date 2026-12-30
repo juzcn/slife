@@ -318,15 +318,6 @@ class MessageRecord:
 
 
 @dataclass(frozen=True)
-class RowMeta:
-    """A stored row's own columns a decision document renders: the class the
-    store wrote it as, and when it was written."""
-
-    kind: str = ""
-    created_at: str = ""
-
-
-@dataclass(frozen=True)
 class _Stored:
     """One message row, ready to be written — everything but its vectors."""
 
@@ -1146,34 +1137,6 @@ class MessageStore:
             [found[message_id] for message_id in wanted if message_id in found],
             [message_id for message_id in wanted if message_id not in found],
         )
-
-    def meta(self, message_ids: Sequence[int]) -> dict[int, RowMeta]:
-        """The `kind` and `created_at` columns of those rows, by id; an id with
-        no row is absent.
-
-        A saved message's rendered class and write time are the row's own — the
-        kind the store classified when it was written and its `created_at` —
-        not a second derivation over the message body.
-        """
-        wanted = normalise_ids(message_ids)
-        bindable = [
-            message_id for message_id in wanted if _row_id(message_id) is not None
-        ]
-        found: dict[int, RowMeta] = {}
-        with self._connect() as connection:
-            for chunk in chunks(bindable):
-                marks = _marks(chunk)
-                rows = connection.execute(
-                    f"SELECT rowid AS message_id, kind, created_at FROM message "
-                    f"WHERE rowid IN ({marks})",
-                    chunk,
-                ).fetchall()
-                for row in rows:
-                    found[int(row["message_id"])] = RowMeta(
-                        kind=str(row["kind"] or ""),
-                        created_at=str(row["created_at"] or ""),
-                    )
-        return found
 
     def messages_by_ids(self, message_ids: Sequence[int]) -> list[MessageRecord]:
         """Those messages, strictly — a missing row or a damaged body fails.

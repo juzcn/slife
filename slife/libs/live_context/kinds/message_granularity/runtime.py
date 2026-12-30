@@ -81,7 +81,6 @@ from slife.libs.plugin.protocol import UnreadableAnswer, describe, unreadable
 from slife.libs.store.db import (
     MessageStore,
     MissingMessages,
-    RowMeta,
     UnreadableMessages,
 )
 from slife.libs.store.textindex import EmptyQuery
@@ -673,11 +672,9 @@ class MessageGranularityRuntime:
             except ValueError as exc:
                 raise _tool_error(str(exc)) from None
         rows = rows_from_wire(messages, carried=carried)
-        in_hand_ids = [int(row.id) for row in rows if row.id.isdigit()]
-        saved_meta = await off_loop(store.meta, in_hand_ids)
-        rows = _saved_columns(rows, saved_meta)
         saved_rows = [row for row in rows if not row.id.startswith(CURRENT_PREFIX)]
         running_rows = [row for row in rows if row.id.startswith(CURRENT_PREFIX)]
+        in_hand_ids = [int(row.id) for row in saved_rows if row.id.isdigit()]
         outside = max(await off_loop(store.count) - len(saved_rows), 0)
         head = _heads(messages, carried)
         head_tokens = estimate_messages_tokens(head)
@@ -792,7 +789,6 @@ class MessageGranularityRuntime:
                     row_of(
                         str(int(record.message_id)),
                         record.message,
-                        kind=record.kind,
                         at=record.created_at,
                     )
                     for record in records
@@ -1170,9 +1166,6 @@ class MessageGranularityRuntime:
             for row in rows_from_wire(messages, carried=carried)
             if row.id not in hidden_set
         ]
-        saved_ids = [int(row.id) for row in rows if row.id.isdigit()]
-        saved_meta = await off_loop(services.store.meta, saved_ids)
-        rows = _saved_columns(rows, saved_meta)
         usage_text, _pct = context_usage(
             services.context_tokens, services.prompt_window
         )
@@ -1381,22 +1374,12 @@ class MessageGranularityRuntime:
         if unreadable_ids:
             raise ValueError(f"message(s) {unreadable_ids} have an unreadable body")
         base_rows = [
-            row_of(
-                str(mid),
-                by_id[mid].message,
-                kind=by_id[mid].kind,
-                at=by_id[mid].created_at,
-            )
+            row_of(str(mid), by_id[mid].message, at=by_id[mid].created_at)
             for mid in base_ids
             if mid in by_id
         ]
         recalled_rows = [
-            row_of(
-                str(mid),
-                by_id[mid].message,
-                kind=by_id[mid].kind,
-                at=by_id[mid].created_at,
-            )
+            row_of(str(mid), by_id[mid].message, at=by_id[mid].created_at)
             for mid in recalled_ids
             if mid in by_id
         ]
@@ -1442,24 +1425,6 @@ class MessageGranularityRuntime:
 
 
 # ── shared readers and renderers ─────────────────────────────────────────────
-
-
-def _saved_columns(rows: Sequence[Row], meta: Mapping[int, RowMeta]) -> list[Row]:
-    """Saved rows render the store's own columns for `kind` and `at`.
-
-    `kind` is the class the store wrote when the row was saved and `created_at`
-    is when it was written.  A live row (`cur.N`) has neither a row nor its
-    columns yet, and keeps what its message and envelope gave it.
-    """
-    filled: list[Row] = []
-    for row in rows:
-        found = meta.get(int(row.id)) if row.id.isdigit() else None
-        filled.append(
-            replace(row, kind=found.kind or row.kind, at=found.created_at or row.at)
-            if found is not None
-            else row
-        )
-    return filled
 
 
 def _heads(
@@ -1555,8 +1520,9 @@ def render_kept(
     """The messages of the kept ids, rendered from their stored rows.
 
     The fixed head comes first, then each kept message in the given order with
-    its `_mid` (`str(message_id)`).  A restored list and a rebuilt one are the
-    same conversation.
+    its `_mid` (`str(message_id)`) and `_at` (the row's `created_at`) on the
+    envelope beside the body.  A restored list and a rebuilt one are the same
+    conversation.
     """
     wanted = {int(mid) for mid in kept}
     built: list[dict[str, Any]] = [dict(message) for message in head]
@@ -1566,6 +1532,8 @@ def render_kept(
             continue
         carried = dict(row["message"])
         carried["_mid"] = str(message_id)
+        if row.get("created_at"):
+            carried["_at"] = str(row["created_at"])
         built.append(carried)
     return built
 

@@ -44,12 +44,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   - `message_kind` lives once, in the store (`db.message_kind`); the
     live-context views import it.
   - `message_granularity` decision documents carry time: the header prints
-    `NOW` and each row carries `at`; a saved row renders the store's `kind`
-    and `created_at` columns, a `cur.*` row its classified kind and `_at`.
-    Times shown to the model — the document's `NOW`/`at`, the run prompt's
-    `now`, and `created_at` in `message_list`/`message_search`/`message_read`
-    — share one display cut from the clock (`shown`),
-    `YYYY-MM-DDTHH:MM+HH:MM` to the minute.
+    `NOW` and each row carries `at`.  The document is a rendering of the
+    message and its envelope only — `kind` is classified from the message and
+    `at` comes from `_at` — and reads no store column; restoring a saved
+    message attaches its row's `created_at` as `_at` on the envelope.  Times
+    shown to the model — the document's `NOW`/`at`, the run prompt's `now`,
+    and `created_at` in `message_list`/`message_search`/`message_read` —
+    share one display cut from the clock (`shown`), `YYYY-MM-DDTHH:MM+HH:MM`
+    to the minute.
 
 ### Changed
 

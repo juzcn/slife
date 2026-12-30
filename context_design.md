@@ -121,10 +121,10 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存消�
 
 #### （1）消息文档
 
-决策模型读到的是一份内存中的消息文档，而不是智能体自己的消息数组，也不是一个文件。文档由页眉与消息行组成；文档行是**渲染结果**——原始消息只是后端无关的 LLM 消息（`role`/`content`/`tool_calls`/…），文档行上的 `kind`、`at` 等都是衍生字段：
+决策模型读到的是一份内存中的消息文档，而不是智能体自己的消息数组，也不是一个文件。文档由页眉与消息行组成；文档行是**渲染结果**——原始消息只是后端无关的 LLM 消息（`role`/`content`/`tool_calls`/…），文档行上的 `kind`、`at` 等都是衍生字段，渲染只读消息本身和随消息走的信封（`_mid`/`_at`/`_channel`），不读 `messages.db` 的列（数据库列服务于存储与运行时，两边不互相依赖）：
 
 - **页眉**在每一页重复出现，包含固定头部、决策时刻（`NOW: <YYYY-MM-DDTHH:MM+HH:MM>`）、最近一次调用的用量与当前消息预算、以及手中消息的计数与估算 token 数；运行中的 `cur.*` 消息始终保留。
-- **消息行**每行是一条 JSON：`id`（地址）、`role`、`kind`（input / answer / tool_call / thinking / assistant / result；已保存行取数据库的 `kind` 列，`cur.*` 行按同一分类器推导）、`at`（消息写入时间，按 `YYYY-MM-DDTHH:MM+HH:MM` 渲染：已保存行取该行的 `created_at` 列，`cur.*` 行取消息创建时打上、随 `_at` 信封传来的时间，保存时写入 `created_at`）、`tokens`、`text`，固定行带 `fixed: true`。`text` 是该条消息的完整文本。
+- **消息行**每行是一条 JSON：`id`（地址）、`role`、`kind`（input / answer / tool_call / thinking / assistant / result，由消息按分类器推导）、`at`（消息写入时间，按 `YYYY-MM-DDTHH:MM+HH:MM` 渲染，取信封 `_at`：当前运行的消息是创建时打上的时间，已保存消息在恢复进实时列表时由运行时把其行上的 `created_at` 放进 `_at` 信封）、`tokens`、`text`，固定行带 `fixed: true`。`text` 是该条消息的完整文本。
 
 所有行按页打包，页预算为「prompt_window − 指令模板 − 决策输出预留 `decision_output` − 页眉」。单条消息超预算时，把它的文本切成带 `part: "i/n"` 的编号片段，片段沿用同一 `id`。只有包含当前运行消息的那一页会询问召回条件（若没有任何当前运行行，则最后一页询问）。
 

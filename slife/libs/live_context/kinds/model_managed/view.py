@@ -267,7 +267,8 @@ def render_kept(
     *,
     head: Sequence[Mapping[str, Any]] = (),
 ) -> list[dict[str, Any]]:
-    """The messages of the kept ids: fixed head, then each kept row with `_mid`."""
+    """The messages of the kept ids: fixed head, then each kept row with `_mid`
+    and `_at` (the row's `created_at`) on the envelope."""
     wanted = {int(mid) for mid in kept}
     built: list[dict[str, Any]] = [dict(message) for message in head]
     for row in rows:
@@ -276,5 +277,7 @@ def render_kept(
             continue
         carried = dict(row["message"])
         carried["_mid"] = str(message_id)
+        if row.get("created_at"):
+            carried["_at"] = str(row["created_at"])
         built.append(carried)
     return built

@@ -1605,7 +1605,14 @@ async def test_a_decision_to_keep_everything_rebuilds_nothing() -> None:
     data = answer.data
     assert data["changed"] is False
     assert data["state"] == {"kept": [1, 2]}
-    assert data["messages"] == hold
+    stripped = [
+        {key: value for key, value in message.items() if key != "_at"}
+        for message in data["messages"]
+    ]
+    assert stripped == hold
+    assert all(message.get("_at") for message in data["messages"][1:3]), (
+        "each rendered saved row carries its write time on the envelope"
+    )
     assert (data["kept"], data["in_hand"]) == (2, 2)
     assert data["decision"] == "", "the model answered"
     assert _kept(MessageStore(agent_dir("jack") / "messages.db")) == [1, 2]
