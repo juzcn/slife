@@ -55,6 +55,10 @@ messages:
       message_granularity_tiny:
         kind: message_granularity
         ceiling: 0.0001
+      model_managed:
+        kind: model_managed
+        fit_at: 0.9
+        keyword_weight: 1.0
 trace:
   enabled: false
   path: runtime/context-trace
@@ -742,3 +746,56 @@ async def test_the_matrix_runs_message_granularity_and_a_tiny_ceiling(
     aggregates = {row["policy"]: row for row in report["aggregates"]}
     assert aggregates["message_granularity"]["context_recall"] == 1.0
     assert aggregates["message_granularity_tiny"]["context_recall"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_the_matrix_runs_model_managed_beside_message_granularity(
+    isolated_runtime: Path, tmp_path: Path
+) -> None:
+    """The model-managed kind runs in the same matrix and pairs with the old one.
+
+    The stateless backend never calls `_context_view` or `message_search`, so
+    the model-managed condition keeps the view the case started with (no
+    automatic recall: recall-trump scores 0) while `message_granularity`'s
+    automatic recall brings the relevant history in (1).  Both policies
+    produce rows, aggregates and a paired comparison.
+    """
+    home = _home(isolated_runtime)
+    cases_path = tmp_path / "cases.yaml"
+    cases_path.write_text(CASES, encoding="utf-8")
+    config = replace(
+        _config_with_window(8000),
+        context_config=load_context_config(home / "context.yaml"),
+    )
+    report = await lab_eval.run(
+        home,
+        cases_path,
+        policies=["message_granularity", "model_managed"],
+        config=config,
+        embedder=EMBEDDER,
+        ask=_decide,
+        screen=Screen(),
+        backend=AlwaysAnswer(),
+        hub_transports=plugin_transports(config),
+        out=tmp_path / "matrix.json",
+        seed=7,
+        resamples=100,
+    )
+    assert report["provenance"]["policies"]["model_managed"]["kind"] == "model_managed"
+    assert report["provenance"]["policies"]["model_managed"]["settings"] == {
+        "fit_at": 0.9,
+        "keyword_weight": 1.0,
+    }
+    by_case_policy = {(row["case"], row["policy"]): row for row in report["rows"]}
+    managed = by_case_policy[("recall-trump", "model_managed")]
+    assert managed["status"] == "ok" and managed["success"] is True
+    assert managed["context_recall"] == 0.0
+    assert managed["error"] == ""
+    assert by_case_policy[("plain", "model_managed")]["context_recall"] is None
+    aggregates = {row["policy"]: row for row in report["aggregates"]}
+    assert aggregates["model_managed"]["errors"] == 0
+    assert aggregates["model_managed"]["context_recall"] == 0.0
+    assert aggregates["message_granularity"]["context_recall"] == 1.0
+    assert [(pair["a"], pair["b"]) for pair in report["comparisons"]] == [
+        ("message_granularity", "model_managed")
+    ]

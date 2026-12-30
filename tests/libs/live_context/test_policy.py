@@ -64,7 +64,7 @@ def test_a_definition_carries_a_name_kind_and_settings() -> None:
 
 
 def test_the_registry_names_and_builds_kinds() -> None:
-    assert messages_policy_kinds() == ("message_granularity",)
+    assert messages_policy_kinds() == ("message_granularity", "model_managed")
     assert isinstance(
         build_messages_policy("p", "message_granularity", MessageGranularitySettings()),
         MessageGranularityPolicy,

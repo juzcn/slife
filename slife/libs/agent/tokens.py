@@ -248,3 +248,16 @@ def estimate_messages_tokens(messages: Sequence[Mapping[str, Any]]) -> int:
     walks a bounded candidate list, so a free run cannot make it loop.
     """
     return sum(estimate_message_tokens(message) for message in messages)
+
+
+def estimate_tools_tokens(tools: Sequence[Mapping[str, Any]]) -> int:
+    """About how many tokens the advertised tool list costs a request.
+
+    Tool schemas ride every model call and the provider counts them in
+    `prompt_tokens` (the usage read says "the whole request, tool schemas
+    included"); a bound that sizes messages alone leaves them out.  *tools* are
+    the wire tool objects (`ToolSpec.to_wire()`) in the order they are sent.
+    """
+    if not tools:
+        return 0
+    return estimate_text_tokens(json.dumps(list(tools), ensure_ascii=False))

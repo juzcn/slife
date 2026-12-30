@@ -69,22 +69,15 @@ def tool_for(policy: MessagesPolicy, role: str) -> HarnessTool:
 
 
 class MessagesSettings(Protocol):
-    """The settings attributes shared code reads from any live_context policy."""
+    """The settings attributes shared code reads from any live_context policy.
 
-    @property
-    def ceiling(self) -> float: ...
-
-    @property
-    def recall_page_limit(self) -> int: ...
-
-    @property
-    def min_similarity(self) -> float: ...
+    A kind's own settings class carries its own definition fields; the shared
+    code reads only the one every kind answers — `keyword_weight`, which
+    `message_search` searches with.
+    """
 
     @property
     def keyword_weight(self) -> float: ...
-
-    @property
-    def rerank_min_score(self) -> float: ...
 
 
 class MessagesPolicy(Protocol):
@@ -111,8 +104,12 @@ class MessagesPolicy(Protocol):
         ...
 
     @property
-    def settings(self) -> MessagesSettings:
-        """The definition's parameters."""
+    def settings(self) -> Any:
+        """The definition's parameters — the kind's own settings dataclass.
+
+        The shared code reads only `keyword_weight` (`MessagesSettings`); every
+        other parameter belongs to the kind and its definitions.
+        """
         ...
 
     def tools(self) -> tuple[HarnessTool, ...]:

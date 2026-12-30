@@ -36,6 +36,7 @@ from slife.libs.agent.events import (
     preview,
 )
 from slife.libs.agent.messages import Message, ToolCall, Usage
+from slife.libs.agent.tokens import estimate_tools_tokens
 from slife.libs.agent.tools import (
     CHECK_NEW_ANSWER,
     CHECK_NEW_INPUT,
@@ -361,6 +362,15 @@ class AgentLoop:
         """
         if self._refresh is not None:
             self._tools = await self._refresh()
+
+    def tools_tokens(self) -> int:
+        """Estimated tokens the advertised tool list adds to this request.
+
+        The schemas ride every model call (`self._tools.specs`) and the
+        provider counts them in `prompt_tokens`; a policy that bounds the
+        request against the window charges them beside the messages.
+        """
+        return estimate_tools_tokens([spec.to_wire() for spec in self._tools.specs])
 
     def declares(self, name: str) -> bool:
         """Whether this run's tool list carries *name*.

@@ -94,7 +94,7 @@ messages:
     # wire's explicit off.  The decision is one-shot and outputs one JSON
     # object only: its thinking is neither read nor replayed, and the harness
     # executes the tool logic in code.
-    decision_thinking: enabled
+    decision_thinking: disabled
     policy: message_granularity
     policies:
       # The message-unit kind: keep -> recall -> screen with the message as the
@@ -118,6 +118,18 @@ messages:
       #   min_similarity: 0.52
       #   keyword_weight: 1.0
       #   rerank_min_score: 0.3
+      # The model-managed kind: the agent owns its view with `_context_view`
+      # and looks the log up with message_list/message_read/message_search;
+      # no decision model, no recall, no screen, no fixed rows.  The harness
+      # keeps only wire legality and the hard window bound (`fit_at` of the
+      # prompt window, enforced by `_context_fit` before every model call).
+      # Select it under `live_context.policy` (a restart applies it), or
+      # compare the two kinds with
+      # `eval.policies: [message_granularity, model_managed]`.
+      model_managed:
+        kind: model_managed
+        fit_at: 0.9
+        keyword_weight: 1.0
 
 # Research data: one JSONL event per rebuild under the path below.  Off in the
 # shipped file; turn it on in the home you are studying.
@@ -128,6 +140,6 @@ trace:
 # Defaults for `python -m slife.lab.replay` and the eval lane's `live_context`
 # policy list.
 eval:
-  policies: [message_granularity]
+  policies: [message_granularity, model_managed]
   ceiling_sweep: []
   out: runtime/eval-report.json

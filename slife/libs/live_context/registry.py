@@ -64,8 +64,29 @@ def _message_granularity() -> KindSpec:
     )
 
 
+def _model_managed() -> KindSpec:
+    """The model-managed kind: the agent owns its view; the harness bounds it."""
+    from slife.libs.live_context.kinds.model_managed import ModelManagedPolicy
+    from slife.libs.live_context.kinds.model_managed.runtime import (
+        ModelManagedRuntime,
+    )
+    from slife.libs.live_context.kinds.model_managed.settings import (
+        FIELDS,
+        ModelManagedSettings,
+    )
+
+    return KindSpec(
+        kind="model_managed",
+        settings=ModelManagedSettings,
+        fields=FIELDS,
+        build=lambda name, settings: ModelManagedPolicy(name=name, settings=settings),
+        runtime=lambda policy: ModelManagedRuntime(policy),  # type: ignore[arg-type]
+    )
+
+
 _KINDS: dict[str, Callable[[], KindSpec]] = {
     "message_granularity": _message_granularity,
+    "model_managed": _model_managed,
 }
 
 #: The kind the surface ships with, by `kind:` and by its definition name.

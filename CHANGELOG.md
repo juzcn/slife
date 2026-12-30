@@ -8,8 +8,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- New `messages.live_context` kind `model_managed`: the agent owns its view.
+  - `_context_view` lists the view (id, role, kind, tokens, preview, plus the
+    prompt window, projected tokens and hard bound) when called with no `keep`,
+    and sets the view to exactly the named ids when called with `keep` — saved
+    ids from `message_list` / `message_search` may be named too.  Tool
+    exchanges stay whole and the message log keeps every message.
+  - `_context_fit` is the harness's hard window bound (`fit_at`, default 0.9
+    of the prompt window): deterministic, no model call, dropping whole
+    earliest atoms (the newest exchange stays) before every model call when the
+    view is over the bound and the drops can meet it; it reserves room for its
+    own report pair and stays quiet until the list grows past it.  No decision
+    model, no recall, no screen and no fixed rows run for this kind.
+  - The live state is the same `{"kept": [...]}` payload `message_granularity`
+    writes, so a `messages.db` stays readable across a policy switch on
+    restart.
+  - `context.yaml` defines `model_managed` (not selected) and lists it beside
+    `message_granularity` in `eval.policies`; the registry, the eval lane and
+    replay accept it as a second kind.
+- `AgentLoop.tools_tokens()` and `estimate_tools_tokens` charge the advertised
+  tool schemas into a request's token estimate.
+
 ### Changed
 
+- The `MessagesSettings` protocol is narrowed to `keyword_weight` (the one
+  setting shared code reads); a kind's own settings dataclass carries the rest.
 - Lab and eval lane: per-policy report rows add context precision and hit rate
   (with bootstrap intervals), rows keep every task answer, labels are written
   for every trace event of a relevant case, and reports record their exported
