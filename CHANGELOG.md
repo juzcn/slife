@@ -66,6 +66,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `message_granularity`: the automatic trim gate builds the visible rows from
   the full list, so a hidden message no longer renumbers or skips `cur.N` rows
   and suppresses auto trim.
+- `message_granularity`: the trim decision document's header now says only the
+  running opening and the last message are always kept, not every `cur.*`
+  message, matching `trim.j2` and the selectable rows; the decision model no
+  longer keeps the whole running tail and lets the current turn overflow.
 - Agent tasks read the runtime's opening (not the restore-time snapshot) for
   attachment injection, so an attach after `_context_select` adds its part to
   the task's media message instead of appending another.
