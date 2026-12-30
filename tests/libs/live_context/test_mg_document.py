@@ -160,6 +160,20 @@ def test_the_header_names_the_fixed_head_and_the_in_hand_counts() -> None:
     assert "(current run messages are always kept)." in header
 
 
+def test_a_trim_header_keeps_only_the_running_opening_and_last_message_fixed() -> None:
+    """A trim may drop current-run rows, so its header does not say they all stay."""
+    rows = _with_cur()
+    header = header_text(
+        head=HEAD,
+        rows=rows,
+        budget_line="budget line",
+        usage="12,345 (1.2%)",
+        running_fixed=False,
+    )
+    assert "(the running opening and the last message are always kept)." in header
+    assert "current run messages are always kept" not in header
+
+
 def test_the_rebuild_report_keeps_saved_and_running_messages_apart() -> None:
     """Each count names its unit: saved vs running messages."""
     report = rebuild_report(

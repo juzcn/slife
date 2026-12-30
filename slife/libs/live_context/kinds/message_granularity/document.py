@@ -324,8 +324,14 @@ def header_text(
     rows: Sequence[Row],
     budget_line: str,
     usage: str,
+    running_fixed: bool = True,
 ) -> str:
-    """The per-page header: the fixed head, budget/usage, and in-hand counts."""
+    """The per-page header: the fixed head, budget/usage, and in-hand counts.
+
+    *running_fixed* is whether every current-run row stays (a rebuild carries the
+    running tail verbatim); a trim keeps only the running opening and the last
+    message fixed and leaves the rest of the running tail selectable.
+    """
     lines: list[str] = []
     lines.append(
         "FIXED HEAD (the conversation's system prompt and opening user message):"
@@ -344,10 +350,15 @@ def header_text(
     running = [row for row in rows if row.id.startswith(CURRENT_PREFIX)]
     saved_tokens = sum(row.tokens for row in saved)
     running_tokens = sum(row.tokens for row in running)
+    rule = (
+        "current run messages are always kept"
+        if running_fixed
+        else "the running opening and the last message are always kept"
+    )
     lines.append(
         f"IN-HAND MESSAGES: {len(saved)} saved message(s) / ~{saved_tokens} tok; "
         f"current run: {len(running)} message(s) / ~{running_tokens} tok "
-        "(current run messages are always kept)."
+        f"({rule})."
     )
     if not running:
         lines.append("CURRENT RUN: no unsaved messages in this document.")

@@ -1179,6 +1179,7 @@ class MessageGranularityRuntime:
             rows=rows,
             budget_line=context_line,
             usage=usage_text,
+            running_fixed=False,
         )
         pages = pack_pages(
             rows,
