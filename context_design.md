@@ -124,9 +124,9 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存消�
 决策模型读到的是一份内存中的消息文档，而不是智能体自己的消息数组，也不是一个文件。文档由页眉与消息行组成；文档行把**原始消息原样**（即 `messages.db` 的 `message` 列，标准 LLM 消息）放进 `message` 字段，另加 `id`、`at`、`tokens` 等附加字段：
 
 - **页眉**在每一页重复出现，包含固定头部（以同样的标准消息 JSON 行渲染）、决策时刻（`NOW: <YYYY-MM-DDTHH:MM+HH:MM>`）、最近一次调用的用量与当前消息预算、以及手中消息的计数与估算 token 数；运行中的 `cur.*` 消息始终保留。
-- **消息行**每行是一条 JSON：`id`（地址）、`at`（消息写入时间，按 `YYYY-MM-DDTHH:MM+HH:MM` 渲染，取信封 `_at`：当前运行的消息是创建时打上的时间，已保存消息在恢复进实时列表时由运行时把其行上的 `created_at` 放进 `_at` 信封）、`tokens`、`message`（原始 LLM 消息原样：`role`/`content`/`tool_calls`/`tool_call_id`/`thinking`，不含任何 `_` 前缀信封键，运行提示前缀已去掉）；折进来的输入行额外带 `channel`（来自哪个渠道，信封 `_channel`，已保存消息恢复时由行上的 `channel` 列带上）；固定行带 `fixed: true`，分页片段带 `part: "i/n"`。行上不再有 `kind`、`text` 这类二次渲染字段。
+- **消息行**每行是一条 JSON：`id`（地址）、`at`（消息写入时间，按 `YYYY-MM-DDTHH:MM+HH:MM` 渲染，取信封 `_at`：当前运行的消息是创建时打上的时间，已保存消息在恢复进实时列表时由运行时把其行上的 `created_at` 放进 `_at` 信封）、`tokens`、`message`（原始 LLM 消息原样：`role`/`content`/`tool_calls`/`tool_call_id`/`thinking`，不含任何 `_` 前缀信封键，运行提示前缀已去掉）；折进来的输入行额外带 `channel`（来自哪个渠道，信封 `_channel`，已保存消息恢复时由行上的 `channel` 列带上）；固定行带 `fixed: true`。行上不再有 `kind`、`text` 这类二次渲染字段。
 
-所有行按页打包，页预算为「prompt_window − 指令模板 − 决策输出预留 `decision_output` − 页眉」。单条消息超预算时，把它的内容文本切成带 `part: "i/n"` 的编号片段，片段沿用同一 `id`。只有包含当前运行消息的那一页会询问召回条件（若没有任何当前运行行，则最后一页询问）。
+所有行按页打包，页预算为「prompt_window − 指令模板 − 决策输出预留 `decision_output` − 页眉」，以消息为粒度：整条消息装页，单条消息自身超过页预算时不拆分，而是独占一页。只有包含当前运行消息的那一页会询问召回条件（若没有任何当前运行行，则最后一页询问）。
 
 每一页对应一次独立的、一次性的决策调用：system 是这一角色的契约模板，user 是这一页的文档。决策模型只在回复文本中输出一个 JSON 对象（无散文、不调用工具）；上下文插件解析它，由 harness 执行召回、闭合与预算裁剪。调用是否请求 thinking 由 `decision_thinking` 决定。
 

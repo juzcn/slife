@@ -49,7 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     tool_calls, tool_call_id, thinking) instead of a flattened text: a row is
     `id`, `at`, `tokens`, `message` and — for a message folded in as input —
     `channel`; the fixed head is rendered as the same message objects and the
-    header prints `NOW`.  Restoring a saved message attaches its row's
+    header prints `NOW`.  Paging is by the message: pages hold whole messages
+    and a message over the page budget gets a page of its own instead of
+    being split into parts.  Restoring a saved message attaches its row's
     `created_at`/`channel` as `_at`/`_channel` on the envelope.  Times shown to
     the model — the document's `NOW`/`at`, the run prompt's `now`, and
     `created_at` in `message_list`/`message_search`/`message_read` — share one

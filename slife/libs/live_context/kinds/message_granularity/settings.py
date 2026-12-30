@@ -23,8 +23,8 @@ class MessageGranularitySettings:
     * `decision_output` — tokens reserved for the decision model's answer (the
       keep-list) out of the page budget.
 
-    Document rows always carry the full message text; paging splits a long
-    message into numbered parts under the decision input budget.
+    Document rows always carry the full message; paging is by the message — a
+    message is never split, an over-budget one gets its own page.
     """
 
     ceiling: float = 0.8

@@ -246,7 +246,6 @@ def test_a_row_carries_the_standard_llm_message_and_metadata() -> None:
         "tool_call_id": "c1",
     }
     assert "chars omitted" not in doc
-    assert "part" not in parsed[2]
     assert parsed[4].get("fixed") is True
 
 
@@ -565,8 +564,8 @@ def test_messages_over_the_page_budget_split_at_message_boundaries() -> None:
     assert all(estimate_text_tokens(page.document) <= one_row + 60 for page in pages)
 
 
-def test_a_single_message_over_the_page_budget_splits_into_numbered_parts() -> None:
-    """One over-budget message is paged in full text parts sharing its id."""
+def test_an_over_budget_message_gets_a_page_of_its_own_not_parts() -> None:
+    """Paging is by the message: an oversized message is never split."""
     content = "a" * 5000
     rows = [
         row_of("1", {"role": "user", "content": "short"}),
@@ -574,22 +573,21 @@ def test_a_single_message_over_the_page_budget_splits_into_numbered_parts() -> N
     ]
     header = "HEADER\n"
     pages = pack_pages(rows, header=header, page_budget=120, ask_recall=False)
-    assert len(pages) >= 2, "the long message split into several pages"
+    assert [[row.id for row in page.rows] for page in pages] == [["1"], ["2"]]
     parsed = [
         json.loads(line)
         for page in pages
         for line in page.document.splitlines()
         if line.startswith('{"id"')
     ]
-    long_parts = [row for row in parsed if row["id"] == "2"]
-    assert len(long_parts) >= 2
-    assert all("part" in row for row in long_parts)
-    assert "".join(row["message"]["content"] for row in long_parts) == content
-    assert all(row["message"]["role"] == "tool" for row in long_parts)
-    assert [row["part"] for row in long_parts] == [
-        f"{number}/{len(long_parts)}" for number in range(1, len(long_parts) + 1)
-    ]
-    assert all(estimate_text_tokens(page.document) <= 120 + 20 for page in pages)
+    assert [row["id"] for row in parsed] == ["1", "2"]
+    big = parsed[1]
+    assert big["message"] == {
+        "role": "tool",
+        "content": content,
+        "tool_call_id": "c1",
+    }, "the whole message, on its own page"
+    assert "part" not in big
 
 
 # ── closure ──────────────────────────────────────────────────────────────────

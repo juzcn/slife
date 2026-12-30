@@ -11,11 +11,11 @@ user message as the same message objects), the budget/usage figure and an
 in-hand size line.
 
 **Paging packs messages under the decision input budget**: the prompt window
-minus the instruction, the reserved output and the header.  A single message
-over the page budget is split into parts carrying the same id (`part: "i/n"`),
-cutting its content text, so the decision model reads every character within
-one call's input limit.  Every page repeats the header; only the page holding
-a running-run message asks the recall condition.
+minus the instruction, the reserved output and the header.  Paging is by the
+message: a page holds whole messages, and a message that alone exceeds the
+page budget is never split — it gets a page of its own, so every id appears on
+one page only.  Every page repeats the header; only the page holding a
+running-run message asks the recall condition.
 """
 
 from __future__ import annotations
@@ -64,10 +64,10 @@ def _content_text(content: Any) -> str:
 def message_text(message: Mapping[str, Any]) -> str:
     """One message as plain text: prose, tool calls, and thinking when there is no prose.
 
-    The readable flattening the reranker reads and a split message falls back
-    to; the document itself renders the native message (`native_message`).  The
-    run-prompt lead is not part of the message a person sent, so it is
-    stripped here as it is before a row is stored.
+    The readable flattening the reranker reads; the document itself renders the
+    native message (`native_message`).  The run-prompt lead is not part of the
+    message a person sent, so it is stripped here as it is before a row is
+    stored.
     """
     text = strip_marker(_content_text(message.get("content")), RUN_PROMPT_PREFIX)
     parts: list[str] = [text] if text else []
@@ -148,8 +148,6 @@ class Row:
     at: str = ""
     #: Where a folded-in input came from (`tui`, `wechat`, …); empty otherwise.
     channel: str = ""
-    #: Set on a page-split fragment of one long message: `"i/n"`.
-    part: str = ""
 
     @property
     def role(self) -> str:
@@ -334,8 +332,6 @@ def render_row(row: Row) -> str:
     if row.channel:
         payload["channel"] = row.channel
     payload["message"] = row.message
-    if row.part:
-        payload["part"] = row.part
     if row.fixed:
         payload["fixed"] = True
     return json.dumps(payload, ensure_ascii=False)
@@ -416,11 +412,11 @@ def pack_pages(
     page_budget: int,
     ask_recall: bool = True,
 ) -> list[Page]:
-    """Pack messages into pages under *page_budget* tokens, in full text.
+    """Pack messages into pages under *page_budget* tokens, by the message.
 
-    A message that fits joins the current page until the next one would not; a
-    single message over the page budget splits its text into numbered parts
-    carrying the same id, so every character reaches the decision model.
+    Whole messages join a page until the next one would not fit; a message
+    that alone exceeds the page budget is not split — it gets a page of its
+    own, so every page holds whole messages and an id appears on one page only.
 
     The first page holding a current-run row is marked `recall` (when
     *ask_recall*); with no current-run row, the last page asks.
@@ -449,15 +445,16 @@ def pack_pages(
 
     for row in rows:
         cost = line_cost(row)
-        if cost <= available:
-            if current and current_cost + cost > available:
-                flush()
-            current.append(row)
-            current_cost += cost
+        if cost > available:
+            # **By the message**: an oversized message is never cut — it gets
+            # a page of its own, whole.
+            flush()
+            pages.append(emit([row]))
             continue
-        flush()
-        for piece in _split_row(row, available, line_cost):
-            pages.append(emit([piece]))
+        if current and current_cost + cost > available:
+            flush()
+        current.append(row)
+        current_cost += cost
     flush()
     if not pages:
         pages.append(emit([]))
@@ -472,59 +469,3 @@ def pack_pages(
             last = pages[-1]
             pages[-1] = Page(rows=last.rows, document=last.document, recall=True)
     return pages
-
-
-def _split_row(row: Row, available: int, line_cost: Any) -> list[Row]:
-    """Split one over-budget message into parts that each render within *available*.
-
-    The part keeps the message's standard shape: a plain `content` string is
-    cut into chunks on the same message; any other body (structured content,
-    tool calls, thinking only) is rendered to its readable text
-    (`message_text`) and carried as the `content` of a message of the same
-    role.
-    """
-    content = row.message.get("content")
-    if isinstance(content, str) and content:
-        text = content
-
-        def part_message(piece: str) -> dict[str, Any]:
-            return {**row.message, "content": piece}
-
-    else:
-        text = message_text(row.message)
-
-        def part_message(piece: str) -> dict[str, Any]:
-            return {"role": row.role, "content": piece}
-
-    if not text:
-        return [row]
-    if (
-        line_cost(replace(row, message=part_message(text[:1]), part="0000/0000"))
-        > available
-    ):
-        return [row]
-    pieces: list[str] = []
-    start = 0
-    while start < len(text):
-        low, high, best = 1, len(text) - start, 0
-        while low <= high:
-            middle = (low + high) // 2
-            probe = replace(
-                row,
-                message=part_message(text[start : start + middle]),
-                part="0000/0000",
-            )
-            if line_cost(probe) <= available:
-                best = middle
-                low = middle + 1
-            else:
-                high = middle - 1
-        if best <= 0:
-            best = 1
-        pieces.append(text[start : start + best])
-        start += best
-    total = len(pieces)
-    return [
-        replace(row, message=part_message(piece), part=f"{number}/{total}")
-        for number, piece in enumerate(pieces, start=1)
-    ]
