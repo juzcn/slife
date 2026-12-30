@@ -29,8 +29,8 @@ CONTEXT_SELECT_TEXT = (
     "Rebuild the live context: a decision model keeps the messages relevant and "
     "useful to continue the conversation and recalls earlier messages when "
     "needed; the harness enforces legality and the message budget. The answer "
-    "reports kept, recalled, dropped and final counts with estimated `message "
-    "tokens`. Takes no arguments."
+    "reports kept, recalled, screen kept and final counts with estimated "
+    "`message tokens`. Takes no arguments."
 )
 
 #: The model-facing description of `_context_trim`.

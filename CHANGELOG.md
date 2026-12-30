@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `Returns:` block).
 - `message_summarize` captures the in-flight annotation only from a call named
   exactly `message_summarize`, not from any tool whose name ends in it.
+- `message_granularity`: the `_context_select` answer and logs report the screen
+  step in keep terms (`screen kept K/N message(s)`, `screen_kept` /
+  `screen_offered`) instead of a "dropped" count; `_context_trim` keeps its drop
+  wording.
 
 ### Fixed
 

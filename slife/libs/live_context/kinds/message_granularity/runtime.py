@@ -438,7 +438,8 @@ class MessageGranularityRuntime:
                     "running",
                     "recalled_messages",
                     "outside",
-                    "screen_dropped",
+                    "screen_kept",
+                    "screen_offered",
                     "final_keep",
                     "trimmed",
                 )
@@ -468,14 +469,15 @@ class MessageGranularityRuntime:
             ctx.live.view_changed(ContextRebuilt(tuple(self.state_messages(ctx.state))))
         ctx.logger.info(
             "context_rebuilt %s changed=%s kept=%d in_hand=%d running=%d "
-            "recalled_messages=%d screen_dropped=%d final=%d trimmed=%d decision=%s",
+            "recalled_messages=%d screen_kept=%d/%d final=%d trimmed=%d decision=%s",
             ctx.subject or describe(ctx.identity),
             changed,
             counts["kept"],
             counts["in_hand"],
             counts["running"],
             counts["recalled_messages"],
-            counts["screen_dropped"],
+            counts["screen_kept"],
+            counts["screen_offered"],
             counts["final_keep"],
             counts["trimmed"],
             texts["decision"] or "ok",
@@ -488,7 +490,8 @@ class MessageGranularityRuntime:
                 recalled_messages=counts["recalled_messages"],
                 outside=counts["outside"],
                 final_keep=counts["final_keep"],
-                screen_dropped=counts["screen_dropped"],
+                screen_kept=counts["screen_kept"],
+                screen_offered=counts["screen_offered"],
                 tokens=texts["tokens"],
                 rerank=texts["rerank"],
                 screen=texts["screen"],
@@ -810,13 +813,12 @@ class MessageGranularityRuntime:
             row for row in complete if not row.id.startswith(CURRENT_PREFIX)
         ]
         saved_kept = {row.id for row in saved_complete if row.id in final_candidates}
-        screen_dropped = len(saved_complete) - len(saved_kept) if recalled_rows else 0
         services.logger.info(
-            "message_screen_decided pages=%d offered=%d dropped=%d kept=%s status=%s",
+            "message_screen_decided pages=%d offered=%d kept=%d keep=%s status=%s",
             screen_pages,
             len(saved_complete),
-            screen_dropped,
-            _ids_text([row.id for row in saved_complete if row.id in final_candidates]),
+            len(saved_kept),
+            _ids_text([row.id for row in saved_complete if row.id in saved_kept]),
             screen or "ok",
         )
         complete_keep = selection.close(
@@ -905,13 +907,14 @@ class MessageGranularityRuntime:
             )
         services.logger.info(
             "recall_rebuilt messages=%d kept_saved=%d/%d running=%d "
-            "recalled_messages=%d screen_dropped=%d published=%s",
+            "recalled_messages=%d screen_kept=%d/%d published=%s",
             len(final_ids),
             kept_saved,
             len(in_hand_saved),
             running_count,
             len(recalled_rows),
-            screen_dropped,
+            len(saved_kept),
+            len(saved_complete),
             publish,
         )
         return {
@@ -924,7 +927,8 @@ class MessageGranularityRuntime:
             "recalled_messages": len(recalled_rows),
             "outside": outside,
             "recalled": len(final_set & recalled_set),
-            "screen_dropped": screen_dropped,
+            "screen_kept": len(saved_kept),
+            "screen_offered": len(saved_complete),
             "final_keep": final_keep_count,
             "rerank": stage.rerank,
             "screen": screen,
@@ -1275,7 +1279,7 @@ class MessageGranularityRuntime:
         **The decisions and the screen are the event's; the arithmetic is the
         policy's.**  The recalled messages come from the recorded recall funnel
         re-gated by this policy's `min_similarity` and `rerank_min_score`, the
-        first keep and the screen's drops are the recorded model inputs, and
+        first keep and the screen's keep-list are the recorded model inputs, and
         closure, the message budget (`ceiling × prompt_window − base`) and the
         budget trim are recomputed from the stored rows.  `matches_recorded` is
         the replayed final message selection against the recorded `final`.
@@ -1324,7 +1328,9 @@ class MessageGranularityRuntime:
             for value in event.get("screen_kept") or []
             if (mid := _saved_id(value)) is not None
         }
-        screen_dropped = screen_offered - screen_kept
+        # **The screen's keep-list is the event's word on the pool.**  An event
+        # that recorded no screen lists (an older trace) keeps the whole pool.
+        screened = bool(screen_offered or screen_kept)
 
         recorded_final = [
             mid
@@ -1361,7 +1367,9 @@ class MessageGranularityRuntime:
         ]
         complete = _ordered_rows([*base_rows, *recalled_rows])
         keep_now = [
-            row.id for row in complete if _saved_id(row.id) not in screen_dropped
+            row.id
+            for row in complete
+            if not screened or _saved_id(row.id) in screen_kept
         ]
         complete_keep = selection.close(complete, keep_now, fixed=())
         saved_complete = list(complete)

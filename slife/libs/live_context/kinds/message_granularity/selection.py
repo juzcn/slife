@@ -247,7 +247,8 @@ class RebuildReport:
     recalled_messages: int
     outside: int
     final_keep: int
-    screen_dropped: int
+    screen_kept: int
+    screen_offered: int
     tokens: str
     rerank: str = ""
     screen: str = ""
@@ -271,9 +272,9 @@ def rebuild_report(report: RebuildReport) -> str:
     return (
         f"kept {report.kept}/{report.in_hand} message(s) in hand"
         f"{running}, recalled {report.recalled_messages} message(s) from "
-        f"{report.outside} outside, screen dropped {report.screen_dropped} "
-        f"message(s), final keep {report.final_keep} message(s){notes}, "
-        f"estimated message tokens ~{report.tokens}."
+        f"{report.outside} outside, screen kept {report.screen_kept}/"
+        f"{report.screen_offered} message(s), final keep {report.final_keep} "
+        f"message(s){notes}, estimated message tokens ~{report.tokens}."
     )
 
 

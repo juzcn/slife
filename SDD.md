@@ -1287,7 +1287,7 @@ model. Only the page holding a `cur.*` row asks `recall` (the last page when no
    publishes (a task's rebuild is private), and the view is rebuilt
    (`ContextRebuilt`) when the list changed or the run had hidden messages. The
    model-facing report names its units: `kept K/M message(s) in hand (+R
-   running fixed), recalled T message(s) from O outside, screen dropped D
+   running fixed), recalled T message(s) from O outside, screen kept S/N
    message(s), final keep F message(s), estimated message tokens ~N (P%)`, with
    notes `(rerank …)`, `(screen …)`, `(budget trimmed N message(s))` and
    `(decision: …)` when they apply.
@@ -1450,7 +1450,7 @@ agent, its subagents, agent tasks and the eval lane all read the
 Offline replay (`slife.lab.replay`) asks the policy's kind runtime
 (`MessagesRuntime.replay_event`): `message_granularity` re-gates the recorded
 recall funnel by `min_similarity` and `rerank_min_score`, takes the recorded
-select keep and screen drops as inputs, and recomputes closure, the message
+select keep and screen keep as inputs, and recomputes closure, the message
 budget (`ceiling × prompt_window − base`) and the budget trim from the stored
 rows, so `matches_recorded` compares its replayed final message selection with
 the recorded final. `keyword_weight` and `recall_page_limit`

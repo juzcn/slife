@@ -2419,7 +2419,7 @@ async def test_the_second_keep_sees_the_complete_context_kept_then_recalled(
     assert data["state"] == {"kept": [1]}
     assert data["recalled_messages"] == 2
     assert data["recalled"] == 0
-    assert data["screen_dropped"] == 2
+    assert (data["screen_kept"], data["screen_offered"]) == (1, 3)
     assert data["screen"] == "", "the screen answered"
     assert data["decision"] == ""
     document = screened.calls[0][-1]["content"]
@@ -2435,7 +2435,7 @@ async def test_the_second_keep_sees_the_complete_context_kept_then_recalled(
     said = [record.getMessage() for record in caplog.records]
     assert any(
         line.startswith("message_screen_decided")
-        and 'offered=3 dropped=2 kept=["1"] status=ok' in line
+        and 'offered=3 kept=1 keep=["1"] status=ok' in line
         for line in said
     ), said
 
@@ -2525,7 +2525,7 @@ async def test_the_second_keep_naming_every_shown_row_keeps_them_all() -> None:
     assert data["state"] == {"kept": [1, 3, 4]}
     assert data["recalled"] == 2
     assert data["recalled_messages"] == 2
-    assert data["screen_dropped"] == 0
+    assert (data["screen_kept"], data["screen_offered"]) == (3, 3)
     assert data["changed"] is True
 
 
@@ -2604,7 +2604,11 @@ async def test_the_report_counts_survive_the_screen_dropping_the_recall() -> Non
     assert data["state"] == {"kept": [1]}
     assert (data["kept"], data["in_hand"]) == (1, 1)
     assert data["recalled_messages"] == 2
-    assert (data["recalled"], data["screen_dropped"]) == (0, 2)
+    assert (data["recalled"], data["screen_kept"], data["screen_offered"]) == (
+        0,
+        1,
+        3,
+    )
     assert data["changed"] is False
     assert data["screen"] == ""
 

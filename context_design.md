@@ -168,9 +168,9 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存消�
 
 最终保留的 id 集合决定了新的 `kept`。harness 按 id 从消息库中取出这些消息，经 `render_kept` 按原时间顺序渲染，加上固定头部与当前运行尾部，得到这次运行真正提交给模型的消息列表。新状态在需要发布时写回 `context.message_ids`（`{"kept": [...]}`）；若列表有变化，或本次运行曾隐藏过消息，还会刷新视图（`ContextRebuilt` 事件）。`_context_select` 返回一行报告，每个数字都带单位，例如：
 
-`kept 0/6 message(s) in hand (+2 running fixed), recalled 73 message(s) from 225 outside, screen dropped 73 message(s), final keep 1 message(s), estimated message tokens ~1,909 (0.3%).`
+`kept 0/6 message(s) in hand (+2 running fixed), recalled 73 message(s) from 225 outside, screen kept 0/73 message(s), final keep 1 message(s), estimated message tokens ~1,909 (0.3%).`
 
-其中 `kept/in_hand` 只计手中保留的已保存消息，当前运行的行另记 `running fixed`；`recalled` 是召回的消息数，`outside` 是库中其余消息数；`screen dropped` 是筛掉的合并行数；`final keep` 是重建后非系统消息的总数。必要时还会带上 `rerank`、`screen`、`budget trimmed N message(s)`、`decision` 等注记。
+其中 `kept/in_hand` 只计手中保留的已保存消息，当前运行的行另记 `running fixed`；`recalled` 是召回的消息数，`outside` 是库中其余消息数；`screen kept` 是筛选阶段在合并候选中保留的条数与候选总数（kept/offered）；`final keep` 是重建后非系统消息的总数。必要时还会带上 `rerank`、`screen`、`budget trimmed N message(s)`、`decision` 等注记。
 
 ### 5.4 运行内压缩：_context_trim
 

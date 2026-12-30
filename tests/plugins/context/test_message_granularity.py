@@ -482,8 +482,8 @@ async def test_a_damaged_recall_partner_refuses_the_rebuild() -> None:
 
 
 @pytest.mark.asyncio
-async def test_screen_dropped_counts_saved_messages_not_running_rows() -> None:
-    """A screen that leaves cur.* out of its keep-list drops nothing historical."""
+async def test_screen_kept_counts_saved_messages_not_running_rows() -> None:
+    """A screen that leaves cur.* out of its keep-list still keeps the saved ones."""
 
     async def ask(
         agent: str, subagent: str, model: str, messages: list[Any], *, usage: str = ""
@@ -531,7 +531,9 @@ async def test_screen_dropped_counts_saved_messages_not_running_rows() -> None:
         )
     data = answer.data
     assert data["recalled_messages"] >= 1
-    assert data["screen_dropped"] == 0, "the running row is carried, not screen-dropped"
+    assert data["screen_kept"] == data["screen_offered"] > 0, (
+        "the running row is carried, not counted in the screen"
+    )
     assert set(data["state"]["kept"]) == {ids[0], ids[1], ids[4]}
 
 

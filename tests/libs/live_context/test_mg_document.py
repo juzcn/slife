@@ -170,13 +170,14 @@ def test_the_rebuild_report_keeps_saved_and_running_messages_apart() -> None:
             recalled_messages=73,
             outside=225,
             final_keep=1,
-            screen_dropped=73,
+            screen_kept=0,
+            screen_offered=73,
             tokens="1,909 (0.3%)",
         )
     )
     assert report == (
         "kept 0/6 message(s) in hand (+1 running fixed), "
-        "recalled 73 message(s) from 225 outside, screen dropped 73 message(s), "
+        "recalled 73 message(s) from 225 outside, screen kept 0/73 message(s), "
         "final keep 1 message(s), estimated message tokens ~1,909 (0.3%)."
     )
 
@@ -849,7 +850,8 @@ async def test_a_select_adopts_message_state_and_the_rebuilt_list() -> None:
                 "running": 1,
                 "recalled_messages": 0,
                 "outside": 0,
-                "screen_dropped": 0,
+                "screen_kept": 0,
+                "screen_offered": 0,
                 "final_keep": 1,
                 "trimmed": 0,
                 "rerank": "",
