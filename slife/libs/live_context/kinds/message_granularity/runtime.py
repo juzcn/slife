@@ -1280,9 +1280,10 @@ class MessageGranularityRuntime:
         **The decisions and the screen are the event's; the arithmetic is the
         policy's.**  The recalled messages come from the recorded recall funnel
         re-gated by this policy's `min_similarity` and `rerank_min_score`, the
-        first keep and the screen's keep-list are the recorded model inputs, and
-        closure, the message budget (`ceiling × prompt_window − base`) and the
-        budget trim are recomputed from the stored rows.  `matches_recorded` is
+        first keep and the screen's drops among the rows it was offered are the
+        recorded model inputs, and closure, the message budget
+        (`ceiling × prompt_window − base`) and the budget trim are recomputed
+        from the stored rows.  `matches_recorded` is
         the replayed final message selection against the recorded `final`.
         """
         policy = self.policy
@@ -1329,9 +1330,11 @@ class MessageGranularityRuntime:
             for value in event.get("screen_kept") or []
             if (mid := _saved_id(value)) is not None
         }
-        # **The screen's keep-list is the event's word on the pool.**  An event
-        # that recorded no screen lists (an older trace) keeps the whole pool.
-        screened = bool(screen_offered or screen_kept)
+        # **The screen's drops are the offered-minus-kept rows only.**  A
+        # counterfactual floor can recall messages the screen was never shown;
+        # those pass through rather than being dropped by a record that never
+        # judged them.  An event with no offered list keeps the whole pool.
+        dropped_by_screen = screen_offered - screen_kept
 
         recorded_final = [
             mid
@@ -1368,9 +1371,7 @@ class MessageGranularityRuntime:
         ]
         complete = _ordered_rows([*base_rows, *recalled_rows])
         keep_now = [
-            row.id
-            for row in complete
-            if not screened or _saved_id(row.id) in screen_kept
+            row.id for row in complete if _saved_id(row.id) not in dropped_by_screen
         ]
         complete_keep = selection.close(complete, keep_now, fixed=())
         saved_complete = list(complete)

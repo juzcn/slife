@@ -189,14 +189,18 @@ def test_the_registry_builds_the_model_managed_kind_and_its_tools() -> None:
     assert isinstance(spec.settings(), ModelManagedSettings)
 
 
-def test_the_shipped_context_file_defines_model_managed_without_selecting_it() -> None:
+def test_the_shipped_context_file_selects_model_managed_beside_message_granularity() -> (
+    None
+):
     shipped = Path(__file__).resolve().parents[3] / "context.yaml"
     loaded = load_context_config(shipped)
-    assert loaded.messages_policy().kind == "message_granularity"
+    assert loaded.messages_policy().kind == "model_managed"
     policy = loaded.messages_named("model_managed")
     assert policy.kind == "model_managed"
     assert policy.settings.fit_at == 0.9
     assert policy.settings.keyword_weight == 1.0
+    granularity = loaded.messages_named("message_granularity")
+    assert granularity.kind == "message_granularity"
 
 
 def test_the_live_id_scheme_matches_the_shared_one() -> None:

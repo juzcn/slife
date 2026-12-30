@@ -78,6 +78,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Replay derives a recalled message's exchange partners the way the live
   rebuild does, and `decision_summary` compares saved ids only for
   `screen_reduced`.
+- Replay applies the recorded screen drops only to the rows it was offered: a
+  counterfactual `rerank_min_score` that recalls messages the screen never saw
+  keeps them instead of dropping them with the screen's keep-list.
 
 ### Removed
 

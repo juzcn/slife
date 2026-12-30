@@ -251,9 +251,8 @@ def test_replay_with_no_trace_directory_reports_no_events(
 ) -> None:
     """A home that never enabled tracing has no trace directory to open.
 
-    The shipped `context.yaml` leaves `trace.enabled: false`, so replay on a
-    fresh home is the empty report — not an attempt to open the missing
-    directory as a trace file.
+    Replay on a fresh home with no recorded events is the empty report — not
+    an attempt to open the missing directory as a trace file.
     """
     home = _home(isolated_runtime)
     out = tmp_path / "report.json"
