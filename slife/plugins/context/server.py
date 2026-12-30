@@ -1162,8 +1162,9 @@ def build_server(
         words reads, so the message can be found by words it never said.
 
         Omit `message_id` to annotate the run being executed: the annotation is
-        captured now and written when this run is saved, on its answer message.
-        With a `message_id`, an earlier message is annotated at once.
+        captured now and written when this run is saved, on its answer message
+        (or its last message when the run has no answer). With a `message_id`,
+        an earlier message is annotated at once.
 
         Args:
             message_id: The message to annotate; omit for the run being executed.
@@ -1174,13 +1175,16 @@ def build_server(
 
         Returns:
             `status` (`captured` for the running run, `updated` for a written
-            message) and `message_id` (`null` for a captured one).
+            message), `message_id` (`null` for a captured one) and, when
+            captured, `message` — a sentence saying when it is written.
         """
         agent, subagent = _caller(ctx)
-        # **`None` means "not named", `""` means "clear this field".**
+        # **`None` means "not named", `""` means "clear this field".**  The
+        # refusal is for a call that named neither, not for one that named an
+        # empty field: `{"summary": ""}` clears the summary and keeps the tags.
         summary = None if summary is None else summary.strip()
         tags = None if tags is None else tags.strip()
-        if not summary and not tags:
+        if summary is None and tags is None:
             raise ToolError(f"{MESSAGE_SUMMARIZE} needs a summary and/or tags")
         if message_id is None:
             return {

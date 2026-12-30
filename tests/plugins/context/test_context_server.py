@@ -1111,6 +1111,36 @@ async def test_an_annotation_keeps_the_half_it_did_not_name() -> None:
 
 
 @pytest.mark.asyncio
+async def test_an_empty_field_clears_without_naming_the_other() -> None:
+    """`""` clears the field it names and keeps the one it does not.
+
+    The guard refused any call whose values were falsy, so an explicit clear
+    (`{"summary": ""}`) was refused unless the other field was non-empty too.
+    """
+
+    meta = conversation_meta("jack")
+    async with Client(build_server(default_config(), embedder=EMBEDDER)) as client:
+        await _seed(client, "jack", ("q0", "a0"))
+        await client.call_tool(
+            "message_summarize",
+            {"message_id": 1, "summary": "the quarterly forecast", "tags": "planning"},
+            meta=meta,
+        )
+        cleared = await client.call_tool(
+            "message_summarize", {"message_id": 1, "summary": ""}, meta=meta
+        )
+        read = await client.call_tool("message_read", {"message_id": 1}, meta=meta)
+        await client.call_tool(
+            "message_summarize", {"message_id": 1, "tags": ""}, meta=meta
+        )
+        both = await client.call_tool("message_read", {"message_id": 1}, meta=meta)
+
+    assert cleared.data == {"status": "updated", "message_id": 1}
+    assert (read.data["summary"], read.data["tags"]) == ("", "planning")
+    assert (both.data["summary"], both.data["tags"]) == ("", "")
+
+
+@pytest.mark.asyncio
 async def test_the_current_runs_annotation_is_captured_not_written() -> None:
     """No id means the run being executed; it has no row yet to write."""
 

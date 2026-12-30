@@ -19,7 +19,7 @@ from slife.plugins.agent.recording import message_annotation
 pytestmark = pytest.mark.unit
 
 
-def _call(arguments: dict[str, Any]) -> dict[str, Any]:
+def _call(arguments: dict[str, Any], name: str = MESSAGE_SUMMARIZE) -> dict[str, Any]:
     return {
         "role": "assistant",
         "content": None,
@@ -27,12 +27,19 @@ def _call(arguments: dict[str, Any]) -> dict[str, Any]:
             {
                 "id": "c1",
                 "function": {
-                    "name": MESSAGE_SUMMARIZE,
+                    "name": name,
                     "arguments": json.dumps(arguments),
                 },
             }
         ],
     }
+
+
+def test_a_prefixed_tool_ending_in_the_name_is_not_the_annotation_tool() -> None:
+    """`server__message_summarize` is somebody else's tool, not this one's call."""
+    assert message_annotation(
+        [_call({"summary": "not ours"}, name=f"server__{MESSAGE_SUMMARIZE}")]
+    ) == (None, None)
 
 
 def test_a_captured_empty_field_clears_what_an_earlier_call_set() -> None:

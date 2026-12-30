@@ -17,6 +17,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Replay searches trace directories recursively (including the eval lane's
   nested per-policy trees), records intervals for message/recall/match and
   labeled metrics, and pairs message count, utilization and over-budget counts.
+- `message_list`, `message_search` and `message_read` state that they read
+  saved messages, one line per message, and that a run's messages are saved
+  when the run ends; `message_list` documents the window `total` and the paging
+  arithmetic, and `message_read` documents its full output (`what_model` plus a
+  `Returns:` block).
+- `message_summarize` captures the in-flight annotation only from a call named
+  exactly `message_summarize`, not from any tool whose name ends in it.
+
+### Fixed
+
+- `message_search` reports a damaged hit in place (`unreadable: true`, empty
+  preview) and skips stale index ids instead of failing the whole page.
+- `message_read` no longer returns the always-false `unreadable` flag, and a
+  malformed stored live state under `message_search`'s `exclude_context` is a
+  `ToolError`.
+- `message_summarize` accepts an explicit empty `summary` or `tags` alone to
+  clear that field; the guard had refused every call whose values were falsy.
+- `message_granularity`: the automatic trim gate builds the visible rows from
+  the full list, so a hidden message no longer renumbers or skips `cur.N` rows
+  and suppresses auto trim.
+- Agent tasks read the runtime's opening (not the restore-time snapshot) for
+  attachment injection, so an attach after `_context_select` adds its part to
+  the task's media message instead of appending another.
+- A damaged exchange partner of a recalled message now refuses the rebuild
+  instead of entering as half an exchange.
+- Replay derives a recalled message's exchange partners the way the live
+  rebuild does, and `decision_summary` compares saved ids only for
+  `screen_reduced`.
+
+### Removed
+
+- The unused compaction half of `MessagesPolicy` (`compact_schema`,
+  `compact_view`, `compact_selectable`, `compact_due`, `compact_unknown`,
+  `compact_apply`, `compact_usage`); the `message_granularity` runtime owns the
+  trim flow and the policy is the definition value, tool descriptors, message
+  price and live-id scheme.
 
 ## [0.10.2] - 2026-12-29
 

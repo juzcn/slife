@@ -2281,6 +2281,72 @@ async def test_a_tasks_attach_image_lands_on_its_own_next_call(
     }
 
 
+async def test_an_attach_after_a_task_rebuild_targets_the_moved_opening(
+    store: Store, window: Window
+) -> None:
+    """**A task's rebuild moves its opening, and attachment injection follows it.**
+
+    The restored context's opening is a snapshot on the run; `_context_select`
+    re-renders the prefix with fewer saved messages, so the runtime's opening
+    moves earlier.  A stale snapshot lies past the media user message the first
+    `attach_image` appended, so the second attach would miss it and append a
+    second media message instead of adding its part to the first.
+    """
+    reached: list[str] = []
+    hub = hub_declaring_them(reached)
+    first = "data:image/png;base64,AAAA"
+    second = "data:image/png;base64,BBBB"
+    # A restored context long enough that the pre-rebuild opening lies past the
+    # task's own media message once the select drops the saved rows.
+    async with Client(store.client.transport) as writer:
+        for index in range(3):
+            await writer.call_tool(
+                "remember",
+                {
+                    "agent": AGENT,
+                    "messages": [
+                        {"role": "user", "content": f"saved question {index}"},
+                        {"role": "assistant", "content": f"saved answer {index}"},
+                    ],
+                    "who_helped": AGENT,
+                    "channel": "tui",
+                },
+                meta=conversation_meta(AGENT),
+            )
+    # The task's first keep is []: the rebuild drops every saved row.
+    store.ask.answer = json.dumps({"keep": []})
+    async with hub:
+        built = build(
+            tool_turn(
+                ToolCall(id="c1", name=ATTACH_IMAGE, arguments={"sources": [first]})
+            ),
+            tool_turn(
+                ToolCall(id="c2", name=ATTACH_IMAGE, arguments={"sources": [second]})
+            ),
+            text_turn("I see them"),
+            hub=hub,
+            context=store,
+            window=window,
+        )
+        await start(built)
+        await settle(built)
+
+    assert reached == [], "the task reached the agent server's attach_image"
+    messages = built.messages()
+    carriers = [
+        message
+        for message in messages
+        if message.role == "user" and isinstance(message.content, list)
+    ]
+    assert len(carriers) == 1, "both attachments landed on the one media message"
+    urls = [
+        part["image_url"]["url"]
+        for part in carriers[0].content
+        if isinstance(part, dict) and part.get("type") == "image_url"
+    ]
+    assert urls == [first, second]
+
+
 # ── the maker's cabinet ──────────────────────────────────────────────────────
 
 

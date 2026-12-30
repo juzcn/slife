@@ -431,6 +431,57 @@ async def test_recall_adds_messages_and_the_screen_keeps_messages() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_damaged_recall_partner_refuses_the_rebuild() -> None:
+    """**Half an exchange is not a context.**
+
+    A recall finds the tool result and not its call; the partner joins the
+    recalled rows so closure keeps the exchange whole.  A partner whose body
+    cannot be read must not be dropped — that would hand the model a tool
+    result with no call — so the damaged row reaches the strict read and the
+    rebuild refuses, keeping the context in hand.
+    """
+    call = {
+        "id": "c1",
+        "type": "function",
+        "function": {"name": "echo", "arguments": "{}"},
+    }
+    ask = Replies('{"keep": [], "recall": {"query": "工具"}}')
+    async with Client(
+        build_context(_config(), embedder=EMBEDDER, ask=ask, screen=Screen())
+    ) as client:
+        stored = await client.call_tool(
+            "remember",
+            {
+                "agent": "jack",
+                "messages": [
+                    {"role": "assistant", "content": None, "tool_calls": [call]},
+                    {"role": "tool", "tool_call_id": "c1", "content": "工具 result"},
+                ],
+            },
+        )
+        call_id = stored.data["message_ids"][0]
+        with sqlite3.connect(agent_dir("jack") / "messages.db") as connection:
+            connection.execute(
+                "UPDATE message SET message = ? WHERE rowid = ?",
+                (
+                    json.dumps({"role": "assistant", "tool_calls": [{"id": "c1"}]}),
+                    call_id,
+                ),
+            )
+        with pytest.raises(ToolError, match="cannot be read"):
+            await client.call_tool(
+                "rebuild",
+                {
+                    "agent": "jack",
+                    "messages": [SYSTEM, {"role": "user", "content": "now"}],
+                    "state": {"kept": []},
+                    "carried": 1,
+                    "prompt_window": 4000,
+                },
+            )
+
+
+@pytest.mark.asyncio
 async def test_screen_dropped_counts_saved_messages_not_running_rows() -> None:
     """A screen that leaves cur.* out of its keep-list drops nothing historical."""
 

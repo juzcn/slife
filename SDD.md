@@ -1409,18 +1409,16 @@ The surface-level key beside `policy:` / `policies:`:
 | `decision_thinking` | How every decision call (`select`, `screen`, `trim`) asks for model thinking: `enabled` (the shipped default) asks for the model's configured thinking, `omit` sends no thinking field (the model's default), `disabled` sends the wire's explicit off. The decision is one-shot and returns only structured data (no prose output), so its thinking is neither read nor replayed. |
 
 **Each surface owns the mechanical half of its policy.** The `messages` kind is
-the message-granularity keep-list: rebuild methods price a message, compute the
-recall candidates and render the selected messages; the policy also owns the
-live id of a running-run message (`live_id`), the `_context_trim` schema
-(`compact_schema`, empty for the parameterless tool), the candidates a view
-offers (`compact_selectable`), the view check of a selection
-(`compact_unknown`), whether the threshold is due and the selector's view and
-candidates (`compact_due`), hiding the selected messages under the policy's
-exchange rule (`compact_apply`), and pricing the view left (`compact_usage`)
-(`slife.libs.live_context.contract`). The decision model's `keep`/`recall`, the
-screen and the live selector are the judgement halves. The `tool_load` policy
-owns the loaded set's autoload and unload; the `tool_result` policy owns the
-fitting of an oversized result. The same kind defined twice under different
+the message-granularity keep-list: the policy (`MessagesPolicy`) is the
+definition's name, kind and settings, the parameterless harness tool
+descriptors it owns, the price of a message (`message_cost`) and the live id
+of a running-run message (`live_id`); the kind's runtime (`MessagesRuntime`)
+owns the flow — restore, the run boundary, rebuild and the transient trim —
+with the document, closure and budget arithmetic beside it in the kind's
+package. The decision model's `keep`/`recall`, the screen and the live
+selector are the judgement halves. The `tool_load` policy owns the loaded set's
+autoload and unload; the `tool_result` policy owns the fitting of an oversized
+result. The same kind defined twice under different
 names (for example `message_granularity_tight` with a lower ceiling or a
 different `rerank_min_score`) gives two selectable, comparable policies — an
 experiment is a definition and a one-line selection, not a code change.
@@ -2650,10 +2648,9 @@ task's own single user message, `_context_trim` compacts the task's own view and
 never the agent server's loop, `_context_select` edits the task's clone with
 `publish=False`, and `context_usage` answers the task's own estimate and
 threshold. The task runs the same automatic passes as an agent server
-run — the rebuild at its first boundary, and the selected `messages.live_context` policy's
-`compact_due` against `run.live.last_usage` and the task's window — because a
-task is one run and records nothing: a run that overflows has no next run to
-recover on. Both servers reach the same rule and failure sentences through the
+run — the rebuild at its first boundary, and the kind runtime's `trim_call`
+against `run.live.last_usage` and the task's window — because a task is one
+run and records nothing: a run that overflows has no next run to recover on. Both servers reach the same rule and failure sentences through the
 selected kind's runtime (`boundary_call` / `trim_call`); only the state they
 adopt the answer into is theirs. The agent server refuses a call that names a run
 other than the loop's running one, and the hub forwards the caller's run token

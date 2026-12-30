@@ -72,6 +72,7 @@ from slife.libs.live_context.kinds.message_granularity.document import (
     row_of,
     rows_from_wire,
     view_messages,
+    visible_rows,
 )
 from slife.libs.live_context.kinds.message_granularity.policy import (
     MessageGranularityPolicy,
@@ -367,8 +368,8 @@ class MessageGranularityRuntime:
             return None
         if ctx.state.trimmed_usage and last <= ctx.state.trimmed_usage:
             return None
-        visible = view_messages(ctx.messages, ctx.state.hidden, ctx.state.run_opening)
-        if not selection.selectable_ids(visible, ctx.state.run_opening):
+        visible = visible_rows(ctx.messages, ctx.state.hidden, ctx.state.run_opening)
+        if not selection.selectable_rows(visible):
             return None
         return AutoCall(trim.name, arguments={})
 
@@ -766,6 +767,9 @@ class MessageGranularityRuntime:
                 # **A recalled message may be half an exchange**: a text recall
                 # finds the tool result and not the call.  Its partners join the
                 # recalled rows so the closure can keep the exchange whole.
+                # **A damaged partner is not dropped**: half an exchange is an
+                # illegal sequence, and the strict read of the final ids refuses
+                # a damaged selected row as it refuses any other.
                 partners = await off_loop(store.exchange_partners, stage.kept)
                 known = {int(record.message_id) for record in records}
                 records = [
@@ -774,7 +778,6 @@ class MessageGranularityRuntime:
                         record
                         for record in partners
                         if int(record.message_id) not in known
-                        and not record.body_unreadable
                     ),
                 ]
                 recalled_rows = [
@@ -1328,8 +1331,19 @@ class MessageGranularityRuntime:
             for value in event.get("final") or []
             if (mid := _saved_id(value)) is not None
         ]
+        # **A recalled message may be half an exchange**, and the live rebuild
+        # adds its exchange partners so closure can keep the exchange whole
+        # (`store_rebuild`).  The replay derives them from the replayed order the
+        # same way, so a new floor that drops the hit also drops its partners.
+        recalled_ids = list(order)
+        known_recalled = set(order)
+        for partner in store.exchange_partners(order) if order else []:
+            partner_id = int(partner.message_id)
+            if partner_id not in known_recalled and not partner.body_unreadable:
+                known_recalled.add(partner_id)
+                recalled_ids.append(partner_id)
         needed: list[int] = []
-        for mid in [*base_ids, *recorded_final, *order]:
+        for mid in [*base_ids, *recorded_final, *recalled_ids]:
             if mid not in needed:
                 needed.append(mid)
         records, missing = store.fetch_messages(needed) if needed else ([], [])
@@ -1343,7 +1357,7 @@ class MessageGranularityRuntime:
             row_of(str(mid), by_id[mid].message) for mid in base_ids if mid in by_id
         ]
         recalled_rows = [
-            row_of(str(mid), by_id[mid].message) for mid in order if mid in by_id
+            row_of(str(mid), by_id[mid].message) for mid in recalled_ids if mid in by_id
         ]
         complete = _ordered_rows([*base_rows, *recalled_rows])
         keep_now = [
@@ -1372,7 +1386,7 @@ class MessageGranularityRuntime:
             "base_cost": base_cost,
             "budget": budget,
             "headroom": "",
-            "kept": list(dict.fromkeys(order)),
+            "kept": list(dict.fromkeys(recalled_ids)),
             "over_budget": [int(mid) for mid in trimmed_ids],
             "target": final_int,
             "rendered_tokens": tokens,

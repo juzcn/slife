@@ -928,6 +928,11 @@ async def test_a_summary_rewrites_the_text_the_message_is_found_by(tmp_path) -> 
         "the quarterly forecast",
         "budget",
     )
+    # An empty value clears the field it names, and the index with it.
+    assert store.update_summary(1, summary="")
+    record = store.message(1)
+    assert record is not None and (record.summary, record.tags) == ("", "budget")
+    assert store.matched_words("forecast", [1]) == set()
     assert not store.update_summary(99, summary="nowhere")
     assert not store.update_summary(1)
 

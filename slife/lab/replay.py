@@ -378,9 +378,12 @@ def decision_summary(events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
                 counts["recall_found"] += 1
         if int(event.get("screen_pages") or 0):
             counts["screen_ran"] += 1
-            offered = set(event.get("screen_offered") or [])
+            # **Saved ids only**: the offered/kept lists also carry the running
+            # run's `cur.N` rows, which the screen never chooses among — a model
+            # that leaves them out kept every saved message the screen offered.
+            offered = set(_saved_ids(event.get("screen_offered") or []))
             chosen = event.get("screen_kept")
-            if isinstance(chosen, list) and set(chosen) != offered:
+            if isinstance(chosen, list) and set(_saved_ids(chosen)) != offered:
                 counts["screen_reduced"] += 1
         if event.get("changed"):
             counts["changed"] += 1

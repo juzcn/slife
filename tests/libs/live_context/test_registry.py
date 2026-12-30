@@ -82,7 +82,6 @@ def test_the_kind_owns_its_parameterless_tool_descriptors() -> None:
     assert not hasattr(trim, "helper")
     assert select.schema == mg_tools.EMPTY_SCHEMA
     assert trim.schema == mg_tools.EMPTY_SCHEMA
-    assert trim.schema == policy.compact_schema()
     assert policy.required_tools() == ("_context_select", "_context_trim")
     assert policy.model_visible_tools() == ("_context_select", "_context_trim")
 

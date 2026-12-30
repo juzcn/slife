@@ -5,9 +5,9 @@
 `kinds/` and owns its decision schemas, its parses, its tool names and its
 message view.  This module is the contract the hosts (the agent server, the
 task server, the context plugin and the offline replay) read: a policy's name,
-kind, settings and the pure rules that price, render and compact a conversation.
-Nothing here imports a kind; shared code imports this module and the registry,
-never a kind package directly.
+kind, settings, tool descriptors, message price and live-id scheme, and the
+kind runtime's flow.  Nothing here imports a kind; shared code imports this
+module and the registry, never a kind package directly.
 
 **The live context is message-granular by nature**: the conversation is a
 stream of messages addressed by their row id in `messages.db`, and the policy's
@@ -24,7 +24,7 @@ call and the live conversation — is the hosts'.
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -88,11 +88,14 @@ class MessagesSettings(Protocol):
 
 
 class MessagesPolicy(Protocol):
-    """What a `messages.live_context` policy decides over a message stream.
+    """What a `messages.live_context` policy is: the value a definition names.
 
-    The durable rebuild chooses saved messages of the log; the compaction
-    chooses visible messages of the live view.  The running run's unsaved
-    messages (`cur.N`, addressed from *opening*) are carried and fixed.  The
+    The definition's name, kind and settings, the parameterless harness tool
+    descriptors it owns, the price of a message and the live-id scheme — a
+    saved message keeps its row id as a string, and a running-run message
+    (`cur.N`, from *opening*) is carried and never in the persisted keep-list.
+    The flow over the message stream — restore, the run boundary, rebuild and
+    the transient trim — is the kind runtime's (`MessagesRuntime`).  The
     methods are pure: nothing here reads the store, calls a model or knows the
     clock.
     """
@@ -136,68 +139,6 @@ class MessagesPolicy(Protocol):
         *opening* has no id (`""`).  The loop's events, the view and the
         selector's candidates all name messages with this one answer.
         """
-        ...
-
-    def compact_schema(self) -> dict[str, Any]:
-        """The `_context_trim` tool schema (empty: the agent never names ids)."""
-        ...
-
-    def compact_view(
-        self,
-        messages: Sequence[Message],
-        hidden: Collection[str],
-        opening: int = 0,
-    ) -> list[Message]:
-        """The messages the model is sent: the conversation minus what was hidden."""
-        ...
-
-    def compact_selectable(
-        self, view: Sequence[Message], opening: int = 0
-    ) -> list[str]:
-        """The ids a rendered view offers a selection; none when it has no opening."""
-        ...
-
-    def compact_due(
-        self,
-        messages: Sequence[Message],
-        hidden: Collection[str],
-        *,
-        last_tokens: int,
-        prompt_window: int,
-        compact_at: float,
-        held: bool,
-        opening: int = 0,
-    ) -> tuple[list[Message], list[str]] | None:
-        """The view and candidate ids to ask the selector about, or None when not due."""
-        ...
-
-    def compact_unknown(
-        self,
-        selectable: Collection[str],
-        ids: Collection[str],
-        hidden: Collection[str] = (),
-    ) -> list[str]:
-        """The selected ids this view does not offer, in selection order."""
-        ...
-
-    def compact_apply(
-        self,
-        view: Sequence[Message],
-        hidden: Collection[str],
-        ids: Sequence[str],
-        opening: int = 0,
-    ) -> tuple[list[str], list[list[str]]]:
-        """The selected ids this policy hides, and the exchange groups kept whole."""
-        ...
-
-    def compact_usage(
-        self,
-        messages: Sequence[Message],
-        hidden: Collection[str],
-        prompt_window: int,
-        opening: int = 0,
-    ) -> str:
-        """The estimated size of the view after the hiding, as `context_usage` formats it."""
         ...
 
 

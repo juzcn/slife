@@ -56,7 +56,11 @@ def message_annotation(
                 continue
             function = call.get("function")
             function = function if isinstance(function, dict) else {}
-            if str(function.get("name") or "").split("__")[-1] != MESSAGE_SUMMARIZE:
+            # **The model-facing name is bare**, and matched whole: a
+            # `server__message_summarize` — an external tool or a job that
+            # happens to end in the same words — is not this tool, and its
+            # arguments are not an annotation.
+            if function.get("name") != MESSAGE_SUMMARIZE:
                 continue
             try:
                 arguments = json.loads(function.get("arguments") or "{}")

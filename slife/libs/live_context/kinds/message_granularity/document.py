@@ -215,6 +215,20 @@ def rows_of_view(messages: Sequence[Message], opening: int = 0) -> list[Row]:
     return _live_rows(messages, opening, with_fixed=True)
 
 
+def visible_rows(
+    messages: Sequence[Message], hidden: Collection[str], opening: int = 0
+) -> list[Row]:
+    """The rows of the view after hiding, with their addresses and fixed marks.
+
+    **Built from the full list and then filtered by id.**  A running row's
+    address (`cur.N`) and its fixed mark come from its position in the full
+    list; deriving them from the already-filtered view renumbers the rows after
+    a hidden message and can skip them altogether.
+    """
+    hidden_ids = set(hidden)
+    return [row for row in rows_of_view(messages, opening) if row.id not in hidden_ids]
+
+
 def rows_from_wire(
     messages: Sequence[Mapping[str, Any]], *, carried: int | None = None
 ) -> list[Row]:

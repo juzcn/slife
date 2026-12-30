@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from slife.libs.agent.messages import Message
+from slife.libs.agent.messages import Message, Usage
 from slife.libs.agent.tokens import estimate_message_tokens, estimate_text_tokens
 from slife.libs.live_context.contract import AgentContext, DecisionMaterial, ToolRefusal
 from slife.libs.live_context.kinds.message_granularity import (
@@ -37,6 +37,7 @@ from slife.libs.live_context.kinds.message_granularity.document import (
     row_of,
     rows_from_wire,
     rows_of_view,
+    visible_rows,
 )
 from slife.libs.live_context.kinds.message_granularity.runtime import (
     MessageGranularityRuntime,
@@ -50,6 +51,7 @@ from slife.libs.live_context.kinds.message_granularity.selection import (
     fixed_ids,
     parse_decision,
     rebuild_report,
+    selectable_rows,
     trim_report,
     trim_to_budget,
 )
@@ -396,6 +398,56 @@ def test_rows_from_wire_fixes_the_running_opening_when_it_leads() -> None:
     rows = rows_from_wire(live, carried=2)
     assert [row.id for row in rows] == ["cur.0", "cur.1"]
     assert [row.id for row in rows if row.fixed] == ["cur.0", "cur.1"]
+
+
+@pytest.mark.asyncio
+async def test_the_trim_gate_addresses_rows_from_the_full_list_after_hiding() -> None:
+    """**Hidden messages do not renumber the rest of the view.**
+
+    `trim_call` asks whether a visible row is selectable; building the rows from
+    the filtered view instead of the full list shifts every `cur.N` down by the
+    hidden count (and skips a running row whose filtered index falls before
+    `opening`), so one hidden saved message made a view with three running rows
+    report nothing selectable.
+    """
+    messages = [
+        Message(role="system", content="sys"),
+        Message(role="user", content="protocol"),
+        Message(role="user", content="saved", mid="7"),
+        Message(role="user", content="cur0"),
+        Message(role="assistant", content="cur1"),
+        Message(role="user", content="cur2"),
+    ]
+    opening = 3
+    rows = visible_rows(messages, {"7"}, opening)
+    assert [row.id for row in rows] == ["cur.0", "cur.1", "cur.2"]
+    assert {row.id for row in rows if row.fixed} == {"cur.0", "cur.2"}
+    assert selectable_rows(rows) == ["cur.1"]
+
+    class NoTransport:
+        async def context_tool(
+            self, name: str, arguments: dict[str, Any]
+        ) -> dict[str, Any]:
+            raise AssertionError("the trim gate does not reach the transport")
+
+    runtime = MessageGranularityRuntime(MESSAGE_GRANULARITY)
+    ctx = AgentContext(
+        identity=("jack", ""),
+        policy=MESSAGE_GRANULARITY,
+        state=MGState(hidden={"7"}, run_opening=opening),
+        messages=messages,
+        model="m",
+        prompt_window=1000,
+        compact_at=0.9,
+        context_tokens=0,
+        live=SimpleNamespace(
+            last_usage=Usage(prompt_tokens=950), declares=lambda name: True
+        ),
+        transport=NoTransport(),
+        logger=logging.getLogger("test"),
+    )
+    call = await runtime.trim_call(ctx)
+    assert call is not None and call.name == "_context_trim"
 
 
 # ── paging ───────────────────────────────────────────────────────────────────

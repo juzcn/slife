@@ -914,36 +914,45 @@ async def test_message_granularity_replay_reapplies_floors_and_labels(
 
     A zero rerank floor selects the message the recorded floor excluded; a
     changed `keyword_weight` is inherited and flagged.  Labels name message
-    ids, the same unit the trace's ids and the replay's target use.
+    ids, the same unit the trace's ids and the replay's target use.  The rows
+    are plain messages, not harness pairs, so a recalled row has no exchange
+    partner to join it.
     """
     home = isolated_runtime
     _home(home)
-    database, groups = await _seed(
-        tmp_path, [("trump one", "1"), ("trump important two", "2")]
+    database, ids = await _seed_rows(
+        tmp_path,
+        [
+            {"role": "user", "content": "trump one"},
+            {"role": "assistant", "content": "1"},
+            {"role": "user", "content": "trump important two"},
+            {"role": "assistant", "content": "2"},
+        ],
     )
+    hit, other = ids[2], ids[3]
     funnel = {
         "status": "asked",
-        "ranked": [[6, 0.95], [8, 0.9]],
-        "gated": [6, 8],
-        "reranked": [[6, 0.9], [8, 0.2]],
-        "order": [6],
-        "kept": [6],
+        "ranked": [[hit, 0.95], [other, 0.9]],
+        "gated": [hit, other],
+        "reranked": [[hit, 0.9], [other, 0.2]],
+        "order": [hit],
+        "kept": [hit],
     }
     event = _event(
         database,
         keep=[],
         recall={"query": "trump important"},
         funnel=funnel,
-        recall_kept=[6],
+        recall_kept=[hit],
         screen_pages=1,
-        screen_offered=[6],
-        screen_kept=[6],
-        final=[6],
+        screen_offered=[hit],
+        screen_kept=[hit],
+        final=[hit],
     )
     _write_events(home, event)
     labels = tmp_path / "labels.jsonl"
     labels.write_text(
-        json.dumps({"event": event["id"], "relevant": [6]}) + "\n",
+        json.dumps({"event": event["id"], "relevant": [hit]}) + "\n",
         encoding="utf-8",
     )
     report = replay.run(
@@ -1047,3 +1056,73 @@ async def test_message_granularity_replay_applies_the_recorded_screen_drops(
     event["tokens"] = recorded.rendered_tokens
     assert recorded.target == [5, 6] and recorded.matches_recorded
     assert recorded.rendered_tokens == event["tokens"]
+
+
+@pytest.mark.asyncio
+async def test_a_recalled_half_exchange_brings_its_partner_into_the_replay(
+    isolated_runtime: Path, tmp_path: Path
+) -> None:
+    """**A recalled message may be half a tool exchange.**
+
+    The live rebuild adds the exchange's partners before closure
+    (`store.exchange_partners`); the replay has to derive the same partners
+    from the replayed recall order, or closure cannot keep the exchange whole
+    and the recorded final looks unmatched.
+    """
+    home = isolated_runtime
+    _home(home)
+    call = {
+        "id": "c1",
+        "type": "function",
+        "function": {"name": "echo", "arguments": "{}"},
+    }
+    database, ids = await _seed_rows(
+        tmp_path,
+        [
+            {"role": "user", "content": "an earlier question"},
+            {"role": "assistant", "content": None, "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": "c1", "content": "the result"},
+        ],
+    )
+    _, result_id = ids[1], ids[2]
+    event = _event(
+        database,
+        keep=[],
+        recall={"query": "result"},
+        funnel=_funnel([result_id]),
+        recall_kept=[result_id],
+        screen_pages=1,
+        screen_offered=[ids[1], result_id],
+        screen_kept=[ids[1], result_id],
+        final=[ids[1], result_id],
+    )
+    recorded = replay.replay_event(
+        event,
+        MessageStore(database),
+        load_context_config(home / "context.yaml").messages_named(
+            "message_granularity"
+        ),
+    )
+    assert recorded.target == [ids[1], result_id]
+    assert recorded.matches_recorded
+    assert sorted(recorded.kept) == [ids[1], result_id], (
+        "the partner joined the recalled set as it does live"
+    )
+
+
+def test_a_screen_that_leaves_the_running_rows_out_is_not_reduced() -> None:
+    """The offered/kept sets carry the running run's `cur.N` rows.
+
+    The screen only chooses among saved messages: a model that keeps every
+    saved message and leaves the `cur.*` rows out of its keep-list reduced
+    nothing.
+    """
+    event = {
+        "keep": ["1"],
+        "screen_pages": 1,
+        "screen_offered": ["1", "cur.0", "cur.1"],
+        "screen_kept": ["1"],
+    }
+    assert replay.decision_summary([event]).get("screen_reduced", 0) == 0
+    reduced = replay.decision_summary([{**event, "screen_kept": []}])
+    assert reduced["screen_reduced"] == 1

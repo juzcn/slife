@@ -25,7 +25,6 @@ from slife.libs.agent.tools import with_failure_state
 from slife.libs.live_context.kinds.message_granularity.document import (
     Row,
     exchange_members,
-    rows_of_view,
 )
 from slife.libs.live_context.kinds.message_granularity.tools import (
     CONTEXT_SELECT,
@@ -132,9 +131,8 @@ def fixed_ids(rows: Sequence[Row]) -> set[str]:
     return {row.id for row in rows if row.fixed}
 
 
-def selectable_ids(view: Sequence[Any], opening: int = 0) -> list[str]:
-    """The visible ids a selection may drop: all rows but the fixed ones."""
-    rows = rows_of_view(view, opening)
+def selectable_rows(rows: Sequence[Row]) -> list[str]:
+    """The ids in *rows* a selection may drop: all rows but the fixed ones."""
     fixed = {row.id for row in rows if row.fixed}
     return [row.id for row in rows if row.id and row.id not in fixed]
 

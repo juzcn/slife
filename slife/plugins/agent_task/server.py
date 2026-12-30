@@ -459,13 +459,27 @@ class TaskRun:
     #: compaction reads its last measured call, the same figure the agent
     #: server's own tool uses.
     live: AgentLoop | None = None
-    #: Where this run's messages start in `messages` (after the fixed head and
-    #: the restored context): `attach_image` targets a media message from here.
+    #: Where this run's messages started in `messages` at restore (after the
+    #: fixed head and the restored context).  A `_context_select` rebuild moves
+    #: the opening (the prefix is re-rendered with fewer saved messages), so
+    #: attachment injection reads `run_opening(run)` rather than this snapshot.
     opening: int = 0
     #: The rendered description returned by this task's own `_check_new_input`.
     description: str = ""
     #: Whether the description has been delivered yet.
     delivered: bool = False
+
+
+def run_opening(run: TaskRun) -> int:
+    """Where a task's running messages start now, read from the runtime's state.
+
+    **Not the `TaskRun.opening` snapshot**: a `_context_select` rebuild
+    re-renders the task's prefix with fewer saved messages and moves the
+    runtime's opening, while the snapshot keeps the restored list's end.
+    Attachment injection targets a media message at or after the opening, so a
+    stale index would skip the task's own media message and append another.
+    """
+    return kind_runtime(run.policy).opening(run.state)
 
 
 def task_id_for(name: str) -> str:
@@ -807,7 +821,7 @@ def build_server(
                 wanted, base=Path(task.home), lookup=lookup
             )
             if pairs and not attachments.inject(
-                run.messages, [url for _source, url in pairs], opening=run.opening
+                run.messages, [url for _source, url in pairs], opening=run_opening(run)
             ):
                 raise ToolFailed(attachments.NO_MESSAGE)
             logger.info(
@@ -1052,7 +1066,7 @@ def build_server(
                     "document": run.accepts_documents,
                 },
                 model=run.model,
-                opening=run.opening,
+                opening=run_opening(run),
             )
 
         loop = await runtime.make_loop(
