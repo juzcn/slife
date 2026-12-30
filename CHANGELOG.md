@@ -25,9 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   - The live state is the same `{"kept": [...]}` payload `message_granularity`
     writes, so a `messages.db` stays readable across a policy switch on
     restart.
-  - `context.yaml` defines `model_managed` (not selected) and lists it beside
-    `message_granularity` in `eval.policies`; the registry, the eval lane and
-    replay accept it as a second kind.
+  - `context.yaml` defines `model_managed`, selects it, and enables context
+    trace; `eval.policies` lists it beside `message_granularity`, and the
+    registry, the eval lane and replay accept it as a second kind.
 - `AgentLoop.tools_tokens()` and `estimate_tools_tokens` charge the advertised
   tool schemas into a request's token estimate.
 

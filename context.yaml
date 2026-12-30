@@ -95,7 +95,7 @@ messages:
     # object only: its thinking is neither read nor replayed, and the harness
     # executes the tool logic in code.
     decision_thinking: disabled
-    policy: message_granularity
+    policy: model_managed
     policies:
       # The message-unit kind: keep -> recall -> screen with the message as the
       # selection unit.  The selected policy's harness tools are added to
@@ -131,10 +131,10 @@ messages:
         fit_at: 0.9
         keyword_weight: 1.0
 
-# Research data: one JSONL event per rebuild under the path below.  Off in the
-# shipped file; turn it on in the home you are studying.
+# Research data: one JSONL event per rebuild under the path below.  On in the
+# shipped file; turn it off in a home you are not studying.
 trace:
-  enabled: false
+  enabled: true
   path: runtime/context-trace
 
 # Defaults for `python -m slife.lab.replay` and the eval lane's `live_context`
