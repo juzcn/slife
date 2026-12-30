@@ -1463,7 +1463,7 @@ def stored(
                 "summary": "",
                 "tags": "",
                 "created_at": asked,
-                "channel": record.get("channel") or row_channel,
+                "channel": message.channel or row_channel,
                 "who_helped": "",
                 "what_model": "",
                 "token_count": 0,

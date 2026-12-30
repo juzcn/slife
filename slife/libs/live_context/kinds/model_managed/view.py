@@ -21,12 +21,8 @@ from typing import Any
 from slife.libs.agent.context import RUN_PROMPT_PREFIX
 from slife.libs.agent.messages import Message
 from slife.libs.agent.tokens import estimate_message_tokens
-from slife.libs.agent.tools import (
-    CHECK_NEW_ANSWER,
-    CHECK_NEW_INPUT,
-    HARNESS_CALL_PREFIX,
-)
 from slife.libs.harness.markers import strip as strip_marker
+from slife.libs.store.db import message_kind
 
 #: The prefix a message of the running run carries in its address.
 CURRENT_PREFIX = "cur."
@@ -68,42 +64,6 @@ def _content_text(content: Any) -> str:
                 texts.append(f"[{part.get('type') or 'attachment'}]")
         return " ".join(texts)
     return ""
-
-
-def _harness_tool(call_id: str) -> str:
-    """The tool name a harness call id was minted for, or `""`."""
-    if not call_id.startswith(HARNESS_CALL_PREFIX):
-        return ""
-    rest = call_id[len(HARNESS_CALL_PREFIX) :]
-    name, separator, _ = rest.rpartition("_")
-    return name if separator else rest
-
-
-def message_kind(message: Mapping[str, Any]) -> str:
-    """The row's kind: user / answer / assistant / tool_call / thinking / result."""
-    role = str(message.get("role") or "")
-    if role == "user":
-        return "user"
-    if role == "tool":
-        tool = _harness_tool(str(message.get("tool_call_id") or ""))
-        if tool == CHECK_NEW_INPUT.removeprefix("_"):
-            return "user"
-        if tool == CHECK_NEW_ANSWER.removeprefix("_"):
-            return "answer"
-        return "result"
-    if role == "assistant":
-        calls = message.get("tool_calls")
-        if isinstance(calls, list) and calls:
-            return "tool_call"
-        thinking = message.get("thinking")
-        if (
-            isinstance(thinking, str)
-            and thinking.strip()
-            and not _content_text(message.get("content"))
-        ):
-            return "thinking"
-        return "assistant"
-    return role or "other"
 
 
 def preview(message: Mapping[str, Any], limit: int = PREVIEW_CHARS) -> str:

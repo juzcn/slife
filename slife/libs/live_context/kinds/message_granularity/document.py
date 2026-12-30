@@ -2,8 +2,9 @@
 
 **Rows and pages — never a file and never the agent's own message array.**
 One row per message carries its address (the saved row id as a string, or
-`cur.N` for a message of the running run), its role and kind, its estimated
-token count, and the **complete message text** the decision model decides over.
+`cur.N` for a message of the running run), its role and kind, the time a saved
+message was written, its estimated token count, and the **complete message
+text** the decision model decides over.
 The header repeats the fixed head (the system prompt and the opening user
 message), the budget/usage figure and an in-hand size line.
 
@@ -22,16 +23,12 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
+from slife.helpers.clock import shown
 from slife.libs.agent.context import RUN_PROMPT_PREFIX
 from slife.libs.agent.messages import Message
 from slife.libs.agent.tokens import estimate_message_tokens, estimate_text_tokens
-from slife.libs.agent.tools import (
-    CHECK_NEW_ANSWER,
-    CHECK_NEW_INPUT,
-    HARNESS_CALL_PREFIX,
-    is_harness_call,
-)
 from slife.libs.harness.markers import strip as strip_marker
+from slife.libs.store.db import message_kind
 
 #: The prefix a message of the running run carries in its address.
 CURRENT_PREFIX = "cur."
@@ -89,49 +86,14 @@ def message_text(message: Mapping[str, Any]) -> str:
     return "\n".join(parts)
 
 
-def _harness_tool(call_id: str) -> str:
-    """The tool name a harness call id was minted for, or `""`."""
-    if not is_harness_call(call_id):
-        return ""
-    rest = call_id[len(HARNESS_CALL_PREFIX) :]
-    name, separator, _ = rest.rpartition("_")
-    return name if separator else rest
-
-
-def message_kind(message: Mapping[str, Any]) -> str:
-    """The row's kind: user / answer / assistant / tool_call / thinking / result."""
-    role = str(message.get("role") or "")
-    if role == "user":
-        return "user"
-    if role == "tool":
-        tool = _harness_tool(str(message.get("tool_call_id") or ""))
-        if tool == CHECK_NEW_INPUT.removeprefix("_"):
-            return "user"
-        if tool == CHECK_NEW_ANSWER.removeprefix("_"):
-            return "answer"
-        return "result"
-    if role == "assistant":
-        calls = message.get("tool_calls")
-        if isinstance(calls, list) and calls:
-            return "tool_call"
-        thinking = message.get("thinking")
-        if (
-            isinstance(thinking, str)
-            and thinking.strip()
-            and not _content_text(message.get("content"))
-        ):
-            return "thinking"
-        return "assistant"
-    return role or "other"
-
-
 @dataclass(frozen=True)
 class Row:
     """One message as a decision document row.
 
     `id` is the saved message id as a string, or `cur.N` for a message of the
     running run.  `fixed` marks a row the harness keeps whatever the decision
-    names (the run's opening and the frontier).
+    names (the run's opening and the frontier).  `at` is when the message was
+    written: a live message's own stamp, or a saved row's `created_at`.
     """
 
     id: str
@@ -141,25 +103,45 @@ class Row:
     text: str
     message: Mapping[str, Any]
     fixed: bool = False
+    #: When the message was written (ISO time with offset); empty when unknown.
+    at: str = ""
     #: Set on a page-split fragment of one long message: `"i/n"`.
     part: str = ""
+
+
+def row_at(message: Mapping[str, Any], fallback: str = "") -> str:
+    """When a message was written: the live `_at` it was carried with, or *fallback*.
+
+    A live message's write time rides the hop as the derived `_at`; a saved
+    row's time is its `created_at` column, which the caller reads and passes
+    here.
+    """
+    return str(message.get("_at") or "") or fallback
 
 
 def row_of(
     mid: str,
     message: Mapping[str, Any],
     *,
+    kind: str = "",
     fixed: bool = False,
+    at: str = "",
 ) -> Row:
-    """One row from an address and a record/wire message."""
+    """One row from an address and a message.
+
+    *kind* is the row's rendered class: the store's `kind` column for a saved
+    message (which the caller reads), or the classifier's answer for a live one
+    (`message_kind`).
+    """
     return Row(
         id=mid,
         role=str(message.get("role") or ""),
-        kind=message_kind(message),
+        kind=kind or message_kind(message),
         tokens=estimate_message_tokens(message),
         text=message_text(message),
         message=message,
         fixed=fixed,
+        at=at or row_at(message),
     )
 
 
@@ -181,7 +163,7 @@ def _live_rows(
             if index < opening:
                 continue
             mid = current_address(index - opening)
-        rows.append(row_of(mid, message.to_record()))
+        rows.append(row_of(mid, message.to_record(), at=message.at))
     if with_fixed and rows:
         first = next((row.id for row in rows if row.id.startswith(CURRENT_PREFIX)), "")
         mark = {first, rows[-1].id} if first else {rows[-1].id}
@@ -301,9 +283,11 @@ def render_row(row: Row) -> str:
         "id": row.id,
         "role": row.role,
         "kind": row.kind,
-        "tokens": row.tokens,
-        "text": row.text,
     }
+    if row.at:
+        payload["at"] = shown(row.at)
+    payload["tokens"] = row.tokens
+    payload["text"] = row.text
     if row.part:
         payload["part"] = row.part
     if row.fixed:
@@ -325,12 +309,15 @@ def header_text(
     budget_line: str,
     usage: str,
     running_fixed: bool = True,
+    now: str = "",
 ) -> str:
     """The per-page header: the fixed head, budget/usage, and in-hand counts.
 
     *running_fixed* is whether every current-run row stays (a rebuild carries the
     running tail verbatim); a trim keeps only the running opening and the last
-    message fixed and leaves the rest of the running tail selectable.
+    message fixed and leaves the rest of the running tail selectable.  *now* is
+    the time of this decision, printed as `NOW: …` for the model to place the
+    rows' `at` times against.
     """
     lines: list[str] = []
     lines.append(
@@ -343,6 +330,8 @@ def header_text(
     if not head:
         lines.append("(none)")
     lines.append("")
+    if now:
+        lines.append(f"NOW: {shown(now)}")
     lines.append(
         f"CONTEXT: last measured call {usage or 'not measured'}. {budget_line}"
     )

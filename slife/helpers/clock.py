@@ -16,6 +16,10 @@ zones write to the same store.  Seconds, because nothing here needs more, and
 coarser precision makes two events in the same second compare equal rather than
 merely close — which is what a reader assumes anyway.
 
+**What a reader is shown is the same format cut to the minute** (`shown`): the
+one display spelling, so a time a model or a person reads has one shape
+wherever it appears.
+
 The convention is kept because the stored databases already use this schema,
 and the time-window queries should compare correctly against the rows written
 here.
@@ -42,3 +46,22 @@ def at(moment: datetime) -> str:
 def now() -> str:
     """The current wall clock, as `YYYY-MM-DDTHH:MM:SS+HH:MM`."""
     return at(datetime.now())
+
+
+def shown(stamp: str) -> str:
+    """A recorded moment as a reader sees it: `YYYY-MM-DDTHH:MM+HH:MM`.
+
+    **The one display spelling of time.**  The stored form keeps its seconds
+    (`at`, `now`) for the reasons this module's docstring gives; a reader —
+    a person or a model shown a time — needs the minute, and the offset stays
+    so two zones' memories read on one scale.  Each reader that cut the string
+    itself would be a second format waiting to drift, so the cut is made here
+    and every display calls this.  Empty stays empty; a string that is not a
+    moment is returned as it stands.
+    """
+    if not stamp:
+        return ""
+    try:
+        return datetime.fromisoformat(stamp).isoformat(timespec="minutes")
+    except ValueError:
+        return stamp

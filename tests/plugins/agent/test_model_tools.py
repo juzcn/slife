@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -810,9 +811,12 @@ def calling(name: str, arguments: dict, *, delay: float = 0.0) -> ScriptedTurn:
     )
 
 
-async def wait_for_streams(backend: FakeBackend, wanted: int = 1) -> None:
+async def wait_for_streams(
+    backend: FakeBackend, wanted: int = 1, *, timeout: float = 60.0
+) -> None:
     """Block until the backend has been asked for that many model streams."""
-    for _ in range(1000):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         if len(backend.calls) >= wanted:
             return
         await asyncio.sleep(0.01)

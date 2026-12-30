@@ -407,7 +407,7 @@ async def test_a_run_is_stored_one_row_per_message() -> None:
     assert all(row is not None for row in rows)
     assert [row.kind for row in rows if row is not None] == [
         "tool_call",
-        "user",
+        "input",
         "tool_call",
         "result",
         "tool_call",
@@ -611,7 +611,7 @@ async def test_browsing_pages_and_reports_a_total() -> None:
     entries = page.data["entries"]
     assert [e["preview"] for e in entries] == ["q2", "a1"]
     assert [e["role"] for e in entries] == ["user", "assistant"]
-    assert [e["kind"] for e in entries] == ["user", "assistant"]
+    assert [e["kind"] for e in entries] == ["input", "assistant"]
     assert set(entries[0]) == {
         "message_id",
         "created_at",
@@ -750,7 +750,7 @@ async def test_search_answers_with_the_browse_line_and_a_score() -> None:
 
     results = found.data["results"]
     assert results[0]["preview"] == "the trump rally"
-    assert results[0]["kind"] == "user"
+    assert results[0]["kind"] == "input"
     assert results[0]["similarity"] > 0
     assert set(results[0]) == {
         "message_id",
@@ -1190,7 +1190,12 @@ async def test_a_captured_annotation_lands_on_the_runs_answer_row() -> None:
             for mid in stored.data["message_ids"]
         ]
 
-    assert [row["kind"] for row in rows] == ["tool_call", "user", "tool_call", "answer"]
+    assert [row["kind"] for row in rows] == [
+        "tool_call",
+        "input",
+        "tool_call",
+        "answer",
+    ]
     assert (rows[-1]["summary"], rows[-1]["tags"]) == (
         "the weather answer",
         "weather,sun",

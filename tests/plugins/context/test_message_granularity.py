@@ -310,7 +310,11 @@ async def test_rebuild_keeps_the_message_keep_list_and_drops_the_rest() -> None:
                     _mid(str(ids[1]), "assistant", "1"),
                     _mid(str(ids[2]), "user", "two"),
                     _mid(str(ids[3]), "assistant", "2"),
-                    {"role": "user", "content": "now"},
+                    {
+                        "role": "user",
+                        "content": "now",
+                        "_at": "2026-12-30T20:06:21+08:00",
+                    },
                 ],
                 "state": {"kept": list(ids)},
                 "carried": 1,
@@ -336,7 +340,50 @@ async def test_rebuild_keeps_the_message_keep_list_and_drops_the_rest() -> None:
     assert document.startswith("FIXED HEAD")
     assert "MESSAGES (one JSON object per line; use ids exactly as written)" in document
     assert f'"id": "{ids[0]}"' in document and '"id": "cur.0"' in document
+    shown = {row["id"]: row for row in _rows_of(document)}
+    assert shown[str(ids[0])]["at"], "a saved row carries when it was written"
+    assert shown["cur.0"]["at"] == "2026-12-30T20:06+08:00", (
+        "a running-run row carries the time its message was written"
+    )
+    assert "NOW: " in document, "the header says what time the decision is made"
     assert data["tokens"]
+
+
+@pytest.mark.asyncio
+async def test_the_document_renders_a_saved_rows_kind_from_its_column() -> None:
+    """A saved row's rendered `kind` is the store's `kind` column, as stored."""
+    ask = Replies('{"keep": [], "recall": {}}')
+    async with Client(
+        build_context(_config(), embedder=EMBEDDER, ask=ask, screen=Screen())
+    ) as client:
+        ids = await _seed(client, "jack", ("one", "1"))
+        with sqlite3.connect(agent_dir("jack") / "messages.db") as connection:
+            connection.execute(
+                "UPDATE message SET kind = 'user' WHERE rowid = ?", (ids[0],)
+            )
+        await client.call_tool(
+            "rebuild",
+            {
+                "agent": "jack",
+                "messages": [
+                    SYSTEM,
+                    _mid(str(ids[0]), "user", "one"),
+                    _mid(str(ids[1]), "assistant", "1"),
+                    {
+                        "role": "user",
+                        "content": "now",
+                        "_at": "2026-12-30T20:06:21+08:00",
+                    },
+                ],
+                "state": {"kept": list(ids)},
+                "carried": 1,
+                "prompt_window": 4000,
+            },
+        )
+    rows = {row["id"]: row for row in _rows_of(ask.asked[0][-1]["content"])}
+    assert rows[str(ids[0])]["kind"] == "user", "the stored column is rendered"
+    assert rows[str(ids[1])]["kind"] == "assistant"
+    assert rows["cur.0"]["kind"] == "input", "a live row is classified until saved"
 
 
 @pytest.mark.asyncio
@@ -788,6 +835,8 @@ async def test_the_decision_document_fits_the_decision_budget() -> None:
 async def test_the_trim_rpc_returns_the_new_hidden_ids_and_keeps_fixed_rows() -> None:
     # The selector keeps the running rows except cur.2 (the result); cur.1 (the
     # call) stays named, so the exchange stays whole.
+    documents: list[str] = []
+
     async def selector(
         agent: str,
         subagent: str,
@@ -797,6 +846,7 @@ async def test_the_trim_rpc_returns_the_new_hidden_ids_and_keeps_fixed_rows() ->
         *,
         usage: str = "",
     ) -> str:
+        documents.append(messages[-1]["content"])
         rows = _rows_of(messages[-1]["content"])
         keep = [
             row["id"]
@@ -817,7 +867,11 @@ async def test_the_trim_rpc_returns_the_new_hidden_ids_and_keeps_fixed_rows() ->
                     SYSTEM,
                     _mid(str(ids[0]), "user", "saved q"),
                     _mid(str(ids[1]), "assistant", "saved a"),
-                    {"role": "user", "content": "now"},
+                    {
+                        "role": "user",
+                        "content": "now",
+                        "_at": "2026-12-30T20:06:21+08:00",
+                    },
                     {
                         "role": "assistant",
                         "content": None,
@@ -845,6 +899,10 @@ async def test_the_trim_rpc_returns_the_new_hidden_ids_and_keeps_fixed_rows() ->
     assert data["hidden"] == [str(ids[0]), str(ids[1])]
     assert data["seen"] == 6, "the 6 visible rows: 2 saved + 4 running"
     assert data["tokens"]
+    shown = {row["id"]: row for row in _rows_of(documents[0])}
+    assert shown[str(ids[0])]["at"], "a trim document carries its rows' times too"
+    assert shown["cur.0"]["at"] == "2026-12-30T20:06+08:00"
+    assert "NOW: " in documents[0]
 
 
 @pytest.mark.asyncio

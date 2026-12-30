@@ -13,10 +13,12 @@ as the result of `_check_new_input`, a run's answer delivered as the result of
 Nothing here deletes one.
 
 **The schema separates what a message is from what it is found by.**  The
-`message` column is the message as `Message.to_record()` JSON; `kind` is the
-derived semantic class (`user`, `answer`, `tool_call`, `assistant`, `thinking`,
-`result`); `summary` and `tags` are the retrieval hooks `message_summarize`
-writes; the remaining columns are metadata of the run the row was written in.
+`message` column holds the native LLM message (`Message.to_record()`) and
+nothing else; `kind` is the derived semantic class (`input`, `answer`,
+`tool_call`, `assistant`, `thinking`, `result`) and `created_at`/`channel` the
+derived write time and origin — the row's columns, never fields of the body;
+`summary` and `tags` are the retrieval hooks `message_summarize` writes; the
+remaining columns are metadata of the run the row was written in.
 
 **Agents are isolated by file.**  `agents/<agent>/messages.db` — there is no
 agent column and no query that can reach another agent's messages, because there
@@ -63,7 +65,7 @@ from typing import Any
 
 import sqlite_vec
 
-from slife.helpers.clock import now
+from slife.helpers.clock import now, shown
 from slife.helpers.fs import WINDOWS_RESERVED_NAMES
 from slife.helpers.threads import off_loop
 from slife.libs.agent import attachments
@@ -255,19 +257,18 @@ class MessageRecord:
 
     #: The SQLite rowid, which is the message's id.
     message_id: int
-    #: The message as `Message.to_record()` JSON (the wire message plus the
-    #: `channel` display metadata).
+    #: The message as `Message.to_record()` JSON: the native LLM message.
     message: dict[str, Any] = field(default_factory=dict)
     #: Whether `message` is empty because the stored body could not be read.
     body_unreadable: bool = False
-    #: The derived semantic class: user / answer / tool_call / assistant /
+    #: The derived semantic class: input / answer / tool_call / assistant /
     #: thinking / result.
     kind: str = ""
     #: A retrieval hook the model writes through `message_summarize`.
     summary: str = ""
     tags: str = ""
-    #: When the message was written — the run's start for an input row, and
-    #: the run's end for the rest.
+    #: When the message was written — the message's own `at`, or the run's
+    #: start for an input row and its end for the rest.
     created_at: str = ""
     #: Where an input message came from: `tui`, or the key of whoever sent it.
     channel: str = ""
@@ -288,7 +289,7 @@ class MessageRecord:
         """
         return {
             "message_id": self.message_id,
-            "created_at": self.created_at,
+            "created_at": shown(self.created_at),
             "role": str(self.message.get("role") or ""),
             "kind": self.kind or message_kind(self.message),
             "channel": self.channel,
@@ -314,6 +315,15 @@ class MessageRecord:
             "context_tokens": self.context_tokens,
             "usage": self.usage.to_wire() if self.usage is not None else None,
         }
+
+
+@dataclass(frozen=True)
+class RowMeta:
+    """A stored row's own columns a decision document renders: the class the
+    store wrote it as, and when it was written."""
+
+    kind: str = ""
+    created_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -345,7 +355,7 @@ CREATE TABLE IF NOT EXISTS message (
     -- instead (see `strip_images`).
     message        TEXT    NOT NULL DEFAULT '{{}}',
 
-    -- The derived semantic class: user / answer / tool_call / assistant /
+    -- The derived semantic class: input / answer / tool_call / assistant /
     -- thinking / result.  Written with the row; a body that will not read has
     -- an empty kind.
     kind           TEXT             DEFAULT '',
@@ -581,7 +591,7 @@ def _harness_tool(call_id: str) -> str:
 
 
 #: The semantic classes a stored message can carry.
-KIND_USER = "user"
+KIND_INPUT = "input"
 KIND_ANSWER = "answer"
 KIND_TOOL_CALL = "tool_call"
 KIND_ASSISTANT = "assistant"
@@ -592,15 +602,16 @@ KIND_RESULT = "result"
 def message_kind(message: Mapping[str, Any]) -> str:
     """The semantic class of one message.
 
-    `user` and `answer` are the two harness pairs: the result of an auto-invoked
-    `_check_new_input` is the user's message, the result of `_check_new_answer`
-    is the run's answer.  A model's own call to either tool keeps its own call
-    id (`is_harness_call`) and is an ordinary tool result.  The pair's call id
-    carries the tool name, so a lone row classifies without its sibling.
+    `input` and `answer` are the two harness pairs: the result of an auto-invoked
+    `_check_new_input` is a message delivered to the conversation (from any
+    channel), the result of `_check_new_answer` is the run's answer.  A model's
+    own call to either tool keeps its own call id (`is_harness_call`) and is an
+    ordinary tool result.  The pair's call id carries the tool name, so a lone
+    row classifies without its sibling.
     """
     role = message.get("role")
     if role == "user":
-        return KIND_USER
+        return KIND_INPUT
     if role == "system":
         return "system"
     if role == "assistant":
@@ -615,7 +626,7 @@ def message_kind(message: Mapping[str, Any]) -> str:
     if role == "tool":
         tool = _harness_tool(str(message.get("tool_call_id") or ""))
         if tool == CHECK_NEW_INPUT.removeprefix("_"):
-            return KIND_USER
+            return KIND_INPUT
         if tool == CHECK_NEW_ANSWER.removeprefix("_"):
             return KIND_ANSWER
         return KIND_RESULT
@@ -883,9 +894,14 @@ class MessageStore:
 
         `summary` and `tags` are the annotation a `message_summarize` call made
         in flight; they are written on the run's **answer** row (or its last
-        row).  The bill fields ride the run's last row.  An input row
-        (`kind == "user"`) carries the run's start time and channel; the rest
-        carry its end time.
+        row).  The bill fields ride the run's last row.  **Only the native LLM
+        message is stored as the body.**  The derived fields a live hop carries
+        beside it (`_at`, `_channel`, leading `_`) are taken out of the body
+        and written to the row's own columns: a row's `created_at` is the
+        message's `_at` when it carries one — every message the loop writes is
+        stamped as it is written — and otherwise the run's start time for an
+        input row and its end time for the rest; its `channel` is the message's
+        `_channel`, or the run's channel for an input row.
 
         The record keeps the whole of what happened: a tool result is not
         trimmed on the way in, and the document is passed through `storable`
@@ -905,23 +921,29 @@ class MessageStore:
         answer_index = next(
             (i for i in range(last, -1, -1) if kinds[i] == KIND_ANSWER), last
         )
-        has_user = any(kind == KIND_USER for kind in kinds)
+        has_input = any(kind == KIND_INPUT for kind in kinds)
         rows: list[_Stored] = []
+        bodies: list[dict[str, Any]] = []
         for index, (message, kind) in enumerate(zip(stripped, kinds, strict=True)):
             row_summary = storable(summary) if index == answer_index and summary else ""
             row_tags = storable(tags) if index == answer_index and tags else ""
             row_channel = storable(
-                str(message.get("channel") or (channel if kind == KIND_USER else ""))
+                str(message.get("_channel") or (channel if kind == KIND_INPUT else ""))
             )
-            is_input = kind == KIND_USER or (index == 0 and not has_user)
+            is_input = kind == KIND_INPUT or (index == 0 and not has_input)
+            at = str(message.get("_at") or "")
+            body = {
+                key: value for key, value in message.items() if not key.startswith("_")
+            }
+            bodies.append(body)
             rows.append(
                 _Stored(
-                    document=storable(json.dumps(message, ensure_ascii=False)),
+                    document=storable(json.dumps(body, ensure_ascii=False)),
                     kind=kind,
                     search=searchable_text(message, row_summary, row_tags),
                     summary=row_summary,
                     tags=row_tags,
-                    created_at=start if is_input else end,
+                    created_at=at or (start if is_input else end),
                     channel=row_channel,
                     who_helped=storable(who_helped) if index == last else "",
                     what_model=storable(what_model) if index == last else "",
@@ -944,7 +966,7 @@ class MessageStore:
             await embed_rows(documents, embedder, noun="message") if documents else {}
         )
         await off_loop(self.ensure_indexes, embedder)
-        return await off_loop(self._write_messages, rows, vectors, stripped, live)
+        return await off_loop(self._write_messages, rows, vectors, bodies, live)
 
     def _write_messages(
         self,
@@ -1124,6 +1146,34 @@ class MessageStore:
             [found[message_id] for message_id in wanted if message_id in found],
             [message_id for message_id in wanted if message_id not in found],
         )
+
+    def meta(self, message_ids: Sequence[int]) -> dict[int, RowMeta]:
+        """The `kind` and `created_at` columns of those rows, by id; an id with
+        no row is absent.
+
+        A saved message's rendered class and write time are the row's own — the
+        kind the store classified when it was written and its `created_at` —
+        not a second derivation over the message body.
+        """
+        wanted = normalise_ids(message_ids)
+        bindable = [
+            message_id for message_id in wanted if _row_id(message_id) is not None
+        ]
+        found: dict[int, RowMeta] = {}
+        with self._connect() as connection:
+            for chunk in chunks(bindable):
+                marks = _marks(chunk)
+                rows = connection.execute(
+                    f"SELECT rowid AS message_id, kind, created_at FROM message "
+                    f"WHERE rowid IN ({marks})",
+                    chunk,
+                ).fetchall()
+                for row in rows:
+                    found[int(row["message_id"])] = RowMeta(
+                        kind=str(row["kind"] or ""),
+                        created_at=str(row["created_at"] or ""),
+                    )
+        return found
 
     def messages_by_ids(self, message_ids: Sequence[int]) -> list[MessageRecord]:
         """Those messages, strictly — a missing row or a damaged body fails.

@@ -243,7 +243,7 @@ class Recorder:
         """
         if not outcome.messages:
             return []
-        messages = [message.to_record() for message in outcome.messages]
+        messages = [message.to_envelope() for message in outcome.messages]
         kept = await self.keep_images(loop.agent, loop.subagent, messages)
         if kept or loop.kept_images:
             _remember_kept(loop, kept)

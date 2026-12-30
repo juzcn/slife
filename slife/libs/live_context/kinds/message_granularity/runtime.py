@@ -81,6 +81,7 @@ from slife.libs.plugin.protocol import UnreadableAnswer, describe, unreadable
 from slife.libs.store.db import (
     MessageStore,
     MissingMessages,
+    RowMeta,
     UnreadableMessages,
 )
 from slife.libs.store.textindex import EmptyQuery
@@ -672,9 +673,11 @@ class MessageGranularityRuntime:
             except ValueError as exc:
                 raise _tool_error(str(exc)) from None
         rows = rows_from_wire(messages, carried=carried)
+        in_hand_ids = [int(row.id) for row in rows if row.id.isdigit()]
+        saved_meta = await off_loop(store.meta, in_hand_ids)
+        rows = _saved_columns(rows, saved_meta)
         saved_rows = [row for row in rows if not row.id.startswith(CURRENT_PREFIX)]
         running_rows = [row for row in rows if row.id.startswith(CURRENT_PREFIX)]
-        in_hand_ids = [int(row.id) for row in saved_rows if row.id.isdigit()]
         outside = max(await off_loop(store.count) - len(saved_rows), 0)
         head = _heads(messages, carried)
         head_tokens = estimate_messages_tokens(head)
@@ -687,11 +690,13 @@ class MessageGranularityRuntime:
             f"tokens minus the fixed head and the running run's tail, which "
             f"cost {base_cost})."
         )
+        clock = now()
         header = header_text(
             head=head,
             rows=rows,
             budget_line=budget_line,
             usage=usage_text,
+            now=clock,
         )
         pages = pack_pages(
             rows,
@@ -784,7 +789,12 @@ class MessageGranularityRuntime:
                     ),
                 ]
                 recalled_rows = [
-                    row_of(str(int(record.message_id)), record.message)
+                    row_of(
+                        str(int(record.message_id)),
+                        record.message,
+                        kind=record.kind,
+                        at=record.created_at,
+                    )
                     for record in records
                 ]
 
@@ -803,6 +813,7 @@ class MessageGranularityRuntime:
                 usage_text,
                 budget_line,
                 decisions,
+                clock,
             )
             if screen == "unreadable":
                 final_candidates = {row.id for row in complete}
@@ -982,6 +993,7 @@ class MessageGranularityRuntime:
         usage_text: str,
         budget_line: str,
         decisions: list[str],
+        clock: str = "",
     ) -> tuple[set[str], str, int]:
         """The screen's keep-list over the complete rows; `(kept ids, status, pages)`."""
         header = header_text(
@@ -989,6 +1001,7 @@ class MessageGranularityRuntime:
             rows=candidates,
             budget_line=budget_line,
             usage=usage_text,
+            now=clock,
         )
         pages = pack_pages(
             candidates,
@@ -1157,6 +1170,9 @@ class MessageGranularityRuntime:
             for row in rows_from_wire(messages, carried=carried)
             if row.id not in hidden_set
         ]
+        saved_ids = [int(row.id) for row in rows if row.id.isdigit()]
+        saved_meta = await off_loop(services.store.meta, saved_ids)
+        rows = _saved_columns(rows, saved_meta)
         usage_text, _pct = context_usage(
             services.context_tokens, services.prompt_window
         )
@@ -1180,6 +1196,7 @@ class MessageGranularityRuntime:
             budget_line=context_line,
             usage=usage_text,
             running_fixed=False,
+            now=now(),
         )
         pages = pack_pages(
             rows,
@@ -1364,10 +1381,24 @@ class MessageGranularityRuntime:
         if unreadable_ids:
             raise ValueError(f"message(s) {unreadable_ids} have an unreadable body")
         base_rows = [
-            row_of(str(mid), by_id[mid].message) for mid in base_ids if mid in by_id
+            row_of(
+                str(mid),
+                by_id[mid].message,
+                kind=by_id[mid].kind,
+                at=by_id[mid].created_at,
+            )
+            for mid in base_ids
+            if mid in by_id
         ]
         recalled_rows = [
-            row_of(str(mid), by_id[mid].message) for mid in recalled_ids if mid in by_id
+            row_of(
+                str(mid),
+                by_id[mid].message,
+                kind=by_id[mid].kind,
+                at=by_id[mid].created_at,
+            )
+            for mid in recalled_ids
+            if mid in by_id
         ]
         complete = _ordered_rows([*base_rows, *recalled_rows])
         keep_now = [
@@ -1411,6 +1442,24 @@ class MessageGranularityRuntime:
 
 
 # ── shared readers and renderers ─────────────────────────────────────────────
+
+
+def _saved_columns(rows: Sequence[Row], meta: Mapping[int, RowMeta]) -> list[Row]:
+    """Saved rows render the store's own columns for `kind` and `at`.
+
+    `kind` is the class the store wrote when the row was saved and `created_at`
+    is when it was written.  A live row (`cur.N`) has neither a row nor its
+    columns yet, and keeps what its message and envelope gave it.
+    """
+    filled: list[Row] = []
+    for row in rows:
+        found = meta.get(int(row.id)) if row.id.isdigit() else None
+        filled.append(
+            replace(row, kind=found.kind or row.kind, at=found.created_at or row.at)
+            if found is not None
+            else row
+        )
+    return filled
 
 
 def _heads(

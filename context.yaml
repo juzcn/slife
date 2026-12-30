@@ -95,7 +95,7 @@ messages:
     # object only: its thinking is neither read nor replayed, and the harness
     # executes the tool logic in code.
     decision_thinking: disabled
-    policy: model_managed
+    policy: message_granularity
     policies:
       # The message-unit kind: keep -> recall -> screen with the message as the
       # selection unit.  The selected policy's harness tools are added to

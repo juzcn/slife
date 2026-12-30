@@ -2484,8 +2484,14 @@ def _harness_pair(name: str, result: str, *, channel: str = "") -> list[Message]
     """A harness tool pair: the assistant call and its tool result."""
     call = harness_call(name)
     return [
-        Message(role="assistant", content=None, tool_calls=[call]),
-        Message(role="tool", content=result, tool_call_id=call.id, channel=channel),
+        Message(role="assistant", content=None, tool_calls=[call], at=now()),
+        Message(
+            role="tool",
+            content=result,
+            tool_call_id=call.id,
+            channel=channel,
+            at=now(),
+        ),
     ]
 
 
@@ -2493,7 +2499,7 @@ def _append_input_pair(messages: list[Message], item: Pending) -> None:
     """The `_check_new_input` pair for a submission whose run died before it."""
     messages.extend(_harness_pair(CHECK_NEW_INPUT, item.prompt, channel=item.channel))
     if item.media:
-        messages.append(Message(role="user", content=list(item.media)))
+        messages.append(Message(role="user", content=list(item.media), at=now()))
 
 
 def _append_answer_pair(messages: list[Message], result: str) -> None:

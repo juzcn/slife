@@ -20,6 +20,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from slife.helpers.clock import now
 from slife.libs.agent.context import with_lead
 from slife.libs.agent.events import (
     NULL_OBSERVER,
@@ -138,7 +139,9 @@ def interrupted_results(
     answers: list[Message] = []
     for index, call in enumerate(calls):
         content = returned if index == 0 and returned is not None else INTERRUPTED
-        answers.append(Message(role="tool", content=content, tool_call_id=call.id))
+        answers.append(
+            Message(role="tool", content=content, tool_call_id=call.id, at=now())
+        )
     return answers
 
 
@@ -466,7 +469,7 @@ class AgentLoop:
                     found if found is not None else (wanted.channel, wanted.receipt)
                 )
                 messages.append(
-                    Message(role="assistant", content=None, tool_calls=[call])
+                    Message(role="assistant", content=None, tool_calls=[call], at=now())
                 )
                 messages.append(
                     Message(
@@ -474,10 +477,13 @@ class AgentLoop:
                         content=written,
                         tool_call_id=call.id,
                         channel=channel if took else "",
+                        at=now(),
                     )
                 )
                 if wanted.attach:
-                    messages.append(Message(role="user", content=list(wanted.attach)))
+                    messages.append(
+                        Message(role="user", content=list(wanted.attach), at=now())
+                    )
                 pair_mids = (
                     self._mid(messages, len(messages) - 2),
                     self._mid(messages, len(messages) - 1),
@@ -551,6 +557,7 @@ class AgentLoop:
                 thinking=result.thinking,
                 reasoning=result.reasoning or None,
                 tool_calls=list(result.tool_calls),
+                at=now(),
             )
 
             if not result.tool_calls:
@@ -581,6 +588,7 @@ class AgentLoop:
                         thinking=result.thinking,
                         reasoning=result.reasoning or None,
                         tool_calls=[answer_call],
+                        at=now(),
                     )
                 )
                 messages.append(
@@ -588,6 +596,7 @@ class AgentLoop:
                         role="tool",
                         content=result.text,
                         tool_call_id=answer_call.id,
+                        at=now(),
                     )
                 )
                 # **The result is held before the reports are sent.**  The
@@ -744,6 +753,7 @@ class AgentLoop:
                         content=fitted,
                         tool_call_id=call.id,
                         channel=channel,
+                        at=now(),
                     )
                 )
                 if took:

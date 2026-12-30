@@ -1987,9 +1987,9 @@ written. The store holds the message log, the live-context state, and the indexe
 the messages.
 
 **One row is one context message** (`message` table): an assistant tool call, a
-tool result, a user input delivered as `_check_new_input`'s result, or a run's
+tool result, an input delivered as `_check_new_input`'s result, or a run's
 answer delivered as `_check_new_answer`'s result. `kind` is the derived class
-(user / answer / tool_call / assistant / thinking / result); `summary` and
+(input / answer / tool_call / assistant / thinking / result); `summary` and
 `tags` are the retrieval hooks; the remaining columns are metadata of the run
 that wrote the row. A run's messages are saved as rows in one transaction.
 

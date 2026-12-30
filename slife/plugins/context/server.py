@@ -58,6 +58,7 @@ from fastmcp.exceptions import ToolError
 import slife.helpers.timeouts as _T
 from slife.clients.embedder import EmbedderConnection
 from slife.clients.model import StreamStallError
+from slife.helpers.clock import shown
 from slife.helpers.threads import off_loop
 from slife.helpers.timeutil import InvalidTimeBound
 from slife.lab.trace import write_event
@@ -1002,6 +1003,7 @@ def build_server(
         wire.pop("who_helped", None)
         wire.pop("usage", None)
         wire.pop("unreadable", None)
+        wire["created_at"] = shown(wire["created_at"])
         return wire
 
     @mcp.tool(meta=FOR_THE_MODEL)

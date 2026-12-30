@@ -25,11 +25,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   - The live state is the same `{"kept": [...]}` payload `message_granularity`
     writes, so a `messages.db` stays readable across a policy switch on
     restart.
-  - `context.yaml` defines `model_managed`, selects it, and enables context
-    trace; `eval.policies` lists it beside `message_granularity`, and the
+  - `context.yaml` defines `model_managed` beside `message_granularity` (which
+    it selects) and enables context trace; `eval.policies` lists both, and the
     registry, the eval lane and replay accept it as a second kind.
 - `AgentLoop.tools_tokens()` and `estimate_tools_tokens` charge the advertised
   tool schemas into a request's token estimate.
+- The native LLM message and the harness's own fields are isolated.
+  - `Message.to_record()` (and the `messages.db` `message` column on save) is
+    the model-compatible LLM message alone; `channel` is no longer written
+    into the body.
+  - Harness fields ride a hop beside the body on `Message.to_envelope`
+    (`_mid`, `_at`, `_channel`) and are stored in the row's own columns:
+    `kind`, `created_at` (the message's own write stamp when it carries one,
+    else the run's start for an input row and its end for the rest) and
+    `channel`.
+  - Live messages are stamped as they are written (`Message.at`), so a long
+    run's messages keep distinct `created_at` values once saved.
+  - `message_kind` lives once, in the store (`db.message_kind`); the
+    live-context views import it.
+  - `message_granularity` decision documents carry time: the header prints
+    `NOW` and each row carries `at`; a saved row renders the store's `kind`
+    and `created_at` columns, a `cur.*` row its classified kind and `_at`.
+    Times shown to the model — the document's `NOW`/`at`, the run prompt's
+    `now`, and `created_at` in `message_list`/`message_search`/`message_read`
+    — share one display cut from the clock (`shown`),
+    `YYYY-MM-DDTHH:MM+HH:MM` to the minute.
 
 ### Changed
 
@@ -53,6 +73,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   step in keep terms (`screen kept K/N message(s)`, `screen_kept` /
   `screen_offered`) instead of a "dropped" count; `_context_trim` keeps its drop
   wording.
+- Message kinds: a message delivered into the conversation (`_check_new_input`'s
+  result, from any channel) is kind `input` instead of `user` — in the store's
+  derived class, `message_list`/`message_read`/`message_search`, both
+  live-context views and the `message_granularity` decision document.
 
 ### Fixed
 

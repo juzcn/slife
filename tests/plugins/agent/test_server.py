@@ -24,6 +24,7 @@ import json
 import logging
 import socket
 import sqlite3
+import time
 from collections import deque
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -421,7 +422,9 @@ async def write_plan(
     return result.data
 
 
-async def wait_for_streams(backend: FakeBackend, wanted: int = 1) -> None:
+async def wait_for_streams(
+    backend: FakeBackend, wanted: int = 1, *, timeout: float = 60.0
+) -> None:
     """Block until the backend has been asked for that many model streams.
 
     **Generous, and asserted rather than bounded-and-ignored.**  A run reaches
@@ -430,9 +433,13 @@ async def wait_for_streams(backend: FakeBackend, wanted: int = 1) -> None:
     longer: a loop that merely gave up would cancel a run that had not begun,
     the cancel would be a no-op, and the failure would surface somewhere else
     entirely — `prompts_seen(backend, 1)` against a list with one entry, which
-    says nothing about what actually went wrong.
+    says nothing about what actually went wrong.  A slow Windows CI worker
+    shares its cores with three neighbours, and a run's opening restore and
+    rebuild can take many seconds; the bound is sized for that, never spent on
+    a run that reaches the model at once.
     """
-    for _ in range(1000):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         if len(backend.calls) >= wanted:
             return
         await asyncio.sleep(0.01)
@@ -848,7 +855,7 @@ async def test_a_run_enters_as_two_harness_pairs(context, hub) -> None:
     async with Client(server) as client:
         answer = await client.call_tool("transcript", {"agent": DEFAULT_AGENT})
     rows = answer.data["messages"]
-    assert [r["message"]["content"] for r in rows if r["kind"] == "user"] == [
+    assert [r["message"]["content"] for r in rows if r["kind"] == "input"] == [
         "one",
         "two",
     ]
@@ -856,7 +863,7 @@ async def test_a_run_enters_as_two_harness_pairs(context, hub) -> None:
         "first",
         "second",
     ]
-    assert [r["channel"] for r in rows if r["kind"] == "user"] == ["tui", "tui"]
+    assert [r["channel"] for r in rows if r["kind"] == "input"] == ["tui", "tui"]
 
 
 @pytest.mark.asyncio
@@ -923,7 +930,7 @@ async def test_each_run_opens_with_its_own_clock_and_plan(context, hub) -> None:
     stored = [
         row["message"]["content"]
         for row in answer.data["messages"]
-        if row["kind"] == "user"
+        if row["kind"] == "input"
     ]
     assert stored == ["one", "two"]
     assert all(RUN_PROMPT_PREFIX not in text for text in stored)
@@ -971,11 +978,11 @@ async def test_a_subagents_run_carries_its_own_channel_and_lead(context, hub) ->
             "transcript", {"agent": DEFAULT_AGENT, "subagent": "researcher"}
         )
     rows = answer.data["messages"]
-    assert [r["message"]["content"] for r in rows if r["kind"] == "user"] == [
+    assert [r["message"]["content"] for r in rows if r["kind"] == "input"] == [
         "one",
         "two",
     ]
-    assert [r["channel"] for r in rows if r["kind"] == "user"] == [inbound, inbound]
+    assert [r["channel"] for r in rows if r["kind"] == "input"] == [inbound, inbound]
 
 
 PLAN_ITEMS = [
@@ -1036,7 +1043,7 @@ async def test_a_plan_is_replayed_at_the_start_of_every_run_and_never_stored(
     stored = [
         row["message"]["content"]
         for row in answer.data["messages"]
-        if row["kind"] == "user"
+        if row["kind"] == "input"
     ]
     assert stored == ["one", "two"]
 
@@ -1105,7 +1112,7 @@ async def test_a_window_can_read_the_conversation_it_left(context, hub) -> None:
     # message.
     assert [row["kind"] for row in rows] == [
         "tool_call",
-        "user",
+        "input",
         "tool_call",
         "result",
         "tool_call",
@@ -1114,6 +1121,11 @@ async def test_a_window_can_read_the_conversation_it_left(context, hub) -> None:
     assert rows[1]["message"]["role"] == "tool"
     assert rows[1]["message"]["content"] == "what is 6*7?"
     assert rows[1]["created_at"], "a row that cannot say when it happened"
+    assert all(
+        not key.startswith("_") and key not in ("channel", "at", "kind")
+        for row in rows
+        for key in row["message"]
+    ), "the stored body is the native LLM message; derived data is in the columns"
     assert rows[-1]["message"]["content"] == "42"
     assert again.data["messages"] == rows
 
@@ -2042,7 +2054,7 @@ async def test_a_cancellation_in_the_final_reports_keeps_the_folded_answer(
             second = asyncio.create_task(send(server, "two"))
             # The fold happens at the boundary after the first stream.
             await asyncio.sleep(0.05)
-            await asyncio.wait_for(final_report.wait(), 5)
+            await asyncio.wait_for(final_report.wait(), 60)
             first.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await first
@@ -2093,7 +2105,7 @@ async def test_a_cancellation_in_the_final_reports_adds_no_marker(context) -> No
                 )
             )
             await wait_for_streams(backend)
-            await asyncio.wait_for(final_report.wait(), 5)
+            await asyncio.wait_for(final_report.wait(), 60)
             first.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await first
@@ -2169,7 +2181,7 @@ async def test_a_cut_in_whose_pair_never_landed_runs_its_own_run(context, hub) -
     await wait_for_streams(backend)
     # A large prompt, so the folded message is unmistakable in what follows.
     second = asyncio.create_task(send(server, "two " * 20_000))
-    await asyncio.wait_for(client.taken.wait(), 5)
+    await asyncio.wait_for(client.taken.wait(), 60)
     first.cancel()
     with pytest.raises(asyncio.CancelledError):
         await first
@@ -2373,7 +2385,7 @@ async def test_an_interrupted_run_keeps_the_tool_batch_it_finished(
     # The first eight rows are the interrupted run's; the run after it follows.
     assert [row["kind"] for row in rows[:8]] == [
         "tool_call",
-        "user",
+        "input",
         "tool_call",
         "result",
         "tool_call",
@@ -2427,7 +2439,7 @@ async def test_an_interrupted_run_is_still_recorded(
     rows = stored(agent_dir(DEFAULT_AGENT) / "messages.db")
     assert [row["kind"] for row in rows] == [
         "tool_call",
-        "user",
+        "input",
         "tool_call",
         "result",
         "tool_call",
@@ -2554,7 +2566,7 @@ async def test_a_run_whose_model_call_failed_is_still_recorded(
     rows = stored(agent_dir(DEFAULT_AGENT) / "messages.db")
     assert [row["kind"] for row in rows] == [
         "tool_call",
-        "user",
+        "input",
         "tool_call",
         "result",
         "tool_call",
@@ -2607,7 +2619,7 @@ async def test_a_run_whose_model_answered_nothing_is_a_failed_run(
     rows = stored(agent_dir(DEFAULT_AGENT) / "messages.db")
     assert [row["kind"] for row in rows] == [
         "tool_call",
-        "user",
+        "input",
         "tool_call",
         "result",
         "tool_call",
@@ -2654,8 +2666,8 @@ async def test_a_run_that_died_before_the_loop_keeps_a_resolved_picture(
     rows = stored(agent_dir(DEFAULT_AGENT) / "messages.db")
     assert [row["kind"] for row in rows] == [
         "tool_call",
-        "user",
-        "user",
+        "input",
+        "input",
         "tool_call",
         "answer",
     ], "the failed run was not recorded"
@@ -2725,7 +2737,7 @@ async def test_a_run_the_hub_could_not_open_is_still_recorded(
     rows = stored(agent_dir(DEFAULT_AGENT) / "messages.db")
     assert [row["kind"] for row in rows] == [
         "tool_call",
-        "user",
+        "input",
         "tool_call",
         "answer",
     ], "the failed run was not recorded"
@@ -2811,7 +2823,7 @@ async def test_a_subagents_failed_run_is_recorded_in_its_own_store(
     rows = stored(agent_dir(DEFAULT_AGENT, "worker") / "messages.db")
     assert [row["kind"] for row in rows] == [
         "tool_call",
-        "user",
+        "input",
         "tool_call",
         "answer",
     ], "the failed run was not recorded"
@@ -3041,7 +3053,7 @@ async def test_a_run_is_written_to_the_db(tmp_path, monkeypatch, hub) -> None:
     # exchange the model asked for, and the answer pair.
     assert [row["kind"] for row in rows] == [
         "tool_call",
-        "user",
+        "input",
         "tool_call",
         "result",
         "tool_call",
@@ -3059,7 +3071,7 @@ async def test_a_run_is_written_to_the_db(tmp_path, monkeypatch, hub) -> None:
     assert total == 8
     records = list(reversed(records))  # oldest first
     first, input_row, last = records[0], records[1], records[-1]
-    assert input_row.kind == "user"
+    assert input_row.kind == "input"
     assert input_row.channel == "tui"
     assert input_row.created_at
     assert last.created_at
@@ -4325,7 +4337,7 @@ async def test_held_deltas_are_flushed_while_the_provider_is_quiet(
 
     turn = asyncio.create_task(send_with_progress(server, "x", on_progress))
     try:
-        await asyncio.wait_for(held.wait(), timeout=5)
+        await asyncio.wait_for(held.wait(), timeout=60)
     finally:
         release.set()
     await turn
@@ -6043,14 +6055,14 @@ async def test_a_watch_opens_with_the_history_and_not_a_replayed_run(
         assert isinstance(first, Snapshot)
         assert [row["kind"] for row in first.messages] == [
             "tool_call",
-            "user",
+            "input",
             "tool_call",
             "result",
             "tool_call",
             "answer",
         ]
         assert any(
-            row["kind"] == "user" and row["message"]["content"] == "hello"
+            row["kind"] == "input" and row["message"]["content"] == "hello"
             for row in first.messages
         ), "the stored message is the one that was sent"
         # Give the handler its turn at the replay decision, then assert it made

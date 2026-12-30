@@ -13,6 +13,9 @@ Input
 - The messages are the visible messages of this run's view, minus messages
   already hidden: the kept saved messages and the running run's messages
   (`cur.*`).
+- A row's `at` is when the message was written (ISO time to the minute, with
+  offset) — a saved message and the running run's messages alike; the header's
+  `NOW` is the current time.
 - Each page shows a subset of the messages. List only ids shown on this page;
   other pages are decided separately and the keep-lists combine.
 

@@ -57,7 +57,7 @@ def stored_turn(
                 "summary": "",
                 "tags": "",
                 "created_at": "",
-                "channel": record.get("channel") or "",
+                "channel": message.channel or "",
                 "who_helped": "",
                 "what_model": "fake",
                 "token_count": 0,

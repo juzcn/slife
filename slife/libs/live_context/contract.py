@@ -443,17 +443,14 @@ def read_count(payload: Mapping[str, Any], key: str) -> int:
 def context_messages(messages: Sequence[Message]) -> list[dict[str, Any]]:
     """The messages as the context plugin's RPC hops carry them.
 
-    **The wire plus the two derived fields a rebuild must hand back unchanged.**
+    **The body plus the derived fields a rebuild must hand back unchanged.**
     `channel` is the display metadata a harness pair's tool message carries;
-    `_mid` is the live id the view annotates and a selection names.
+    `_mid` is the live id the view annotates and a selection names; `_at` is
+    when a live message was written, which the decision document renders as
+    the row's `at`.  The derived fields ride beside the body (`to_envelope`),
+    never inside it.
     """
-    payloads: list[dict[str, Any]] = []
-    for message in messages:
-        payload = message.to_record()
-        if message.mid:
-            payload["_mid"] = message.mid
-        payloads.append(payload)
-    return payloads
+    return [message.to_envelope() for message in messages]
 
 
 def measured_tokens(live: Any | None, fallback: int) -> int:

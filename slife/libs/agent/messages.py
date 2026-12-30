@@ -258,18 +258,19 @@ class Message:
     #: Tool runs only — which call this is the result of.
     tool_call_id: str | None = None
     #: Where the message came in on, for the runs the harness wrote rather than
-    #: the model.
-    #:
-    #: **Display metadata and the record, and the one field here a provider
-    #: never sees.**  A message that cut into a running run is written as a
-    #: tool pair, and the channel is how a screen tells a real delivery from a
-    #: `_check_new_input` pair that took nothing; the pair's answer is drawn as
-    #: the harness note, so this rides the message for the record and that check
-    #: rather than for a bubble.  `to_wire` deliberately omits
-    #: it — the model's request has no such field — and `to_record` is what
-    #: keeps it in the run log.  Empty for every message that did not cut in,
-    #: which is every message a model or a person wrote.
+    #: the model.  Harness metadata like `at` and `mid`: never part of the
+    #: LLM message — it rides a harness hop as `_channel` (`to_envelope`) and
+    #: the store writes it to the saved row's `channel` column.  Empty for every
+    #: message that did not cut in, which is every message a model or a person
+    #: wrote.
     channel: str = ""
+    #: When the message was written, stamped as the message is created.  Harness
+    #: metadata like `channel` and `mid`: never part of the LLM message — it
+    #: rides a harness hop as `_at` (`to_envelope`), the decision document
+    #: renders it as the row's `at`, and the store writes it to the saved row's
+    #: `created_at` column.  Empty for a message that was never stamped, such as
+    #: the fixed head.
+    at: str = ""
     #: The message's id in the live view, in the selected `messages.live_context`
     #: policy's scheme (`MessagesPolicy.live_id`; the shipped kind spells a
     #: saved message as its row id and the running run's message as
@@ -314,18 +315,33 @@ class Message:
         return payload
 
     def to_record(self) -> dict[str, Any]:
-        """The stored shape: the wire's, plus the metadata only a reader needs.
+        """The message as the log stores it: the native LLM message itself.
 
-        **One method rather than a second writer in the run log.**  The store
-        is handed messages as dicts (`slife.plugins.agent.recording.Recorder.record`), and
-        a display field added at that call site would be a second answer to what
-        a message is — on the path that has to agree with the live list exactly.
-        So the wire stays the model's shape and this adds what the record keeps
-        beyond it; a field that is not display metadata belongs on neither.
+        **The native message and our attached fields are kept apart.**  The
+        body is the model-compatible wire shape and nothing else — any backend
+        can take it.  What the harness derives about a message (`kind`,
+        `created_at`, `channel`) lives in the row's own columns, and a live hop
+        carries it beside the body in `to_envelope`; neither ever enters the
+        stored message.
         """
-        payload = self.to_wire()
+        return self.to_wire()
+
+    def to_envelope(self) -> dict[str, Any]:
+        """The record plus the derived fields a harness hop carries.
+
+        **Derived and never stored in the body**: `_mid` is the message's live
+        id, `_at` is when it was written and `_channel` where it came in.  A
+        saved message's id, time and channel are its row's columns (`rowid`,
+        `created_at`, `channel`); the store writes the envelope's `_at` and
+        `_channel` there and keeps no `_`-prefixed key in the body.
+        """
+        payload = self.to_record()
+        if self.mid:
+            payload["_mid"] = self.mid
+        if self.at:
+            payload["_at"] = self.at
         if self.channel:
-            payload["channel"] = self.channel
+            payload["_channel"] = self.channel
         return payload
 
     @classmethod
@@ -364,7 +380,8 @@ class Message:
             reasoning=_reasoning_payload(raw.get("reasoning")),
             tool_calls=tool_calls,
             tool_call_id=raw.get("tool_call_id"),
-            channel=str(raw.get("channel") or ""),
+            channel=str(raw.get("_channel") or ""),
+            at=str(raw.get("_at") or ""),
             mid=str(raw.get("_mid") or ""),
         )
 

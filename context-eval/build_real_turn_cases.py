@@ -165,7 +165,7 @@ def load_turns(ids: set[int]) -> dict[int, dict]:
             continue
         kind = str(row["kind"] or "")
         text = text_of(message)
-        if kind == "user" and message.get("role") == "tool":
+        if kind == "input" and message.get("role") == "tool":
             if current is None or current["answer"] is not None:
                 current = {
                     "turn_id": len(runs) + 1,

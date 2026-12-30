@@ -61,6 +61,7 @@ from collections.abc import Awaitable, Callable, Mapping, MutableSequence, Seque
 from pathlib import Path
 from typing import Any
 
+from slife.helpers.clock import now
 from slife.helpers.threads import off_loop
 from slife.libs.harness.markers import wrap
 
@@ -366,7 +367,7 @@ def inject_parts(
     if messages and isinstance(messages[0], dict):
         messages.append({"role": "user", "content": list(parts)})
     else:
-        messages.append(Message(role="user", content=list(parts)))
+        messages.append(Message(role="user", content=list(parts), at=now()))
     return True
 
 

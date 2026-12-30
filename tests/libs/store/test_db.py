@@ -31,6 +31,7 @@ from slife.libs.store.db import (
     MAX_AGENT_NAME,
     MessageStore,
     MissingMessages,
+    RowMeta,
     StaleSchema,
     UnreadableMessages,
     message_kind,
@@ -113,10 +114,13 @@ async def test_a_saved_run_reads_back_whole(tmp_path) -> None:
     records, total = store.messages()
     assert total == 5
     by_id = {record.message_id: record for record in records}
-    assert by_id[2].kind == "user"
+    assert by_id[2].kind == "input"
     assert by_id[2].message["content"] == "what is 2+2?"
     assert by_id[2].channel == "tui"
     assert by_id[2].created_at == "2026-10-07T08:00:00+08:00"
+    assert by_id[2].to_listing()["created_at"] == "2026-10-07T08:00+08:00", (
+        "the listing shows time to the minute"
+    )
     assert by_id[3].kind == "assistant"
     assert by_id[3].message["content"] == "It is 42."
     assert by_id[5].kind == "answer"
@@ -865,7 +869,7 @@ async def test_a_listing_carries_the_message_line(tmp_path) -> None:
         "preview",
         "unreadable",
     }
-    assert listing["kind"] == "user"
+    assert listing["kind"] == "input"
     assert listing["preview"] == "what is 2+2?"
     assert listing["unreadable"] is False
     assert listing["created_at"] and listing["message_id"] == 2
@@ -874,9 +878,9 @@ async def test_a_listing_carries_the_message_line(tmp_path) -> None:
 
 
 def test_message_kind_names_a_harness_pair_and_a_plain_row() -> None:
-    """The kind column's derivation: user / answer / tool_call / thinking / result."""
+    """The kind column's derivation: input / answer / tool_call / thinking / result."""
     call = harness_call(CHECK_NEW_INPUT)
-    assert message_kind({"role": "user", "content": "u"}) == "user"
+    assert message_kind({"role": "user", "content": "u"}) == "input"
     assert (
         message_kind(
             {
@@ -889,7 +893,7 @@ def test_message_kind_names_a_harness_pair_and_a_plain_row() -> None:
     )
     assert (
         message_kind({"role": "tool", "content": "x", "tool_call_id": call.id})
-        == "user"
+        == "input"
     )
     answer = harness_call(CHECK_NEW_ANSWER)
     assert (
@@ -903,6 +907,57 @@ def test_message_kind_names_a_harness_pair_and_a_plain_row() -> None:
         message_kind({"role": "assistant", "content": "", "thinking": "hmm"})
         == "thinking"
     )
+
+
+@pytest.mark.asyncio
+async def test_derived_fields_go_to_the_rows_columns_not_its_body(tmp_path) -> None:
+    """`_at` and `_channel` become columns; the body is the native LLM message."""
+    store = MessageStore(tmp_path / "jack.messages.db")
+    ids = await store.save_messages(
+        embedder=EMBEDDER,
+        messages=[
+            {
+                "role": "user",
+                "content": "one",
+                "_at": "2026-12-29T10:00:00+08:00",
+                "_channel": "wechat",
+            },
+            {
+                "role": "assistant",
+                "content": "2",
+                "_at": "2026-12-29T10:00:05+08:00",
+            },
+        ],
+    )
+    records, _ = store.messages()
+    by_id = {record.message_id: record for record in records}
+    assert by_id[ids[0]].created_at == "2026-12-29T10:00:00+08:00"
+    assert by_id[ids[0]].channel == "wechat"
+    assert by_id[ids[1]].created_at == "2026-12-29T10:00:05+08:00"
+    assert all(
+        not key.startswith("_") and key != "channel"
+        for record in records
+        for key in record.message
+    ), "no derived field is kept in the message body"
+    meta = store.meta(ids)
+    assert meta[ids[0]] == RowMeta(kind="input", created_at="2026-12-29T10:00:00+08:00")
+    assert meta[ids[1]] == RowMeta(
+        kind="assistant", created_at="2026-12-29T10:00:05+08:00"
+    )
+    assert store.meta([999]) == {}
+    # Without an envelope time the row still takes the run's time: start for
+    # the input row, end for the rest.
+    plain = await store.save_messages(
+        embedder=EMBEDDER,
+        messages=[
+            {"role": "user", "content": "3"},
+            {"role": "assistant", "content": "4"},
+        ],
+        created_at="2026-12-29T10:02:00+08:00",
+        completed_at="2026-12-29T10:03:00+08:00",
+    )
+    assert store.meta(plain)[plain[0]].created_at == "2026-12-29T10:02:00+08:00"
+    assert store.meta(plain)[plain[1]].created_at == "2026-12-29T10:03:00+08:00"
 
 
 @pytest.mark.asyncio

@@ -216,11 +216,11 @@ def test_a_row_carries_the_full_message_text_and_metadata() -> None:
     rows = rows_of_view(messages, opening=6)
     assert [row.id for row in rows] == ["7", "8", "9", "10", "cur.0"]
     assert [row.kind for row in rows] == [
-        "user",
+        "input",
         "thinking",
         "result",
         "assistant",
-        "user",
+        "input",
     ]
     assert all(row.tokens > 0 for row in rows)
     assert rows[-1].fixed is True, "the running frontier is fixed"
@@ -254,6 +254,43 @@ def test_a_row_carries_the_full_message_text_and_metadata() -> None:
     assert parsed[4].get("fixed") is True
 
 
+def test_the_document_carries_time() -> None:
+    """The header prints the decision's `NOW`; each row its message's `at`."""
+    rows = rows_from_wire(
+        [
+            {"role": "system", "content": "You are jack."},
+            {"role": "user", "content": "protocol"},
+            {"_mid": "7", "role": "user", "content": "saved"},
+            {"role": "user", "content": "now", "_at": "2026-12-30T08:07:09+08:00"},
+        ],
+        carried=1,
+    )
+    assert "at" not in json.loads(render_row(rows[0])), (
+        "a saved row's time comes from its row's created_at, not its body"
+    )
+    assert json.loads(render_row(rows[1]))["at"] == "2026-12-30T08:07+08:00", (
+        "a running-run message carries the time it was written"
+    )
+    timed = row_of(
+        "7",
+        {"role": "user", "content": "saved"},
+        at="2026-12-29T10:00:41+08:00",
+    )
+    assert json.loads(render_row(timed))["at"] == "2026-12-29T10:00+08:00", (
+        "seconds are cut: the document shows time to the minute"
+    )
+    header = header_text(
+        head=HEAD,
+        rows=rows,
+        budget_line="budget line",
+        usage="",
+        now="2026-12-30T08:07:09+08:00",
+    )
+    assert "NOW: 2026-12-30T08:07+08:00" in header
+    plain = header_text(head=HEAD, rows=rows, budget_line="budget line", usage="")
+    assert "NOW:" not in plain
+
+
 def test_message_text_and_kind_agree_on_prose_thinking_and_tool_calls() -> None:
     list_prose = {
         "role": "assistant",
@@ -264,7 +301,7 @@ def test_message_text_and_kind_agree_on_prose_thinking_and_tool_calls() -> None:
     assert message_text(list_prose) == "hello"
 
     blank = {"role": "assistant", "content": "   ", "thinking": "nope"}
-    assert message_kind(blank) == "assistant"
+    assert message_kind(blank) == "thinking", "the store's class for blank prose"
     assert message_text(blank) == "   "
 
     call = {
@@ -328,7 +365,7 @@ def test_harness_pairs_classify_as_user_and_answer() -> None:
     ]
     assert [row.kind for row in rows] == [
         "tool_call",
-        "user",
+        "input",
         "tool_call",
         "answer",
         "result",

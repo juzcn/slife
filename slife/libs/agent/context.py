@@ -19,7 +19,7 @@ import json
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
-from slife.helpers.clock import now
+from slife.helpers.clock import now, shown
 from slife.libs.harness.markers import wrap
 
 #: The per-run prompt marker: the clock and the plan at the start of the run the
@@ -152,7 +152,7 @@ def run_prompt_lead(
     list (`slife.libs.agent.plan`), replayed here because a rebuild cannot
     decide about it.  An empty plan is omitted.
     """
-    facts: dict[str, Any] = {"now": now()}
+    facts: dict[str, Any] = {"now": shown(now())}
     if plan:
         facts["plan"] = [dict(item) for item in plan]
     return run_prompt_note(facts)

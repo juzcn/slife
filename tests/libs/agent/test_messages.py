@@ -106,3 +106,28 @@ def test_a_call_without_a_readable_name_is_refused(raw: dict) -> None:
     """
     with pytest.raises(KeyError):
         ToolCall.from_wire(raw)
+
+
+def test_derived_fields_ride_the_envelope_and_not_the_message() -> None:
+    """`at`, `channel` and `mid` are harness fields; the body is the LLM message."""
+    message = Message(
+        role="user",
+        content="hi",
+        at="2026-12-30T20:06:21+08:00",
+        channel="tui",
+        mid="cur.0",
+    )
+    body = message.to_record()
+    assert body == message.to_wire(), "the stored body is the native LLM message"
+    for key in ("at", "channel", "kind", "_at", "_channel", "_mid"):
+        assert key not in body
+    envelope = message.to_envelope()
+    assert envelope["_at"] == "2026-12-30T20:06:21+08:00"
+    assert envelope["_channel"] == "tui"
+    assert envelope["_mid"] == "cur.0"
+    round_trip = Message.from_wire(envelope)
+    assert (round_trip.at, round_trip.channel, round_trip.mid) == (
+        "2026-12-30T20:06:21+08:00",
+        "tui",
+        "cur.0",
+    )
