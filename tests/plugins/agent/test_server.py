@@ -567,12 +567,19 @@ def lead_facts(text: str) -> dict[str, Any]:
 
 
 def stored(db: Path) -> list[dict[str, Any]]:
-    """Every row of one message store, oldest first, as `{kind, message}`."""
+    """Every row of one message store, oldest first, as `{kind, message}`.
+
+    `kind` is the derived class, read from the stored message (`message_kind`)
+    — the schema keeps no `kind` column.
+    """
+    from slife.libs.store.db import message_kind
+
     with contextlib.closing(sqlite3.connect(db)) as connection:
         rows = connection.execute(
-            "SELECT kind, message FROM message ORDER BY rowid"
+            "SELECT message FROM message ORDER BY rowid"
         ).fetchall()
-    return [{"kind": kind, "message": json.loads(body)} for kind, body in rows]
+    bodies = [json.loads(row[0]) for row in rows]
+    return [{"kind": message_kind(body), "message": body} for body in bodies]
 
 
 # --- the surface -------------------------------------------------------------

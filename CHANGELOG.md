@@ -36,22 +36,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     into the body.
   - Harness fields ride a hop beside the body on `Message.to_envelope`
     (`_mid`, `_at`, `_channel`) and are stored in the row's own columns:
-    `kind`, `created_at` (the message's own write stamp when it carries one,
-    else the run's start for an input row and its end for the rest) and
-    `channel`.
+    `created_at` (the message's own write stamp when it carries one, else the
+    run's start for an input row and its end for the rest) and `channel`.
   - Live messages are stamped as they are written (`Message.at`), so a long
     run's messages keep distinct `created_at` values once saved.
-  - `message_kind` lives once, in the store (`db.message_kind`); the
-    live-context views import it.
-  - `message_granularity` decision documents carry time: the header prints
-    `NOW` and each row carries `at`.  The document is a rendering of the
-    message and its envelope only — `kind` is classified from the message and
-    `at` comes from `_at` — and reads no store column; restoring a saved
-    message attaches its row's `created_at` as `_at` on the envelope.  Times
-    shown to the model — the document's `NOW`/`at`, the run prompt's `now`,
-    and `created_at` in `message_list`/`message_search`/`message_read` —
-    share one display cut from the clock (`shown`), `YYYY-MM-DDTHH:MM+HH:MM`
-    to the minute.
+  - The `kind` column is dropped from the `messages.db` schema; `message_kind`
+    derives the class from the message body wherever it is needed (save-time
+    answer/input placement, `message_list`/`message_read`/`message_search`
+    output, the TUI probe), and lives once in the store (`db.message_kind`).
+  - `message_granularity` decision documents carry time and render each message
+    as the standard LLM chat message itself (`message`: role, content,
+    tool_calls, tool_call_id, thinking) instead of a flattened text: a row is
+    `id`, `at`, `tokens`, `message` and — for a message folded in as input —
+    `channel`; the fixed head is rendered as the same message objects and the
+    header prints `NOW`.  Restoring a saved message attaches its row's
+    `created_at`/`channel` as `_at`/`_channel` on the envelope.  Times shown to
+    the model — the document's `NOW`/`at`, the run prompt's `now`, and
+    `created_at` in `message_list`/`message_search`/`message_read` — share one
+    display cut from the clock (`shown`), `YYYY-MM-DDTHH:MM+HH:MM` to the
+    minute.
 
 ### Changed
 
@@ -75,10 +78,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   step in keep terms (`screen kept K/N message(s)`, `screen_kept` /
   `screen_offered`) instead of a "dropped" count; `_context_trim` keeps its drop
   wording.
-- Message kinds: a message delivered into the conversation (`_check_new_input`'s
-  result, from any channel) is kind `input` instead of `user` — in the store's
-  derived class, `message_list`/`message_read`/`message_search`, both
-  live-context views and the `message_granularity` decision document.
+- Message kinds: `input` (instead of `user`) is the derived class of a message
+  delivered into the conversation (`_check_new_input`'s result, from any
+  channel); `message_kind` is not stored — `message_list`, `message_read`,
+  `message_search` and the live-context views derive it from the message.
 
 ### Fixed
 

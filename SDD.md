@@ -1988,8 +1988,10 @@ the messages.
 
 **One row is one context message** (`message` table): an assistant tool call, a
 tool result, an input delivered as `_check_new_input`'s result, or a run's
-answer delivered as `_check_new_answer`'s result. `kind` is the derived class
-(input / answer / tool_call / assistant / thinking / result); `summary` and
+answer delivered as `_check_new_answer`'s result. The row holds the native LLM
+message (`message`) and its metadata (`created_at`, `channel`, …); the derived
+class (input / answer / tool_call / assistant / thinking / result) is not a
+column — `message_kind` computes it from the body on demand. `summary` and
 `tags` are the retrieval hooks; the remaining columns are metadata of the run
 that wrote the row. A run's messages are saved as rows in one transaction.
 

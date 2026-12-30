@@ -313,6 +313,7 @@ async def test_rebuild_keeps_the_message_keep_list_and_drops_the_rest() -> None:
                         str(ids[0]),
                         "user",
                         "one",
+                        _channel="wechat",
                         _at="2026-12-29T10:00:00+08:00",
                     ),
                     _mid(
@@ -336,6 +337,7 @@ async def test_rebuild_keeps_the_message_keep_list_and_drops_the_rest() -> None:
                     {
                         "role": "user",
                         "content": "now",
+                        "_channel": "tui",
                         "_at": "2026-12-30T20:06:21+08:00",
                     },
                 ],
@@ -370,52 +372,13 @@ async def test_rebuild_keeps_the_message_keep_list_and_drops_the_rest() -> None:
     assert shown["cur.0"]["at"] == "2026-12-30T20:06+08:00", (
         "a running-run row carries the time its message was written"
     )
+    assert shown[str(ids[0])]["channel"] == "wechat", (
+        "a folded-in input row renders the channel it came from"
+    )
+    assert shown["cur.0"]["channel"] == "tui"
+    assert "channel" not in shown[str(ids[1])], "a non-input row carries no channel"
     assert "NOW: " in document, "the header says what time the decision is made"
     assert data["tokens"]
-
-
-@pytest.mark.asyncio
-async def test_the_document_renders_kind_from_the_message_not_the_stored_column() -> (
-    None
-):
-    """The document is a rendering: its `kind` is classified from the message.
-
-    The store's `kind` column is its own record — rendering does not read it.
-    """
-    ask = Replies('{"keep": [], "recall": {}}')
-    async with Client(
-        build_context(_config(), embedder=EMBEDDER, ask=ask, screen=Screen())
-    ) as client:
-        ids = await _seed(client, "jack", ("one", "1"))
-        with sqlite3.connect(agent_dir("jack") / "messages.db") as connection:
-            connection.execute(
-                "UPDATE message SET kind = 'user' WHERE rowid = ?", (ids[0],)
-            )
-        await client.call_tool(
-            "rebuild",
-            {
-                "agent": "jack",
-                "messages": [
-                    SYSTEM,
-                    _mid(str(ids[0]), "user", "one"),
-                    _mid(str(ids[1]), "assistant", "1"),
-                    {
-                        "role": "user",
-                        "content": "now",
-                        "_at": "2026-12-30T20:06:21+08:00",
-                    },
-                ],
-                "state": {"kept": list(ids)},
-                "carried": 1,
-                "prompt_window": 4000,
-            },
-        )
-    rows = {row["id"]: row for row in _rows_of(ask.asked[0][-1]["content"])}
-    assert rows[str(ids[0])]["kind"] == "input", (
-        "classified from the message, whatever the stored column says"
-    )
-    assert rows[str(ids[1])]["kind"] == "assistant"
-    assert rows["cur.0"]["kind"] == "input"
 
 
 @pytest.mark.asyncio
@@ -1138,7 +1101,7 @@ async def test_the_dead_end_regression_a_run_larger_than_the_window_is_reduced(
         keep = [
             row["id"]
             for row in rows
-            if "look something up" in str(row.get("text") or "")
+            if "look something up" in json.dumps(row.get("message"), ensure_ascii=False)
             or row["id"].startswith(CURRENT_PREFIX)
         ]
         return json.dumps({"keep": keep, "recall": {}})
@@ -1243,7 +1206,7 @@ async def test_a_trim_page_failure_keeps_the_whole_view() -> None:
             raise RuntimeError("the selector is down")
         rows = _rows_of(messages[-1]["content"])
         return json.dumps(
-            {"keep": [row["id"] for row in rows if row["role"] != "user"]}
+            {"keep": [row["id"] for row in rows if row["message"]["role"] != "user"]}
         )
 
     n = 30
@@ -1366,7 +1329,11 @@ async def test_the_parameterless_trim_tool_triggers_the_decision_in_its_body(
         rows = _rows_of(messages[-1]["content"])
         # Leave out the earlier echo exchange (its call and result); the newer
         # one and the running frontier stay.
-        keep = [row["id"] for row in rows if "old" not in row["text"]]
+        keep = [
+            row["id"]
+            for row in rows
+            if "old" not in json.dumps(row["message"], ensure_ascii=False)
+        ]
         return json.dumps({"keep": keep})
 
     backend = FakeBackend(

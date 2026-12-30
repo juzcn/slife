@@ -29,7 +29,6 @@ from slife.libs.live_context.kinds.message_granularity.document import (
     MESSAGES_MARKER,
     Row,
     header_text,
-    message_kind,
     message_text,
     pack_pages,
     render_document,
@@ -56,6 +55,7 @@ from slife.libs.live_context.kinds.message_granularity.selection import (
     trim_to_budget,
 )
 from slife.libs.live_context.registry import kind_runtime
+from slife.libs.store.db import message_kind
 
 pytestmark = pytest.mark.unit
 
@@ -152,8 +152,8 @@ def test_the_header_names_the_fixed_head_and_the_in_hand_counts() -> None:
         "FIXED HEAD (the conversation's system prompt and opening user message):"
         in header
     )
-    assert "[system] You are jack." in header
-    assert "[user] protocol" in header
+    assert json.dumps({"role": "system", "content": "You are jack."}) in header
+    assert json.dumps({"role": "user", "content": "protocol"}) in header
     assert "CONTEXT: last measured call 12,345 (1.2%). budget line" in header
     assert "IN-HAND MESSAGES: 4 saved message(s)" in header
     assert "current run: 4 message(s)" in header
@@ -196,8 +196,8 @@ def test_the_rebuild_report_keeps_saved_and_running_messages_apart() -> None:
     )
 
 
-def test_a_row_carries_the_full_message_text_and_metadata() -> None:
-    """One JSON line per message; the row carries the whole message text."""
+def test_a_row_carries_the_standard_llm_message_and_metadata() -> None:
+    """One JSON line per message; the row's `message` is the native LLM message."""
     messages = [
         Message(role="system", content="You are jack."),
         Message(role="user", content="protocol"),
@@ -215,13 +215,6 @@ def test_a_row_carries_the_full_message_text_and_metadata() -> None:
     ]
     rows = rows_of_view(messages, opening=6)
     assert [row.id for row in rows] == ["7", "8", "9", "10", "cur.0"]
-    assert [row.kind for row in rows] == [
-        "input",
-        "thinking",
-        "result",
-        "assistant",
-        "input",
-    ]
     assert all(row.tokens > 0 for row in rows)
     assert rows[-1].fixed is True, "the running frontier is fixed"
 
@@ -244,14 +237,43 @@ def test_a_row_carries_the_full_message_text_and_metadata() -> None:
     )
     parsed = [json.loads(line) for line in lines[marker + 1 :]]
     assert [row["id"] for row in parsed] == ["7", "8", "9", "10", "cur.0"]
-    assert set(parsed[0]) >= {"id", "role", "kind", "tokens", "text"}
-    assert parsed[0]["role"] == "user"
-    assert parsed[1]["kind"] == "thinking"
-    assert parsed[1]["text"] == "a long thought " * 200
-    assert parsed[2]["text"] == "r" * 5000
+    assert set(parsed[0]) == {"id", "tokens", "message"}
+    assert parsed[0]["message"] == {"role": "user", "content": "old"}
+    assert parsed[1]["message"]["thinking"] == "a long thought " * 200
+    assert parsed[2]["message"] == {
+        "role": "tool",
+        "content": "r" * 5000,
+        "tool_call_id": "c1",
+    }
     assert "chars omitted" not in doc
     assert "part" not in parsed[2]
     assert parsed[4].get("fixed") is True
+
+
+def test_a_row_renders_the_channel_a_folded_input_came_from() -> None:
+    """A folded-in input row renders its `channel`; other rows carry none."""
+    rows = rows_from_wire(
+        [
+            {
+                "_mid": "7",
+                "role": "tool",
+                "content": "from wechat",
+                "tool_call_id": "_harness_check_new_input_1a",
+                "_channel": "wechat",
+            },
+            {"_mid": "8", "role": "assistant", "content": "ok"},
+            {
+                "role": "tool",
+                "content": "now",
+                "tool_call_id": "_harness_check_new_input_2b",
+                "_channel": "tui",
+            },
+        ],
+        carried=1,
+    )
+    assert json.loads(render_row(rows[0]))["channel"] == "wechat"
+    assert "channel" not in json.loads(render_row(rows[1]))
+    assert json.loads(render_row(rows[2]))["channel"] == "tui"
 
 
 def test_the_document_carries_time() -> None:
@@ -331,44 +353,33 @@ def test_harness_pairs_classify_as_user_and_answer() -> None:
         "type": "function",
         "function": {"name": "_check_new_answer", "arguments": "{}"},
     }
-    rows = [
-        row_of(
-            "1",
-            {"role": "assistant", "content": None, "tool_calls": [user_call]},
-        ),
-        row_of(
-            "2",
-            {
-                "role": "tool",
-                "content": "hi there",
-                "tool_call_id": user_call["id"],
-            },
-        ),
-        row_of(
-            "3",
-            {"role": "assistant", "content": None, "tool_calls": [answer_call]},
-        ),
-        row_of(
-            "4",
-            {
-                "role": "tool",
-                "content": "done",
-                "tool_call_id": answer_call["id"],
-            },
-        ),
-        # A model's own call to the same tool has its own id: an ordinary result.
-        row_of(
-            "5",
-            {"role": "tool", "content": "x", "tool_call_id": "call_abc"},
-        ),
-    ]
-    assert [row.kind for row in rows] == [
-        "tool_call",
-        "input",
-        "tool_call",
-        "answer",
-        "result",
-    ]
+    assert (
+        message_kind({"role": "assistant", "content": None, "tool_calls": [user_call]})
+        == "tool_call"
+    )
+    assert (
+        message_kind(
+            {"role": "tool", "content": "hi there", "tool_call_id": user_call["id"]}
+        )
+        == "input"
+    )
+    assert (
+        message_kind(
+            {"role": "assistant", "content": None, "tool_calls": [answer_call]}
+        )
+        == "tool_call"
+    )
+    assert (
+        message_kind(
+            {"role": "tool", "content": "done", "tool_call_id": answer_call["id"]}
+        )
+        == "answer"
+    )
+    # A model's own call to the same tool has its own id: an ordinary result.
+    assert (
+        message_kind({"role": "tool", "content": "x", "tool_call_id": "call_abc"})
+        == "result"
+    )
 
 
 def test_the_decision_page_budget_charges_the_header_once() -> None:
@@ -573,7 +584,8 @@ def test_a_single_message_over_the_page_budget_splits_into_numbered_parts() -> N
     long_parts = [row for row in parsed if row["id"] == "2"]
     assert len(long_parts) >= 2
     assert all("part" in row for row in long_parts)
-    assert "".join(row["text"] for row in long_parts) == content
+    assert "".join(row["message"]["content"] for row in long_parts) == content
+    assert all(row["message"]["role"] == "tool" for row in long_parts)
     assert [row["part"] for row in long_parts] == [
         f"{number}/{len(long_parts)}" for number in range(1, len(long_parts) + 1)
     ]

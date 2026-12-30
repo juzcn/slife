@@ -101,10 +101,13 @@ def echo_ids(rows: list[dict[str, Any]], text: str = OLD) -> list[str]:
     """The ids of the exchange whose tool result carries *text*."""
     wanted: list[str] = []
     for index, row in enumerate(rows):
-        if row.get("role") != "tool" or text not in str(row.get("text") or ""):
+        message = row.get("message") or {}
+        if message.get("role") != "tool" or text not in str(
+            message.get("content") or ""
+        ):
             continue
         wanted.append(str(row["id"]))
-        if index and rows[index - 1].get("role") == "assistant":
+        if index and (rows[index - 1].get("message") or {}).get("role") == "assistant":
             wanted.append(str(rows[index - 1]["id"]))
     return sorted(dict.fromkeys(wanted))
 
@@ -454,7 +457,13 @@ async def test_the_harness_asks_at_the_measured_threshold(
         rows = document_rows(messages)
         drop: list[str] = []
         for index, row in enumerate(rows):
-            if "call _context_select" in str(row.get("text") or ""):
+            calls = (row.get("message") or {}).get("tool_calls") or []
+            names = {
+                str((call.get("function") or {}).get("name") or "")
+                for call in calls
+                if isinstance(call, dict)
+            }
+            if "_context_select" in names:
                 drop.append(str(row["id"]))
                 if index + 1 < len(rows):
                     drop.append(str(rows[index + 1]["id"]))
@@ -576,9 +585,10 @@ async def test_every_input_delivery_asks_the_policy(tmp_path, monkeypatch) -> No
     assert two.data["text"] == one.data["text"]
     assert two.data["injected"] is True
     assert len(documents) == 2, "one selection per delivered message"
-    assert any(str(row.get("text") or "") == "two" for row in documents[1]), (
-        "the folded message is in the selection's document"
-    )
+    assert any(
+        "two" in json.dumps(row.get("message"), ensure_ascii=False)
+        for row in documents[1]
+    ), "the folded message is in the selection's document"
     saved = stored_messages()
     selects = [
         call

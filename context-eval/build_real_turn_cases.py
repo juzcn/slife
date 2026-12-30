@@ -151,10 +151,12 @@ def clean(text: str, limit: int) -> str:
 
 def load_turns(ids: set[int]) -> dict[int, dict]:
     """Runs numbered 1..N from the message store: opening user text, answer text."""
+    from slife.libs.store.db import message_kind
+
     con = sqlite3.connect(DB)
     con.row_factory = sqlite3.Row
     rows = con.execute(
-        "select rowid, message, kind, created_at from message order by rowid"
+        "select rowid, message, created_at from message order by rowid"
     ).fetchall()
     runs: list[dict] = []
     current: dict | None = None
@@ -163,7 +165,7 @@ def load_turns(ids: set[int]) -> dict[int, dict]:
             message = json.loads(row["message"])
         except (TypeError, ValueError):
             continue
-        kind = str(row["kind"] or "")
+        kind = message_kind(message)
         text = text_of(message)
         if kind == "input" and message.get("role") == "tool":
             if current is None or current["answer"] is not None:

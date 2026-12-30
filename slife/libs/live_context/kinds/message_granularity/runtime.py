@@ -789,6 +789,7 @@ class MessageGranularityRuntime:
                     row_of(
                         str(int(record.message_id)),
                         record.message,
+                        channel=record.channel,
                         at=record.created_at,
                     )
                     for record in records
@@ -1374,12 +1375,22 @@ class MessageGranularityRuntime:
         if unreadable_ids:
             raise ValueError(f"message(s) {unreadable_ids} have an unreadable body")
         base_rows = [
-            row_of(str(mid), by_id[mid].message, at=by_id[mid].created_at)
+            row_of(
+                str(mid),
+                by_id[mid].message,
+                channel=by_id[mid].channel,
+                at=by_id[mid].created_at,
+            )
             for mid in base_ids
             if mid in by_id
         ]
         recalled_rows = [
-            row_of(str(mid), by_id[mid].message, at=by_id[mid].created_at)
+            row_of(
+                str(mid),
+                by_id[mid].message,
+                channel=by_id[mid].channel,
+                at=by_id[mid].created_at,
+            )
             for mid in recalled_ids
             if mid in by_id
         ]
@@ -1520,9 +1531,9 @@ def render_kept(
     """The messages of the kept ids, rendered from their stored rows.
 
     The fixed head comes first, then each kept message in the given order with
-    its `_mid` (`str(message_id)`) and `_at` (the row's `created_at`) on the
-    envelope beside the body.  A restored list and a rebuilt one are the same
-    conversation.
+    its `_mid` (`str(message_id)`), `_at` (the row's `created_at`) and
+    `_channel` (the row's `channel`) on the envelope beside the body.  A
+    restored list and a rebuilt one are the same conversation.
     """
     wanted = {int(mid) for mid in kept}
     built: list[dict[str, Any]] = [dict(message) for message in head]
@@ -1534,6 +1545,8 @@ def render_kept(
         carried["_mid"] = str(message_id)
         if row.get("created_at"):
             carried["_at"] = str(row["created_at"])
+        if row.get("channel"):
+            carried["_channel"] = str(row["channel"])
         built.append(carried)
     return built
 

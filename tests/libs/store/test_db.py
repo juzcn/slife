@@ -67,7 +67,6 @@ def test_the_table_is_the_agreed_schema(tmp_path) -> None:
 
     assert columns == [
         "message",
-        "kind",
         "summary",
         "tags",
         "created_at",

@@ -319,10 +319,9 @@ class Message:
 
         **The native message and our attached fields are kept apart.**  The
         body is the model-compatible wire shape and nothing else — any backend
-        can take it.  What the harness derives about a message (`kind`,
-        `created_at`, `channel`) lives in the row's own columns, and a live hop
-        carries it beside the body in `to_envelope`; neither ever enters the
-        stored message.
+        can take it.  What the harness knows about a message (`at`, `channel`,
+        `mid`) lives in the row's own columns and rides a harness hop beside the
+        body in `to_envelope`; neither ever enters the stored message.
         """
         return self.to_wire()
 

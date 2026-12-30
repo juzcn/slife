@@ -2,18 +2,20 @@
 
 **Rows and pages — never a file and never the agent's own message array.**
 One row per message carries its address (the saved row id as a string, or
-`cur.N` for a message of the running run), its role and kind, the time a saved
-message was written, its estimated token count, and the **complete message
-text** the decision model decides over.
-The header repeats the fixed head (the system prompt and the opening user
-message), the budget/usage figure and an in-hand size line.
+`cur.N` for a message of the running run), its write time (`at`), its estimated
+token count, the `channel` a message folded in as input came from, and **the
+LLM message itself** (`message`: the stored body verbatim — `role`, `content`,
+`tool_calls`, `tool_call_id`, `thinking` — the shape every model already
+reads).  The header repeats the fixed head (the system prompt and the opening
+user message as the same message objects), the budget/usage figure and an
+in-hand size line.
 
 **Paging packs messages under the decision input budget**: the prompt window
 minus the instruction, the reserved output and the header.  A single message
-over the page budget is split into text parts carrying the same id
-(`part: "i/n"`), so the decision model reads every character within one call's
-input limit.  Every page repeats the header; only the page holding a running-run
-message asks the recall condition.
+over the page budget is split into parts carrying the same id (`part: "i/n"`),
+cutting its content text, so the decision model reads every character within
+one call's input limit.  Every page repeats the header; only the page holding
+a running-run message asks the recall condition.
 """
 
 from __future__ import annotations
@@ -28,7 +30,6 @@ from slife.libs.agent.context import RUN_PROMPT_PREFIX
 from slife.libs.agent.messages import Message
 from slife.libs.agent.tokens import estimate_message_tokens, estimate_text_tokens
 from slife.libs.harness.markers import strip as strip_marker
-from slife.libs.store.db import message_kind
 
 #: The prefix a message of the running run carries in its address.
 CURRENT_PREFIX = "cur."
@@ -61,9 +62,11 @@ def _content_text(content: Any) -> str:
 
 
 def message_text(message: Mapping[str, Any]) -> str:
-    """The text a row carries: prose, tool calls, and thinking when there is no prose.
+    """One message as plain text: prose, tool calls, and thinking when there is no prose.
 
-    The run-prompt lead is not part of the message a person sent, so it is
+    The readable flattening the reranker reads and a split message falls back
+    to; the document itself renders the native message (`native_message`).  The
+    run-prompt lead is not part of the message a person sent, so it is
     stripped here as it is before a row is stored.
     """
     text = strip_marker(_content_text(message.get("content")), RUN_PROMPT_PREFIX)
@@ -86,27 +89,72 @@ def message_text(message: Mapping[str, Any]) -> str:
     return "\n".join(parts)
 
 
+def _rendered_content(content: Any) -> Any:
+    """The content as the document renders it: the run-prompt lead taken off.
+
+    The lead is a harness annotation added to a live input and stripped before
+    the message is stored; it is not part of the message and no reader of the
+    document is meant to see it.
+    """
+    if isinstance(content, str):
+        return strip_marker(content, RUN_PROMPT_PREFIX)
+    if isinstance(content, list):
+        parts: list[Any] = []
+        for part in content:
+            if (
+                isinstance(part, dict)
+                and part.get("type") == "text"
+                and isinstance(part.get("text"), str)
+            ):
+                part = {**part, "text": strip_marker(part["text"], RUN_PROMPT_PREFIX)}
+            parts.append(part)
+        return parts
+    return content
+
+
+def native_message(message: Mapping[str, Any]) -> dict[str, Any]:
+    """The message as the document renders it: the stored LLM message, verbatim.
+
+    The body is the message a backend receives — `role`, `content`,
+    `tool_calls`, `tool_call_id`, `thinking` — with the harness's envelope keys
+    (leading `_`) left out and the run-prompt lead taken off a live content.
+    Nothing is flattened or renamed: a saved row's `message` is copied straight
+    from `messages.db`'s `message` column.
+    """
+    return {
+        key: _rendered_content(value) if key == "content" else value
+        for key, value in message.items()
+        if not key.startswith("_")
+    }
+
+
 @dataclass(frozen=True)
 class Row:
     """One message as a decision document row.
 
     `id` is the saved message id as a string, or `cur.N` for a message of the
-    running run.  `fixed` marks a row the harness keeps whatever the decision
-    names (the run's opening and the frontier).  `at` is when the message was
-    written: a live message's own stamp, or a saved row's `created_at`.
+    running run.  `message` is the native LLM message the row renders
+    (`native_message`); `at` is when it was written, `tokens` its estimated
+    cost and `channel` where a message folded in as input came from.  `fixed`
+    marks a row the harness keeps whatever the decision names (the run's
+    opening and the frontier).
     """
 
     id: str
-    role: str
-    kind: str
     tokens: int
-    text: str
     message: Mapping[str, Any]
     fixed: bool = False
     #: When the message was written (ISO time with offset); empty when unknown.
     at: str = ""
+    #: Where a folded-in input came from (`tui`, `wechat`, …); empty otherwise.
+    channel: str = ""
     #: Set on a page-split fragment of one long message: `"i/n"`.
     part: str = ""
+
+    @property
+    def role(self) -> str:
+        """The message's role — `message["role"]` — as a shortcut for readers."""
+        return str(self.message.get("role") or "")
 
 
 def row_at(message: Mapping[str, Any], fallback: str = "") -> str:
@@ -123,24 +171,23 @@ def row_of(
     mid: str,
     message: Mapping[str, Any],
     *,
+    channel: str = "",
     fixed: bool = False,
     at: str = "",
 ) -> Row:
     """One row from an address and a message.
 
-    The row is a rendering: `kind` is classified from the message itself and
-    `at` comes from the envelope's `_at`, never from the message store's
-    columns.
+    `channel` is where a folded-in input came from: the row's `channel` column
+    for a saved message (which the caller reads and passes), else the
+    `_channel` its envelope carries.
     """
     return Row(
         id=mid,
-        role=str(message.get("role") or ""),
-        kind=message_kind(message),
         tokens=estimate_message_tokens(message),
-        text=message_text(message),
-        message=message,
+        message=native_message(message),
         fixed=fixed,
         at=at or row_at(message),
+        channel=channel or str(message.get("_channel") or ""),
     )
 
 
@@ -162,7 +209,9 @@ def _live_rows(
             if index < opening:
                 continue
             mid = current_address(index - opening)
-        rows.append(row_of(mid, message.to_record(), at=message.at))
+        rows.append(
+            row_of(mid, message.to_record(), channel=message.channel, at=message.at)
+        )
     if with_fixed and rows:
         first = next((row.id for row in rows if row.id.startswith(CURRENT_PREFIX)), "")
         mark = {first, rows[-1].id} if first else {rows[-1].id}
@@ -277,16 +326,14 @@ def exchange_members(rows: Sequence[Row]) -> list[list[str]]:
 
 
 def render_row(row: Row) -> str:
-    """One row as a JSON line of the document, with the message's full text."""
-    payload: dict[str, Any] = {
-        "id": row.id,
-        "role": row.role,
-        "kind": row.kind,
-    }
+    """One row as a JSON line of the document: our fields and the LLM message."""
+    payload: dict[str, Any] = {"id": row.id}
     if row.at:
         payload["at"] = shown(row.at)
     payload["tokens"] = row.tokens
-    payload["text"] = row.text
+    if row.channel:
+        payload["channel"] = row.channel
+    payload["message"] = row.message
     if row.part:
         payload["part"] = row.part
     if row.fixed:
@@ -323,9 +370,7 @@ def header_text(
         "FIXED HEAD (the conversation's system prompt and opening user message):"
     )
     for entry in head:
-        text = message_text(entry)
-        role = str(entry.get("role") or "")
-        lines.append(f"[{role}] {text if text else '(empty)'}")
+        lines.append(json.dumps(native_message(entry), ensure_ascii=False))
     if not head:
         lines.append("(none)")
     lines.append("")
@@ -430,11 +475,33 @@ def pack_pages(
 
 
 def _split_row(row: Row, available: int, line_cost: Any) -> list[Row]:
-    """Split one over-budget message into text parts that each render within *available*."""
-    text = row.text
+    """Split one over-budget message into parts that each render within *available*.
+
+    The part keeps the message's standard shape: a plain `content` string is
+    cut into chunks on the same message; any other body (structured content,
+    tool calls, thinking only) is rendered to its readable text
+    (`message_text`) and carried as the `content` of a message of the same
+    role.
+    """
+    content = row.message.get("content")
+    if isinstance(content, str) and content:
+        text = content
+
+        def part_message(piece: str) -> dict[str, Any]:
+            return {**row.message, "content": piece}
+
+    else:
+        text = message_text(row.message)
+
+        def part_message(piece: str) -> dict[str, Any]:
+            return {"role": row.role, "content": piece}
+
     if not text:
         return [row]
-    if line_cost(replace(row, text=text[:1], part="0000/0000")) > available:
+    if (
+        line_cost(replace(row, message=part_message(text[:1]), part="0000/0000"))
+        > available
+    ):
         return [row]
     pieces: list[str] = []
     start = 0
@@ -442,7 +509,11 @@ def _split_row(row: Row, available: int, line_cost: Any) -> list[Row]:
         low, high, best = 1, len(text) - start, 0
         while low <= high:
             middle = (low + high) // 2
-            probe = replace(row, text=text[start : start + middle], part="0000/0000")
+            probe = replace(
+                row,
+                message=part_message(text[start : start + middle]),
+                part="0000/0000",
+            )
             if line_cost(probe) <= available:
                 best = middle
                 low = middle + 1
@@ -454,6 +525,6 @@ def _split_row(row: Row, available: int, line_cost: Any) -> list[Row]:
         start += best
     total = len(pieces)
     return [
-        replace(row, text=piece, part=f"{number}/{total}")
+        replace(row, message=part_message(piece), part=f"{number}/{total}")
         for number, piece in enumerate(pieces, start=1)
     ]

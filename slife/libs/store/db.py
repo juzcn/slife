@@ -14,11 +14,13 @@ Nothing here deletes one.
 
 **The schema separates what a message is from what it is found by.**  The
 `message` column holds the native LLM message (`Message.to_record()`) and
-nothing else; `kind` is the derived semantic class (`input`, `answer`,
-`tool_call`, `assistant`, `thinking`, `result`) and `created_at`/`channel` the
-derived write time and origin — the row's columns, never fields of the body;
-`summary` and `tags` are the retrieval hooks `message_summarize` writes; the
-remaining columns are metadata of the run the row was written in.
+nothing else; `created_at`/`channel` are the derived write time and origin —
+the row's columns, never fields of the body; `summary` and `tags` are the
+retrieval hooks `message_summarize` writes; the remaining columns are metadata
+of the run the row was written in.  The derived semantic class (`kind`:
+`input`, `answer`, `tool_call`, `assistant`, `thinking`, `result`) is never
+stored — `message_kind` computes it from the message body wherever it is
+needed.
 
 **Agents are isolated by file.**  `agents/<agent>/messages.db` — there is no
 agent column and no query that can reach another agent's messages, because there
@@ -261,9 +263,6 @@ class MessageRecord:
     message: dict[str, Any] = field(default_factory=dict)
     #: Whether `message` is empty because the stored body could not be read.
     body_unreadable: bool = False
-    #: The derived semantic class: input / answer / tool_call / assistant /
-    #: thinking / result.
-    kind: str = ""
     #: A retrieval hook the model writes through `message_summarize`.
     summary: str = ""
     tags: str = ""
@@ -280,6 +279,15 @@ class MessageRecord:
     context_tokens: int = 0
     usage: Usage | None = None
 
+    @property
+    def kind(self) -> str:
+        """The derived semantic class, classified from the body on demand.
+
+        Never stored: the schema keeps no `kind` column, so a reader computes
+        it from the message it already holds (`message_kind`).
+        """
+        return message_kind(self.message)
+
     def to_listing(self, chars: int = PREVIEW_CHARS) -> dict[str, Any]:
         """One row of a browse: enough to choose from, and not the message.
 
@@ -291,7 +299,7 @@ class MessageRecord:
             "message_id": self.message_id,
             "created_at": shown(self.created_at),
             "role": str(self.message.get("role") or ""),
-            "kind": self.kind or message_kind(self.message),
+            "kind": self.kind,
             "channel": self.channel,
             "preview": _cut(preview_text(self.message), chars),
             # A browse must be able to say "this row's body is damaged" rather
@@ -322,7 +330,6 @@ class _Stored:
     """One message row, ready to be written — everything but its vectors."""
 
     document: str
-    kind: str
     search: str
     summary: str
     tags: str
@@ -345,11 +352,6 @@ CREATE TABLE IF NOT EXISTS message (
     -- the save; a part that reached here without being kept leaves as a note
     -- instead (see `strip_images`).
     message        TEXT    NOT NULL DEFAULT '{{}}',
-
-    -- The derived semantic class: input / answer / tool_call / assistant /
-    -- thinking / result.  Written with the row; a body that will not read has
-    -- an empty kind.
-    kind           TEXT             DEFAULT '',
 
     -- Retrieval hooks.  `message_summarize` writes them for a message the model
     -- annotated, and they join the text the keyword index holds; the vector
@@ -424,7 +426,6 @@ CREATE TABLE IF NOT EXISTS context (
 _MESSAGE_COLUMNS = frozenset(
     {
         "message",
-        "kind",
         "summary",
         "tags",
         "created_at",
@@ -892,7 +893,9 @@ class MessageStore:
         message's `_at` when it carries one — every message the loop writes is
         stamped as it is written — and otherwise the run's start time for an
         input row and its end time for the rest; its `channel` is the message's
-        `_channel`, or the run's channel for an input row.
+        `_channel`, or the run's channel for an input row.  The derived kind is
+        not a column: `message_kinds` here classifies in memory only, to place
+        the summary on the answer row and to tell an input row from the rest.
 
         The record keeps the whole of what happened: a tool result is not
         trimmed on the way in, and the document is passed through `storable`
@@ -930,7 +933,6 @@ class MessageStore:
             rows.append(
                 _Stored(
                     document=storable(json.dumps(body, ensure_ascii=False)),
-                    kind=kind,
                     search=searchable_text(message, row_summary, row_tags),
                     summary=row_summary,
                     tags=row_tags,
@@ -971,13 +973,12 @@ class MessageStore:
             ids: list[int] = []
             for index, record in enumerate(rows):
                 cursor = connection.execute(
-                    "INSERT INTO message (message, kind, summary, tags, created_at,"
+                    "INSERT INTO message (message, summary, tags, created_at,"
                     " channel, who_helped, what_model, token_count,"
                     " context_tokens, usage)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         record.document,
-                        record.kind,
                         record.summary,
                         record.tags,
                         record.created_at,
@@ -1467,7 +1468,7 @@ class MessageStore:
         """
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT rowid, message, kind FROM message "
+                "SELECT rowid, message FROM message "
                 "WHERE rowid NOT IN (SELECT DISTINCT message_id FROM message_chunk) "
                 "ORDER BY rowid"
             ).fetchall()
@@ -1750,7 +1751,6 @@ def _row_to_record(row: sqlite3.Row) -> MessageRecord:
         message_id=int(row["message_id"]),
         message=message,
         body_unreadable=unreadable,
-        kind=str(row["kind"] or ""),
         summary=str(row["summary"] or ""),
         tags=str(row["tags"] or ""),
         created_at=str(row["created_at"]),
