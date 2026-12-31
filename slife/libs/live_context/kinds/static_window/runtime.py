@@ -19,7 +19,6 @@ from fastmcp.exceptions import ToolError
 
 from slife.helpers.threads import off_loop
 from slife.libs.agent.messages import Message
-from slife.libs.agent.tokens import estimate_message_tokens
 from slife.libs.live_context.contract import (
     AgentContext,
     ContextTransport,
