@@ -271,7 +271,7 @@ class ModelManagedRuntime:
 
     # ── agent side: the run boundary ────────────────────────────────────
 
-    def input_delivered(self, state: MMState) -> None:
+    def input_delivered(self, state: MMState, channel: str = "") -> None:
         """A `_check_new_input` message landed: nothing automatic follows."""
         return None
 

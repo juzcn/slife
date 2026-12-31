@@ -19,7 +19,6 @@ from fastmcp.exceptions import ToolError
 
 from slife.helpers.threads import off_loop
 from slife.libs.agent.messages import Message
-from slife.libs.agent.tokens import estimate_message_tokens
 from slife.libs.live_context.contract import (
     AgentContext,
     ContextTransport,
@@ -191,7 +190,7 @@ class StaticWindowRuntime:
                     context_tokens = found
         return Restored(messages=restored, state=state, context_tokens=context_tokens)
 
-    def input_delivered(self, state: SWState) -> None:
+    def input_delivered(self, state: SWState, channel: str = "") -> None:
         return None
 
     async def boundary_call(self, ctx: AgentContext) -> None:
@@ -227,9 +226,7 @@ class StaticWindowRuntime:
             raise ToolError(str(exc)) from None
         if not state.kept:
             return self._empty_restore(messages)
-        records, missing = await off_loop(
-            services.store.fetch_messages, state.kept
-        )
+        records, missing = await off_loop(services.store.fetch_messages, state.kept)
         unreadable_rows = [
             record.message_id for record in records if record.body_unreadable
         ]

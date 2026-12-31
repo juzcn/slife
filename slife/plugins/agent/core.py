@@ -1452,12 +1452,15 @@ class AgentCore:
                     if agent_loop is None:
                         return None
                     if len(loop.injected) > delivered_seen:
+                        delivered = loop.injected[delivered_seen:]
                         delivered_seen = len(loop.injected)
-                        rt.input_delivered(loop.live_state)
-                        # **The selection follows each delivery**, before
-                        # another waiting message is taken: the decision reads
-                        # the document with the delivered input, not a batch of
-                        # later inputs that happened to be queued behind it.
+                        for entry in delivered:
+                            rt.input_delivered(loop.live_state, channel=entry.channel)
+                        # **The selection follows each delivery the policy
+                        # treats as new input**, before another waiting message
+                        # is taken: the decision reads the document with the
+                        # delivered input, not a batch of later inputs that
+                        # happened to be queued behind it.
                         if call := await rt.boundary_call(
                             self._context_ctx(loop, agent_loop)
                         ):
@@ -1698,10 +1701,10 @@ class AgentCore:
         agent: str,
         prompt: str,
         ctx: Context,
+        channel: str,
         subagent: str = "",
         model: str = "",
         images: list[str] | None = None,
-        channel: str = "",
         watched: bool = False,
         receipt: str = "",
     ) -> dict[str, Any]:
@@ -1712,11 +1715,23 @@ class AgentCore:
         inbox; its resident loop runs it (or folds it into the run already in
         flight) and this call drains the owner's event queue into the caller's
         progress stream until the terminal reply arrives.
+
+        `channel` names where the message came from — `tui` for the window's
+        own input, `wechat`, `subagent:<name>`, `peer_agent:<name>`,
+        `agent-task:<name>`, `async-tool:<tool>`, … — and is required: an
+        empty channel is refused so every input row and every boundary
+        decision knows its source.
         """
         if not prompt.strip() and not images:
             raise ToolError(
                 "a message needs some words or an image; this one carries "
                 "neither, so there is nothing to send."
+            )
+        if not channel.strip():
+            raise ToolError(
+                "a message needs a channel naming where it came from: `tui` "
+                "for the window's own input, or the channel that handed it "
+                "over — an empty channel is refused."
             )
         await self.runtime.memory()
         self.reap()

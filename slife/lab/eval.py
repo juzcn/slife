@@ -108,6 +108,7 @@ from slife.libs.host.context_config import (
 from slife.libs.live_context.contract import MessagesPolicy
 from slife.libs.live_context.registry import kind_runtime
 from slife.libs.model.base import LLMBackend, Stream
+from slife.libs.plugin.vocabulary import WINDOW_CHANNEL
 from slife.libs.store.db import MessageStore, database_path
 from slife.libs.store.index import MAX_PAGE
 from slife.plugins.agent.server import build_server as build_agent
@@ -244,7 +245,9 @@ def _answered(payload: dict[str, Any]) -> Any:
     from mcp.types import TextContent
 
     return CallToolResult(
-        content=[TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))],
+        content=[
+            TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))
+        ],
         structured_content=payload,
         meta=None,
         data=payload,
@@ -261,9 +264,7 @@ def _filtered_listing(result: Any, allowed: frozenset[str]) -> Any:
         # Not this wrapper's to refuse: `remote_catalogue` raises the
         # unreadable-answer error with the sentence that belongs to it.
         return result
-    kept = [
-        row for row in rows if isinstance(row, dict) and row.get("name") in allowed
-    ]
+    kept = [row for row in rows if isinstance(row, dict) and row.get("name") in allowed]
     return _answered({**payload, "tools": kept})
 
 
@@ -428,9 +429,16 @@ async def _run_case(
     stop_reason = ""
     model = ""
     for prompt in case.messages:
+        # The case's prompt is a person's message: it arrives on the window's
+        # own channel, which the live context treats as real input.
         result = await agent_client.call_tool(
             "send_message",
-            {"agent": agent, "prompt": prompt, "watched": False},
+            {
+                "agent": agent,
+                "prompt": prompt,
+                "channel": WINDOW_CHANNEL,
+                "watched": False,
+            },
         )
         payload = (
             result.data if isinstance(getattr(result, "data", None), Mapping) else {}
@@ -1104,10 +1112,14 @@ async def _run_condition(
         cond_config,
         backend=live_backend,
         context_client=ctx_client,
-        hub_client=(
+        # `_AllowedHub` is a duck-typed proxy over the real client: every method
+        # but the filtered `call_tool` is forwarded by `__getattr__`, so the
+        # runtime's use of it is a hub client's.
+        hub_client=cast(
+            Client,
             hub_client
             if allowed_tools is None
-            else _AllowedHub(hub_client, allowed_tools)
+            else _AllowedHub(hub_client, allowed_tools),
         ),
     )
     holder["agent"] = agent_server
@@ -1314,9 +1326,7 @@ async def run(
                     policy_index=policy_index,
                     labels=policy_labels,
                     allowed_tools=(
-                        frozenset(allowed_tools)
-                        if allowed_tools is not None
-                        else None
+                        frozenset(allowed_tools) if allowed_tools is not None else None
                     ),
                 )
             )

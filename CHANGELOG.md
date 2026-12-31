@@ -69,6 +69,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   evaluation.
 - Fixed: `analysis.paired_binary` counted every pair as true for `b_rate`, so
   binary comparisons (success, context hit) reported the wrong `b_rate`.
+- Fixed: `message_granularity`'s boundary re-ran `_context_select` for every
+  `_check_new_input` delivery, including background results handed back to
+  the running run — an async tool call's result (`async-tool:<tool>`), an
+  agent task's answer (`agent-task:<name>`) and a scheduled run's answer
+  (which arrives as an agent task).  A delivery on either result channel no
+  longer clears the boundary's `rebuilt` flag (the running messages are fixed
+  and the saved rows are unchanged), so a long run is not re-selected for
+  every background result it receives; every other channel still re-decides.
+- `send_message` requires a non-empty `channel` naming where the message came
+  from — a blank channel is refused so every input row and boundary decision
+  knows its source.  The eval lane sends its prompts on `tui`.
 
 ## [0.11.0] - 2026-12-31
 

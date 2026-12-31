@@ -104,7 +104,7 @@ This is the full surface, including the tools the model does not call itself.
 `server` is the key in `servers:`; `tool` is that server's own tool name.
 
 - **An agent run** — the complete loop, with its context and tools:
-  `call("agent", "send_message", {"agent": "jack", "prompt": ..., "subagent": "job-<something>"})`.
+  `call("agent", "send_message", {"agent": "jack", "prompt": ..., "channel": "job", "subagent": "job-<something>"})`.
   The result's `data` is the whole `send_message` payload; `text` is the answer.
   **Never send to the conversation that is running the job** — that run is
   waiting on you, and it deadlocks. Always pass a distinct `subagent`; a job's
@@ -206,7 +206,7 @@ async def daily_report(topic: str) -> str:
         "agent",
         "send_message",
         {"agent": "jack", "prompt": f"Summarize these results:\n{found.text}",
-         "subagent": "job-daily-report"},
+         "channel": "job", "subagent": "job-daily-report"},
     )
     saved = await call_tool(
         "report_write", {"title": topic, "content": answer.text}

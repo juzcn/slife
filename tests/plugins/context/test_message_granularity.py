@@ -1039,13 +1039,13 @@ async def _run(
         async with Client(server) as client:
             answer = await client.call_tool(
                 "send_message",
-                {"agent": DEFAULT_AGENT, "prompt": prompt},
+                {"agent": DEFAULT_AGENT, "prompt": prompt, "channel": "tui"},
                 progress_handler=on_progress,
             )
             if follow_up is not None:
                 answer = await client.call_tool(
                     "send_message",
-                    {"agent": DEFAULT_AGENT, "prompt": follow_up},
+                    {"agent": DEFAULT_AGENT, "prompt": follow_up, "channel": "tui"},
                 )
             return answer
 

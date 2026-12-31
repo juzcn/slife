@@ -175,7 +175,11 @@ async def turn(
             async with Client(server) as client:
                 await client.call_tool(
                     "send_message",
-                    {"agent": DEFAULT_AGENT, "prompt": "look something up"},
+                    {
+                        "agent": DEFAULT_AGENT,
+                        "prompt": "look something up",
+                        "channel": "tui",
+                    },
                 )
 
 
@@ -324,7 +328,11 @@ async def test_a_dump_that_cannot_be_kept_fails_the_run(tmp_path, monkeypatch) -
                 async with Client(server) as client:
                     await client.call_tool(
                         "send_message",
-                        {"agent": DEFAULT_AGENT, "prompt": "look something up"},
+                        {
+                            "agent": DEFAULT_AGENT,
+                            "prompt": "look something up",
+                            "channel": "tui",
+                        },
                     )
 
 
@@ -371,7 +379,11 @@ async def test_a_dump_answer_without_a_path_fails_the_run(
                 async with Client(server) as client:
                     await client.call_tool(
                         "send_message",
-                        {"agent": DEFAULT_AGENT, "prompt": "look something up"},
+                        {
+                            "agent": DEFAULT_AGENT,
+                            "prompt": "look something up",
+                            "channel": "tui",
+                        },
                     )
 
 
@@ -453,7 +465,8 @@ async def test_the_cabinet_is_closed_and_forgotten_with_the_session(
     for prompt in ("look one up", "look another up"):
         async with Client(server) as client:
             answer = await client.call_tool(
-                "send_message", {"agent": DEFAULT_AGENT, "prompt": prompt}
+                "send_message",
+                {"agent": DEFAULT_AGENT, "prompt": prompt, "channel": "tui"},
             )
         assert answer.data["text"] == "done"
 

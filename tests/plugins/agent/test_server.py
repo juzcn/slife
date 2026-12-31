@@ -362,6 +362,7 @@ async def send(
     *,
     agent: str = DEFAULT_AGENT,
     subagent: str = "",
+    channel: str = "tui",
     **arguments,
 ):
     """Say one thing to a conversation, naming it the way every server does.
@@ -374,7 +375,13 @@ async def send(
     async with Client(server) as client:
         return await client.call_tool(
             "send_message",
-            {"agent": agent, "subagent": subagent, "prompt": prompt, **arguments},
+            {
+                "agent": agent,
+                "subagent": subagent,
+                "prompt": prompt,
+                "channel": channel,
+                **arguments,
+            },
         )
 
 
@@ -1437,8 +1444,14 @@ async def test_one_server_serves_two_loops_without_mixing_them(context, hub) -> 
     )
     async with Client(server) as first, Client(server) as second:
         one, two = await asyncio.gather(
-            first.call_tool("send_message", {"agent": "jack", "prompt": "alpha"}),
-            second.call_tool("send_message", {"agent": "jill", "prompt": "beta"}),
+            first.call_tool(
+                "send_message",
+                {"agent": "jack", "prompt": "alpha", "channel": "tui"},
+            ),
+            second.call_tool(
+                "send_message",
+                {"agent": "jill", "prompt": "beta", "channel": "tui"},
+            ),
         )
 
     assert one.data["text"] == "reply to alpha"
@@ -1939,7 +1952,7 @@ async def test_a_cut_in_says_where_it_came_from_and_which_submission_it_drew(
             first = asyncio.create_task(
                 first_client.call_tool(
                     "send_message",
-                    {"agent": DEFAULT_AGENT, "prompt": "one"},
+                    {"agent": DEFAULT_AGENT, "prompt": "one", "channel": "tui"},
                     progress_handler=on_progress,
                 )
             )
@@ -2053,7 +2066,7 @@ async def test_a_cancellation_in_the_final_reports_keeps_the_folded_answer(
             first = asyncio.create_task(
                 first_client.call_tool(
                     "send_message",
-                    {"agent": DEFAULT_AGENT, "prompt": "one"},
+                    {"agent": DEFAULT_AGENT, "prompt": "one", "channel": "tui"},
                     progress_handler=on_progress,
                 )
             )
@@ -2107,7 +2120,7 @@ async def test_a_cancellation_in_the_final_reports_adds_no_marker(context) -> No
             first = asyncio.create_task(
                 first_client.call_tool(
                     "send_message",
-                    {"agent": DEFAULT_AGENT, "prompt": "one"},
+                    {"agent": DEFAULT_AGENT, "prompt": "one", "channel": "tui"},
                     progress_handler=on_progress,
                 )
             )
@@ -2439,9 +2452,22 @@ async def test_an_interrupted_run_is_still_recorded(
         interrupted.cancel()
         with pytest.raises(asyncio.CancelledError):
             await interrupted
-        # The write is detached from the cancelled request, so give it a moment
-        # to land rather than racing it.
-        await asyncio.sleep(0.5)
+        # The write runs in the resident loop rather than the cancelled request,
+        # so wait for the rows to land rather than racing them with a fixed
+        # sleep — a loaded Windows CI runner has been seen to stretch the
+        # ending past it.  The store is read while the context client is still
+        # open: closing it first would cut off a write still in flight.
+        deadline = time.monotonic() + 30.0  # timeouts: test patience for the write
+        db = agent_dir(DEFAULT_AGENT) / "messages.db"
+        rows: list[dict[str, Any]] = []
+        while time.monotonic() < deadline:
+            try:
+                rows = stored(db)
+            except sqlite3.OperationalError:
+                rows = []
+            if rows:
+                break
+            await asyncio.sleep(0.02)
 
     rows = stored(agent_dir(DEFAULT_AGENT) / "messages.db")
     assert [row["kind"] for row in rows] == [
@@ -4195,14 +4221,35 @@ async def test_a_headless_prompt_names_its_reply_tools_not_their_schema(
 
 
 async def send_with_progress(
-    server: FastMCP, prompt: str, handler, *, agent: str = DEFAULT_AGENT, **arguments
+    server: FastMCP,
+    prompt: str,
+    handler,
+    *,
+    agent: str = DEFAULT_AGENT,
+    channel: str = "tui",
+    **arguments,
 ):
     async with Client(server) as client:
         return await client.call_tool(
             "send_message",
-            {"agent": agent, "prompt": prompt, **arguments},
+            {"agent": agent, "prompt": prompt, "channel": channel, **arguments},
             progress_handler=handler,
         )
+
+
+@pytest.mark.asyncio
+async def test_a_message_needs_a_channel(context, hub) -> None:
+    """**An empty channel is refused**: every input names where it came from."""
+    server = build_server(
+        default_config(), context_client=context, hub_client=hub, backend=FakeBackend()
+    )
+    async with Client(server) as client:
+        for channel in ("", "   "):
+            with pytest.raises(ToolError, match="needs a channel"):
+                await client.call_tool(
+                    "send_message",
+                    {"agent": DEFAULT_AGENT, "prompt": "hi", "channel": channel},
+                )
 
 
 @pytest.mark.asyncio
@@ -5130,7 +5177,7 @@ async def test_progress_streams_over_real_http(context, hub) -> None:
     async with over_http(server) as url, Client(url) as client:
         result = await client.call_tool(
             "send_message",
-            {"agent": "jack", "prompt": "what is 6*7?"},
+            {"agent": "jack", "prompt": "what is 6*7?", "channel": "tui"},
             progress_handler=on_progress,
         )
 
@@ -5176,7 +5223,8 @@ async def test_a_cancelled_run_is_repaired_over_real_http(context, hub) -> None:
         async with Client(url) as client:
             interrupted = asyncio.create_task(
                 client.call_tool(
-                    "send_message", {"agent": DEFAULT_AGENT, "prompt": "one"}
+                    "send_message",
+                    {"agent": DEFAULT_AGENT, "prompt": "one", "channel": "tui"},
                 )
             )
             await wait_for_streams(backend)
@@ -5190,7 +5238,8 @@ async def test_a_cancelled_run_is_repaired_over_real_http(context, hub) -> None:
         # observed: what the loop holds is what the model is next sent.
         async with Client(url) as client:
             result = await client.call_tool(
-                "send_message", {"agent": DEFAULT_AGENT, "prompt": "two"}
+                "send_message",
+                {"agent": DEFAULT_AGENT, "prompt": "two", "channel": "tui"},
             )
 
     assert result.data["text"] == "fine"
@@ -6210,7 +6259,7 @@ async def test_a_watched_conversation_streams_its_next_run(context, hub) -> None
         started = await wait_for_frame(frames, RunStarted)
 
         assert started.text == "hello"
-        assert started.channel == ""
+        assert started.channel == "tui"
         assert any(isinstance(item, TextDelta) for item in frames)
         assert ended.text == "hi"
 
