@@ -2439,9 +2439,22 @@ async def test_an_interrupted_run_is_still_recorded(
         interrupted.cancel()
         with pytest.raises(asyncio.CancelledError):
             await interrupted
-        # The write is detached from the cancelled request, so give it a moment
-        # to land rather than racing it.
-        await asyncio.sleep(0.5)
+        # The write runs in the resident loop rather than the cancelled request,
+        # so wait for the rows to land rather than racing them with a fixed
+        # sleep — a loaded Windows CI runner has been seen to stretch the
+        # ending past it.  The store is read while the context client is still
+        # open: closing it first would cut off a write still in flight.
+        deadline = time.monotonic() + 30.0  # timeouts: test patience for the write
+        db = agent_dir(DEFAULT_AGENT) / "messages.db"
+        rows: list[dict[str, Any]] = []
+        while time.monotonic() < deadline:
+            try:
+                rows = stored(db)
+            except sqlite3.OperationalError:
+                rows = []
+            if rows:
+                break
+            await asyncio.sleep(0.02)
 
     rows = stored(agent_dir(DEFAULT_AGENT) / "messages.db")
     assert [row["kind"] for row in rows] == [
