@@ -226,9 +226,7 @@ class StaticWindowRuntime:
             raise ToolError(str(exc)) from None
         if not state.kept:
             return self._empty_restore(messages)
-        records, missing = await off_loop(
-            services.store.fetch_messages, state.kept
-        )
+        records, missing = await off_loop(services.store.fetch_messages, state.kept)
         unreadable_rows = [
             record.message_id for record in records if record.body_unreadable
         ]

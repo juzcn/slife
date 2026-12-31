@@ -99,9 +99,7 @@ def _static_window() -> KindSpec:
         kind="static_window",
         settings=StaticWindowSettings,
         fields=FIELDS,
-        build=lambda name, settings: StaticWindowPolicy(
-            name=name, settings=settings
-        ),
+        build=lambda name, settings: StaticWindowPolicy(name=name, settings=settings),
         runtime=lambda policy: StaticWindowRuntime(policy),  # type: ignore[arg-type]
     )
 
