@@ -84,9 +84,32 @@ def _model_managed() -> KindSpec:
     )
 
 
+def _static_window() -> KindSpec:
+    """The baseline kind: a fixed view, no decision model and no harness tool."""
+    from slife.libs.live_context.kinds.static_window import (
+        StaticWindowPolicy,
+        StaticWindowSettings,
+    )
+    from slife.libs.live_context.kinds.static_window.runtime import (
+        StaticWindowRuntime,
+    )
+    from slife.libs.live_context.kinds.static_window.settings import FIELDS
+
+    return KindSpec(
+        kind="static_window",
+        settings=StaticWindowSettings,
+        fields=FIELDS,
+        build=lambda name, settings: StaticWindowPolicy(
+            name=name, settings=settings
+        ),
+        runtime=lambda policy: StaticWindowRuntime(policy),  # type: ignore[arg-type]
+    )
+
+
 _KINDS: dict[str, Callable[[], KindSpec]] = {
     "message_granularity": _message_granularity,
     "model_managed": _model_managed,
+    "static_window": _static_window,
 }
 
 #: The kind the surface ships with, by `kind:` and by its definition name.

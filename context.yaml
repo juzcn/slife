@@ -130,6 +130,13 @@ messages:
         kind: model_managed
         fit_at: 0.9
         keyword_weight: 1.0
+      # Baseline: a fixed view (no decision model, no harness tool).  The view
+      # is the seeded keep-list (the case's `context`) and grows by each saved
+      # run: seeded with the whole history = whole-context condition; seeded
+      # with the last exchanges = recency-window condition.
+      static_window:
+        kind: static_window
+        keyword_weight: 1.0
 
 # Research data: one JSONL event per rebuild under the path below.  On in the
 # shipped file; turn it off in a home you are not studying.

@@ -26,8 +26,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the model's own history tools in the probe (no web search), and numbers runs
   from the message store's rows (the `turn` table is gone); the committed
   real-turn cases, provenance and prompts are regenerated on that numbering.
+- New `messages.live_context` kind `static_window`: the evaluation baseline, a
+  fixed view with no decision model, no recall, no screen, no closure, no trim
+  and no harness tool.  The view is the seeded keep-list (the case's `context`)
+  and grows by each saved run — seeded with the whole history it is the
+  whole-context condition, seeded with the last exchanges the recency-window
+  condition — and it carries the same `{"kept": [...]}` state payload as the
+  other kinds.  Defined as `static_window` in `context.yaml` and wired into the
+  registry, the eval lane and replay.
+- New baseline and LongMemEval suites under `context-eval/`: the real-turn
+  cases seeded as whole-context, recency-3, recency-5 and summary-3 conditions,
+  the LongMemEval oracle-100 set (plain and whole-context seeds), and a
+  de-identified copy of the real-turn cases with its residual report.
+- The eval lane writes its own tool catalogue beside its recordings
+  (`runtime/eval-runs/<tag>/tools.db`, through `build_server(catalogue_path=…)`)
+  instead of the home's `agents/tools.db`, so a condition's in-process hub
+  merge — the `agent` source's harness tools follow the condition's policy —
+  cannot purge the rows the live hub serves (`_context_select`/`_context_trim`
+  for a `model_managed` condition, none for `static_window`).
 - Fixed: the real-turn case builder's run scan read a key it never wrote and
   could not run.
+- Fixed: `message_granularity`'s boundary latched `rebuilt` even when the run's
+  tool list did not declare `_context_select`, so a transient catalogue gap
+  disabled context selection for the rest of the run; the miss now leaves the
+  boundary unsettled (it retries at the next boundary) and logs
+  `context_select_undeclared` once per run.
 - Fixed: the eval CLI registers itself as a client of the shared servers for
   the run and releases the record on exit, so another client leaving no longer
   stops the machine's daemons (embeddings, model backends) under a live

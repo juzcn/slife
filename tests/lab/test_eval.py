@@ -929,3 +929,57 @@ async def test_the_matrix_runs_model_managed_beside_message_granularity(
     assert [(pair["a"], pair["b"]) for pair in report["comparisons"]] == [
         ("message_granularity", "model_managed")
     ]
+
+
+@pytest.mark.asyncio
+async def test_the_eval_lane_writes_its_catalogue_beside_the_recordings(
+    isolated_runtime: Path, tmp_path: Path
+) -> None:
+    """An eval hub's catalogue is its own, not the home's `agents/tools.db`.
+
+    The condition's hub merges the `agent` source's harness tools for its own
+    policy; writing that into the home's catalogue would purge the rows the
+    live hub serves (`_context_select`/`_context_trim` for `model_managed`).
+    """
+    home = _home(isolated_runtime)
+    path = tmp_path / "cases.yaml"
+    path.write_text(
+        """\
+version: 1
+cases:
+  - id: plain
+    messages: ["say yes"]
+    expect:
+      contains: ["YES"]
+""",
+        encoding="utf-8",
+    )
+    config = replace(
+        _config_with_window(8000),
+        context_config=load_context_config(home / "context.yaml"),
+    )
+
+    async def plain(
+        agent: str,
+        subagent: str,
+        model: str,
+        messages: list[dict[str, Any]],
+        *,
+        usage: str = "",
+    ) -> str:
+        return json.dumps({"keep": _mg_row_ids(messages), "recall": {}})
+
+    report = await lab_eval.run(
+        home,
+        path,
+        policies=["message_granularity"],
+        config=config,
+        embedder=EMBEDDER,
+        ask=plain,
+        backend=AlwaysAnswer(),
+        hub_transports=plugin_transports(config),
+        out=tmp_path / "matrix.json",
+    )
+    run_dir = Path(report["provenance"]["recordings"]["message_granularity"]).parent
+    assert (run_dir / "tools.db").is_file()
+    assert not (home / "agents" / "tools.db").exists()

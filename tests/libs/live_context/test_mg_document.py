@@ -941,3 +941,43 @@ async def test_a_select_adopts_message_state_and_the_rebuilt_list() -> None:
     assert "kept 0/0" in report
     assert runtime.encode_state(ctx.state) == {"kept": []}
     assert [m.content for m in ctx.messages] == ["sys", "now"]
+
+
+@pytest.mark.asyncio
+async def test_a_boundary_whose_select_tool_is_undeclared_retries_and_warns_once(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A tool list without `_context_select` leaves the boundary unsettled
+
+    The registry is rebuilt before every model call, so a tool the catalogue
+    could not offer at one boundary can be back at the next; the boundary must
+    not latch `rebuilt` on the miss, and the miss is logged once per run.
+    """
+    runtime = kind_runtime(MESSAGE_GRANULARITY)
+    state = runtime.fresh_state()
+    declared = {"select": False}
+    ctx = AgentContext(
+        identity=("jack", ""),
+        policy=MESSAGE_GRANULARITY,
+        state=state,
+        messages=[Message(role="system", content="sys")],
+        model="m",
+        prompt_window=1000,
+        compact_at=0.9,
+        context_tokens=0,
+        live=SimpleNamespace(declares=lambda name: declared["select"]),
+        transport=None,  # type: ignore[arg-type]
+        logger=logging.getLogger("test.boundary"),
+    )
+    with caplog.at_level(logging.WARNING, logger="test.boundary"):
+        assert await runtime.boundary_call(ctx) is None
+        assert await runtime.boundary_call(ctx) is None
+        assert state.rebuilt is False
+        assert caplog.text.count("context_select_undeclared") == 1
+        declared["select"] = True
+        call = await runtime.boundary_call(ctx)
+    assert call is not None and call.name == "_context_select"
+    assert state.rebuilt is True
+    assert await runtime.boundary_call(ctx) is None
+    runtime.new_run(state)
+    assert state.select_undeclared is False

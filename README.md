@@ -764,7 +764,14 @@ configured model and embeddings, the definition's settings, the surface settings
 and the selected policies of every surface. A case may carry `tags`; each row records them and `--tag`
 keeps the cases carrying any named tag. A history exchange may carry `at`, the
 write time its messages are stored with (omitted, each exchange is stamped
-when it is seeded). A case file is YAML:
+when it is seeded). **The eval lane keeps its own tool catalogue** beside its
+recordings (`runtime/eval-runs/<tag>/tools.db`), so its per-condition
+in-process hubs never rewrite the home's `agents/tools.db` — the `agent`
+source's harness tools follow the condition's policy (`model_managed`,
+`static_window`, `message_granularity`), and merging those into the live
+catalogue would purge the rows the live hub serves. Its eval agents'
+`messages.db` still live in the home's `agents/` tree and its tool calls go
+through the home's servers. A case file is YAML:
 
 ```yaml
 version: 1

@@ -122,6 +122,9 @@ class MGState:
     #: re-asks at the same boundary, and the trim's own pair is selectable.
     trimmed_usage: int = 0
     rebuilt: bool = False
+    #: A boundary already logged that the run's tool list lacks `_context_select`;
+    #: the flag makes that warning once per run while the boundary keeps checking.
+    select_undeclared: bool = False
     run_opening: int = 0
 
 
@@ -246,6 +249,7 @@ class MessageGranularityRuntime:
         state.compact_hold = False
         state.trimmed_usage = 0
         state.rebuilt = False
+        state.select_undeclared = False
 
     def on_run_saved(self, state: MGState, message_ids: Sequence[int]) -> None:
         """A saved run joins the live context: its message ids are kept in order."""
@@ -345,13 +349,26 @@ class MessageGranularityRuntime:
 
         Called at every boundary; it fires after the run opens and again after
         each `_check_new_input` delivery (`input_delivered` clears `rebuilt`).
+
+        **Only a call actually made settles the boundary.**  The tool list is
+        rebuilt before every model call, so a `_context_select` the catalogue
+        could not offer at one boundary may be declared at the next (another
+        writer can replace the source's rows for a while): the miss leaves
+        `rebuilt` unset and is logged once per run, so the boundary retries.
         """
         if ctx.state.rebuilt or ctx.live is None:
             return None
-        ctx.state.rebuilt = True
         select = tool_for(ctx.policy, "select")
         if not ctx.live.declares(select.name):
+            if not ctx.state.select_undeclared:
+                ctx.state.select_undeclared = True
+                ctx.logger.warning(
+                    "context_select_undeclared %s tool=%s",
+                    ctx.subject or describe(ctx.identity),
+                    select.name,
+                )
             return None
+        ctx.state.rebuilt = True
         return AutoCall(select.name, arguments={})
 
     async def trim_call(self, ctx: AgentContext) -> AutoCall | None:

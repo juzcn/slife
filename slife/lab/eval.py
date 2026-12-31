@@ -50,6 +50,16 @@ measures (estimated and measured context size, iterations, rebuilds, wall
 time) by a paired bootstrap interval and a sign-flip permutation test
 (`slife.lab.analysis`).
 
+**The lane keeps its own tool catalogue.**  Each policy condition builds an
+in-process hub, and that hub writes `runtime/eval-runs/<tag>/tools.db` rather
+than the home's `agents/tools.db`: the `agent` source's harness tools follow
+the condition's policy (`model_managed`: `_context_view`/`_context_fit`;
+`static_window`: none; `message_granularity`: `_context_select`/
+`_context_trim`), and a merge of that into the home's catalogue would purge
+the rows the live hub is serving to a running session.  The eval agents'
+`messages.db` still live in the home's `agents/` tree and their tool calls go
+through the home's servers.
+
 Run it as `python -m slife.lab.eval --home <data> --cases <cases.yaml>
 [--policy NAME ...] [--repeat N] [--tag TAG ...] [--out FILE]`.  Live runs need
 the machine's servers; `main` brings them up with the launcher unless
@@ -971,7 +981,16 @@ async def _run_condition(
         )
     )
     hub_client = Client(
-        build_hub(cond_config, transports=transports, embedder=embedder)
+        build_hub(
+            cond_config,
+            transports=transports,
+            embedder=embedder,
+            # This condition's hub writes a catalogue of its own beside the
+            # recordings: the home's `agents/tools.db` belongs to the live hub,
+            # and a merge here (the `agent` source's harness tools follow the
+            # condition's policy) must not purge the live policy's rows.
+            catalogue_path=recording_path.parent / "tools.db",
+        )
     )
     agent_server = build_agent(
         cond_config,

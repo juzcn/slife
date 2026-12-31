@@ -48,7 +48,11 @@ def test_the_kind_package_is_imported_only_when_a_definition_selects_it() -> Non
 
 def test_the_shipped_kind_is_the_one_the_registry_builds() -> None:
     assert SHIPPED_MESSAGES_KIND == "message_granularity"
-    assert messages_policy_kinds() == ("message_granularity", "model_managed")
+    assert messages_policy_kinds() == (
+        "message_granularity",
+        "model_managed",
+        "static_window",
+    )
     assert isinstance(shipped_messages_policy(), MessageGranularityPolicy)
     assert (
         shipped_messages_policy().name

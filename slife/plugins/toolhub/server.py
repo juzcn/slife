@@ -186,6 +186,7 @@ from collections.abc import (
 )
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from fastmcp import Context, FastMCP
@@ -2858,6 +2859,7 @@ def build_server(
     transports: Mapping[str, Callable[[ToolServerSettings], Any]] | None = None,
     client_factory: ClientFactory | None = None,
     embedder: Embedder | None = None,
+    catalogue_path: Path | None = None,
 ) -> FastMCP:
     """Build the toolhub.
 
@@ -2866,6 +2868,15 @@ def build_server(
     servers, with no process and no port, while production builds a connection
     from the config entry.  `client_factory` is the narrower seam on top of it,
     for the tests that need a client which misbehaves.
+
+    `catalogue_path` is the catalogue file this hub writes when it must not
+    share the home's own (`agents/tools.db`): the eval lane names one under its
+    run directory, so its per-policy conditions — each an in-process hub whose
+    `agent` source offers the harness tools of *its* policy — cannot purge or
+    replace the rows the home's live hub serves (`_context_select` /
+    `_context_trim` for a `model_managed` condition, nothing for
+    `static_window`).  `None` opens the home's catalogue, which is what the
+    served hub and the tests use.
 
     `embedder` is the third, and it is not a seam in the same sense: the
     catalogue is a *file* this process opens, and its vectors come from the
@@ -2952,13 +2963,15 @@ def build_server(
         from a wired entry in a test — while the catalogue is not one: a file is
         not a plugin, and a test that wants it elsewhere sets the data
         directory, which is what `conftest.py` does for every test in this
-        suite.
+        suite.  `catalogue_path` overrides the file for a hub that must not
+        share the home's (`build_server`'s own docstring says why).
         """
         theirs = current()
         settings = theirs.tool_load_policy.settings
+        path = catalogue_path if catalogue_path is not None else catalogue_db()
         store = await asyncio.to_thread(
             ToolStore,
-            catalogue_db(),
+            path,
             threshold=settings.threshold,
             autoload=settings.autoload,
             known=configured_sources(theirs),
