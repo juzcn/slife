@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-31
+
 ### Added
 
 - New `messages.live_context` kind `model_managed`: the agent owns its view.
@@ -124,6 +126,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   trim flow and the policy is the definition value, tool descriptors, message
   price and live-id scheme.
 
+- CI: the pytest steps carry timeouts so a wedged `pytest-xdist` dispatch fails
+  the run instead of hanging, and two 10-second test deadlines were widened for
+  loaded Windows runners.
+
 ## [0.10.2] - 2026-12-29
 
 ### Changed
@@ -156,5 +162,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - CI: ruff formatting and timeout checks pass; e2e row counts and slow Windows
   approval waits were corrected.
 
-[Unreleased]: https://github.com/juzcn/slife/compare/v0.10.2...HEAD
+[Unreleased]: https://github.com/juzcn/slife/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/juzcn/slife/releases/tag/v0.11.0
 [0.10.2]: https://github.com/juzcn/slife/releases/tag/v0.10.2

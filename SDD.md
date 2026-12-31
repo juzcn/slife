@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Document** | Software Design Description (SDD) |
-| **Version** | 0.10.2 |
-| **Date** | 2026-12-27 |
+| **Version** | 0.11.0 |
+| **Date** | 2026-12-31 |
 | **Status** | Normative |
 | **Audience** | Developers, operators, and reviewers of slife |
 
@@ -44,7 +44,7 @@ order, private helpers, literal values — belong in the code and its comments.
 
 ### 1.1 Purpose
 
-This document defines the design of slife version 0.10.2 for a person who will
+This document defines the design of slife version 0.11.0 for a person who will
 change the code or operate the system: the architecture and process model, the
 plugin contract, the run loop, model backends, the tool system and memory, the
 interfaces between terminal, plugins and configuration, and the invariants a
