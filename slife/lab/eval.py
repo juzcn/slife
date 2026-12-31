@@ -1112,10 +1112,14 @@ async def _run_condition(
         cond_config,
         backend=live_backend,
         context_client=ctx_client,
-        hub_client=(
+        # `_AllowedHub` is a duck-typed proxy over the real client: every method
+        # but the filtered `call_tool` is forwarded by `__getattr__`, so the
+        # runtime's use of it is a hub client's.
+        hub_client=cast(
+            Client,
             hub_client
             if allowed_tools is None
-            else _AllowedHub(hub_client, allowed_tools)
+            else _AllowedHub(hub_client, allowed_tools),
         ),
     )
     holder["agent"] = agent_server
