@@ -146,7 +146,7 @@ async def test_a_run_runs_across_the_whole_stack_and_is_remembered(stack) -> Non
     # One row per message: the input pair, the selection pair, the answer pair.
     assert [row["kind"] for row in rows] == [
         "tool_call",
-        "user",
+        "input",
         "tool_call",
         "result",
         "tool_call",
