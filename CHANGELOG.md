@@ -10,6 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The eval lane offers its agents an allowlist of hub tools (`EVAL_TOOLS`):
+  the conversation's message record (`message_list`, `message_read`,
+  `message_search`, `message_summarize`), the harness tools (`_context_select`,
+  `_context_trim`, `_context_view`, `_context_fit`, `context_usage`,
+  `plan_write`, `_check_new_input`, `_check_new_answer`) and the dump readers
+  (`dump_read`, `dump_grep`).  A filtered hub client enforces it — `list_tools`
+  is filtered and any other `call_tool` name is refused — through
+  `run(allowed_tools=...)` and the CLI's `--tools memory|all` (default
+  `memory`); the report's provenance records the list.  Without it the agent
+  saw the home's whole catalogue (`desktop-commander`, `pdf-toolkit`, web
+  search) and could answer a history probe from the machine instead of the
+  View.
 - The context plugin reports every decision call (`select`, `screen`, `trim`)
   to an optional `on_decision` observer: kind, agent, model, usage, elapsed
   time and any error; a test seam with no measured usage is still reported as

@@ -60,10 +60,19 @@ the rows the live hub is serving to a running session.  The eval agents'
 `messages.db` still live in the home's `agents/` tree and their tool calls go
 through the home's servers.
 
+**The agent's tool list is an allowlist, by default.**  The lane's hub is the
+home's real one — the operator's whole catalogue — and an agent holding
+`desktop-commander` or a web search answers a question about its history from
+the machine's files or the internet rather than from the View.  `EVAL_TOOLS`
+is what an eval agent may call (the conversation's message record, the harness
+tools and the dump readers), enforced by handing the agent a filtered view of
+its hub (`_AllowedHub`); `--tools all` leaves the hub unfiltered.  The
+report's provenance records the list.
+
 Run it as `python -m slife.lab.eval --home <data> --cases <cases.yaml>
-[--policy NAME ...] [--repeat N] [--tag TAG ...] [--out FILE]`.  Live runs need
-the machine's servers; `main` brings them up with the launcher unless
-`--no-start` is given.
+[--policy NAME ...] [--repeat N] [--tag TAG ...] [--tools memory|all]
+[--out FILE]`.  Live runs need the machine's servers; `main` brings them up
+with the launcher unless `--no-start` is given.
 """
 
 from __future__ import annotations
@@ -76,7 +85,7 @@ import json
 import sys
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, cast
@@ -158,6 +167,104 @@ _PAIRED_METRICS: tuple[tuple[str, Callable[[Mapping[str, Any]], float]], ...] = 
     ("rebuilds", lambda row: float(row.get("rebuilds") or 0)),
     ("wall_seconds", lambda row: float(row.get("wall_seconds") or 0)),
 )
+
+#: The tools an evaluation agent may call: the conversation's own message
+#: record and the harness tools a live-context kind uses.  **A whitelist**,
+#: because the eval lane builds its hub in-process from the home's real
+#: config: without one, the model's list is the operator's whole catalogue,
+#: and a desktop-commander or a web search reads the sources a case was
+#: written from and answers from the environment rather than from the View.
+#: The lane hands the agent a filtered view of its hub (see `_AllowedHub`);
+#: the hub itself, the other conditions and every live run are untouched.
+EVAL_TOOLS: tuple[str, ...] = (
+    "message_list",
+    "message_read",
+    "message_search",
+    "message_summarize",
+    "_check_new_input",
+    "_check_new_answer",
+    "context_usage",
+    "plan_write",
+    "_context_select",
+    "_context_trim",
+    "_context_view",
+    "_context_fit",
+    "dump_read",
+    "dump_grep",
+)
+
+
+class _AllowedHub:
+    """A hub client that serves one condition only the tools it names.
+
+    The agent's tool list is the hub's `list_tools` answer, and a call is the
+    hub's `call_tool`; filtering the one and refusing the other is enough to
+    make this condition's toolset, with no second hub and no change to the
+    hub itself.  Anything else asked of the client (the catalogue lookups the
+    harness makes for a name outside the list) is passed through unchanged:
+    a lookup says whether a row exists, and a call to one the list never
+    showed is refused here with the text the model reads.
+    """
+
+    def __init__(self, inner: Any, allowed: frozenset[str]) -> None:
+        self._inner = inner
+        self._allowed = allowed
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        if name == "list_tools":
+            return _filtered_listing(
+                await self._inner.call_tool(name, arguments, **kwargs), self._allowed
+            )
+        wanted = (arguments or {}).get("name")
+        if name == "call_tool" and wanted not in self._allowed:
+            return _answered(
+                {
+                    "text": (
+                        f"{wanted} is not available in this evaluation: answer from "
+                        "the conversation record (message_list / message_read / "
+                        "message_search)."
+                    ),
+                    "ok": False,
+                }
+            )
+        return await self._inner.call_tool(name, arguments, **kwargs)
+
+
+def _answered(payload: dict[str, Any]) -> Any:
+    """A hub-shaped result for an answer this module made itself."""
+    from fastmcp.client.client import CallToolResult
+    from mcp.types import TextContent
+
+    return CallToolResult(
+        content=[
+            TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))
+        ],
+        structured_content=payload,
+        meta=None,
+        data=payload,
+    )
+
+
+def _filtered_listing(result: Any, allowed: frozenset[str]) -> Any:
+    """The hub's `list_tools` answer with only the allowed tools in it."""
+    from slife.libs.plugin.protocol import tool_payload
+
+    payload = tool_payload(result)
+    rows = payload.get("tools")
+    if not isinstance(rows, list):
+        # Not this wrapper's to refuse: `remote_catalogue` raises the
+        # unreadable-answer error with the sentence that belongs to it.
+        return result
+    kept = [row for row in rows if isinstance(row, dict) and row.get("name") in allowed]
+    return _answered({**payload, "tools": kept})
 
 
 class RecordingBackend:
@@ -944,6 +1051,7 @@ async def _run_condition(
     hub_transports: Mapping[str, Any] | None,
     policy_index: int,
     labels: list[dict[str, Any]],
+    allowed_tools: frozenset[str] | None = None,
 ) -> list[dict[str, Any]]:
     close_backend: Any = None
     if backend is None:
@@ -996,7 +1104,11 @@ async def _run_condition(
         cond_config,
         backend=live_backend,
         context_client=ctx_client,
-        hub_client=hub_client,
+        hub_client=(
+            hub_client
+            if allowed_tools is None
+            else _AllowedHub(hub_client, allowed_tools)
+        ),
     )
     holder["agent"] = agent_server
     try:
@@ -1095,6 +1207,7 @@ async def run(
     screen: Any = None,
     backend: Any = None,
     hub_transports: Mapping[str, Any] | None = None,
+    allowed_tools: Collection[str] | None = None,
     out: Path | None = None,
     csv_out: Path | None = None,
     rows_out: Path | None = None,
@@ -1200,6 +1313,9 @@ async def run(
                     hub_transports=hub_transports,
                     policy_index=policy_index,
                     labels=policy_labels,
+                    allowed_tools=(
+                        frozenset(allowed_tools) if allowed_tools is not None else None
+                    ),
                 )
             )
             if decisions_path.is_file():
@@ -1258,6 +1374,9 @@ async def run(
             "cases_digest": _digest(source) if source is not None else "",
             "tags": sorted(set(tags)) if tags else [],
             "cases": [case.id for case in suite],
+            "allowed_tools": (
+                sorted(allowed_tools) if allowed_tools is not None else None
+            ),
             "model": {
                 "provider": provider_name,
                 "model": model_settings.model,
@@ -1403,6 +1522,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--agent-prefix", default="eval", help="prefix for the evaluation agents"
     )
+    parser.add_argument(
+        "--tools",
+        choices=("memory", "all"),
+        default="memory",
+        help=(
+            "which hub tools the eval agents may call: `memory` (default) is "
+            "the conversation record and the harness tools only, so an agent "
+            "cannot answer from the machine's files or the web; `all` leaves "
+            "the hub unfiltered"
+        ),
+    )
     parser.add_argument("--out", default=None, help="where the JSON report goes")
     parser.add_argument("--csv", default=None, help="write the summary CSV here")
     parser.add_argument("--rows", default=None, help="write the per-run CSV here")
@@ -1443,6 +1573,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 agent_prefix=args.agent_prefix,
                 tags=args.tags,
                 config=config,
+                allowed_tools=EVAL_TOOLS if args.tools == "memory" else None,
                 out=Path(args.out) if args.out else None,
                 csv_out=Path(args.csv) if args.csv else None,
                 rows_out=Path(args.rows) if args.rows else None,
