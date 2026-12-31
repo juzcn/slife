@@ -746,7 +746,7 @@ adds relevance-labeled recall metrics, `--csv` and `--outcomes` export summary
 and per-event tables.
 
 `python -m slife.lab.eval --home <data> --cases <file> [--policy NAME ...]
-[--repeat N] [--tag TAG ...]` runs the eval lane: every case goes through the
+[--repeat N] [--tag TAG ...] [--tools memory|all]` runs the eval lane: every case goes through the
 real run pipeline under each named `messages.live_context` policy, with
 recorded model calls, recorded decision calls (each `select`/`screen`/`trim`
 call's kind, model, usage and elapsed time — the cost the run's own bill leaves
@@ -771,7 +771,12 @@ source's harness tools follow the condition's policy (`model_managed`,
 `static_window`, `message_granularity`), and merging those into the live
 catalogue would purge the rows the live hub serves. Its eval agents'
 `messages.db` still live in the home's `agents/` tree and its tool calls go
-through the home's servers. A case file is YAML:
+through the home's servers. **The agent's tool list is an allowlist**: with
+`--tools memory` (the default) the agent is offered only `EVAL_TOOLS` — the
+conversation's message record, the harness tools and the dump readers — so a
+probe about the past cannot be answered from the machine's files or the web;
+`--tools all` leaves the hub unfiltered, and the provenance records the list.
+A case file is YAML:
 
 ```yaml
 version: 1
