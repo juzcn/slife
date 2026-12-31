@@ -132,7 +132,11 @@ async def test_a_run_lists_the_view_and_never_asks_a_decision_model(
         async with Client(server) as client:
             answer = await client.call_tool(
                 "send_message",
-                {"agent": DEFAULT_AGENT, "prompt": "look something up"},
+                {
+                    "agent": DEFAULT_AGENT,
+                    "prompt": "look something up",
+                    "channel": "tui",
+                },
             )
     assert answer.data["text"] == "done"
     assert never.calls == []

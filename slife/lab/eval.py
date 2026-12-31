@@ -108,6 +108,7 @@ from slife.libs.host.context_config import (
 from slife.libs.live_context.contract import MessagesPolicy
 from slife.libs.live_context.registry import kind_runtime
 from slife.libs.model.base import LLMBackend, Stream
+from slife.libs.plugin.vocabulary import WINDOW_CHANNEL
 from slife.libs.store.db import MessageStore, database_path
 from slife.libs.store.index import MAX_PAGE
 from slife.plugins.agent.server import build_server as build_agent
@@ -428,9 +429,16 @@ async def _run_case(
     stop_reason = ""
     model = ""
     for prompt in case.messages:
+        # The case's prompt is a person's message: it arrives on the window's
+        # own channel, which the live context treats as real input.
         result = await agent_client.call_tool(
             "send_message",
-            {"agent": agent, "prompt": prompt, "watched": False},
+            {
+                "agent": agent,
+                "prompt": prompt,
+                "channel": WINDOW_CHANNEL,
+                "watched": False,
+            },
         )
         payload = (
             result.data if isinstance(getattr(result, "data", None), Mapping) else {}

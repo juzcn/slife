@@ -326,11 +326,13 @@ class MessagesRuntime(Protocol):
         """Put a conversation back on the context it had when it last stopped."""
         ...
 
-    def input_delivered(self, state: Any) -> None:
-        """A `_check_new_input` delivery landed: the next boundary re-decides.
+    def input_delivered(self, state: Any, channel: str = "") -> None:
+        """A `_check_new_input` delivery landed: the next boundary may re-decide.
 
-        Every message that enters through `_check_new_input` calls the policy's
-        selection; the host calls this when the delivery was actually taken.
+        *channel* is where the delivered message came from (`tui`, `wechat`,
+        `async-tool:<tool>`, `agent-task:<name>`, …).  The host calls this when
+        a `_check_new_input` delivery was actually taken; each policy decides
+        what that input means for its selection.
         """
         ...
 

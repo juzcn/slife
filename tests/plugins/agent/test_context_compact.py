@@ -255,7 +255,11 @@ async def run_round(
         async with Client(server) as client:
             return await client.call_tool(
                 "send_message",
-                {"agent": DEFAULT_AGENT, "prompt": "look something up"},
+                {
+                    "agent": DEFAULT_AGENT,
+                    "prompt": "look something up",
+                    "channel": "tui",
+                },
                 progress_handler=on_progress,
             )
 
@@ -570,13 +574,15 @@ async def test_every_input_delivery_asks_the_policy(tmp_path, monkeypatch) -> No
         async with Client(server) as client:
             first = asyncio.create_task(
                 client.call_tool(
-                    "send_message", {"agent": DEFAULT_AGENT, "prompt": "one"}
+                    "send_message",
+                    {"agent": DEFAULT_AGENT, "prompt": "one", "channel": "tui"},
                 )
             )
             await asyncio.sleep(0.05)
             second = asyncio.create_task(
                 client.call_tool(
-                    "send_message", {"agent": DEFAULT_AGENT, "prompt": "two"}
+                    "send_message",
+                    {"agent": DEFAULT_AGENT, "prompt": "two", "channel": "tui"},
                 )
             )
             one, two = await asyncio.wait_for(asyncio.gather(first, second), 20)
@@ -598,3 +604,78 @@ async def test_every_input_delivery_asks_the_policy(tmp_path, monkeypatch) -> No
         if call["function"]["name"] == "_context_select"
     ]
     assert len(selects) == 2, "one selection pair per delivered message"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "channel",
+    [
+        "async-tool:desktop-commander__start_process",
+        "agent-task:research",
+        "agent-task:paper@2026-12-31T09:00:00+08:00",
+    ],
+    ids=["async-tool", "agent-task", "scheduled-agent-task"],
+)
+async def test_a_background_result_does_not_trigger_context_select(
+    tmp_path, monkeypatch, channel: str
+) -> None:
+    """**A background result is not new input.**
+
+    An async tool's result and an agent task's answer are folded into the
+    running run through `_check_new_input` like a person's message, but the
+    boundary's selection already saw the saved rows and the running messages
+    stay fixed — so neither re-runs `_context_select`.  A person's message
+    still does (`test_every_input_delivery_asks_the_policy`).
+    """
+    monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
+    cfg = config_over()
+    documents: list[list[dict[str, Any]]] = []
+
+    async def counting(
+        agent: str,
+        subagent: str,
+        model: str,
+        messages: list[dict[str, Any]],
+        *,
+        usage: str = "",
+    ) -> str:
+        documents.append(document_rows(messages))
+        return await keep_the_context(agent, subagent, model, messages, usage=usage)
+
+    backend = FakeBackend(
+        calling("skill_list", {}, "c1", delay=0.15),
+        answered("both answered"),
+    )
+    async with wired(cfg, backend, keep_everything, ask=counting) as server:
+        async with Client(server) as client:
+            first = asyncio.create_task(
+                client.call_tool(
+                    "send_message",
+                    {"agent": DEFAULT_AGENT, "prompt": "one", "channel": "tui"},
+                )
+            )
+            await asyncio.sleep(0.05)
+            second = asyncio.create_task(
+                client.call_tool(
+                    "send_message",
+                    {
+                        "agent": DEFAULT_AGENT,
+                        "prompt": "a background result",
+                        "channel": channel,
+                    },
+                )
+            )
+            one, two = await asyncio.wait_for(asyncio.gather(first, second), 20)
+
+    assert one.data["text"] == "both answered"
+    assert two.data["injected"] is True
+    assert len(documents) == 1, "only the run's opening input re-decides"
+    saved = stored_messages()
+    selects = [
+        call
+        for message in saved
+        if message.get("role") == "assistant"
+        for call in (message.get("tool_calls") or [])
+        if call["function"]["name"] == "_context_select"
+    ]
+    assert len(selects) == 1, "no selection pair for a background result"

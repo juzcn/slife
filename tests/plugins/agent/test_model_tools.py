@@ -782,7 +782,12 @@ async def answering_server(
 
 
 async def send(
-    server: Any, prompt: str, *, home: Path | None = None, **arguments
+    server: Any,
+    prompt: str,
+    *,
+    home: Path | None = None,
+    channel: str = "tui",
+    **arguments,
 ) -> Any:
     """One run, on a client of its own — the same shape `test_server.py` uses.
 
@@ -793,7 +798,7 @@ async def send(
     async with Client(server) as client:
         return await client.call_tool(
             "send_message",
-            {"agent": DEFAULT_AGENT, "prompt": prompt, **arguments},
+            {"agent": DEFAULT_AGENT, "prompt": prompt, "channel": channel, **arguments},
             meta=conversation_meta(DEFAULT_AGENT, home=str(home)) if home else None,
         )
 
@@ -839,11 +844,13 @@ async def test_switching_moves_the_conversations_already_running(
     """
     async with answering_server(isolated_runtime) as server, Client(server) as client:
         first = await client.call_tool(
-            "send_message", {"agent": DEFAULT_AGENT, "prompt": "one"}
+            "send_message",
+            {"agent": DEFAULT_AGENT, "prompt": "one", "channel": "tui"},
         )
         switched = await ask(client, "model_switch", ref="local/small")
         second = await client.call_tool(
-            "send_message", {"agent": DEFAULT_AGENT, "prompt": "two"}
+            "send_message",
+            {"agent": DEFAULT_AGENT, "prompt": "two", "channel": "tui"},
         )
 
     assert first.data["model"] == "local/big", "it starts on the default"

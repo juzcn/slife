@@ -190,7 +190,7 @@ class StaticWindowRuntime:
                     context_tokens = found
         return Restored(messages=restored, state=state, context_tokens=context_tokens)
 
-    def input_delivered(self, state: SWState) -> None:
+    def input_delivered(self, state: SWState, channel: str = "") -> None:
         return None
 
     async def boundary_call(self, ctx: AgentContext) -> None:

@@ -193,7 +193,12 @@ async def test_call_reaches_any_configured_server_by_its_key(
         agent = await job.call(
             "agent",
             "send_message",
-            {"agent": "jack", "prompt": "summarize this", "subagent": "job-run1"},
+            {
+                "agent": "jack",
+                "prompt": "summarize this",
+                "channel": "job",
+                "subagent": "job-run1",
+            },
         )
         model = await job.call(
             "openai-completions",

@@ -809,6 +809,29 @@ def test_the_state_is_the_kept_message_ids_and_the_transient_fields() -> None:
     state.rebuilt = True
     runtime.input_delivered(state)
     assert state.rebuilt is False
+    # A background tool result or an agent task's answer (a scheduled run's
+    # answer arrives as one) is a result, not new input: it leaves the
+    # boundary's answer standing.
+    for channel in (
+        "async-tool:desktop-commander__start_process",
+        "agent-task:research",
+        "agent-task:paper@2026-12-31T09:00:00+08:00",
+    ):
+        state.rebuilt = True
+        runtime.input_delivered(state, channel=channel)
+        assert state.rebuilt is True, channel
+    # Every other channel re-decides — real inputs, groups, and unknown ones.
+    for channel in (
+        "tui",
+        "wechat",
+        "subagent:jill",
+        "peer_agent:jill",
+        "subagent_group:builders:jill",
+        "peer_agent_group:builders:alice",
+    ):
+        state.rebuilt = True
+        runtime.input_delivered(state, channel=channel)
+        assert state.rebuilt is False, channel
 
     assert runtime.decode_state(None) == MGState()
     for damaged in (
