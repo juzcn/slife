@@ -47,7 +47,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Protocol
@@ -161,6 +161,53 @@ class DecisionModel(Protocol):
     ) -> Awaitable[str]: ...
 
 
+#: A decision call's facts, as the plugin reports them to an observer.
+#:
+#: One dict per call: `kind` (`select`, `screen` or `trim`), `agent`,
+#: `subagent`, `model`, `usage` (the model server's wire usage, or `None` when
+#: a test seam answered and nothing was measured), `elapsed_ms` and `error`
+#: (empty on success).  The run's own bill does not include these calls; an
+#: observer is how the eval lane accounts for them.
+DecisionObserver = Callable[[Mapping[str, Any]], None]
+
+
+def _report_decision(observer: DecisionObserver | None, facts: dict[str, Any]) -> None:
+    """Hand one decision call's facts to *observer*; an observer never fails it.
+
+    **Instrumentation, never a failure** — the rule `write_trace` follows.  A
+    recorder that cannot write is logged and the decision's answer still goes
+    back to the pipeline.
+    """
+    if observer is None:
+        return
+    try:
+        observer(facts)
+    except Exception as exc:  # noqa: BLE001 — instrumentation, not the work
+        logger.warning("decision_observer_failed reason=%s", failure_text(exc))
+
+
+def _decision_facts(
+    kind: str,
+    agent: str,
+    subagent: str,
+    model: str,
+    *,
+    usage: Mapping[str, int] | None,
+    began: float,
+    error: str = "",
+) -> dict[str, Any]:
+    """One decision call's facts in the observer's shape."""
+    return {
+        "kind": kind,
+        "agent": agent,
+        "subagent": subagent,
+        "model": model,
+        "usage": dict(usage) if usage is not None else None,
+        "elapsed_ms": round((time.monotonic() - began) * 1000, 1),
+        "error": error,
+    }
+
+
 class Selector(Protocol):
     """The compaction selector, as a seam: the visible document in, the model's
     JSON reply text out.
@@ -210,6 +257,7 @@ async def _ask_material(
     material: DecisionMaterial,
     *,
     usage: str = "",
+    observer: DecisionObserver | None = None,
 ) -> str:
     """One structured decision call, shaped by the selected kind and sent silently.
 
@@ -230,21 +278,52 @@ async def _ask_material(
     shipped default).  The temperature is zero: a decision is a selection,
     not prose, so sampling can only add variance to the same answer.
 
+    **Every call is reported to *observer* when one is given** — success with
+    the model server's usage, failure with the error — before the answer is
+    read, so an empty reply still counts its tokens.
+
     The transport's rules — the kept client, the silence, the absence of a
     timeout and the refusal of an unreadable answer — are `_stream_chat`'s.
     """
     runtime = kind_runtime(config.messages_policy)
     plan = runtime.decision_call(role, material)
-    result = await _stream_chat(
-        config,
-        clients,
-        opening,
-        agent,
-        subagent,
-        model,
-        plan.messages,
-        thinking=config.messages_decision_thinking,
-        kind=plan.kind,
+    began = time.monotonic()
+    try:
+        result = await _stream_chat(
+            config,
+            clients,
+            opening,
+            agent,
+            subagent,
+            model,
+            plan.messages,
+            thinking=config.messages_decision_thinking,
+            kind=plan.kind,
+        )
+    except BaseException as exc:
+        _report_decision(
+            observer,
+            _decision_facts(
+                role,
+                agent,
+                subagent,
+                model,
+                usage=None,
+                began=began,
+                error=failure_text(exc),
+            ),
+        )
+        raise
+    _report_decision(
+        observer,
+        _decision_facts(
+            role,
+            agent,
+            subagent,
+            model,
+            usage=result.usage.to_wire(),
+            began=began,
+        ),
     )
     return decision_text(result)
 
@@ -259,6 +338,7 @@ async def _ask_model(
     messages: list[dict[str, Any]],
     *,
     usage: str = "",
+    observer: DecisionObserver | None = None,
 ) -> str:
     """The select decision, as the model's raw JSON reply text.
 
@@ -277,6 +357,7 @@ async def _ask_model(
         "select",
         DecisionMaterial(messages=messages, usage=usage),
         usage=usage,
+        observer=observer,
     )
 
 
@@ -291,6 +372,7 @@ async def _ask_selector(
     selectable: list[str],
     *,
     usage: str = "",
+    observer: DecisionObserver | None = None,
 ) -> str:
     """The trim decision, as the model's raw JSON reply text.
 
@@ -308,6 +390,7 @@ async def _ask_selector(
         "trim",
         DecisionMaterial(messages=messages, selectable=list(selectable), usage=usage),
         usage=usage,
+        observer=observer,
     )
 
 
@@ -319,6 +402,8 @@ async def _ask_screen(
     subagent: str,
     model: str,
     messages: list[dict[str, Any]],
+    *,
+    observer: DecisionObserver | None = None,
 ) -> str:
     """The recall screen decision, as the model's raw JSON reply text.
 
@@ -336,6 +421,7 @@ async def _ask_screen(
         model,
         "screen",
         DecisionMaterial(messages=messages),
+        observer=observer,
     )
 
 
@@ -478,6 +564,7 @@ def build_server(
     ask: DecisionModel | None = None,
     select: Selector | None = None,
     screen: Screener | None = None,
+    on_decision: DecisionObserver | None = None,
 ) -> FastMCP:
     """Build the context server.
 
@@ -496,6 +583,11 @@ def build_server(
     resolves from the home's `context.yaml` (`slife.libs.live_context`); a
     test varies it by handing in a config whose `context_config` defines
     another policy.  The trace switch is the same file's `trace:` section.
+
+    `on_decision` is the observer every decision call's facts are reported to
+    (`DecisionObserver`) — the missing usage beside the run's own bill, which
+    the model server logs but nothing reads.  It is instrumentation: an
+    observer that raises is logged and the decision still answers.
     """
     #: The embedder, opened on first use.
     #:
@@ -649,6 +741,41 @@ def build_server(
     injected_select = select
     injected_screen = screen
 
+    async def observed(
+        kind: str,
+        agent: str,
+        subagent: str,
+        model: str,
+        call: Callable[[], Awaitable[str]],
+    ) -> str:
+        """Run an injected seam and report its call without a measured usage.
+
+        A test seam answers with text only, so its tokens are unmeasured; the
+        call itself is still reported, so an observer counting calls sees it.
+        """
+        began = time.monotonic()
+        try:
+            answer = await call()
+        except BaseException as exc:
+            _report_decision(
+                on_decision,
+                _decision_facts(
+                    kind,
+                    agent,
+                    subagent,
+                    model,
+                    usage=None,
+                    began=began,
+                    error=failure_text(exc),
+                ),
+            )
+            raise
+        _report_decision(
+            on_decision,
+            _decision_facts(kind, agent, subagent, model, usage=None, began=began),
+        )
+        return answer
+
     async def ask_seam(
         agent: str,
         subagent: str,
@@ -659,8 +786,15 @@ def build_server(
     ) -> str:
         """The selected kind's durable decision: an injected model or the real call."""
         if injected_ask is not None:
-            return await injected_ask(
-                agent, subagent, model, material.messages, usage=usage
+            injected = injected_ask
+            return await observed(
+                "select",
+                agent,
+                subagent,
+                model,
+                lambda: injected(
+                    agent, subagent, model, material.messages, usage=usage
+                ),
             )
         return await _ask_model(
             current(),
@@ -671,6 +805,7 @@ def build_server(
             model,
             material.messages,
             usage=usage,
+            observer=on_decision,
         )
 
     async def select_seam(
@@ -683,13 +818,20 @@ def build_server(
     ) -> str:
         """The live selector: an injected selector or the real call."""
         if injected_select is not None:
-            return await injected_select(
+            injected = injected_select
+            return await observed(
+                "trim",
                 agent,
                 subagent,
                 model,
-                material.messages,
-                material.selectable,
-                usage=usage,
+                lambda: injected(
+                    agent,
+                    subagent,
+                    model,
+                    material.messages,
+                    material.selectable,
+                    usage=usage,
+                ),
             )
         return await _ask_selector(
             current(),
@@ -701,6 +843,7 @@ def build_server(
             material.messages,
             material.selectable,
             usage=usage,
+            observer=on_decision,
         )
 
     async def screen_seam(
@@ -711,7 +854,14 @@ def build_server(
     ) -> str:
         """The recall screen: an injected screener or the real call."""
         if injected_screen is not None:
-            return await injected_screen(agent, subagent, model, material.messages)
+            injected = injected_screen
+            return await observed(
+                "screen",
+                agent,
+                subagent,
+                model,
+                lambda: injected(agent, subagent, model, material.messages),
+            )
         return await _ask_screen(
             current(),
             model_clients,
@@ -720,6 +870,7 @@ def build_server(
             subagent,
             model,
             material.messages,
+            observer=on_decision,
         )
 
     async def services_for(

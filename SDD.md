@@ -1090,7 +1090,11 @@ an ordinary tool panel (the screen decides by the pair's id class).
    to the model-server call feeds only the stall watchdog, and its
    notifications stay on the context plugin's own hop. The model server's usage
    line names the call's `kind` (`decision`, `compactor`, `screen`), and its
-   tokens are not added to the run's bill.
+   tokens are not added to the run's bill. The plugin reports each call's facts
+   — kind (`select`, `screen`, `trim`), agent, model, usage, elapsed time and
+   any error — to an optional `on_decision` observer (`DecisionObserver`); the
+   eval lane passes one to account for decision cost beside the run's bill.
+   The call's content and stream stay unobserved.
 4. **No total clock, but a stall watchdog.** A slow-but-live answer is the
    model service's business and only makes the run late; a call that receives
    no chunk for `work.stall` (120 s) fails with `StreamStallError` — the rule
@@ -3630,7 +3634,8 @@ instrument of it rather than a separate mode: it shares the config surface and
 runs the real run pipeline. `context.yaml` holds the surface policies (§5.5)
 and two optional research sections, inert unless written:
 
-- `trace:` — off in the shipped file (`enabled: false`). `enabled: true` writes
+- `trace:` — on in the shipped file (`enabled: true`; turn it off in a home
+  you are not studying). With `enabled: true` it writes
   one JSONL event per rebuild under `trace.path` (default
   `runtime/context-trace/`), outside `messages.db`: an event id, the slife
   version, the policy name, kind and settings, the decision, the embedding and
@@ -3655,26 +3660,40 @@ two policies may differ in their parameters. The
 report's provenance records the cases file and digest, the `context.yaml` path,
 the configured model and embedding/reranker facts, each definition's kind and
 settings, the surface settings and the selected policies of every surface. A
-case names an optional stored history, the starting live context
+case names an optional stored history (an exchange may carry `at`, the write
+time its messages are stored with; omitted, it is stamped when seeded), the
+starting live context
 (`context`: omitted keeps every history exchange; `[]` leaves the history
 archived for recall), the task messages, a deterministic `expect` check over
 the final answer, optional `relevant` history exchange ids and optional `tags`;
 `--tag` keeps the cases carrying any named tag, and every row records its tags.
-The runner records every agent model call through `RecordingBackend`, writes
+The runner records every agent model call through `RecordingBackend` and every
+context decision call (`select`, `screen`, `trim`) through the context plugin's
+observer in `runtime/eval-runs/<tag>/decisions-<n>.jsonl` — kind, agent, model,
+usage, elapsed time and any error; a test seam with no measured usage is still
+counted as a call. It writes
 each policy's rebuild trace under its own directory
 (`runtime/eval-trace/<tag>/<n>-<policy>/`) and labels file
 (`runtime/eval-runs/<tag>/labels-<n>.jsonl`), and writes a JSON matrix with
 per-case rows and per-policy aggregates for success, context recall, context
 precision, hit rate and cost (measured token usage with its cache split,
-iterations, rendered and measured context size, rebuilds, task wall time), with
+iterations, rendered and measured context size, rebuilds, task wall time, and
+the decision calls' usage), with
 bootstrap intervals and paired comparisons for success, recall, precision and
-every cost measure using the report's confidence, resamples and seed; each row
-also keeps every task answer (`answers`). Cost is the run loop's measured usage as §5.3 records it; the context
-decision and screen calls are logged under their own kinds and are not in a
-run's usage. An errored run is an error row and counts as not successful.
+every cost measure (including `decision_tokens` and `all_tokens`) using the
+report's confidence, resamples and seed; each row
+also keeps every task answer (`answers`) and its decision calls
+(`decision_calls`, `decision_count`, `decision_usage`). The run's own cost is
+the run loop's measured usage as §5.3 records it; the context decision and
+screen calls are logged under their own kinds and are not in a run's usage, so
+the eval lane reports them beside it rather than folded in. An errored run is
+an error row and counts as not successful.
 Cases with `relevant` history exchanges also write a labels file for every trace
 event, including multi-message cases. The CLI brings the machine's servers up through the
-launcher unless `--no-start` is given.
+launcher unless `--no-start` is given, and registers itself as a client of the
+shared servers for the run (releasing the record on exit), so another client
+leaving cannot stop the daemons — embeddings and model backends — under a live
+evaluation.
 
 **Labels, statistics and exports.** `slife.lab.labels` reads a JSONL relevance
 file (`{"event": "<event id or database@at>", "relevant": [message ids]}`); replay

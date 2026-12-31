@@ -8,6 +8,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The context plugin reports every decision call (`select`, `screen`, `trim`)
+  to an optional `on_decision` observer: kind, agent, model, usage, elapsed
+  time and any error; a test seam with no measured usage is still reported as
+  a call.  An observer that raises is logged and the decision still answers.
+- The eval lane records every decision call in
+  `runtime/eval-runs/<tag>/decisions-<n>.jsonl` and per row
+  (`decision_calls`, `decision_count`, `decision_usage`), and accounts for it
+  in aggregates, bootstrap intervals, paired comparisons (`decision_tokens`,
+  `all_tokens`) and both CSVs, so a policy that pays a decision model is no
+  longer compared as if those calls were free.
+- An eval case's history exchange may carry `at`, the write time its messages
+  are stored with; omitted, each exchange is stamped when it is seeded.
+- The real-turn case builder writes each exchange's real write time, allows
+  the model's own history tools in the probe (no web search), and numbers runs
+  from the message store's rows (the `turn` table is gone); the committed
+  real-turn cases, provenance and prompts are regenerated on that numbering.
+- Fixed: the real-turn case builder's run scan read a key it never wrote and
+  could not run.
+- Fixed: the eval CLI registers itself as a client of the shared servers for
+  the run and releases the record on exit, so another client leaving no longer
+  stops the machine's daemons (embeddings, model backends) under a live
+  evaluation.
+- Fixed: `analysis.paired_binary` counted every pair as true for `b_rate`, so
+  binary comparisons (success, context hit) reported the wrong `b_rate`.
+
 ## [0.11.0] - 2026-12-31
 
 ### Added

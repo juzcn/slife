@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
@@ -17,9 +18,12 @@ from slife.lab import eval as lab_eval
 from slife.lab.labels import load_labels
 from slife.lab.trace import read_events
 from slife.libs.agent.messages import StreamChatResult, Usage
+from slife.libs.host import paths
 from slife.libs.host.config import default_config
 from slife.libs.host.context_config import load_context_config
+from slife.libs.host.runtime import live_clients
 from slife.libs.model.base import Chunk, Stream
+from slife.libs.store.db import MessageStore, database_path
 from tests.fakes import StubEmbedder, plugin_transports
 
 pytestmark = pytest.mark.unit
@@ -242,11 +246,20 @@ async def test_the_matrix_measures_success_recall_and_cost(
     assert recall_none["context_hit"] is False
     assert recall_ok["usage"]["total_tokens"] == 12
     assert recall_ok["iterations"] == 1
+    assert [call["kind"] for call in recall_ok["decision_calls"]] == [
+        "select",
+        "screen",
+    ]
+    assert recall_ok["decision_count"] == 2
+    assert recall_ok["decision_usage"]["total_tokens"] == 0
+    assert all(call["usage"] is None for call in recall_ok["decision_calls"])
     plain = by_case_policy[("plain", "message_granularity")]
     assert plain["success"] is True and plain["context_recall"] is None
     assert plain["context_precision"] is None and plain["context_hit"] is None
     assert plain["answers"] == ["yes 1"]
     assert plain["tags"] == []
+    assert [call["kind"] for call in plain["decision_calls"]] == ["select"]
+    assert plain["decision_count"] == 1
 
     whole, tiny = report["aggregates"]
     assert whole["success_rate"] == 1.0 and whole["errors"] == 0
@@ -259,6 +272,10 @@ async def test_the_matrix_measures_success_recall_and_cost(
     assert whole["tokens_total"]["cache_read"] == 0
     assert whole["tokens_mean"]["total_tokens"] == 12.0
     assert whole["tokens_mean"]["cache_creation"] == 0.0
+    assert whole["decision_count_mean"] == 1.5
+    assert whole["decision_tokens_mean"] == 0.0
+    assert whole["decision_tokens_total"]["total_tokens"] == 0
+    assert whole["all_tokens_mean"] == 12.0
     for key in (
         "success_rate",
         "context_recall",
@@ -269,6 +286,8 @@ async def test_the_matrix_measures_success_recall_and_cost(
         "completion_tokens_mean",
         "cache_read_mean",
         "cache_creation_mean",
+        "decision_tokens_mean",
+        "all_tokens_mean",
         "iterations_mean",
         "rebuilds_mean",
         "estimated_context_tokens_mean",
@@ -287,6 +306,8 @@ async def test_the_matrix_measures_success_recall_and_cost(
     assert comparison["completion_tokens"]["mean_diff"] == 0.0
     assert comparison["cache_read"]["mean_diff"] == 0.0
     assert comparison["cache_creation"]["mean_diff"] == 0.0
+    assert comparison["decision_tokens"]["mean_diff"] == 0.0
+    assert comparison["all_tokens"]["mean_diff"] == 0.0
     assert comparison["estimated_context_tokens"]["events"] == 2
     assert comparison["max_context_tokens"]["events"] == 2
     assert comparison["iterations"]["mean_diff"] == 0.0
@@ -330,6 +351,18 @@ async def test_the_matrix_measures_success_recall_and_cost(
     assert len(labels) == 1
     assert labels_path.parent == run_dir
     assert Path(report["provenance"]["labels"]["message_granularity_tiny"]).is_file()
+    decisions_path = Path(report["provenance"]["decisions"]["message_granularity"])
+    decision_lines = [
+        json.loads(line)
+        for line in decisions_path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert [entry["kind"] for entry in decision_lines] == [
+        "select",
+        "screen",
+        "select",
+    ]
+    assert decisions_path.parent == run_dir
+    assert Path(report["provenance"]["decisions"]["message_granularity_tiny"]).is_file()
     events = []
     for file in trace_dir.glob("*.jsonl"):
         events.extend(read_events(file))
@@ -401,6 +434,23 @@ cases:
     )
     with pytest.raises(case_format.CaseError, match="regex"):
         case_format.load_cases(path)
+    path.write_text(
+        """\
+version: 1
+cases:
+  - id: one
+    history:
+      - user: "q"
+        assistant: "a"
+        at: 5
+    messages: ["go"]
+    expect:
+      contains: ["x"]
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(case_format.CaseError, match="\\.at:"):
+        case_format.load_cases(path)
 
 
 def test_analysis_reports_paired_intervals_and_ranking_metrics() -> None:
@@ -414,7 +464,13 @@ def test_analysis_reports_paired_intervals_and_ranking_metrics() -> None:
         [True, True, False, False], [False, False, False, False]
     )
     assert binary["a_only"] == 2 and binary["b_only"] == 0
+    assert binary["a_rate"] == 0.5 and binary["b_rate"] == 0.0
     assert binary["p_value"] == 0.5
+    reverse = analysis.paired_binary(
+        [False, False, False, False], [True, True, False, False]
+    )
+    assert reverse["a_rate"] == 0.0 and reverse["b_rate"] == 0.5
+    assert reverse["b_only"] == 2
 
     paired = analysis.paired_continuous([10.0, 20.0, 30.0], [8.0, 18.0, 28.0])
     assert paired["mean_diff"] == 2.0
@@ -494,6 +550,71 @@ cases:
         report["provenance"]["cases_digest"]
         == hashlib.sha256(path.read_bytes()).hexdigest()
     )
+
+
+@pytest.mark.asyncio
+async def test_a_history_exchange_carries_its_write_time(
+    isolated_runtime: Path, tmp_path: Path
+) -> None:
+    """A case's `at` is the time its seeded messages are stored with."""
+    home = _home(isolated_runtime)
+    path = tmp_path / "cases.yaml"
+    path.write_text(
+        """\
+version: 1
+cases:
+  - id: written-time
+    history:
+      - user: "trump one"
+        assistant: "answer one"
+        at: "2026-11-01T09:30:12+08:00"
+    context: []
+    messages: ["what about trump?"]
+    expect:
+      contains: ["yes"]
+    relevant: [1]
+""",
+        encoding="utf-8",
+    )
+    config = replace(
+        _config_with_window(8000),
+        context_config=load_context_config(home / "context.yaml"),
+    )
+
+    async def keep_history(
+        agent: str,
+        subagent: str,
+        model: str,
+        messages: list[dict[str, Any]],
+        *,
+        usage: str = "",
+    ) -> str:
+        return json.dumps({"keep": _mg_row_ids(messages), "recall": {}})
+
+    suite = case_format.load_cases(path)
+    assert suite[0].history[0].at == "2026-11-01T09:30:12+08:00"
+    report = await lab_eval.run(
+        home,
+        suite,
+        cases_path=path,
+        policies=["message_granularity"],
+        config=config,
+        embedder=EMBEDDER,
+        ask=keep_history,
+        backend=AlwaysAnswer(),
+        hub_transports=plugin_transports(config),
+        out=tmp_path / "matrix.json",
+    )
+    row = report["rows"][0]
+    with paths.in_home(home):
+        records, _total = MessageStore(database_path(row["agent"])).messages(
+            limit=20, offset=0
+        )
+    history_records = [record for record in records if record.message_id <= 4]
+    assert len(history_records) == 4
+    assert {record.created_at for record in history_records} == {
+        "2026-11-01T09:30:12+08:00"
+    }
 
 
 @pytest.mark.asyncio
@@ -590,6 +711,9 @@ def test_main_hands_the_cases_file_and_tags_to_the_run(
         captured["home"] = home_dir
         captured["cases"] = cases
         captured.update(kwargs)
+        captured["clients"] = [
+            record.agent for record in live_clients() if record.pid == os.getpid()
+        ]
         return {
             "rows": [],
             "aggregates": [],
@@ -616,6 +740,12 @@ def test_main_hands_the_cases_file_and_tags_to_the_run(
     assert [case.id for case in captured["cases"]] == ["recall-trump", "plain"]
     assert captured["tags"] == ["recall"]
     assert captured["policies"] == ["message_granularity"]
+    assert captured["clients"] == ["eval"], (
+        "the eval keeps the shared daemons up while it runs"
+    )
+    assert [record for record in live_clients() if record.pid == os.getpid()] == [], (
+        "the client record is released when the run ends"
+    )
 
 
 @pytest.mark.asyncio

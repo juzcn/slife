@@ -748,18 +748,23 @@ and per-event tables.
 `python -m slife.lab.eval --home <data> --cases <file> [--policy NAME ...]
 [--repeat N] [--tag TAG ...]` runs the eval lane: every case goes through the
 real run pipeline under each named `messages.live_context` policy, with
-recorded model calls, per-policy rebuild traces and labels, and per-policy
+recorded model calls, recorded decision calls (each `select`/`screen`/`trim`
+call's kind, model, usage and elapsed time — the cost the run's own bill leaves
+out), per-policy rebuild traces and labels, and per-policy
 success, context recall, context precision, hit rate and cost metrics
 (including bootstrap intervals and paired comparisons over success, recall,
-precision and every cost measure). Every relevant case writes labels for each
-trace event, multi-message cases included, and each row keeps all task answers.
-Each condition runs that definition's
+precision and every cost measure: the run's usage and the decision calls'
+usage separately and as `all_tokens`). Every relevant case writes labels for each
+trace event, multi-message cases included, and each row keeps all task answers
+and its decision calls (`decision_calls`, `decision_usage`). Each condition runs that definition's
 rebuild arithmetic with the `messages.live_context` surface's shared
 `compact_at` compaction threshold — and the report's provenance records the
 cases file and digest, the selected cases, the context config and digest, the
 configured model and embeddings, the definition's settings, the surface settings
 and the selected policies of every surface. A case may carry `tags`; each row records them and `--tag`
-keeps the cases carrying any named tag. A case file is YAML:
+keeps the cases carrying any named tag. A history exchange may carry `at`, the
+write time its messages are stored with (omitted, each exchange is stamped
+when it is seeded). A case file is YAML:
 
 ```yaml
 version: 1
@@ -768,6 +773,7 @@ cases:
     history:
       - user: "the code is 4417"
         assistant: "noted"
+        at: "2026-11-01T09:30:12+08:00"  # optional: the exchange's write time
     context: []              # omitted keeps every history exchange in hand
     messages: ["what was the code?"]
     expect:
@@ -775,7 +781,8 @@ cases:
     relevant: [1]            # history exchanges the context should hold
 ```
 
-The shipped `context.yaml` leaves tracing off. A runnable example case suite is
+The shipped `context.yaml` enables tracing (turn it off in a home you are not
+studying). A runnable example case suite is
 `context-eval/eval-cases.yaml`.
 
 ### Editing the configuration

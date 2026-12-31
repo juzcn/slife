@@ -10,7 +10,8 @@
 #
 # 字段说明：
 #   id        case 唯一标识
-#   history   预写入消息库（messages.db）的历史对话，exchange id 依次为 1..N
+#   history   预写入消息库（messages.db）的历史对话，exchange id 依次为 1..N；
+#             每个 exchange 可带 at（写入时间戳），省略则在写入时打当前时间
 #   context   初始 live context 包含哪些 history exchange id；省略 = 全部 history 在手边，
 #             [] = 全部归档，只能通过 recall 找回
 #   messages  任务消息；每个字符串作为一条 user message 依次发送

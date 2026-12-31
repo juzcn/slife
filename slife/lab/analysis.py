@@ -177,7 +177,7 @@ def paired_binary(a: Sequence[bool], b: Sequence[bool]) -> dict[str, Any]:
     return {
         "events": len(pairs),
         "a_rate": round(sum(1 for left, _ in pairs if left) / len(pairs), 4),
-        "b_rate": round(sum(1 for right in pairs if right) / len(pairs), 4),
+        "b_rate": round(sum(1 for _, right in pairs if right) / len(pairs), 4),
         "a_only": a_only,
         "b_only": b_only,
         "p_value": round(p_value, 6),

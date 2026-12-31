@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -236,6 +237,36 @@ async def test_a_traced_rebuild_writes_one_event(isolated_runtime: Path) -> None
     assert event["tokens"] > 0
     assert answer.data["state"] == {"kept": [1, 3]}
     assert [m.get("_mid") for m in answer.data["messages"]] == [None, None, "1", "3"]
+
+
+@pytest.mark.asyncio
+async def test_injected_decision_seams_are_reported_as_calls(
+    isolated_runtime: Path,
+) -> None:
+    """A test seam answers no usage, but its select and screen calls still count."""
+    reports: list[dict[str, Any]] = []
+
+    def note(record: Mapping[str, Any]) -> None:
+        reports.append(dict(record))
+
+    server = build_server(
+        _config(),
+        embedder=EMBEDDER,
+        ask=Replies('{"keep": ["1"], "recall": {"query": "trump"}}'),
+        screen=Screen(),
+        on_decision=note,
+    )
+    async with Client(server) as client:
+        ids = await _seed(client, "jack", ("trump one", "1"), ("trump two", "2"))
+        await _rebuild(client, _live(_row(ids[0], "user", "trump one")), [ids[0]])
+
+    kinds = [record["kind"] for record in reports]
+    assert kinds[0] == "select" and "screen" in kinds
+    assert set(kinds) <= {"select", "screen"}
+    assert all(record["agent"] == "jack" for record in reports)
+    assert all(record["subagent"] == "" for record in reports)
+    assert all(record["usage"] is None for record in reports)
+    assert all(record["error"] == "" for record in reports)
 
 
 @pytest.mark.asyncio

@@ -14,8 +14,9 @@
 * `slife.lab.labels` — the JSONL relevance labels a recall evaluation reads.
 * `slife.lab.cases` and `slife.lab.eval` — the eval lane: a YAML case format
   and a live matrix that runs cases through the real run pipeline under each
-  named policy, recording model calls and tracking `context.yaml`'s trace,
-  with success, context-recall and cost metrics; `python -m slife.lab.eval`.
+  named policy, recording model calls and context decision calls and tracking
+  `context.yaml`'s trace, with success, context-recall and cost metrics
+  (the run's usage and the decision calls' usage); `python -m slife.lab.eval`.
 * `slife.lab.analysis` — the bootstrap intervals, paired tests and retrieval
   metrics both reports use.
 

@@ -190,7 +190,7 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存消�
 
 离线重放（`slife.lab.replay`）对 `message_granularity` 事件重算策略负责的那部分算术：召回顺序由记录的漏斗按新策略的 `min_similarity`、`rerank_min_score` 重新门控；第一次选择与筛选的 keep 结果取自记录；闭合、消息预算（可由 `--ceiling` 覆盖）与预算裁剪根据消息库中的原始行重新计算。改变 `keyword_weight` 或 `recall_page_limit` 会影响线上检索本身，无法离线重算，报告把它们标为「继承」。`matches_recorded` 给出重放结果是否与记录的 `final` 一致。
 
-在真实流水线的评测（`slife.lab.eval`）中，case 的 `history` 以 `_check_new_input` / `_check_new_answer` 工具对写入消息库，`context` 与 `relevant` 按 history exchange 编号指定初始上下文与标注；任务提示写在 `messages` 字段中。每个条件产出成功率、context recall、token 成本、模型调用次数、上下文大小与重建次数等指标，并可做条件间的配对比较。
+在真实流水线的评测（`slife.lab.eval`）中，case 的 `history` 以 `_check_new_input` / `_check_new_answer` 工具对写入消息库，`context` 与 `relevant` 按 history exchange 编号指定初始上下文与标注；exchange 可带 `at`，写入消息库时使用该真实写入时间，因此基于真实对话构建的 case 保留原来的时间线；任务提示写在 `messages` 字段中。每个条件产出成功率、context recall、token 成本、模型调用次数、上下文大小与重建次数等指标，并可做条件间的配对比较。运行自身的 usage 不含决策与筛选调用（§5.3），因此 context 插件把每次决策调用（`select`/`screen`/`trim`）的 kind、agent、模型、usage、耗时与错误报告给 observer，eval lane 将其记录为 `decisions-<n>.jsonl` 并在每行与汇总中单独计为 `decision_usage`/`all_tokens`，使需要额外决策调用的策略与不调用决策模型的策略按完整成本比较。基于真实对话的 `context-eval/real-turns-cases.yaml` 用真实写时间戳，探针允许模型查阅历史消息工具但禁止联网搜索，使 `message_granularity` 与 `model_managed` 都能各自通过自身机制作答。
 
 ### 5.7 小结：与设计方向的对应
 

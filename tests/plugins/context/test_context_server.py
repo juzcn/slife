@@ -2690,6 +2690,142 @@ async def test_the_decision_is_a_structured_call(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_decision_call_is_reported_with_its_usage(monkeypatch) -> None:
+    """The observer receives the call's identity and the model server's usage.
+
+    The run's own bill leaves decision calls out, so an observer is how the
+    eval lane accounts for them: the role, whose call it was, the model and the
+    measured usage — with the answer still returned unchanged.
+    """
+
+    async def capture(
+        config: Any,
+        clients: Any,
+        opening: Any,
+        agent: str,
+        subagent: str,
+        model: str,
+        asked: list[dict[str, Any]],
+        *,
+        thinking: str,
+        kind: str,
+    ) -> StreamChatResult:
+        return StreamChatResult(
+            text='{"keep": ["1"], "recall": {}}',
+            stop_reason="stop",
+            usage=Usage(prompt_tokens=120, completion_tokens=8, cache_read=60),
+        )
+
+    monkeypatch.setattr(context_server, "_stream_chat", capture)
+    seen: list[dict[str, Any]] = []
+
+    def note(record: Any) -> None:
+        seen.append(dict(record))
+
+    answer = await _ask_model(
+        default_config(),
+        {},
+        asyncio.Lock(),
+        "jack",
+        "",
+        "deepseek-flash",
+        [{"role": "user", "content": "the document"}],
+        observer=note,
+    )
+    assert answer == '{"keep": ["1"], "recall": {}}'
+    assert len(seen) == 1
+    record = seen[0]
+    assert record["kind"] == "select"
+    assert record["agent"] == "jack" and record["subagent"] == ""
+    assert record["model"] == "deepseek-flash"
+    assert record["usage"] == {
+        "prompt_tokens": 120,
+        "completion_tokens": 8,
+        "cache_read": 60,
+        "cache_creation": 0,
+    }
+    assert record["error"] == ""
+    assert record["elapsed_ms"] >= 0
+
+
+@pytest.mark.asyncio
+async def test_a_failed_decision_call_is_reported_before_it_raises(monkeypatch) -> None:
+    """A call that failed is still an attempt, and says what failed."""
+
+    async def broken(
+        config: Any,
+        clients: Any,
+        opening: Any,
+        agent: str,
+        subagent: str,
+        model: str,
+        asked: list[dict[str, Any]],
+        *,
+        thinking: str,
+        kind: str,
+    ) -> StreamChatResult:
+        raise RuntimeError("provider down")
+
+    monkeypatch.setattr(context_server, "_stream_chat", broken)
+    seen: list[dict[str, Any]] = []
+
+    def note(record: Any) -> None:
+        seen.append(dict(record))
+
+    with pytest.raises(RuntimeError, match="provider down"):
+        await _ask_model(
+            default_config(),
+            {},
+            asyncio.Lock(),
+            "jack",
+            "",
+            "deepseek-flash",
+            [],
+            observer=note,
+        )
+    assert len(seen) == 1
+    assert seen[0]["kind"] == "select"
+    assert seen[0]["usage"] is None
+    assert "provider down" in seen[0]["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_failing_observer_does_not_fail_the_decision(monkeypatch) -> None:
+    """Instrumentation never takes the decision down with it."""
+
+    async def capture(
+        config: Any,
+        clients: Any,
+        opening: Any,
+        agent: str,
+        subagent: str,
+        model: str,
+        asked: list[dict[str, Any]],
+        *,
+        thinking: str,
+        kind: str,
+    ) -> StreamChatResult:
+        return StreamChatResult(text='{"keep": ["1"]}', stop_reason="stop")
+
+    monkeypatch.setattr(context_server, "_stream_chat", capture)
+
+    def broken(record: Any) -> None:
+        raise OSError("disk full")
+
+    answer = await _ask_model(
+        default_config(),
+        {},
+        asyncio.Lock(),
+        "jack",
+        "",
+        "deepseek-flash",
+        [],
+        observer=broken,
+    )
+    assert answer == '{"keep": ["1"]}'
+
+
+@pytest.mark.asyncio
 async def test_the_decision_thinking_mode_is_the_surface_setting(monkeypatch) -> None:
     """`messages.live_context.decision_thinking` reaches every decision call."""
     seen: list[str] = []

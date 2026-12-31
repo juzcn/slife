@@ -23,18 +23,26 @@ embeddings server exactly as a live run does.
   the context the last run ended on, with context precision and a hit flag
   beside it (absent when a case declares no relevant messages);
 * *cost* — the run loop's measured token usage, model iterations, measured
-  context size, rebuild count and wall time.  Each row also keeps every task
-  message's answer in `answers`; the final answer stays in `answer`.
+  context size, rebuild count and wall time, beside the **decision calls'
+  cost**: every `select`/`screen`/`trim` call the context plugin made for the
+  run is recorded (`decision_calls`) and summed (`decision_usage`), so a
+  policy that pays a decision model is not compared as if those calls were
+  free.  Each row also keeps every task message's answer in `answers`; the
+  final answer stays in `answer`.
 
 **Recording is part of the run.**  Every agent model call goes through
 `RecordingBackend`, which writes one JSONL record per call (request messages,
 tool names, the reply's text, tool calls, usage and elapsed time) under the
-run directory.  Each policy condition's rebuild trace is enabled under its own
-directory (`runtime/eval-trace/<tag>/<n>-<policy>/`), so the events replay
-with the policy's own kind; any case with `relevant` history messages writes a
-labels file for that policy's replay.  Cases may declare `tags`;
-`--tag` keeps the cases carrying at least one of the named tags, and every
-row records its case's tags.
+run directory.  Every context decision call is reported by the context
+plugin's observer to the same run directory (`decisions-<n>.jsonl`): kind,
+agent, model, usage, elapsed time and any error; a test seam that answers
+without a measured usage is still counted as a call.  Each policy condition's
+rebuild trace is enabled under its own directory
+(`runtime/eval-trace/<tag>/<n>-<policy>/`), so the events replay with the
+policy's own kind; any case with `relevant` history messages writes a labels
+file for that policy's replay.  Cases may declare `tags`; `--tag` keeps the
+cases carrying at least one of the named tags, and every row records its
+case's tags.
 
 **Paired, like replay.**  Policies are compared over the same `(case, repeat)`
 runs: success by exact McNemar; context recall, token cost and the other cost
@@ -116,6 +124,17 @@ _PAIRED_METRICS: tuple[tuple[str, Callable[[Mapping[str, Any]], float]], ...] = 
     (
         "cache_creation",
         lambda row: float((row.get("usage") or {}).get("cache_creation") or 0),
+    ),
+    (
+        "decision_tokens",
+        lambda row: float((row.get("decision_usage") or {}).get("total_tokens") or 0),
+    ),
+    (
+        "all_tokens",
+        lambda row: (
+            float((row.get("usage") or {}).get("total_tokens") or 0)
+            + float((row.get("decision_usage") or {}).get("total_tokens") or 0)
+        ),
     ),
     (
         "estimated_context_tokens",
@@ -226,6 +245,21 @@ def _read_messages(store: MessageStore) -> list[Any]:
     return records
 
 
+def _agent_decisions(
+    decisions: Sequence[Mapping[str, Any]], agent: str
+) -> list[dict[str, Any]]:
+    """The decision calls one run's agent made, as the row keeps them."""
+    return [dict(entry) for entry in decisions if entry.get("agent") == agent]
+
+
+def _decision_usage(decisions: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    """The summed usage of the measured decision calls; unmeasured seams add 0."""
+    measured = [
+        entry["usage"] for entry in decisions if isinstance(entry.get("usage"), Mapping)
+    ]
+    return _sum_usage(measured)
+
+
 async def _run_case(
     agent_client: Client,
     ctx_client: Client,
@@ -234,18 +268,24 @@ async def _run_case(
     agent: str,
     trace_dir: Path,
     policy: MessagesPolicy,
+    decisions: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Run one case in a fresh conversation named *agent*.
 
     Returns the result row and the trace events the case wrote, so the caller
-    can write relevance labels for replay.
+    can write relevance labels for replay.  *decisions* is the condition's
+    decision-call log; the row keeps the entries naming this run's agent.
     """
     history_ids: list[list[int]] = []
     for index, exchange in enumerate(case.history, start=1):
-        stored = await ctx_client.call_tool(
-            "remember",
-            {"agent": agent, "messages": exchange.rows(index)},
-        )
+        arguments: dict[str, Any] = {
+            "agent": agent,
+            "messages": exchange.rows(index),
+        }
+        if exchange.at:
+            arguments["created_at"] = exchange.at
+            arguments["completed_at"] = exchange.at
+        stored = await ctx_client.call_tool("remember", arguments)
         payload = (
             stored.data if isinstance(getattr(stored, "data", None), Mapping) else {}
         )
@@ -316,6 +356,7 @@ async def _run_case(
         else (0.0 if wanted else None)
     )
     context_hit = bool(hits) if wanted else None
+    agent_decisions = _agent_decisions(decisions, agent)
     row = {
         "case": case.id,
         "tags": list(case.tags),
@@ -332,6 +373,9 @@ async def _run_case(
         "model": model,
         "stop_reason": stop_reason,
         "usage": _sum_usage(usages),
+        "decision_calls": agent_decisions,
+        "decision_count": len(agent_decisions),
+        "decision_usage": _decision_usage(agent_decisions),
         "context_recall": (
             round(context_recall, 4) if context_recall is not None else None
         ),
@@ -393,6 +437,24 @@ def _aggregate(
     cache_creation = [
         float((row.get("usage") or {}).get("cache_creation") or 0) for row in completed
     ]
+    decisions: list[Mapping[str, Any]] = []
+    for row in completed:
+        usage = row.get("decision_usage")
+        decisions.append(usage if isinstance(usage, Mapping) else {})
+    decision_prompt = [float(usage.get("prompt_tokens") or 0) for usage in decisions]
+    decision_completion = [
+        float(usage.get("completion_tokens") or 0) for usage in decisions
+    ]
+    decision_cache_read = [float(usage.get("cache_read") or 0) for usage in decisions]
+    decision_cache_creation = [
+        float(usage.get("cache_creation") or 0) for usage in decisions
+    ]
+    decision_totals = [float(usage.get("total_tokens") or 0) for usage in decisions]
+    decision_counts = [float(row.get("decision_count") or 0) for row in completed]
+    all_totals = [
+        total + decision
+        for total, decision in zip(totals, decision_totals, strict=True)
+    ]
     iterations = [float(row.get("iterations") or 0) for row in completed]
     rebuilds = [float(row.get("rebuilds") or 0) for row in completed]
     estimated = [float(row.get("estimated_context_tokens") or 0) for row in completed]
@@ -408,6 +470,8 @@ def _aggregate(
         ("completion_tokens_mean", completion),
         ("cache_read_mean", cache_read),
         ("cache_creation_mean", cache_creation),
+        ("decision_tokens_mean", decision_totals),
+        ("all_tokens_mean", all_totals),
         ("iterations_mean", iterations),
         ("rebuilds_mean", rebuilds),
         ("estimated_context_tokens_mean", estimated),
@@ -451,6 +515,20 @@ def _aggregate(
             ),
             "total_tokens": round(analysis.mean(totals), 1) if totals else 0.0,
         },
+        "decision_count_mean": (
+            round(analysis.mean(decision_counts), 2) if completed else 0.0
+        ),
+        "decision_tokens_total": {
+            "prompt_tokens": int(sum(decision_prompt)),
+            "completion_tokens": int(sum(decision_completion)),
+            "cache_read": int(sum(decision_cache_read)),
+            "cache_creation": int(sum(decision_cache_creation)),
+            "total_tokens": int(sum(decision_totals)),
+        },
+        "decision_tokens_mean": (
+            round(analysis.mean(decision_totals), 1) if decision_totals else 0.0
+        ),
+        "all_tokens_mean": (round(analysis.mean(all_totals), 1) if all_totals else 0.0),
         "iterations_mean": round(analysis.mean(iterations), 2) if completed else 0.0,
         "rebuilds_mean": round(analysis.mean(rebuilds), 2) if completed else 0.0,
         "max_context_tokens": max(
@@ -607,6 +685,18 @@ def _write_summary_csv(aggregates: Sequence[Mapping[str, Any]], path: Path) -> N
         "cache_read_mean_ci_high",
         "cache_creation_mean_ci_low",
         "cache_creation_mean_ci_high",
+        "decision_count_mean",
+        "decision_tokens_total_prompt",
+        "decision_tokens_total_completion",
+        "decision_tokens_total_cache_read",
+        "decision_tokens_total_cache_creation",
+        "decision_tokens_total",
+        "decision_tokens_mean",
+        "decision_tokens_mean_ci_low",
+        "decision_tokens_mean_ci_high",
+        "all_tokens_mean",
+        "all_tokens_mean_ci_low",
+        "all_tokens_mean_ci_high",
         "iterations_mean",
         "iterations_mean_ci_low",
         "iterations_mean_ci_high",
@@ -629,6 +719,7 @@ def _write_summary_csv(aggregates: Sequence[Mapping[str, Any]], path: Path) -> N
             intervals = row.get("intervals") or {}
             total = row.get("tokens_total") or {}
             mean = row.get("tokens_mean") or {}
+            decision_total = row.get("decision_tokens_total") or {}
             flat = {
                 **row,
                 "success_rate_ci_low": intervals.get("success_rate", [None, None])[0],
@@ -687,6 +778,27 @@ def _write_summary_csv(aggregates: Sequence[Mapping[str, Any]], path: Path) -> N
                 "cache_creation_mean_ci_high": intervals.get(
                     "cache_creation_mean", [None, None]
                 )[1],
+                "decision_tokens_total_prompt": decision_total.get("prompt_tokens"),
+                "decision_tokens_total_completion": decision_total.get(
+                    "completion_tokens"
+                ),
+                "decision_tokens_total_cache_read": decision_total.get("cache_read"),
+                "decision_tokens_total_cache_creation": decision_total.get(
+                    "cache_creation"
+                ),
+                "decision_tokens_total": decision_total.get("total_tokens"),
+                "decision_tokens_mean_ci_low": intervals.get(
+                    "decision_tokens_mean", [None, None]
+                )[0],
+                "decision_tokens_mean_ci_high": intervals.get(
+                    "decision_tokens_mean", [None, None]
+                )[1],
+                "all_tokens_mean_ci_low": intervals.get(
+                    "all_tokens_mean", [None, None]
+                )[0],
+                "all_tokens_mean_ci_high": intervals.get(
+                    "all_tokens_mean", [None, None]
+                )[1],
                 "iterations_mean_ci_low": intervals.get(
                     "iterations_mean", [None, None]
                 )[0],
@@ -734,6 +846,8 @@ def _write_rows_csv(rows: Sequence[Mapping[str, Any]], path: Path) -> None:
         "cache_read",
         "cache_creation",
         "total_tokens",
+        "decision_count",
+        "decision_tokens",
         "context_recall",
         "context_precision",
         "context_hit",
@@ -751,9 +865,12 @@ def _write_rows_csv(rows: Sequence[Mapping[str, Any]], path: Path) -> None:
         writer.writerow(columns)
         for row in rows:
             usage = row.get("usage") or {}
+            decisions = row.get("decision_usage") or {}
             flat = {
                 **row,
                 **{key: usage.get(key) for key in (*_USAGE_KEYS, "total_tokens")},
+                "decision_count": row.get("decision_count"),
+                "decision_tokens": decisions.get("total_tokens"),
             }
             writer.writerow([_cell(flat.get(column)) for column in columns])
 
@@ -806,6 +923,7 @@ async def _run_condition(
     *,
     trace_dir: Path,
     recording_path: Path,
+    decisions_path: Path,
     agent_prefix: str,
     run_tag: str,
     repeat: int,
@@ -828,11 +946,29 @@ async def _run_condition(
     else:
         live_backend = RecordingBackend(backend, path=recording_path)
     rows: list[dict[str, Any]] = []
+    decisions: list[dict[str, Any]] = []
+
+    def record_decision(facts: Mapping[str, Any]) -> None:
+        """Append one context decision call to the condition's record."""
+        entry = {"policy": policy_name, "at": now(), **facts}
+        decisions.append(entry)
+        decisions_path.parent.mkdir(parents=True, exist_ok=True)
+        with decisions_path.open("a", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n"
+            )
+
     holder: dict[str, Any] = {}
     transports: dict[str, Any] = dict(hub_transports or {})
     transports["agent"] = lambda _settings: holder["agent"]
     ctx_client = Client(
-        build_context(cond_config, embedder=embedder, ask=ask, screen=screen)
+        build_context(
+            cond_config,
+            embedder=embedder,
+            ask=ask,
+            screen=screen,
+            on_decision=record_decision,
+        )
     )
     hub_client = Client(
         build_hub(cond_config, transports=transports, embedder=embedder)
@@ -862,8 +998,10 @@ async def _run_condition(
                                 agent=agent,
                                 trace_dir=trace_dir,
                                 policy=cond_config.messages_policy,
+                                decisions=decisions,
                             )
                         except Exception as exc:  # noqa: BLE001 — one failed run is a row
+                            agent_decisions = _agent_decisions(decisions, agent)
                             row = {
                                 "case": case.id,
                                 "tags": list(case.tags),
@@ -880,6 +1018,9 @@ async def _run_condition(
                                 "model": "",
                                 "stop_reason": "",
                                 "usage": _zero_usage(),
+                                "decision_calls": agent_decisions,
+                                "decision_count": len(agent_decisions),
+                                "decision_usage": _decision_usage(agent_decisions),
                                 "context_recall": None,
                                 "context_precision": None,
                                 "context_hit": None,
@@ -1004,11 +1145,13 @@ async def run(
     rows: list[dict[str, Any]] = []
     recordings: dict[str, str] = {}
     traces: dict[str, str] = {}
+    decision_paths: dict[str, str] = {}
     labels_by_policy: dict[str, list[dict[str, Any]]] = {}
     with paths.in_home(home_dir):
         for policy_index, name in enumerate(names, start=1):
             recording_path = run_dir / f"recording-{policy_index}.jsonl"
             recordings[name] = str(recording_path)
+            decisions_path = run_dir / f"decisions-{policy_index}.jsonl"
             policy_trace = trace_root / f"{policy_index}-{_slug(name) or 'policy'}"
             traces[name] = str(policy_trace)
             policy_labels: list[dict[str, Any]] = []
@@ -1027,6 +1170,7 @@ async def run(
                     suite,
                     trace_dir=policy_trace,
                     recording_path=recording_path,
+                    decisions_path=decisions_path,
                     agent_prefix=prefix,
                     run_tag=run_tag,
                     repeat=repeat,
@@ -1039,6 +1183,8 @@ async def run(
                     labels=policy_labels,
                 )
             )
+            if decisions_path.is_file():
+                decision_paths[name] = str(decisions_path)
     label_paths: dict[str, str] = {}
     for policy_index, name in enumerate(names, start=1):
         if not labels_by_policy[name]:
@@ -1127,6 +1273,7 @@ async def run(
             "traces": traces,
             "run_dir": str(run_dir),
             "recordings": recordings,
+            "decisions": decision_paths,
             "labels": label_paths,
         },
         "statistics": {
@@ -1174,18 +1321,24 @@ def _print_report(report: Mapping[str, Any]) -> None:
             f"{row.get('runs')} ({row.get('success_rate')}) "
             f"recall={recall} "
             f"tokens_mean={row.get('tokens_mean', {}).get('total_tokens')} "
+            f"decision_tokens_mean={row.get('decision_tokens_mean')} "
+            f"all_tokens_mean={row.get('all_tokens_mean')} "
             f"wall_mean={row.get('wall_seconds_mean')}"
         )
     for pair in report.get("comparisons") or []:
         success = pair.get("success") or {}
         recall = pair.get("context_recall") or {}
         tokens = pair.get("total_tokens") or {}
+        decisions = pair.get("decision_tokens") or {}
+        all_tokens = pair.get("all_tokens") or {}
         estimated = pair.get("estimated_context_tokens") or {}
         print(
             f"compare {pair.get('a')} vs {pair.get('b')} "
             f"runs={pair.get('runs')} success_p={success.get('p_value')} "
             f"recall_diff={recall.get('mean_diff')} p={recall.get('p_value')} "
             f"tokens_diff={tokens.get('mean_diff')} p={tokens.get('p_value')} "
+            f"decision_diff={decisions.get('mean_diff')} "
+            f"all_diff={all_tokens.get('mean_diff')} "
             f"context_diff={estimated.get('mean_diff')} "
             f"p={estimated.get('p_value')}"
         )
@@ -1244,9 +1397,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     home_dir = Path(args.home) if args.home else paths.home()
+    from slife.libs.host.launcher import register_client, unregister_client
+
+    client: Any = None
     try:
         config = host_config.load(home_dir / "slife.yaml")
         suite = load_cases(Path(args.cases))
+        # **This process is a client of the shared servers while it runs.**
+        # Without the record the last other client out stops the machine's
+        # daemons under a live evaluation, and the next embeddings or model
+        # call fails mid-run; the launcher's client books are what
+        # `others_running()` counts.
+        client = register_client(args.agent_prefix or "eval")
         if not args.no_start:
             failed = _ensure_stack(config, home_dir / "slife.yaml")
             if failed:
@@ -1280,6 +1442,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    finally:
+        if client is not None:
+            unregister_client(client)
     _print_report(report)
     return 0
 

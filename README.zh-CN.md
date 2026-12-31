@@ -480,7 +480,7 @@ eval:
 
 `python -m slife.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...] [--labels FILE]` 会离线把这些事件按具名定义（ceiling、`min_similarity`、`rerank_min_score`、成本、fit 与 render；对 `message_granularity` 则是召回漏斗重新过阈值、closure、消息预算与预算裁剪）重放，并写出 `eval.out` 指定的指标报告：决策计数、消息语料画像与组成、每个 policy 的溢出、token、消息、超预算、headroom 与匹配计数，附带 bootstrap 区间与 policy 间配对检验（token、消息数、利用率、超预算消息、溢出与带标注的 recall）。trace 目录会递归查找，因此 eval lane 按 policy 分目录写出的 trace 可以直接重放。`keyword_weight` 与 `recall_page_limit` 来自记录的检索结果，定义改了它们会被标记；事件只能由记录它的同一 kind 的 policy 重放。`--labels` 增加带相关性标注的 recall 指标，`--csv`、`--outcomes` 导出汇总表与逐事件表。
 
-`python -m slife.lab.eval --home <data> --cases <file> [--policy NAME ...] [--repeat N] [--tag TAG ...]` 运行 eval lane：每个 case 在真实运行流水线上按每个具名 `messages.live_context` policy 执行，记录模型调用、每个 policy 各自的 rebuild trace 与标签文件，并给出每个 policy 的成功率、上下文 recall、上下文 precision、命中率与成本指标（成功、recall、precision 与各项成本指标都带 bootstrap 区间和配对比较）。每个带 `relevant` 的 case 都会为每条 trace 事件写标签，包括多消息 case；每行保留所有任务消息的回答。每个条件运行该定义的重建算术，并共用 `messages.live_context` surface 的 `compact_at` 压缩阈值——报告 provenance 会记录 cases 文件与摘要、context 配置及其摘要、配置的模型与嵌入、该定义的设置、surface 设置、选中的 case 以及每个 surface 选中的策略。case 可以带 `tags`；每行结果会记录它，`--tag` 保留带有任一给定 tag 的 case。case 文件是 YAML：
+`python -m slife.lab.eval --home <data> --cases <file> [--policy NAME ...] [--repeat N] [--tag TAG ...]` 运行 eval lane：每个 case 在真实运行流水线上按每个具名 `messages.live_context` policy 执行，记录模型调用、决策调用（每次 `select`/`screen`/`trim` 的 kind、模型、usage 与耗时——运行自身的账单里不含这部分成本）、每个 policy 各自的 rebuild trace 与标签文件，并给出每个 policy 的成功率、上下文 recall、上下文 precision、命中率与成本指标（成功、recall、precision 与各项成本指标都带 bootstrap 区间和配对比较：运行自身 usage、决策调用 usage，以及两者合并的 `all_tokens`）。每个带 `relevant` 的 case 都会为每条 trace 事件写标签，包括多消息 case；每行保留所有任务消息的回答与决策调用（`decision_calls`、`decision_usage`）。每个条件运行该定义的重建算术，并共用 `messages.live_context` surface 的 `compact_at` 压缩阈值——报告 provenance 会记录 cases 文件与摘要、context 配置及其摘要、配置的模型与嵌入、该定义的设置、surface 设置、选中的 case 以及每个 surface 选中的策略。case 可以带 `tags`；每行结果会记录它，`--tag` 保留带有任一给定 tag 的 case。history exchange 可以带 `at`，即写入消息库时使用的时间戳（省略则在写入时打上当时的时间）。case 文件是 YAML：
 
 ```yaml
 version: 1
@@ -489,6 +489,7 @@ cases:
     history:
       - user: "the code is 4417"
         assistant: "noted"
+        at: "2026-11-01T09:30:12+08:00"  # 可选：该 exchange 的写入时间
     context: []              # 省略则全部 history exchange 都在手边
     messages: ["what was the code?"]
     expect:
@@ -496,7 +497,7 @@ cases:
     relevant: [1]            # 期望上下文包含的 history exchange
 ```
 
-随附的 `context.yaml` 默认关闭 trace。可运行的示例 case 文件见 `context-eval/eval-cases.yaml`。
+随附的 `context.yaml` 开启 trace（不在研究的 home 里可以关掉）。可运行的示例 case 文件见 `context-eval/eval-cases.yaml`。
 
 ### 编辑配置
 

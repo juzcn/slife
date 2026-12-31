@@ -12,7 +12,10 @@ runs (ids 1..N in order).  `context` is the starting live-context list: omitted
 it is every history run (a conversation continuing with its history in hand),
 an explicit list names the runs in hand (so `[]` leaves the whole history
 archived and retrievable by recall only).  This lets a case probe both
-continuation and recall with one format.
+continuation and recall with one format.  An exchange may carry `at`, the
+write time its messages are stored with (`YYYY-MM-DDTHH:MM+HH:MM` or any
+timestamp the store accepts); omitted, each exchange is stamped when it is
+seeded, so a suite built from real conversations keeps their real timeline.
 
 **Success is explicit and deterministic.**  `expect` carries any of `contains`,
 `not_contains` (every / no string is a substring of the final answer) and
@@ -39,7 +42,7 @@ CASES_VERSION = 1
 
 _CASE_KEYS = ("id", "history", "context", "messages", "expect", "relevant", "tags")
 _EXPECT_KEYS = ("contains", "not_contains", "regex", "ignore_case")
-_EXCHANGE_KEYS = ("user", "assistant")
+_EXCHANGE_KEYS = ("user", "assistant", "at")
 
 
 class CaseError(ValueError):
@@ -70,10 +73,11 @@ def _harness_pair(name: str, result: str, call_id: str) -> list[dict[str, Any]]:
 
 @dataclass(frozen=True)
 class Exchange:
-    """One historical user/assistant pair."""
+    """One historical user/assistant pair, with the time it was written (`at`)."""
 
     user: str
     assistant: str
+    at: str = ""
 
     def rows(self, index: int) -> list[dict[str, Any]]:
         """The exchange in the message protocol: an input pair and an answer pair."""
@@ -206,7 +210,10 @@ def _history(raw: Any, where: str) -> tuple[Exchange, ...]:
             raise CaseError(f"{spot}.user: expected a non-empty string")
         if not isinstance(assistant, str):
             raise CaseError(f"{spot}.assistant: expected a string")
-        exchanges.append(Exchange(user=user, assistant=assistant))
+        at = item.get("at", "")
+        if not isinstance(at, str) or (at and not at.strip()):
+            raise CaseError(f"{spot}.at: expected a non-empty timestamp string")
+        exchanges.append(Exchange(user=user, assistant=assistant, at=at))
     return tuple(exchanges)
 
 
