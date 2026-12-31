@@ -983,3 +983,71 @@ cases:
     run_dir = Path(report["provenance"]["recordings"]["message_granularity"]).parent
     assert (run_dir / "tools.db").is_file()
     assert not (home / "agents" / "tools.db").exists()
+
+
+class ToolWatcher(AlwaysAnswer):
+    """An `AlwaysAnswer` that keeps the tool names each request carried."""
+
+    def __init__(self) -> None:
+        super().__init__("yes 1")
+        self.seen: list[list[str]] = []
+
+    def stream(self, messages: list[Any], tools: list[Any]) -> Stream:
+        self.seen.append([str(getattr(tool, "name", "")) for tool in tools])
+        return super().stream(messages, tools)
+
+
+@pytest.mark.asyncio
+async def test_the_eval_lane_offers_only_the_allowed_tools(
+    isolated_runtime: Path, tmp_path: Path
+) -> None:
+    """The agent's tool list is the allowlist, not the home's whole catalogue.
+
+    The lane's hub is the home's real one.  Without the filter the model is
+    sent everything the hub offers (the hub's own `tool_search`, `skill_use`,
+    anything under `mcp:`); `allowed_tools` hands the agent a filtered view so
+    an agent holding a file or web tool cannot answer from the machine instead
+    of from the View.
+    """
+    home = _home(isolated_runtime)
+    cases_path = tmp_path / "cases.yaml"
+    cases_path.write_text(CASES, encoding="utf-8")
+    config = replace(
+        _config_with_window(8000),
+        context_config=load_context_config(home / "context.yaml"),
+    )
+    watcher = ToolWatcher()
+    report = await lab_eval.run(
+        home,
+        cases_path,
+        policies=["message_granularity"],
+        config=config,
+        embedder=EMBEDDER,
+        ask=_decide,
+        screen=Screen(),
+        backend=watcher,
+        hub_transports=plugin_transports(config),
+        allowed_tools=lab_eval.EVAL_TOOLS,
+        out=tmp_path / "matrix.json",
+    )
+    assert report["provenance"]["allowed_tools"] == sorted(lab_eval.EVAL_TOOLS)
+    seen = {name for batch in watcher.seen for name in batch}
+    assert seen, "no request reached the backend"
+    assert seen <= set(lab_eval.EVAL_TOOLS)
+    assert "_context_select" in seen
+
+    full = ToolWatcher()
+    await lab_eval.run(
+        home,
+        cases_path,
+        policies=["message_granularity"],
+        config=config,
+        embedder=EMBEDDER,
+        ask=_decide,
+        screen=Screen(),
+        backend=full,
+        hub_transports=plugin_transports(config),
+        out=tmp_path / "matrix-open.json",
+    )
+    unfiltered = {name for batch in full.seen for name in batch}
+    assert unfiltered - set(lab_eval.EVAL_TOOLS), "the filter removed nothing"
