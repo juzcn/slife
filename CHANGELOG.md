@@ -60,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The agent task's input message is rendered from `agent_task_user.j2` — the
+  task's name and description — instead of the raw description, and is
+  delivered as the task's `_check_new_input` result.
 - The `MessagesSettings` protocol is narrowed to `keyword_weight` (the one
   setting shared code reads); a kind's own settings dataclass carries the rest.
 - Lab and eval lane: per-policy report rows add context precision and hit rate

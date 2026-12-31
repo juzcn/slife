@@ -660,13 +660,14 @@ async def test_a_task_needs_a_description_that_stands_alone(
 async def test_the_task_runs_as_the_agent_on_the_description(
     hub: Client, store: Store, window: Window
 ) -> None:
-    """The agent's prompt with the task part appended, the description as input.
+    """The agent's prompt with the task part appended, the task input as input.
 
     A task is the agent working on one background run: its system prompt is the
     agent's (`system.j2` + the agent part + `AGENTS.md`) with `agent_task.j2`
     appended, its user message is the fixed `user.j2` text every conversation
-    has, and its input — the `_check_new_input` tool result — is the task
-    description itself under the per-run `[RUN-PROMPT:{…}]` lead.
+    has, and its input — the `_check_new_input` tool result — is the rendered
+    `agent_task_user.j2` (the task's name and description) under the per-run
+    `[RUN-PROMPT:{…}]` lead.
     """
     built = build(text_turn("three tries"), hub=hub, context=store, window=window)
     await start(built)
@@ -704,7 +705,7 @@ async def test_the_task_runs_as_the_agent_on_the_description(
     assert isinstance(opening, str)
     assert opening.startswith(RUN_PROMPT_PREFIX)
     opening = strip_marker(opening, RUN_PROMPT_PREFIX)
-    assert opening.strip() == DESCRIPTION
+    assert opening.strip() == f"▸ Agent task: research\n\n{DESCRIPTION}"
 
     # **The hub's own list, by name** — compared against what the hub
     # advertises rather than against two names, because there is no per-caller

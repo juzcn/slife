@@ -47,9 +47,9 @@ five tools that act on a live run are the task's own
 (`LIVE_CONVERSATION_TOOLS`).  `_check_new_input` has nothing to hand over: a task
 has no inbox and no harness cut-in, so it answers "nothing waiting" and never
 touches the maker's queue.  `attach_image` injects into the task's own single
-user message — the rendered description — because that message *is* the run's
-request, and the cabinet key route is asked of the cabinet directly, as the
-agent server asks it.  `_context_trim` and `_context_select` act on the task's
+user message — the rendered task input (`agent_task_user.j2`) — because that
+message *is* the run's request, and the cabinet key route is asked of the
+cabinet directly, as the agent server asks it.  `_context_trim` and `_context_select` act on the task's
 own list and its clone of the history, and `context_usage` reads the task's own
 view and budget.  A by-name call reaches the same five bodies; none is left to
 fall through to the hub.
@@ -122,7 +122,7 @@ from slife.libs.agent.events import (
 )
 from slife.libs.agent.loop import AgentLoop, AutoCall, RunResult
 from slife.libs.agent.messages import Message, ToolCall
-from slife.libs.agent.prompt import opening_messages
+from slife.libs.agent.prompt import opening_messages, render_task_user
 from slife.libs.agent.runtime import (
     ModelRef,
     RunRuntime,
@@ -464,7 +464,8 @@ class TaskRun:
     #: the opening (the prefix is re-rendered with fewer saved messages), so
     #: attachment injection reads `run_opening(run)` rather than this snapshot.
     opening: int = 0
-    #: The rendered description returned by this task's own `_check_new_input`.
+    #: The rendered task input (`agent_task_user.j2`: the name and description)
+    #: returned by this task's own `_check_new_input`.
     description: str = ""
     #: Whether the description has been delivered yet.
     delivered: bool = False
@@ -907,8 +908,9 @@ def build_server(
     async def run_loop(task: AgentTask, observer: RunObserver) -> RunResult:
         """One task's run: the head (the maker's system prompt with
         `agent_task.j2` appended, plus the fixed `user.j2` message), then the
-        task description delivered as the `_check_new_input` tool result, with
-        the maker's own order around them — restore, rebuild, and the loop.
+        task input — its name and description, rendered from `agent_task_user.j2`
+        — delivered as the `_check_new_input` tool result, with the maker's own
+        order around them — restore, rebuild, and the loop.
 
         **The steps are the run runtime's** (`slife.libs.agent.runtime`),
         shared with the agent server: the head is the maker's system prompt
@@ -978,8 +980,9 @@ def build_server(
         # **The maker's own head, built by the one builder.**  `kind="agent_task"`
         # appends `agent_task.j2` to the maker's system prompt (after
         # `subagent.j2` for a subagent's task) and uses the common `user.j2`
-        # message; the task's description is the run's input.  An empty system
-        # prompt produces no message, exactly as for an ordinary conversation.
+        # message; the task's input is `agent_task_user.j2` (its name and
+        # description), which `run.description` carries.  An empty system prompt
+        # produces no message, exactly as for an ordinary conversation.
         head = opening_messages(
             task.agent, task.subagent, current, spec, kind="agent_task"
         )
@@ -1011,7 +1014,7 @@ def build_server(
             state=restored.state,
             context_tokens=restored.context_tokens,
             opening=len(restored.messages),
-            description=task.description,
+            description=render_task_user(task.name, task.description),
         )
         kind = kind_runtime(run.policy)
         # The head and the restored rows are the opening context; the task's own

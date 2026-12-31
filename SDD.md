@@ -536,8 +536,9 @@ reinstall replaces it, with no `AGENTS-default.md` beside it. A home without one
 is refused where the prompt is rendered. The system prompt is stacked from
 shipped templates and is not configurable: `system.j2` + `agent.j2` +
 `AGENTS.md` for an agent, `system.j2` + `AGENTS.md` + `subagent.j2` for a
-subagent, and `agent_task.j2` appended last for a task; with the fixed opening
-user message (`user.j2`) it is the complete loop instructions. The installer
+subagent, and `agent_task.j2` appended last for a task; the task's input is
+`agent_task_user.j2`, and with the fixed opening user message (`user.j2`) it is
+the complete loop instructions. The installer
 takes its requirements from
 the shipped `slife.yaml`, never the live one, which may lag a release until
 the install replaces it; an upgrade must not depend on the home's file.
@@ -863,7 +864,9 @@ is the task result, one run, no `_async` or nested task). `user.j2` is the same
 fixed user message for every mode and states the loop protocol — input via
 `_check_new_input`, the recorded final reply via `_check_new_answer`, the
 `[RUN-PROMPT:{…}]` lead carrying the current time (`now`) and `plan`, and the
-failure notes. Messages are persisted one row per message in
+failure notes. A task run's input is `agent_task_user.j2` — the task's name and
+description — delivered as the task's `_check_new_input` result. Messages are
+persisted one row per message in
 `messages.db`; a run is saved as its rows in one transaction, and an interrupted
 run keeps every message it had already produced.
 The agent server's observer (and an agent task's watcher publisher) coalesces
@@ -2633,8 +2636,9 @@ and publishes nothing, so a task cannot move the conversation's live-context
 state; the state a restart replays is the principal's. Its head is the maker's
 system prompt — `system.j2` + `agent.j2` + `AGENTS.md` for an agent's task, or
 `system.j2` + `AGENTS.md` + `subagent.j2` for a subagent's task — with
-`agent_task.j2` appended last, plus the fixed `user.j2` message; the task
-description arrives as the `_check_new_input` result. Being last,
+`agent_task.j2` appended last, plus the fixed `user.j2` message; the task input
+arrives as the `_check_new_input` result, rendered from `agent_task_user.j2`
+(its name and description). Being last,
 `agent_task.j2` overrides the maker prompt's reply routing: a task's answer is
 its final reply, not a reply-tool call. It does not have the run that started
 it, because `restore` reads the stored live context and a run's messages are

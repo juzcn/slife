@@ -15,6 +15,9 @@ instructions for every run mode**, stacked from parts:
   `_check_new_input`, the recorded final reply via `_check_new_answer`, the
   per-run `[RUN-PROMPT:{…}]` lead (its `now` is the current time) and the
   failure notes.
+* `agent_task_user.j2` — the agent task's input message: the task's name and
+  description, rendered as the one message the task run receives through
+  `_check_new_input`.
 
 So the agent loop's system prompt is `system.j2` + `agent.j2` + `AGENTS.md`,
 the subagent loop's is `system.j2` + `AGENTS.md` + `subagent.j2`, and the agent
@@ -107,6 +110,13 @@ SUBAGENT_PROMPT = "subagent.j2"
 #: `_async` or nested task.  Being last, it overrides the maker prompt's reply
 #: routing.
 AGENT_TASK_PROMPT = "agent_task.j2"
+
+#: The agent task's user message: the task's name and description, rendered as
+#: the one input its run receives through `_check_new_input`.  It is the task's
+#: own user turn — `user.j2` is the fixed opening message every conversation
+#: has, while this is what the task was asked to do; the rules that make the
+#: run a task are the system prompt's `agent_task.j2` section.
+AGENT_TASK_USER_TEMPLATE = "agent_task_user.j2"
 
 
 class _NoGuide:
@@ -424,3 +434,16 @@ def render_user_prompt() -> str:
     each run's lead, which this message explains.
     """
     return render_instruction(USER_TEMPLATE)
+
+
+def render_task_user(name: str, description: str) -> str:
+    """The agent task's one input, rendered from `agent_task_user.j2`.
+
+    A task run's input arrives through `_check_new_input` like any message;
+    what arrives is the task's name and description, rendered here.  The rules
+    that make the run a task are the system prompt's `agent_task.j2` section,
+    not this message.
+    """
+    return render_instruction(
+        AGENT_TASK_USER_TEMPLATE, name=name, description=description
+    )

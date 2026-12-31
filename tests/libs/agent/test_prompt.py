@@ -18,6 +18,7 @@ from slife.libs.agent.prompt import (
     opening_messages,
     render_instruction,
     render_system_prompt,
+    render_task_user,
     render_user_prompt,
 )
 from slife.libs.host.config import (
@@ -318,7 +319,8 @@ def test_a_headless_agents_task_keeps_the_agents_prompt_and_appends_the_task(
 
 
 def test_the_task_part_is_an_identity_section_not_the_task_input() -> None:
-    """`agent_task.j2` is appended to the system prompt; the input is the description."""
+    """`agent_task.j2` is appended to the system prompt; the input is
+    `agent_task_user.j2`."""
     task = render_instruction("agent_task.j2")
 
     assert task.lstrip().startswith("▸ Agent task")
@@ -327,3 +329,14 @@ def test_the_task_part_is_an_identity_section_not_the_task_input() -> None:
     assert "do not use `_async`" in task
     for protocol in ("_check_new_input", "_check_new_answer", "RUN-PROMPT"):
         assert protocol not in task, protocol
+
+
+def test_the_task_user_message_carries_the_name_and_the_description() -> None:
+    """`agent_task_user.j2` is the task's one input: its name and its
+    description; the rules are the system prompt's `agent_task.j2` section."""
+    message = render_task_user("research", "DESC")
+
+    assert message.startswith("▸ Agent task: research")
+    assert "DESC" in message
+    for rule in ("do not use `_async`", "Nobody is waiting", "The task description"):
+        assert rule not in message, rule
