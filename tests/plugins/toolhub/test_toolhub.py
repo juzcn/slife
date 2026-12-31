@@ -3355,7 +3355,9 @@ async def test_a_slow_connect_is_not_cancelled_by_the_waiting(
         # Wait for the declaration rather than for a fixed moment: it arrives
         # from the plugin that holds the entry, and that plugin's own start is
         # what the runner's load can stretch.
-        deadline = time.monotonic() + 10.0  # timeouts: a test's patience
+        # Generous: the first ask builds the catalogue across every source, and
+        # a shared Windows CI runner has been seen to stretch that past 10 s.
+        deadline = time.monotonic() + 60.0  # timeouts: a test's patience
         while True:
             early = await hub.call_tool("servers", {})
             rows = {one["name"]: one for one in early.data["servers"]}

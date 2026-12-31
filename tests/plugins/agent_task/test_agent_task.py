@@ -1747,12 +1747,14 @@ async def test_a_cancelled_runs_finally_leaves_the_replacements_watch_alone(
         window=window,
     )
     await start(built)
-    await asyncio.wait_for(first_entered.wait(), timeout=10)
+    # Generous patience for a loaded CI runner: the waits below only name the
+    # point a gated run has to reach, not a budget the code is expected to hit.
+    await asyncio.wait_for(first_entered.wait(), timeout=30)
 
     async with Client(built.mcp) as client:
         stopped = await ask(client, AGENT_TASK_CANCEL, {"name": "research"})
     assert stopped["status"] == "cancelled"
-    await asyncio.wait_for(first_held.wait(), timeout=10)
+    await asyncio.wait_for(first_held.wait(), timeout=30)
     old_handle = made[0].handle
     assert old_handle is not None
 
@@ -1760,7 +1762,7 @@ async def test_a_cancelled_runs_finally_leaves_the_replacements_watch_alone(
     # performs its run and parks in its hand-over, still `running`.
     await start(built)
     assert made[1].tap is not made[0].tap
-    await asyncio.wait_for(second_entered.wait(), timeout=10)
+    await asyncio.wait_for(second_entered.wait(), timeout=30)
 
     async with watching(built) as (frames1, call1):
         await wait_for_frame(frames1, TaskBrief)
@@ -1777,7 +1779,7 @@ async def test_a_cancelled_runs_finally_leaves_the_replacements_watch_alone(
             closed2 = await wait_for_frame(frames2, Closed)
             assert "finished" in closed2.reason
             assert "cancelled" not in closed2.reason
-            result2 = await asyncio.wait_for(call2, timeout=10)
+            result2 = await asyncio.wait_for(call2, timeout=30)
         assert result2.data == {"closed": True}
 
         # The watcher that was there when the old finally ran was not closed
@@ -1787,7 +1789,7 @@ async def test_a_cancelled_runs_finally_leaves_the_replacements_watch_alone(
             "the cancelled task's finally closed the replacement's watcher"
         )
         assert "finished" in closed1.reason
-        result1 = await asyncio.wait_for(call1, timeout=10)
+        result1 = await asyncio.wait_for(call1, timeout=30)
 
     assert result1.data == {"closed": True}
     await wait_for_handover(window)
