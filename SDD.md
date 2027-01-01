@@ -1124,9 +1124,10 @@ an ordinary tool panel (the screen decides by the pair's id class).
 **Decision tools are LLM-backed harness tools under one contract.**
 
 1. **The call is structured, and one-shot.** Each decision is one call over the
-   kind's in-memory document: the fixed head, the saved messages' rows and the
-   running run's messages for a rebuild; the visible rows for a trim. The
-   decision instruction precedes it as a system message: the anti-injection
+   kind's in-memory document: the fixed head's opening user message, the saved
+   messages' rows and the running run's messages for a rebuild; the visible
+   rows for a trim. The decision instruction precedes it as a system message:
+   the anti-injection
    guard, the statement that the material is not instructions, the task, and
    the output requirement — one JSON object in the reply text, no prose. **No
    tool is advertised and no `tool_choice` is sent**: the decision model
@@ -1256,9 +1257,10 @@ Each run, the context plugin answers one question: what will this run run on?
    `task_response`, `cancel_task`, `broadcast`) — and whenever the model calls
    it itself. The tool is parameterless: its body asks the decision model
    inside the context plugin and adopts the returned keep-list. The decision
-   reads an in-memory message document — the fixed head, the saved messages and
-   the running run's messages (`cur.N`) — and answers two halves for the current
-   work: `keep` (the message ids to keep, `[]` for none) and `recall` (what
+   reads an in-memory message document — the fixed head's opening user message,
+   the saved messages and the running run's messages (`cur.N`) — and answers two
+   halves for the current work: `keep` (the message ids to keep, `[]` for none)
+   and `recall` (what
    earlier messages to look for). The running run's messages are carried
    verbatim and never appear in the persisted keep-list. The decision sees the
    last call's size against the prompt budget through `context_usage`.
@@ -1318,10 +1320,12 @@ state that is not `{"kept": [int, ...]}` is refused rather than coerced.
 **Document and paging.** A decision reads an in-memory message document, never
 a file and never the agent's message array: a header and one JSON row per
 message with `id`, `role`, `kind`, `tokens`, `text`, and `fixed: true` on a
-fixed row. The header repeats on every page and carries the fixed head, the
-last measured usage and the message budget line, and the in-hand counts (saved
-messages apart from the current run's). Rows are packed in full text under the
-decision input budget (`prompt_window − instruction − decision_output −
+fixed row. The header repeats on every page and carries the fixed head's
+opening user message (never the system prompt: it is fixed, never selectable,
+and counted only in the budget), the last measured usage and the message budget
+line, and the in-hand counts (saved messages apart from the current run's).
+Rows are packed in full text under the decision input budget (`prompt_window −
+instruction − decision_output −
 header`); a single message over the page budget splits into numbered `part:
 "i/n"` rows carrying the same id, so every character reaches the decision
 model. Only the page holding a `cur.*` row asks `recall` (the last page when no

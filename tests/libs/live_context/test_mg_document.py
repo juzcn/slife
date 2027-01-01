@@ -148,11 +148,10 @@ def test_the_header_names_the_fixed_head_and_the_in_hand_counts() -> None:
         budget_line="budget line",
         usage="12,345 (1.2%)",
     )
-    assert (
-        "FIXED HEAD (the conversation's system prompt and opening user message):"
-        in header
+    assert "FIXED HEAD (the conversation's opening user message):" in header
+    assert json.dumps({"role": "system", "content": "You are jack."}) not in header, (
+        "the system prompt is never rendered into the decision document"
     )
-    assert json.dumps({"role": "system", "content": "You are jack."}) in header
     assert json.dumps({"role": "user", "content": "protocol"}) in header
     assert "CONTEXT: last measured call 12,345 (1.2%). budget line" in header
     assert "IN-HAND MESSAGES: 4 saved message(s)" in header

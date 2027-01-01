@@ -6,9 +6,11 @@ One row per message carries its address (the saved row id as a string, or
 token count, the `channel` a message folded in as input came from, and **the
 LLM message itself** (`message`: the stored body verbatim — `role`, `content`,
 `tool_calls`, `tool_call_id`, `thinking` — the shape every model already
-reads).  The header repeats the fixed head (the system prompt and the opening
-user message as the same message objects), the budget/usage figure and an
-in-hand size line.
+reads).  The header repeats the fixed head's opening user message, the
+budget/usage figure and an in-hand size line.  **The system prompt is never in
+the document**: it is fixed and never selectable, the decision model has no
+use for its instructions, and its size is the budget's concern — the caller
+still counts it in `head_tokens`.
 
 **Paging packs messages under the decision input budget**: the prompt window
 minus the instruction, the reserved output and the header.  Paging is by the
@@ -311,7 +313,13 @@ def header_text(
     running_fixed: bool = True,
     now: str = "",
 ) -> str:
-    """The per-page header: the fixed head, budget/usage, and in-hand counts.
+    """The per-page header: the opening user message, budget/usage, and in-hand counts.
+
+    **The fixed head is shown as its opening user message only.**  The system
+    prompt is not rendered into the document: it is fixed and never selectable,
+    it is the agent's instruction rather than the decision's material, and a
+    real one (the guide alone is ~1.8k tokens) would crowd the page budget and
+    split the running rows.  Callers still count it in the budget.
 
     *running_fixed* is whether every current-run row stays (a rebuild carries the
     running tail verbatim); a trim keeps only the running opening and the last
@@ -320,12 +328,11 @@ def header_text(
     rows' `at` times against.
     """
     lines: list[str] = []
-    lines.append(
-        "FIXED HEAD (the conversation's system prompt and opening user message):"
-    )
-    for entry in head:
+    lines.append("FIXED HEAD (the conversation's opening user message):")
+    entries = [entry for entry in head if str(entry.get("role") or "") != "system"]
+    for entry in entries:
         lines.append(json.dumps(native_message(entry), ensure_ascii=False))
-    if not head:
+    if not entries:
         lines.append("(none)")
     lines.append("")
     if now:

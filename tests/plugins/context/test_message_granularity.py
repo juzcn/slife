@@ -1085,9 +1085,11 @@ async def test_the_dead_end_regression_a_run_larger_than_the_window_is_reduced(
     the run ever had.
     """
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
-    window = 800
+    # The window has to fit the fixed head (system prompt + opening user
+    # message) itself; the huge result is what must be far past it.
+    window = 4000
     cfg = _agent_config(window=window)
-    huge = "word " * 1200  # far past the window in tokens
+    huge = "word " * 4000  # far past the window in tokens
 
     async def select_decides(
         agent: str, subagent: str, model: str, messages: list[Any], *, usage: str = ""
