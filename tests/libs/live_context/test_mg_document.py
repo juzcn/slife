@@ -848,6 +848,118 @@ def test_the_state_is_the_kept_message_ids_and_the_transient_fields() -> None:
             runtime.decode_state(damaged)
 
 
+def test_the_excluded_deliveries_are_a_policy_setting() -> None:
+    """**The deliveries that are results rather than input are the policy's.**
+
+    The shipped definition exempts the result channels (`async-tool`,
+    `agent-task`) and the marker types of a task's result, withdrawal or
+    broadcast; a definition that sets `exclude_channels` / `exclude_types`
+    decides for itself, and a channel or type it leaves out still re-decides
+    the boundary.
+    """
+    default = MessageGranularitySettings()
+    assert default.exclude_channels == ("async-tool", "agent-task")
+    assert default.exclude_types == ("task_response", "cancel_task", "broadcast")
+    policy = MessageGranularityPolicy(
+        name="custom_results",
+        settings=MessageGranularitySettings(
+            exclude_channels=("custom-result",),
+            exclude_types=("custom_type",),
+        ),
+    )
+    runtime = kind_runtime(policy)
+    state = runtime.fresh_state()
+    for channel, text in (
+        ("custom-result", ""),
+        ("custom-result:job", ""),
+        (
+            "peer_agent:jill",
+            '[PeerAgent:{"from": "jill", "type": "custom_type"}] done',
+        ),
+    ):
+        state.rebuilt = True
+        runtime.input_delivered(state, channel=channel, text=text)
+        assert state.rebuilt is True, channel
+    for channel, text in (
+        ("async-tool:desktop-commander__start_process", ""),
+        ("agent-task:research", ""),
+        (
+            "peer_agent:jill",
+            '[PeerAgent:{"from": "jill", "type": "task_response"}] done',
+        ),
+        ("tui", ""),
+    ):
+        state.rebuilt = True
+        runtime.input_delivered(state, channel=channel, text=text)
+        assert state.rebuilt is False, channel
+
+
+def test_a2a_task_results_and_notices_do_not_redecide_the_boundary() -> None:
+    """**A2A messages that are results or notices are not new input.**
+
+    Ordinary messages (`message`, `group_message`) and task messages
+    (`task_request`, `task_input`, `approval`) re-decide the boundary; a task's
+    result (`task_response`, under every sender vocabulary), a withdrawal
+    (`cancel_task`) and a fire-and-forget event (`broadcast`) do not.
+    """
+    runtime = kind_runtime(MESSAGE_GRANULARITY)
+    state = runtime.fresh_state()
+    for marker, channel in (
+        (
+            '[PeerAgent:{"from": "jill", "type": "task_response", "task_id": "t"}] done',
+            "peer_agent:jill",
+        ),
+        (
+            '[Subagent:{"from": "jill", "type": "task_response", "task_id": "t"}] done',
+            "subagent:jill",
+        ),
+        (
+            '[Agent:{"from": "jack", "type": "task_response", "task_id": "t"}] done',
+            "agent:jack",
+        ),
+        (
+            '[PeerAgent:{"from": "jill", "type": "cancel_task", "task_id": "t"}] withdrawn',
+            "peer_agent:jill",
+        ),
+        (
+            '[PeerAgent:{"from": "jill", "type": "broadcast"}] news',
+            "peer_agent:jill",
+        ),
+    ):
+        state.rebuilt = True
+        runtime.input_delivered(state, channel=channel, text=marker)
+        assert state.rebuilt is True, marker
+
+    for marker, channel in (
+        (
+            '[PeerAgent:{"from": "jill", "type": "task_request", "task_id": "t"}] do it',
+            "peer_agent:jill",
+        ),
+        (
+            '[PeerAgent:{"from": "jill", "type": "task_input", "task_id": "t"}] more',
+            "peer_agent:jill",
+        ),
+        (
+            '[PeerAgent:{"from": "jill", "type": "message"}] hello',
+            "peer_agent:jill",
+        ),
+        (
+            '[PeerAgent:{"from": "jill", "type": "approval", "task_id": "t"}] ok?',
+            "peer_agent:jill",
+        ),
+        (
+            '[PeerAgentGroup:{"from": "jill", "group": "g", "owner": "jill", '
+            '"type": "group_message"}] hi',
+            "peer_agent_group:g:jill",
+        ),
+        ("plain words with no marker", "peer_agent:jill"),
+        ('[RUN-PROMPT:{"now": "x"}] one', "tui"),
+    ):
+        state.rebuilt = True
+        runtime.input_delivered(state, channel=channel, text=marker)
+        assert state.rebuilt is False, marker
+
+
 def test_the_initial_state_keeps_every_named_message() -> None:
     runtime = kind_runtime(MESSAGE_GRANULARITY)
     state = runtime.initial_state([2, 5, 2])

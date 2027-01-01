@@ -327,7 +327,7 @@ subagent 网络通过自己的入口模块 `python -m slife.plugins.a2a.local_se
 
 关闭再打开窗口、重启 server，或经过空闲清理，都不会开始新对话。对话记录会按原始时间戳、工具调用和结果恢复；推理折叠在它实时运行时折叠的位置。**`Ctrl+N`** 才会开始一个真正的新对话。
 
-状态栏开头是本次运行的名字：`jack`，担任 profile `dev` 的 `coder` 岗位时则是 `jack.coder.dev`。它还报告上一次模型调用留下的上下文大小，以及它占 **prompt 预算**（模型窗口减去 `max_tokens`，provider 把两者算在同一个窗口里）的比例。每条输入送达后（包括本次运行的第一个输入），`_context_select` 的回答会点名上下文决策保留了什么、召回了什么。它还报告 `tools 26/358`：先是 hub 已加载的集合，然后是目录的大小。skill、job 和 CLI 条目都计入总数，已下线 server 的工具也计入；前半部分是下一次请求实际携带的内容。两个数字来自同一次询问。
+状态栏开头是本次运行的名字：`jack`，担任 profile `dev` 的 `coder` 岗位时则是 `jack.coder.dev`。它还报告上一次模型调用留下的上下文大小，以及它占 **prompt 预算**（模型窗口减去 `max_tokens`，provider 把两者算在同一个窗口里）的比例。每条输入送达后（包括本次运行的第一个输入；后台结果 `async-tool:<tool>`、`agent-task:<name>` 折入运行中的一次运行时不重新触发），`_context_select` 的回答会点名上下文决策保留了什么、召回了什么。它还报告 `tools 26/358`：先是 hub 已加载的集合，然后是目录的大小。skill、job 和 CLI 条目都计入总数，已下线 server 的工具也计入；前半部分是下一次请求实际携带的内容。两个数字来自同一次询问。
 
 旁边的 `服务器 18/19` 是你配置的 MCP/REST server：已应答（`ready`）的数量，分母是已开启的条目数。slife 自己的插件和 jobs 目录不计入——插件坏了是一次运行失败，不是缺 server。只有一个失败时直接点名（`✗desk`），多个时给计数；`enabled: false` 的条目不计入分母。窗口在启动时和每次运行结束后读取 hub 自己的 `servers` 答案；如果还有 server 在连接中，会重复读取，所以冷启动的 `2/19` 会自己收敛到 `19/19`，不用等下一次运行。
 
@@ -474,6 +474,8 @@ messages:
         keyword_weight: 1.0
         rerank_min_score: 0.3
         decision_output: 1024
+        exclude_channels: [async-tool, agent-task]  # 一次性结果：折入时不重新触发选择
+        exclude_types: [task_response, cancel_task, broadcast]  # A2A marker type：结果/通知而非输入
       model_managed:
         kind: model_managed
         fit_at: 0.9            # prompt 窗口的硬上限比例
@@ -539,7 +541,7 @@ cases:
 
 ### 对话与记忆
 
-对话是一条连续的消息流，没有 session，也没有 turn 边界，也不会无界地累积上下文。**`input` surface 决定输入与回答如何进入这条流**（`context.yaml`）：默认的 `as_tool_pairs` 策略下，用户输入以 harness 工具 `_check_new_input` 的结果进入流中，模型一次运行的最后一条 assistant 消息以 `_check_new_answer` 的结果进入（这两组 pair 由 harness 自己写入），`user.j2` 是唯一的 user 消息；`basic` 策略完全不折叠：每个 channel 输入都是 `user` 消息，运行的回答是普通的 assistant 消息，并且不提供这两个工具。对话的 `messages.db` 与策略无关：切换 `input.policy` 并重启后历史保留，已保存的行在投影给模型时按所选策略的形状渲染。每有一条输入送达（包括本次运行的第一个输入），harness 都会询问决策模型：保留哪些已保存的消息、从日志召回哪些更早的消息（`keep`/`recall`），有召回时再对召回的消息做一次筛选，然后以这些选择加上本次运行自己的消息运行。模型也可以自己调用 `_context_select`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；选中 `messages.live_context` policy 的 `ceiling`（在 `context.yaml` 中）把重建后的保留消息上限设为「ceiling × prompt 预算 − 固定头部与当前运行尾部」，超过预算时按时间从最早的整个工具交换开始裁剪，报告会注明 `budget trimmed N message(s)`。
+对话是一条连续的消息流，没有 session，也没有 turn 边界，也不会无界地累积上下文。**`input` surface 决定输入与回答如何进入这条流**（`context.yaml`）：默认的 `as_tool_pairs` 策略下，用户输入以 harness 工具 `_check_new_input` 的结果进入流中，模型一次运行的最后一条 assistant 消息以 `_check_new_answer` 的结果进入（这两组 pair 由 harness 自己写入），`user.j2` 是唯一的 user 消息；`basic` 策略完全不折叠：每个 channel 输入都是 `user` 消息，运行的回答是普通的 assistant 消息，并且不提供这两个工具。对话的 `messages.db` 与策略无关：切换 `input.policy` 并重启后历史保留，已保存的行在投影给模型时按所选策略的形状渲染。每有一条输入送达（包括本次运行的第一个输入；折入运行中的一次运行时的结果或通知不重新触发——策略的 `exclude_channels`（随附 `async-tool:<tool>`、`agent-task:<name>`）或消息开头 marker 的 `type` 属于 `exclude_types`（随附 A2A 任务结果 `task_response`、撤回 `cancel_task` 与 fire-and-forget 事件 `broadcast`；普通消息与 task 请求仍会重新触发）），harness 都会询问决策模型：保留哪些已保存的消息、从日志召回哪些更早的消息（`keep`/`recall`），有召回时再对召回的消息做一次筛选，然后以这些选择加上本次运行自己的消息运行。模型也可以自己调用 `_context_select`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；选中 `messages.live_context` policy 的 `ceiling`（在 `context.yaml` 中）把重建后的保留消息上限设为「ceiling × prompt 预算 − 固定头部与当前运行尾部」，超过预算时按时间从最早的整个工具交换开始裁剪，报告会注明 `budget trimmed N message(s)`。
 
 一次运行超过该预算的 `messages.live_context` surface 共享 `compact_at`（默认 0.9）时，会用 `_context_trim` 把自己不再需要的内容从视图中隐藏；回答会报告隐藏后视图的 `estimated message tokens ~N (P%)`，日志保留一切，下一次运行从完整对话开始。模型可以随时用 `context_usage` 查询上一次模型调用的实测 token 用量和自动压缩阈值，而不必让每次请求都携带一个数字。
 

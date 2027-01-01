@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from slife.libs.host.section import Field, bound, read_int, read_number
+from slife.libs.harness.async_tasks import CHANNEL as ASYNC_TOOL_CHANNEL
+from slife.libs.host.section import Field, bound, read_int, read_list, read_number
+from slife.libs.plugin.vocabulary import AGENT_TASK_CHANNEL
 
 
 @dataclass(frozen=True)
@@ -22,6 +24,16 @@ class MessageGranularitySettings:
     * `rerank_min_score` — the cross-encoder floor.
     * `decision_output` — tokens reserved for the decision model's answer (the
       keep-list) out of the page budget.
+    * `exclude_channels` — the channels whose delivery is a background result
+      (a one-shot result), not new input: a folded delivery on one of them
+      leaves the boundary's selection standing.  Each entry matches the channel
+      exactly or as its `name:` prefix (`async-tool:<tool>` for `async-tool`).
+    * `exclude_types` — the `type` values of a leading `[Name:{…}]` marker whose
+      message is a result or a notice rather than new input: a folded delivery
+      carrying one leaves the boundary's selection standing.  Shipped:
+      `task_response` (a task's result), `cancel_task` (a task withdrawn) and
+      `broadcast` (a fire-and-forget event); a task request, task input,
+      approval or ordinary message still re-decides.
 
     Document rows always carry the full message; paging is by the message — a
     message is never split, an over-budget one gets its own page.
@@ -33,6 +45,8 @@ class MessageGranularitySettings:
     keyword_weight: float = 1.0
     rerank_min_score: float = 0.3
     decision_output: int = 1024
+    exclude_channels: tuple[str, ...] = (ASYNC_TOOL_CHANNEL, AGENT_TASK_CHANNEL)
+    exclude_types: tuple[str, ...] = ("task_response", "cancel_task", "broadcast")
 
 
 #: The fields a `message_granularity` definition may write.
@@ -75,5 +89,21 @@ FIELDS: tuple[Field, ...] = (
         "decision_output",
         read_int,
         check=bound(lambda tokens: tokens >= 0, "{value} is negative"),
+    ),
+    Field(
+        "exclude_channels",
+        read_list,
+        check=bound(
+            lambda names: all(name.strip() == name and name for name in names),
+            "{value!r} is not a list of channel names",
+        ),
+    ),
+    Field(
+        "exclude_types",
+        read_list,
+        check=bound(
+            lambda types: all(kind.strip() == kind and kind for kind in types),
+            "{value!r} is not a list of marker types",
+        ),
     ),
 )

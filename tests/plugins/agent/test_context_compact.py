@@ -35,6 +35,8 @@ from slife.libs.host.config import (
     default_config,
 )
 from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
+from slife.libs.input.kinds.as_tool_pairs import AS_TOOL_PAIRS
+from slife.libs.input.kinds.basic import BASIC
 from slife.libs.live_context.kinds.message_granularity.tools import (
     CONTEXT_TRIM,
 )
@@ -51,6 +53,7 @@ from tests.fakes import (
     upstream_server,
     wait_until_settled,
     with_compact_at,
+    with_input,
     with_tool_load,
 )
 
@@ -148,6 +151,15 @@ def config_over(*, compact_at: float = 0.9):
         mcp={"fake": ToolServerSettings(name="fake", command="in-memory")},
     )
     return with_tool_load(config, "fake__echo")
+
+
+#: The two input policies every selection test runs under.
+INPUT_POLICIES = (AS_TOOL_PAIRS, BASIC)
+
+
+def input_config(policy: Any):
+    """`config_over()` selecting one `input` policy."""
+    return with_input(config_over(), policy)
 
 
 def cabinet_stub() -> FastMCP:
@@ -544,15 +556,20 @@ async def test_a_failed_selector_keeps_the_view_and_holds_the_pass(
 
 
 @pytest.mark.asyncio
-async def test_every_input_delivery_asks_the_policy(tmp_path, monkeypatch) -> None:
-    """**Every message that enters through `_check_new_input` calls the policy.**
+@pytest.mark.parametrize("policy", INPUT_POLICIES, ids=lambda p: p.name)
+async def test_every_input_delivery_asks_the_policy(
+    tmp_path, monkeypatch, policy: Any
+) -> None:
+    """**Every delivered input calls the policy, under either input strategy.**
 
-    A second submission arriving while the first run is streaming is folded in
-    at the next boundary; the durable selection runs again after it, with the
+    Under `as_tool_pairs` the message enters through `_check_new_input`, under
+    `basic` it is written as a `user` message — the same boundary either way.  A
+    second submission arriving while the first run is streaming is folded in at
+    the next boundary; the durable selection runs again after it, with the
     folded message in its document.
     """
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
-    cfg = config_over()
+    cfg = input_config(policy)
     documents: list[list[dict[str, Any]]] = []
 
     async def counting(
@@ -607,6 +624,7 @@ async def test_every_input_delivery_asks_the_policy(tmp_path, monkeypatch) -> No
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("policy", INPUT_POLICIES, ids=lambda p: p.name)
 @pytest.mark.parametrize(
     "channel",
     [
@@ -617,18 +635,19 @@ async def test_every_input_delivery_asks_the_policy(tmp_path, monkeypatch) -> No
     ids=["async-tool", "agent-task", "scheduled-agent-task"],
 )
 async def test_a_background_result_does_not_trigger_context_select(
-    tmp_path, monkeypatch, channel: str
+    tmp_path, monkeypatch, channel: str, policy: Any
 ) -> None:
-    """**A background result is not new input.**
+    """**A background result is not new input, under either input strategy.**
 
     An async tool's result and an agent task's answer are folded into the
-    running run through `_check_new_input` like a person's message, but the
-    boundary's selection already saw the saved rows and the running messages
-    stay fixed — so neither re-runs `_context_select`.  A person's message
-    still does (`test_every_input_delivery_asks_the_policy`).
+    running run like a person's message (through `_check_new_input` under
+    `as_tool_pairs`, as a `user` message under `basic`), but the boundary's
+    selection already saw the saved rows and the running messages stay fixed —
+    so neither re-runs `_context_select`.  A person's message still does
+    (`test_every_input_delivery_asks_the_policy`).
     """
     monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
-    cfg = config_over()
+    cfg = input_config(policy)
     documents: list[list[dict[str, Any]]] = []
 
     async def counting(
@@ -679,3 +698,80 @@ async def test_a_background_result_does_not_trigger_context_select(
         if call["function"]["name"] == "_context_select"
     ]
     assert len(selects) == 1, "no selection pair for a background result"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("policy", INPUT_POLICIES, ids=lambda p: p.name)
+@pytest.mark.parametrize(
+    ("channel", "kind", "exempt"),
+    [
+        ("peer_agent:jill", "task_response", True),
+        ("subagent:jill", "task_response", True),
+        ("peer_agent:jill", "task_request", False),
+    ],
+    ids=["peer-task-response", "subagent-task-response", "peer-task-request"],
+)
+async def test_an_a2a_result_does_not_trigger_context_select(
+    tmp_path, monkeypatch, channel: str, kind: str, exempt: bool, policy: Any
+) -> None:
+    """**An A2A task result is a one-shot result, not new input.**
+
+    On the `peer_agent:<peer>` / `subagent:<name>` channels the message's
+    leading marker `type` decides: a `task_response` folded into the running
+    run leaves the boundary's selection standing, while a `task_request` on
+    the same channel re-runs it.  Under both input strategies.
+    """
+    monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
+    cfg = input_config(policy)
+    documents: list[list[dict[str, Any]]] = []
+
+    async def counting(
+        agent: str,
+        subagent: str,
+        model: str,
+        messages: list[dict[str, Any]],
+        *,
+        usage: str = "",
+    ) -> str:
+        documents.append(document_rows(messages))
+        return await keep_the_context(agent, subagent, model, messages, usage=usage)
+
+    marker = "Subagent" if channel.startswith("subagent:") else "PeerAgent"
+    prompt = (
+        f'[{marker}:{{"from": "jill", "type": "{kind}", "task_id": "t1"}}] '
+        "a background result"
+    )
+    backend = FakeBackend(
+        calling("skill_list", {}, "c1", delay=0.15),
+        answered("both answered"),
+    )
+    async with wired(cfg, backend, keep_everything, ask=counting) as server:
+        async with Client(server) as client:
+            first = asyncio.create_task(
+                client.call_tool(
+                    "send_message",
+                    {"agent": DEFAULT_AGENT, "prompt": "one", "channel": "tui"},
+                )
+            )
+            await asyncio.sleep(0.05)
+            second = asyncio.create_task(
+                client.call_tool(
+                    "send_message",
+                    {"agent": DEFAULT_AGENT, "prompt": prompt, "channel": channel},
+                )
+            )
+            one, two = await asyncio.wait_for(asyncio.gather(first, second), 20)
+
+    assert one.data["text"] == "both answered"
+    assert two.data["injected"] is True
+    expected = 1 if exempt else 2
+    assert len(documents) == expected
+    saved = stored_messages()
+    selects = [
+        call
+        for message in saved
+        if message.get("role") == "assistant"
+        for call in (message.get("tool_calls") or [])
+        if call["function"]["name"] == "_context_select"
+    ]
+    assert len(selects) == expected

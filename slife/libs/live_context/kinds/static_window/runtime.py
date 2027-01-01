@@ -50,7 +50,9 @@ class StaticWindowRuntime(KeptRuntime):
 
     # ── agent side ──────────────────────────────────────────────────────
 
-    def input_delivered(self, state: SWState, channel: str = "") -> None:
+    def input_delivered(
+        self, state: SWState, channel: str = "", text: str = ""
+    ) -> None:
         return None
 
     async def boundary_call(self, ctx: AgentContext) -> None:

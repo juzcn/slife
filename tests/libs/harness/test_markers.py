@@ -51,6 +51,23 @@ def test_wrap_takes_a_payload_already_serialised() -> None:
     assert markers.wrap("[RUN-PROMPT:", payload) == f"[RUN-PROMPT:{payload}]"
 
 
+def test_payload_reads_the_object_a_leading_marker_carries() -> None:
+    """The shape's third reading: the JSON object a leading marker carries."""
+    text = '[PeerAgent:{"from": "jill", "type": "task_response", "task_id": "t"}] done'
+    assert markers.payload(text) == {
+        "from": "jill",
+        "type": "task_response",
+        "task_id": "t",
+    }
+    assert markers.payload('[Name:{"a": "]x"}] rest') == {"a": "]x"}
+    assert markers.payload('[Name:{"name": "你好"}]') == {"name": "你好"}
+    assert markers.payload('[Name:{"a": 1}] tail') == {"a": 1}
+    assert markers.payload("no marker here") is None
+    assert markers.payload('[Torn:{"a": 1') is None
+    assert markers.payload("[Name:[1, 2]] x") is None
+    assert markers.payload('["not a name"] x') is None
+
+
 def test_both_markers_come_off_and_nothing_else_does() -> None:
     """One call, every prefix — which is what the window does, and what makes
     adding a channel a line in a list rather than a branch in a function."""

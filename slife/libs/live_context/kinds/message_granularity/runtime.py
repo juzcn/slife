@@ -46,7 +46,7 @@ from slife.libs.agent.tokens import (
     estimate_messages_tokens,
     estimate_text_tokens,
 )
-from slife.libs.harness.async_tasks import CHANNEL as ASYNC_TOOL_CHANNEL
+from slife.libs.harness.markers import payload as marker_payload
 from slife.libs.live_context.contract import (
     INHERITED_SETTINGS,
     AgentContext,
@@ -79,7 +79,6 @@ from slife.libs.live_context.kinds.message_granularity.document import (
     visible_rows,
 )
 from slife.libs.plugin.protocol import UnreadableAnswer, describe, unreadable
-from slife.libs.plugin.vocabulary import AGENT_TASK_CHANNEL
 from slife.libs.store.textindex import EmptyQuery
 
 logger = logging.getLogger(__name__)
@@ -90,19 +89,29 @@ TEMPLATES = Path(__file__).parent / "templates"
 #: How much of a candidate a cross-encoder reads, bounded.
 RERANK_DOC_CHARS = 2000
 
-#: The channels whose delivery is a background result, not new input: a
-#: background tool call's hand-back (`async-tool:<tool>`) and an agent task's
-#: answer (`agent-task:<name>`).  A scheduled run's answer arrives on the
-#: agent-task channel too — `slife.plugins.schedule.server` starts every run as
-#: an agent task (`<task>@<due>`) and never hands anything back itself.
-RESULT_CHANNELS = (ASYNC_TOOL_CHANNEL, AGENT_TASK_CHANNEL)
 
+def _excluded_delivery(
+    channel: str,
+    text: str,
+    exclude_channels: Sequence[str],
+    exclude_types: Sequence[str],
+) -> bool:
+    """Whether a delivery is a one-shot result or notice rather than new input.
 
-def _background_result(channel: str) -> bool:
-    """Whether *channel* names a background result's hand-back."""
-    return any(
-        channel == name or channel.startswith(f"{name}:") for name in RESULT_CHANNELS
-    )
+    A channel entry matches the channel exactly or as its `name:` prefix
+    (`async-tool` covers `async-tool:<tool>`, `agent-task` covers
+    `agent-task:<name>`).  A type entry matches the `type` field of the
+    message's leading `[Name:{…}]` marker (an A2A task reply or notice wears
+    one: `[PeerAgent:{"from": …, "type": "task_response"}]`).
+    """
+    if any(
+        channel == name or channel.startswith(f"{name}:") for name in exclude_channels
+    ):
+        return True
+    if not exclude_types:
+        return False
+    marker = marker_payload(text)
+    return marker is not None and marker.get("type") in exclude_types
 
 
 #: The one task paragraph each decision carries (the field rules are the schema's).
@@ -219,18 +228,27 @@ class MessageGranularityRuntime(KeptRuntime):
 
     # ── agent side: the run boundary ────────────────────────────────────
 
-    def input_delivered(self, state: MGState, channel: str = "") -> None:
-        """A `_check_new_input` message landed: the next boundary re-decides.
+    def input_delivered(
+        self, state: MGState, channel: str = "", text: str = ""
+    ) -> None:
+        """A delivered input landed: the next boundary re-decides.
 
         **A background result is not new input.**  A background tool call's
         result and an agent task's answer — a scheduled run's answer arrives
-        as one — enter through `_check_new_input` on their result channels
-        (`RESULT_CHANNELS`) and leave `rebuilt` set: the running run's messages
-        already stay fixed and the saved rows are the same the last selection
-        saw.  Every other delivery clears `rebuilt`, so a person's message, a
-        subagent's, a peer's or a group's still re-decides.
+        as one — enter on their result channels (the policy's `exclude_channels`
+        setting; shipped: `async-tool`, `agent-task`), and an A2A task result or
+        notice enters with a result marker `type` (the policy's `exclude_types`
+        setting; shipped: `task_response`, `cancel_task`, `broadcast`).  Both
+        leave `rebuilt` set: the running run's messages already stay fixed and
+        the saved rows are the same the last selection saw.  Every other
+        delivery clears `rebuilt`, so a person's message, a peer's task request,
+        task input or message, a group message and an approval request still
+        re-decide.
         """
-        if _background_result(channel):
+        settings = self.policy.settings
+        if _excluded_delivery(
+            channel, text, settings.exclude_channels, settings.exclude_types
+        ):
             return
         state.rebuilt = False
 

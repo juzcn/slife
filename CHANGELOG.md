@@ -106,13 +106,23 @@ and this project versions releases by date (`YYYY.M.D`; earlier entries used
 - Fixed: `analysis.paired_binary` counted every pair as true for `b_rate`, so
   binary comparisons (success, context hit) reported the wrong `b_rate`.
 - Fixed: `message_granularity`'s boundary re-ran `_context_select` for every
-  `_check_new_input` delivery, including background results handed back to
-  the running run — an async tool call's result (`async-tool:<tool>`), an
-  agent task's answer (`agent-task:<name>`) and a scheduled run's answer
-  (which arrives as an agent task).  A delivery on either result channel no
-  longer clears the boundary's `rebuilt` flag (the running messages are fixed
-  and the saved rows are unchanged), so a long run is not re-selected for
-  every background result it receives; every other channel still re-decides.
+  delivered input, including background results handed back to the running
+  run — an async tool call's result (`async-tool:<tool>`), an agent task's
+  answer (`agent-task:<name>`) and a scheduled run's answer (which arrives as
+  an agent task).  Under both input strategies (`as_tool_pairs` and `basic`)
+  a delivery on either result channel no longer clears the boundary's
+  `rebuilt` flag (the running messages are fixed and the saved rows are
+  unchanged), so a long run is not re-selected for every one-shot background
+  result it receives; every other channel still re-decides.
+- The result-delivery exclusion is `message_granularity`'s policy settings,
+  `exclude_channels` and `exclude_types`, not a fixed list.  `exclude_channels`
+  (shipped `[async-tool, agent-task]`) exempts whole result channels;
+  `exclude_types` (shipped `[task_response, cancel_task, broadcast]`) exempts
+  A2A messages on the shared `peer_agent:<peer>` / `agent:<name>` /
+  `subagent:<name>` channels by their leading marker's `type` — a task's
+  result, a task withdrawn and a fire-and-forget event are results or notices,
+  while ordinary messages (`message`, `group_message`) and task messages
+  (`task_request`, `task_input`, `approval`) still re-decide the boundary.
 - `send_message` requires a non-empty `channel` naming where the message came
   from — a blank channel is refused so every input row and boundary decision
   knows its source.  The eval lane sends its prompts on `tui`.

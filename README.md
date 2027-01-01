@@ -473,10 +473,12 @@ The status bar opens with the run's name: `jack`, or `jack.coder.dev` while the
 run holds post `coder` in profile `dev`. It reports the context size left by
 the last model call and its fraction of the **prompt budget** (the model's
 window minus its `max_tokens`, which the provider counts against the same
-window). After each delivered input (including the run's first),
-`_context_select`'s answer names what the context decision kept and what it
-recalled. It also reports `tools 26/358`: the hub's loaded set, then the
-catalogue's size. Skills, jobs, and CLI entries count in the total, and so do
+window). After each delivered input (including the run's first; a background
+result on `async-tool:<tool>` or `agent-task:<name>` folded into a running run
+does not re-trigger it), `_context_select`'s answer names what the context
+decision kept and what it recalled. It also reports `tools 26/358`: the hub's
+loaded set, then the catalogue's size. Skills, jobs, and CLI entries count in
+the total, and so do
 the tools of a server that is down; the loaded half is what the next request
 carries. Both come from the same ask.
 
@@ -727,6 +729,8 @@ messages:
         keyword_weight: 1.0
         rerank_min_score: 0.3
         decision_output: 1024
+        exclude_channels: [async-tool, agent-task]  # one-shot results: no re-selection when folded
+        exclude_types: [task_response, cancel_task, broadcast]  # A2A marker types: result/notice, not input
       model_managed:
         kind: model_managed
         fit_at: 0.9            # hard bound of the prompt window
@@ -874,10 +878,15 @@ answer is the plain assistant message, and neither tool is served. A
 conversation's `messages.db` is strategy-agnostic: switching `input.policy` and
 restarting keeps the history, rendering saved rows in the selected strategy's
 shape for the model. After every
-delivered input (including the run's first) the harness asks the decision
-model which saved messages to keep and which earlier messages to recall from
-the log (`keep`/`recall`), screens the recalled messages when any came back,
-then runs on those selections plus the run's own messages. The model can call
+delivered input (including the run's first) — except a result or notice folded
+into a running run: the policy's `exclude_channels` (shipped `async-tool:<tool>`,
+`agent-task:<name>`) or a leading marker `type` in its `exclude_types` (shipped
+the A2A task result `task_response`, withdrawal `cancel_task` and fire-and-forget
+`broadcast`; ordinary messages and task requests still re-decide) — the harness
+asks the decision model which saved messages to keep and which earlier messages to
+recall from the log (`keep`/`recall`), screens the recalled messages when any
+came back, then runs on those selections plus the run's own messages. The
+model can call
 `_context_select` itself. The budget is the prompt budget (the window
 minus `max_tokens`); the selected `messages.live_context` policy's `ceiling`
 (in `context.yaml`) caps the rebuilt kept messages at `ceiling × prompt budget`

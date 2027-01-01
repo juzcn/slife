@@ -141,6 +141,21 @@ messages:
         keyword_weight: 1.0
         rerank_min_score: 0.3
         decision_output: 1024
+        # Channels whose delivery is a background result (a one-shot result),
+        # not new input: a result folded into a running run on one of these
+        # channels does not re-trigger the boundary selection.  Each entry
+        # matches the channel exactly or as its `name:` prefix — `async-tool`
+        # covers `async-tool:<tool>`, `agent-task` covers `agent-task:<name>`.
+        exclude_channels: [async-tool, agent-task]
+        # Marker `type` values (the `type` field of an A2A message's leading
+        # `[PeerAgent:{…}]` / `[Agent:{…}]` / `[Subagent:{…}]` marker) that
+        # are results or notices rather than new input: folded into a running
+        # run they do not re-trigger the boundary selection.  `task_response`
+        # is a task's result, `cancel_task` a task withdrawn, `broadcast` a
+        # fire-and-forget event.  A task request/input, an approval request,
+        # an ordinary or group message and a peer's message all still
+        # re-decide.
+        exclude_types: [task_response, cancel_task, broadcast]
       # Same kind, different parameters: select it under `live_context.policy`
       # to see what the tighter ceiling changes.
       # message_granularity_tight:
@@ -150,6 +165,8 @@ messages:
       #   min_similarity: 0.52
       #   keyword_weight: 1.0
       #   rerank_min_score: 0.3
+      #   exclude_channels: [async-tool, agent-task]
+      #   exclude_types: [task_response, cancel_task, broadcast]
       # The model-managed kind: the agent owns its view with `_context_view`
       # and looks the log up with message_list/message_read/message_search;
       # no decision model, no recall, no screen, no fixed rows.  The harness

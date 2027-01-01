@@ -77,6 +77,8 @@ messages:
       message_granularity:
         kind: message_granularity
         ceiling: 0.8
+        exclude_channels: [async-tool, wechat]
+        exclude_types: [task_response]
       message_granularity_tight:
         kind: message_granularity
         ceiling: 0.6
@@ -133,8 +135,12 @@ def test_a_context_file_loads_its_surfaces_and_defaults(tmp_path: Path) -> None:
     assert base.kind == "message_granularity" and tight.kind == "message_granularity"
     assert base.settings.ceiling == 0.8
     assert base.settings.recall_page_limit == 80
+    assert base.settings.exclude_channels == ("async-tool", "wechat")
+    assert base.settings.exclude_types == ("task_response",)
     assert tight.settings.ceiling == 0.6
     assert tight.settings.recall_page_limit == 120
+    assert tight.settings.exclude_channels == ("async-tool", "agent-task")
+    assert tight.settings.exclude_types == ("task_response", "cancel_task", "broadcast")
     assert loaded.messages_compact_at() == 0.75, "the surface setting is shared"
     assert loaded.messages_decision_thinking() == "enabled"
     assert not hasattr(base.settings, "compact_at")
@@ -257,6 +263,18 @@ def test_an_unknown_message_policy_is_refused_naming_the_defined_ones(
         MINIMAL.replace(
             "        kind: message_granularity\n",
             "        kind: message_granularity\n        compact_at: -0.1\n",
+        ),
+        MINIMAL.replace(
+            "        kind: message_granularity\n",
+            "        kind: message_granularity\n        exclude_channels: ['']\n",
+        ),
+        MINIMAL.replace(
+            "        kind: message_granularity\n",
+            "        kind: message_granularity\n        exclude_channels: [' async-tool']\n",
+        ),
+        MINIMAL.replace(
+            "        kind: message_granularity\n",
+            "        kind: message_granularity\n        exclude_types: ['']\n",
         ),
         MINIMAL.replace(
             "  live_context:\n",

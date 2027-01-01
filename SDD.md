@@ -896,7 +896,10 @@ strategy, in either direction, and can switch back and forth on the same
 
 **Every delivered input calls the `messages.live_context` policy's selection**
 (as the harness pair or the `user` message lands), so a mid-run cut-in also
-re-runs the durable context decision. Under both strategies the context is one
+re-runs the durable context decision — except a background result's delivery
+(on the policy's `exclude_channels`; shipped `async-tool`, `agent-task`), which
+is a one-shot result rather than new input and leaves the boundary's selection
+standing (§5.5). Under both strategies the context is one
 continuous sequence of messages — there is no turn boundary and no session; the
 input policy only chooses the message shape. **The system prompt is stacked by
 `system.j2`**: the identity line; `agent.j2` for an agent's own
@@ -921,7 +924,8 @@ surface's shared `compact_at`; it is read when the conversation starts — the
 same moment its model and system prompt are read — so an edit reaches the next
 conversation, not one already running under the old value. The
 `messages.live_context` policy owns the message keep-list: the selection after
-each delivered input and the compaction when the threshold is reached (§5.5).
+each delivered input (except a background result's channel; §5.5) and the
+compaction when the threshold is reached.
 There is no iteration cap: a run ends when the model stops requesting
 tools.
 
@@ -1089,11 +1093,18 @@ ordinary declared tool whose calls the harness writes into the conversation.
 `_check_new_input` and `_check_new_answer` belong to the `as_tool_pairs`
 definition and are absent under `basic`: there the same moments are plain `user`
 and assistant messages and the pair is neither registered nor listed. Every
-delivered input calls the policy's selection; `_context_trim` fires when the
-last call's `total_tokens` crosses the surface's `compact_at` of the prompt
-budget. `_context_select` and `_context_trim` are also **the two decision
-tools**: the harness calls them at their own moments, the model may call either
-itself, and both edit what the run runs on without touching the record.
+delivered input calls the policy's selection, under either input policy —
+except a delivery that is a result or notice rather than new input: on a
+`exclude_channels` channel (`message_granularity`'s setting, shipped `async-tool`
+and `agent-task`: the tool's hand-back, and an agent task's answer — which is
+also how a scheduled run's answer arrives), or carrying a result marker `type`
+(the policy's `exclude_types` setting, shipped `task_response`, `cancel_task`
+and `broadcast`; §5.4).  Such a delivery leaves the boundary's selection
+standing (§5.5); `_context_trim` fires when the last call's `total_tokens`
+crosses the surface's `compact_at` of the prompt budget.
+`_context_select` and `_context_trim` are also **the two decision tools**: the
+harness calls them at their own moments, the model may call either itself, and
+both edit what the run runs on without touching the record.
 
 **The shipped decision tools are parameterless.** `message_granularity`'s
 `_context_select` and `_context_trim` take no arguments: the agent never sees a
@@ -1176,6 +1187,17 @@ displayed line says who answered (`AsyncTask(research)>`). The prefix is decided
 in one function (`tui/widgets.py:channel_prefix`), used by both the live prompt
 and the rebuild.
 
+**An A2A message's marker `type` says whether it is new input.** Every message
+a peer or subagent hands over opens with `[PeerAgent:{…}]`, `[Agent:{…}]` or
+`[Subagent:{…}]` — a group message with its own group marker — carrying a
+`type`. Ordinary messages (`message`, `group_message`) and task messages
+(`task_request`, `task_input` — a continuation, and also how a paused task's
+question arrives — and `approval`) are new input: folded into a running run
+they re-run the context selection. A task's result (`task_response`, including
+the unreachable/acknowledged notices), a withdrawal (`cancel_task`) and a
+fire-and-forget event (`broadcast`) are results or notices, not input, and do
+not (§5.5).
+
 The local network has **two kinds of speaker**, so it has two channel words. A
 subagent's conversation is entered by the agent that made it and by a sibling;
 `agent:<name>` says the first and `subagent:<name>` the second. The sender's kind
@@ -1226,12 +1248,16 @@ Each run, the context plugin answers one question: what will this run run on?
    by the stored live-context list from their rows, in order, after the fixed
    head. Missing or unreadable message rows are reported as damage, not read as
    a shorter context (§8.1).
-2. **`_context_select`**, after every `_check_new_input` delivery (the run's
-   first input and every mid-run cut-in), and whenever the model calls it
-   itself. The tool is parameterless: its body asks the decision model inside
-   the context plugin and adopts the returned keep-list. The decision reads an
-   in-memory message document — the fixed head, the saved messages and the
-   running run's messages (`cur.N`) — and answers two halves for the current
+2. **`_context_select`**, after every delivered input (the run's first input
+   and every mid-run cut-in, through `_check_new_input` under `as_tool_pairs`
+   or as a `user` message under `basic`), except a result or notice delivery —
+   on the policy's `exclude_channels` (shipped `async-tool`, `agent-task`) or
+   carrying a result marker `type` (the policy's `exclude_types`, shipped
+   `task_response`, `cancel_task`, `broadcast`) — and whenever the model calls
+   it itself. The tool is parameterless: its body asks the decision model
+   inside the context plugin and adopts the returned keep-list. The decision
+   reads an in-memory message document — the fixed head, the saved messages and
+   the running run's messages (`cur.N`) — and answers two halves for the current
    work: `keep` (the message ids to keep, `[]` for none) and `recall` (what
    earlier messages to look for). The running run's messages are carried
    verbatim and never appear in the persisted keep-list. The decision sees the
@@ -1261,9 +1287,17 @@ codec encodes it (`{"kept": [...]}`), and the store keeps that opaque JSON
 (§8.1). A policy edit or switch takes effect on restart.
 
 The automatic path calls `_context_select` under §5.3's contract: once when a
-run opens and again after every `_check_new_input` delivery (`input_delivered`
-clears the rebuilt flag; the next boundary asks for the tool). The decision
-call's thinking follows `messages.live_context.decision_thinking`, its
+run opens and again after every delivered input — the run's own input and each
+mid-run cut-in, delivered through `_check_new_input` under `as_tool_pairs` or
+as a `user` message under `basic` (`input_delivered` clears the rebuilt flag;
+the next boundary asks for the tool). A delivery on a background result's
+channel (the policy's `exclude_channels`, shipped `async-tool` and `agent-task`)
+or carrying a result marker `type` (the policy's `exclude_types`, shipped
+`task_response`, `cancel_task` and `broadcast`) leaves the flag set, so a
+one-shot result folded into a running run does not re-run the selection; a
+result that arrives with no run active opens a run of its own, and that run's
+opening boundary selects as every run does. The
+decision call's thinking follows `messages.live_context.decision_thinking`, its
 temperature is zero, and it is silent (§5.3).
 
 **The shipped kind is `message_granularity`.** The context is a keep-list of
@@ -1467,7 +1501,7 @@ dotted path.
 | `input` | One kind per library package under `slife.libs.input.kinds/<kind>/`; shipped kinds `as_tool_pairs` (the shipped file's selection: inputs and answers are the `_check_new_input` / `_check_new_answer` harness tool pairs, `user.j2` is the only `user` message) and `basic` (no folding: every channel input is a `user` message, answers and failed-run notes are plain assistant messages, no `user.j2` opening, no input/answer harness tools). | No parameters. Both strategies keep the one continuous message stream; they differ only in its message shape, the opening head and the harness tools they own. |
 | `tool_schema.tool_load` | One kind per library package under `slife.libs.tool_load.kinds/<kind>/`; shipped kind `autoload_unload` (no new kinds planned). | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the fixed names in `REQUIRED_AUTOLOAD` must be present; the selected `input` policy's and `messages.live_context` policy's own tools are added by the loader from `required_tools()`, and a `_`-prefixed name those policies do not provide is refused). |
 | `messages.tool_result` | One kind per library package under `slife.libs.tool_result.kinds/<kind>/`; shipped kinds `keep_head_tail_dump` (the shipped file's selection: keeps the head and the tail within `bytes`, omits the middle, dumps the whole output) and `keep_head_dump` (keeps the head only). | `bytes` — that definition's UTF-8 byte window (default 32768, minimum 2048); each definition holds its own value, and the harness's fitting and the cabinet readers' cap read the selected policy's. |
-| `messages.live_context` | One kind per library package under `slife.libs.live_context.kinds/<kind>/`; shipped kinds `message_granularity` (the shipped file's selection: a message keep-list over the conversation's messages), `model_managed` (the agent owns its view through `_context_view` / `_context_fit`) and `static_window` (the evaluation baseline: a fixed view with no decision model or harness tool). | The kind's own settings class and fields (below; `message_granularity` has the five shared fields plus `decision_output`), plus the surface-level `compact_at` and `decision_thinking` shared by its policies. |
+| `messages.live_context` | One kind per library package under `slife.libs.live_context.kinds/<kind>/`; shipped kinds `message_granularity` (the shipped file's selection: a message keep-list over the conversation's messages), `model_managed` (the agent owns its view through `_context_view` / `_context_fit`) and `static_window` (the evaluation baseline: a fixed view with no decision model or harness tool). | The kind's own settings class and fields (below; `message_granularity` has the five shared fields plus `decision_output`, `exclude_channels` and `exclude_types`), plus the surface-level `compact_at` and `decision_thinking` shared by its policies. |
 
 | Key (in a `messages.live_context` policy definition) | Meaning |
 |---|---|
@@ -1478,6 +1512,8 @@ dotted path.
 | `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. `message_search` reads the selected policy's weight. |
 | `rerank_min_score` | The cross-encoder score a candidate must reach, 0–1; the shipped `0.3` drops keyword incidentals, `0.0` keeps everything it returned. |
 | `decision_output` | (`message_granularity`) Tokens reserved for the decision model's answer out of the page budget. |
+| `exclude_channels` | (`message_granularity`) Channel names whose delivery is a one-shot background result, not new input: a folded delivery on one of them leaves the boundary's selection standing. Each entry matches the channel exactly or as its `name:` prefix; shipped `[async-tool, agent-task]`. |
+| `exclude_types` | (`message_granularity`) `type` values of a leading `[Name:{…}]` marker whose message is a result or notice rather than new input: a folded delivery carrying one leaves the boundary's selection standing. Covers the A2A channels (`peer_agent:`, `agent:`, `subagent:`) a task result shares with ordinary messages; shipped `[task_response, cancel_task, broadcast]`. |
 
 The surface-level key beside `policy:` / `policies:`:
 

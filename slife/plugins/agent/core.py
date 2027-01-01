@@ -1478,7 +1478,11 @@ class AgentCore:
                         delivered = loop.injected[delivered_seen:]
                         delivered_seen = len(loop.injected)
                         for entry in delivered:
-                            rt.input_delivered(loop.live_state, channel=entry.channel)
+                            rt.input_delivered(
+                                loop.live_state,
+                                channel=entry.channel,
+                                text=entry.prompt,
+                            )
                         # **The selection follows each delivery the policy
                         # treats as new input**, before another waiting message
                         # is taken: the decision reads the document with the

@@ -5,7 +5,7 @@ The kind's package owns:
 * `policy.py` — `MessageGranularityPolicy`, the pure arithmetic and the
   parameterless harness tools;
 * `settings.py` — the kind's definition fields (the shared five plus the
-  decision output reservation);
+  decision output reservation, the result channels and the result types);
 * `document.py` — the in-memory message document: one row per message (`id`,
   `role`, `kind`, `tokens`, full `text`), a per-page header (fixed head,
   budget/usage, in-hand counts) and paging by message under the decision input

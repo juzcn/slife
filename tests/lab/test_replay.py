@@ -30,6 +30,8 @@ RECORDED_SETTINGS: dict[str, Any] = {
     "keyword_weight": 1.0,
     "rerank_min_score": 0.3,
     "decision_output": 1024,
+    "exclude_channels": ["async-tool", "agent-task"],
+    "exclude_types": ["task_response", "cancel_task", "broadcast"],
 }
 
 LAB_CONFIG = """\

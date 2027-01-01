@@ -15,8 +15,9 @@ three top-level surfaces:
   dump file: `keep_head_dump` keeps the head, `keep_head_tail_dump` keeps the
   head and the tail and omits the middle) and `live_context` (each definition
   is a `kind` plus its parameters — `ceiling`, `recall_page_limit`,
-  `min_similarity`, `keyword_weight`, `rerank_min_score` — a message-granularity
-  keep-list over the conversation's messages).
+  `min_similarity`, `keyword_weight`, `rerank_min_score`, `decision_output`,
+  `exclude_channels`, `exclude_types` — a message-granularity keep-list over
+  the conversation's messages).
 
 Every leaf surface node has `policy:` (the selected definition name) and
 `policies:` (named definitions, each a `kind` and that surface's parameters);

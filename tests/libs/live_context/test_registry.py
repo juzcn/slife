@@ -125,6 +125,8 @@ def test_the_kind_owns_its_settings_class_and_definition_fields() -> None:
         "keyword_weight",
         "rerank_min_score",
         "decision_output",
+        "exclude_channels",
+        "exclude_types",
     ]
     assert not hasattr(settings, "compact_at"), "compact_at is the surface's"
     policy = build_messages_policy(

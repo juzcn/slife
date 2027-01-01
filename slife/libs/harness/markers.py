@@ -16,10 +16,11 @@ in `slife.tui.widgets` says why that is the failure: the module that writes a
 marker is the one that knows what it looks like, and a copy drifts into printing
 the raw marker at somebody.
 
-Nothing here parses a marker, compares two of them, or reads the case — the
-case is a convention about *where* a marker lives and no code has ever read it
-(SDD §5.5).  This is the shape itself: one function builds a marker, one takes
-it off, and neither knows a name.
+Nothing here compares two markers or reads the case — the case is a
+convention about *where* a marker lives and no code has ever read it (SDD
+§5.5).  This is the shape itself: `wrap` builds a marker, `strip` takes it off
+and `payload` reads the object it carries — none of them knows a name or what
+a field means; a caller asking for a field is the one that knows it.
 
 **Where a marker ends is a shape question, and it is asked as one.**  The end is
 the `]` that closes the payload's own braces, found by a scan of quoting and
@@ -111,6 +112,34 @@ def _marker_end(content: str, start: int) -> int:
         elif character == _MARKER_END and depth == 0:
             return index + 1
     return -1
+
+
+def payload(content: str) -> Mapping[str, Any] | None:
+    """The JSON object a leading marker carries, or None.
+
+    **The shape, not a name or a field.**  A marker is `[Name:{…}]`: the name
+    between the bracket and the colon is not read and the object's fields are
+    not interpreted — a caller that asks for a field is the one that knows
+    what it means.  Text that does not open with a marker, or whose payload is
+    torn or not a JSON object, answers None.
+    """
+    if not content.startswith("["):
+        return None
+    colon = content.find(":", 1)
+    if colon <= 1:
+        return None
+    name = content[1:colon]
+    if any(character.isspace() or character in "[]{}" for character in name):
+        return None
+    start = colon + 1
+    end = _marker_end(content, start)
+    if end == -1:
+        return None
+    try:
+        found = json.loads(content[start : end - 1])
+    except ValueError:
+        return None
+    return found if isinstance(found, Mapping) else None
 
 
 def strip(content: str, *prefixes: str) -> str:
