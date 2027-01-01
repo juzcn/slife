@@ -114,6 +114,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   from — a blank channel is refused so every input row and boundary decision
   knows its source.  The eval lane sends its prompts on `tui`.
 
+### Changed
+
+- WeChat: `peer_wechat_id` is renamed to `wechat_id` — the
+  `wechat_send_message` argument, the `[Wechat:{…}]` marker key (still the
+  tool's argument names) and the `wechat_check_status` field.
+
 ## [0.11.0] - 2026-12-31
 
 ### Added
