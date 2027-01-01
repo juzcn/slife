@@ -304,19 +304,20 @@ async def test_a_scheduled_fire_runs_the_task_and_the_answer_reaches_the_window(
     await window.start()
     try:
         provider.script = [
-            # The agent task's decision, then its answer.
+            # The agent task's own run: its decision, then its answer.
             decision(),
             ChatAnswer(text=TASK_ANSWER),
-            # The window's run on the delivered answer, then its reply.
-            decision(),
+            # The window's run on the delivered answer: the `agent-task:`
+            # channel is excluded, so opening the run schedules no decision
+            # and its reply is the next call.
             ChatAnswer(text="Noted in the conversation."),
         ]
         # **A fire in the next minute, and not again for an hour.**  `* * * * *`
         # fires every minute; a slow CI can cross a second boundary while the
         # test still waits for the first run to settle, and that starts a second
-        # task and a second window run — four model calls the assertion below
-        # is not about.  Cron's granularity is a minute, so the next minute's
-        # value is the one that fires soonest.
+        # task and a second window run — three more model calls the assertion
+        # below is not about.  Cron's granularity is a minute, so the next
+        # minute's value is the one that fires soonest.
         next_minute = (datetime.now() + timedelta(minutes=1)).minute
         async with Client(config.server("schedule").url) as schedule:
             await schedule.call_tool(
@@ -358,9 +359,10 @@ async def test_a_scheduled_fire_runs_the_task_and_the_answer_reaches_the_window(
     finally:
         await window.stop()
 
-    # Two runs, two decision calls: the task's, and the window's on the
-    # answer it was handed.
-    assert provider.chats == 4, [len(call) for call in provider.calls]
+    # Two runs, one decision call: the agent task's own run rebuilds once,
+    # while the window's run opens on the delivered `agent-task:` answer — an
+    # excluded channel, so it schedules no selection.
+    assert provider.chats == 3, [len(call) for call in provider.calls]
     assert window.replies, "the delivered answer ran a run of its own"
     assert window.replies[0][1].text == "Noted in the conversation."
 
