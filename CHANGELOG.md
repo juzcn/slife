@@ -113,7 +113,12 @@ and this project versions releases by date (`YYYY.M.D`; earlier entries used
   a delivery on either result channel no longer clears the boundary's
   `rebuilt` flag (the running messages are fixed and the saved rows are
   unchanged), so a long run is not re-selected for every one-shot background
-  result it receives; every other channel still re-decides.
+  result it receives; every other channel still re-decides.  A result that
+  opens a run of its own (an agent task's answer arriving at an idle
+  conversation) does not trigger a selection either: a new run starts with the
+  boundary settled (`new_run`) and only a new-input delivery clears it; an
+  agent task's own run marks its description delivered so its once-per-run
+  rebuild stands.
 - The result-delivery exclusion is `message_granularity`'s policy settings,
   `exclude_channels` and `exclude_types`, not a fixed list.  `exclude_channels`
   (shipped `[async-tool, agent-task]`) exempts whole result channels;
@@ -129,6 +134,28 @@ and this project versions releases by date (`YYYY.M.D`; earlier entries used
 
 ### Fixed
 
+- Decision calls (`_context_select`'s select and screen steps, and
+  `_context_trim`) send the policy's `decision_output` as the call's
+  `max_tokens` — doubled when `decision_thinking` is enabled, so thinking
+  (budgeted out of the same cap) leaves the answer its whole allowance —
+  instead of inheriting the model's configured output allowance, and
+  `message_granularity`'s `decision_output` default is 4096.  A repeating
+  answer previously streamed until the caller's request clock (a screen answer
+  of 356k tokens ran 768 s against the rebuild's 300 s RPC deadline and was
+  reported as a transport timeout); it now stops at the allowance with an
+  unreadable answer the fail-open path reports in seconds.  The model servers'
+  `stream_chat` carries the per-call `max_tokens`, so a model-server daemon
+  from an older build refuses the keyword — run `slife down` after upgrading.
+- `message_granularity`'s select decision document states how many saved
+  messages of the conversation are outside the page (`OUTSIDE: N saved
+  message(s) of this conversation are not shown in this document and can be
+  recalled.`), so the model can recall them; the shipped `context.yaml` lowers
+  `rerank_min_score` from 0.3 to 0.01, because the cross-encoder floor gated
+  out recalled messages (the top-ranked candidate for a LongMemEval labelled
+  message scored ~0.04).
+- The decision document's header renders the fixed head as its opening user
+  message only; the system prompt is fixed and never selectable, so it no
+  longer enters the document (it is still counted in the message budget).
 - `python -m slife.lab.eval --home <data>` now makes the named home the data
   directory the run goes through: the launcher spawns every server with
   `--data-dir` from `paths.data_dir()`, which outside a checkout is `~/.slife`
