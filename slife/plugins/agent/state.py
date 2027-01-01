@@ -230,11 +230,20 @@ class Loop:
     )
 
     async def wait_idle(self, timeout: float | None = None) -> bool:
-        """Wait until no run is active; answers whether it became idle in time."""
+        """Wait until no run is active; answers whether it became idle in time.
+
+        **The timeout and the run settling can land in the same event-loop
+        turn**, with the timeout callback queued ahead of the event's wake-up:
+        `wait_for` then raises `TimeoutError` for an event that is already set.
+        The event is the state, so read it — a loop whose `idle` is set is idle,
+        whatever the timer did.
+        """
+        if self.idle.is_set():
+            return True
         try:
             await asyncio.wait_for(self.idle.wait(), timeout=timeout)
         except TimeoutError:
-            return False
+            return self.idle.is_set()
         return True
 
     def signal_input(self) -> None:

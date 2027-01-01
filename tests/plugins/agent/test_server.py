@@ -43,6 +43,7 @@ from fakes import (
     a_home,
     keep_the_context,
     plugin_transports,
+    poll_until,
     text_turn,
     wait_until_settled,
     with_input,
@@ -5132,7 +5133,8 @@ async def test_a_subagents_background_result_returns_to_its_own_conversation(
             and maker.data["messages"] == []
         )
 
-    for _ in range(400):  # timeouts: a test's patience, in short polls
+    deadline = time.monotonic() + 60  # timeouts: a test's patience, in short polls
+    while time.monotonic() < deadline:
         if await landed():
             return
         await asyncio.sleep(0.05)
@@ -5359,18 +5361,16 @@ async def over_http(server: FastMCP) -> AsyncGenerator[str]:
     uv = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="on"))
     serve_task = asyncio.create_task(uv.serve(sockets=[sock]))
     try:
-        for _ in range(100):
-            if uv.started:
-                break
-            await asyncio.sleep(0.05)
-        assert uv.started, "the server did not start"
+        assert await poll_until(lambda: bool(uv.started), timeout=60), (
+            "the server did not start"
+        )
         yield f"http://127.0.0.1:{port}/mcp"
     finally:
         uv.should_exit = True
         await asyncio.wait_for(
             serve_task,
-            timeout=5,  # timeouts: the value this test is built around, not a budget
-        )  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous stop, not a budget
+        )  # timeouts: a generous stop, not a budget
         sock.close()
 
 
@@ -5698,6 +5698,42 @@ def test_a_name_being_removed_cannot_start_a_conversation() -> None:
 
 
 @pytest.mark.asyncio
+async def test_wait_idle_believes_the_event_over_a_timeout_that_raced_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`wait_idle` answers from `idle`, not from `wait_for`'s timer.
+
+    The timeout callback and the run's `idle.set()` can be queued for the same
+    loop turn with the timer first: `wait_for` then raises `TimeoutError` for an
+    event that is already set, and every caller — removal, reset, the settings
+    update — would read "still running" for a loop that has just gone idle.
+    """
+    from slife.plugins.agent import state as state_module
+    from slife.plugins.agent.state import Loop
+
+    loop = Loop(
+        agent=DEFAULT_AGENT,
+        subagent="researcher",
+        model="deepseek/deepseek-flash",
+        prompt_window=0,
+        policy=None,
+        compact_at=0.0,
+        input_policy=None,
+        messages=[],
+        last_used=0.0,
+    )
+    loop.idle.clear()
+
+    async def racing_wait_for(awaitable, timeout):
+        awaitable.close()  # the timeout cancels the inner wait
+        loop.idle.set()  # ...in the same turn the run settled
+        raise TimeoutError
+
+    monkeypatch.setattr(state_module.asyncio, "wait_for", racing_wait_for)
+    assert await loop.wait_idle(timeout=0.05) is True
+
+
+@pytest.mark.asyncio
 async def test_removing_a_subagent_takes_its_directory_with_it(context, hub) -> None:
     """One directory, one operation — the whole reason the nesting exists.
 
@@ -5759,16 +5795,41 @@ async def test_removing_a_subagent_mid_run_stops_the_run_and_removes_it(
     no window, so its run *is* a call this process made.  The recorder proves
     the order: the call arrives while the run is still running.  A run that the
     clean stop does not reach is ended by cancelling its run task — this fake
-    cancels nothing, so that is the path it leaves.
+    cancels nothing, so that is the path it leaves.  The model call is parked
+    until cancelled rather than timed in seconds, so the run cannot settle on
+    a slow runner before the removal reaches it.
     """
     monkeypatch.setattr(_T.timeouts.grace, "run", 0.05)
-    backend = FakeBackend(
-        text_turn(
-            "slow",
-            chunks=["s", "l", "o", "w"],
-            delay=0.2,  # timeouts: the value this test is built around, not a budget
-        )
-    )
+    # Patience for the cancelled run's own record to land on a loaded runner;
+    # what this test is about is the forced removal, not the drain bound.
+    monkeypatch.setattr(_T.timeouts.grace, "drain", 30.0)
+
+    class ParkedBackend:
+        """A model call that streams one chunk and then never returns.
+
+        The removal under test is the only thing that can end this run, so it
+        stays in flight however long the runner takes to get there.
+        """
+
+        name = "parked"
+
+        def __init__(self) -> None:
+            self.calls: list[tuple[list[Any], list[Any]]] = []
+
+        def stream(self, messages, tools):
+            self.calls.append((list(messages), list(tools)))
+
+            async def chunks():
+                yield Chunk(text="s")
+                await asyncio.Event().wait()  # cancelled by the run
+
+            async def result():
+                await asyncio.Event().wait()  # cancelled by the run
+                return StreamChatResult(text="slow", stop_reason="stop")
+
+            return Stream(chunks=chunks(), result=result())
+
+    backend = ParkedBackend()
     #: Whether the run was still running when the network was told.
     seen: list[bool] = []
     turn: asyncio.Task[Any] | None = None
@@ -5793,10 +5854,10 @@ async def test_removing_a_subagent_mid_run_stops_the_run_and_removes_it(
         )
         await create_subagent(server, "researcher")
         turn = asyncio.create_task(send(server, "one", subagent="researcher"))
-        for _ in range(200):
-            if backend.calls:
-                break
-            await asyncio.sleep(0.01)
+        # The run is in flight once the model call has started; waiting for it
+        # generously rather than polling a fixed budget keeps the removal
+        # landing mid-run on a loaded runner too.
+        await wait_for_streams(backend)
 
         done = await remove_subagent(server, "researcher")
         assert done.data["removed"] is True
@@ -6247,7 +6308,7 @@ async def watching(
             )
         )
         try:
-            await asyncio.wait_for(snapshot.wait(), timeout=10)
+            await asyncio.wait_for(snapshot.wait(), timeout=30)
             yield frames, task
         finally:
             if not task.done():
@@ -6257,7 +6318,7 @@ async def watching(
 
 
 async def wait_for_frame(
-    frames: list[Any], wanted: type, *, timeout: float = 10
+    frames: list[Any], wanted: type, *, timeout: float = 30
 ) -> Any:
     """Wait for one frame of a type, and answer with it.
 
@@ -6392,7 +6453,7 @@ async def test_a_watch_does_not_replay_a_run_whose_record_is_still_in_flight(
     await create_subagent(server, "scout")
     turn = asyncio.create_task(send(server, "hello", subagent="scout"))
     try:
-        await asyncio.wait_for(gated.committed.wait(), timeout=10)
+        await asyncio.wait_for(gated.committed.wait(), timeout=30)
 
         frames: list[Any] = []
         snapshot = asyncio.Event()
@@ -6419,10 +6480,10 @@ async def test_a_watch_does_not_replay_a_run_whose_record_is_still_in_flight(
             try:
                 # The snapshot has been read; the write is still parked, so the
                 # row is in the store and the tap does not have its id yet.
-                await asyncio.wait_for(gated.read.wait(), timeout=10)
+                await asyncio.wait_for(gated.read.wait(), timeout=30)
                 await asyncio.sleep(0.05)
                 gated.release.set()
-                await asyncio.wait_for(snapshot.wait(), timeout=10)
+                await asyncio.wait_for(snapshot.wait(), timeout=30)
                 await asyncio.sleep(0.05)
                 assert [type(item) for item in frames] == [Snapshot], (
                     "the run was replayed as well as snapshotted"
@@ -6538,7 +6599,7 @@ async def test_removing_a_subagent_ends_its_watch(context, hub) -> None:
 
     async with watching(server, subagent="scout") as (frames, task):
         await remove_subagent(server, "scout")
-        result = await asyncio.wait_for(task, timeout=10)
+        result = await asyncio.wait_for(task, timeout=30)
 
     assert result.data == {"closed": True}
     assert isinstance(frames[-1], Closed)

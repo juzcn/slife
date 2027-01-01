@@ -451,7 +451,12 @@ def register_tools(
                         core, maker, directory.name, client=mesh_client
                     )
                 if not await loop.wait_idle(timeout=_T.timeouts.grace.run):
-                    task = loop.run_task
+                    # **A run in its opening has no `run_task` yet** (restore and
+                    # the loop's build are awaited before the model call gets its
+                    # own task); the resident loop is the task that runs it, so
+                    # that is what is cancelled — the same cancel, one phase
+                    # earlier.
+                    task = loop.run_task or loop.resident
                     if task is None:
                         raise ToolError(
                             f"{directory.name!r} is still running a run; wait for "
