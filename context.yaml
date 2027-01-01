@@ -124,7 +124,7 @@ messages:
         ceiling: 0.8              # kept saved messages ≤ ceiling × prompt budget − fixed head − running tail
         recall_page_limit: 80     # candidates each recall leg retrieves
         min_similarity: 0.52      # measured-similarity floor for recall candidates (keyword-only hits exempt)
-        rerank_min_score: 0.3     # cross-encoder floor for recalled candidates
+        rerank_min_score: 0.01    # cross-encoder floor for recalled candidates (0.3 gated out LongMemEval recall: top-1 scored ~0.04)
         decision_output: 1024     # tokens reserved for the decision model's answer per page
         # A folded delivery on one of these channels is a one-shot result, not
         # new input, and does not re-trigger the boundary selection.  Each entry

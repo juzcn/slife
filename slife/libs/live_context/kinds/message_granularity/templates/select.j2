@@ -33,9 +33,15 @@ Output one JSON object, no prose:
   shown. Choose the ones relevant and useful to continuing what the running
   run is doing; a message not listed does not stay, and `[]` keeps none of the
   messages shown.
-- `recall`: earlier messages outside these, only when the running run needs
-  what is not in hand. Fill it on the page showing a `cur.*` message; leave
-  every field null or empty on other pages.
+- `recall`: earlier messages outside these. Fill it on the page showing a
+  `cur.*` message; leave every field null or empty on other pages. The
+  header's OUTSIDE line counts the saved messages that are outside this
+  document; `recall` is the only way to bring one of them into the view.
+  Leave it empty only when the messages in hand already hold what the
+  running message needs: when the running message asks about the past, or
+  about anything — a count, a date, a name, an event, a preference — that
+  the messages in hand do not state, fill `sentences` with one question per
+  thing sought.
   - `sentences`: questions to find earlier messages by meaning, or null.
   - `query`: keywords (names, paths, exact strings), or null.
   - `since`, `until`: optional period, or null; `anchor`: "newest",

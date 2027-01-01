@@ -312,6 +312,7 @@ def header_text(
     usage: str,
     running_fixed: bool = True,
     now: str = "",
+    outside: int | None = None,
 ) -> str:
     """The per-page header: the opening user message, budget/usage, and in-hand counts.
 
@@ -354,6 +355,11 @@ def header_text(
         f"current run: {len(running)} message(s) / ~{running_tokens} tok "
         f"({rule})."
     )
+    if outside is not None:
+        lines.append(
+            f"OUTSIDE: {outside} saved message(s) of this conversation are "
+            "not shown in this document and can be recalled."
+        )
     if not running:
         lines.append("CURRENT RUN: no unsaved messages in this document.")
     return "\n".join(lines)

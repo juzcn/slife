@@ -561,6 +561,7 @@ class MessageGranularityRuntime(KeptRuntime):
             budget_line=budget_line,
             usage=usage_text,
             now=clock,
+            outside=outside,
         )
         pages = pack_pages(
             rows,
