@@ -110,10 +110,10 @@ class AsToolPairsPolicy:
     def model_visible_tools(self) -> tuple[str, ...]:
         return self.required_tools()
 
-    def opening_user_message(self) -> str | None:
+    def opening_user_message(self, *, task: bool = False) -> str | None:
         from slife.libs.agent.prompt import render_user_prompt
 
-        return render_user_prompt()
+        return render_user_prompt(task=task)
 
     def input_tool(self) -> str | None:
         return CHECK_NEW_INPUT

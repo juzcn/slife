@@ -100,7 +100,7 @@ reviewers checking a change against the invariants.
 | OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages APIs | Model wire protocols. |
 | `slife.yaml` | Annotated configuration reference shipped with the project. |
 | `context.yaml` | Annotated reference of the context surfaces and their policies, shipped beside `slife.yaml` and installed into every home. |
-| `slife/libs/agent/templates/guide.j2` | The model's guide to its tools: a packaged template rendered per conversation for the selected `input` and `messages.live_context` policies — its harness-tool paragraph lists only their `model_visible_tools()`, and under `basic` it states the input/answer protocol `user.j2` carries for `as_tool_pairs`. |
+| `slife/libs/agent/templates/guide.j2` | The model's guide to its tools: a packaged template rendered per conversation for the selected `input` and `messages.live_context` policies and the home's configured sources — its harness-tool paragraph lists only their `model_visible_tools()`, its sources list names the enabled MCP servers, REST APIs and CLI entries of the home's config and the installed skills not switched off, and under `basic` it states the input/answer protocol `user.j2` carries for `as_tool_pairs`. |
 
 ### 1.6 Document conventions
 
@@ -545,15 +545,18 @@ provider: there is no built-in provider or embedder.
 
 The model's guide to its tools is the `guide.j2` template, rendered
 when the system prompt is and not a home document. **It sees the selected
-policies, not the home**: its harness-tool paragraph names only their
-`model_visible_tools()` (the `_check_new_*` pair under `as_tool_pairs`, the
-live-context kind's `_context_*` tools), and under `basic` it states the
+policies and the home's configured sources**: its harness-tool paragraph names
+only their `model_visible_tools()` (the `_check_new_*` pair under
+`as_tool_pairs`, the live-context kind's `_context_*` tools), its sources list
+names the enabled MCP servers, REST APIs and CLI entries of the home's config
+and the installed skills not switched off, and under `basic` it states the
 input/answer protocol `user.j2` carries for `as_tool_pairs`. The system prompt
 is stacked from packaged templates and is not configurable: `system.j2` +
 `agent.j2` + the guide for an agent, `system.j2` + the guide + `subagent.j2` for
 a subagent, and `agent_task.j2` appended last for a task; the task's input is
-`agent_task_user.j2`, and under the `as_tool_pairs` input policy the
-fixed opening user message (`user.j2`) makes it the complete loop instructions.
+`agent_task_user.j2`, and under the `as_tool_pairs` input policy the fixed
+opening user message (`user.j2`, the task variant for a task) makes it the
+complete loop instructions.
 The installer
 takes its requirements from
 the shipped `slife.yaml`, never the live one, which may lag a release until
@@ -874,7 +877,9 @@ written into it** (§5.5):
   user message (`templates/user.j2`) is the conversation's only `user` message
   and states the loop protocol — input via `_check_new_input`, the recorded
   final reply via `_check_new_answer`, the `[RUN-PROMPT:{…}]` lead carrying the
-  current time (`now`) and `plan`, and the failure notes.
+  current time (`now`) and `plan`, and the failure notes. An agent task reads
+  the template's task variant: one task run whose input is the task description
+  delivered once and whose final reply is the task result.
 * `basic` folds nothing: every channel input (the run's own input and a
   mid-run cut-in alike) is a `user` message carrying its channel, with the
   run's own input also carrying the `[RUN-PROMPT:{…}]` lead; a run's final
@@ -902,15 +907,19 @@ is a one-shot result rather than new input and leaves the boundary's selection
 standing (§5.5). Under both strategies the context is one
 continuous sequence of messages — there is no turn boundary and no session; the
 input policy only chooses the message shape. **The system prompt is stacked by
-`system.j2`**: the identity line; `agent.j2` for an agent's own
+`system.j2`**: the identity line (a terminal agent only for an agent's own
+conversation; a subagent is not one); `agent.j2` for an agent's own
 conversation (post, principal, approval levels, staffing, the unattended reply
-routing); the guide (`guide.j2`, rendered for the selected policies); `subagent.j2` for a subagent's conversation
+routing); the guide (`guide.j2`, rendered for the selected policies and the
+home's configured sources); `subagent.j2` for a subagent's conversation
 (whose subagent, role, unattended reply tools); and `agent_task.j2` last for a
 task run (one background task as the conversation it stands in for, final reply
-is the task result, one run, no `_async` or nested task). A task run's input is
+is the task result, explicit override of the maker prompt's reply routing, one
+run, no `_async` or nested task). A task run's input is
 `agent_task_user.j2` — the task's name and description — delivered as the task's
 `_check_new_input` result under `as_tool_pairs`, or as its `user` message under
-`basic`. Messages are persisted one row per message in
+`basic`; the `user.j2` opening message is the task variant for a task run.
+Messages are persisted one row per message in
 `messages.db`; a run is saved as its rows in one transaction, and an interrupted
 run keeps every message it had already produced.
 The agent server's observer (and an agent task's watcher publisher) coalesces
@@ -2768,12 +2777,12 @@ and publishes nothing, so a task cannot move the conversation's live-context
 state; the state a restart replays is the principal's. Its head is the maker's
 system prompt — `system.j2` + `agent.j2` + the guide for an agent's task, or
 `system.j2` + the guide + `subagent.j2` for a subagent's task — with
-`agent_task.j2` appended last, plus the fixed `user.j2` message when the
-selected input policy has one; the task input arrives, rendered from
-`agent_task_user.j2` (its name and description), as the `_check_new_input`
-result under `as_tool_pairs` or as a `user` message under `basic`. Being last,
-`agent_task.j2` overrides the maker prompt's reply routing: a task's answer is
-its final reply, not a reply-tool call. It does not have the run that started
+`agent_task.j2` appended last, plus the task variant of the fixed `user.j2`
+message when the selected input policy has one; the task input arrives,
+rendered from `agent_task_user.j2` (its name and description), as the
+`_check_new_input` result under `as_tool_pairs` or as a `user` message under
+`basic`. Being last, `agent_task.j2` explicitly overrides the maker prompt's
+reply routing: a task's answer is its final reply, not a reply-tool call. It does not have the run that started
 it, because `restore` reads the stored live context and a run's messages are
 written only when it ends; the description must restate the last exchange.
 

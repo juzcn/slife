@@ -38,16 +38,18 @@ Harness tools — {% for tool in harness_tools %}`{{ tool }}`{% if not loop.last
 Your input arrives as a `user` message: the input that starts a run opens with a `[RUN-PROMPT:{…}]` prefix giving the current time (`now`) and, when you have a plan, its items (`plan`); the prefix is not part of the message, and a message folded in mid-run carries no prefix. Your final reply is an ordinary `assistant` message; a run that cannot finish is closed by a `[RUN-FAILED:{…}]` or `[RUN-INTERRUPTED:{…}]` assistant note.
 
 {% endif %}
+{% if mcp_sources or rest_sources or cli_sources or skill_sources %}
 ## Configured sources
 
-The shipped home provides:
+This home provides:
 
-- **MCP** (`{server}__{tool}`): serper, fetch, tavily-mcp, duckduckgo-search, amap-maps, playwright, context7, chrome-devtools, citecheck, mcp-pandoc, markitdown, office-word-mcp, excel-mcp, pdf-toolkit, arxiv, crossref, google-scholar, desktop-commander, baidu-search, gitee, git, cua-driver, deepseek-tools.
-- **REST API** (`{server}__{operation}`): github, mcp-registry.
-- **CLI** (`cli:<name>`): yt-dlp, browser-harness, rg.
-- **Skills** (`skill:<name>`): a2ui, baidu-search, browser-harness, browser-harness-headless, job-coding.
+{% if mcp_sources %}- **MCP** (`{server}__{tool}`): {{ mcp_sources|join(", ") }}.
+{% endif %}{% if rest_sources %}- **REST API** (`{server}__{operation}`): {{ rest_sources|join(", ") }}.
+{% endif %}{% if cli_sources %}- **CLI** (`cli:<name>`): {{ cli_sources|join(", ") }}.
+{% endif %}{% if skill_sources %}- **Skills** (`skill:<name>`): {{ skill_sources|join(", ") }}.
+{% endif %}
 
-## Messages
+{% endif %}## Messages
 
 The marker names the sender; answer with the tool beside it.
 
@@ -63,7 +65,7 @@ Sends, continuations, completed results and group messages take `files`; a recei
 
 ## Surfaces
 
-`ui_surface` shows one confirmation, form or choice and waits — watched terminal runs only, never WeChat, peer, scheduled, subagent or `_async`; `ui_catalog` and the `a2ui` skill describe it.
+`ui_surface` shows one confirmation, form or choice and waits — watched terminal runs only, never WeChat, peer, scheduled, subagent, agent task or `_async`; `ui_catalog` and the `a2ui` skill describe it.
 
 ## Organization
 

@@ -83,7 +83,7 @@ class BasicPolicy:
     def model_visible_tools(self) -> tuple[str, ...]:
         return ()
 
-    def opening_user_message(self) -> str | None:
+    def opening_user_message(self, *, task: bool = False) -> str | None:
         return None
 
     def input_tool(self) -> str | None:

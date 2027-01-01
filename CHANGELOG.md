@@ -170,6 +170,16 @@ and this project versions releases by date (`YYYY.M.D`; earlier entries used
 
 ### Changed
 
+- Prompt templates tightened after a concatenation review: a subagent's
+  identity line no longer calls it a terminal agent; `guide.j2`'s configured
+  sources list is rendered from the home's enabled MCP servers, REST APIs and
+  CLI entries and installed skills not switched off instead of a fixed list,
+  and its `ui_surface` exclusion names agent tasks; `agent_task.j2` explicitly
+  overrides the maker prompt's reply routing, states that `_approve` still
+  delegates to a named principal or grants locally, and omits its unattended
+  sentence when the maker prompt already states it; and `user.j2` has a task
+  variant (one task run, its input the task description, its final reply the
+  task result) rendered for agent tasks.
 - The model's guide moved from the home file `AGENTS.md` into the shipped
   template `slife/libs/agent/templates/guide.j2`, rendered per conversation
   from the selected `input` and `messages.live_context` policies: its

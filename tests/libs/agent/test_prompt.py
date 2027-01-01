@@ -25,10 +25,13 @@ from slife.libs.agent.prompt import (
     render_user_prompt,
 )
 from slife.libs.host.config import (
+    CliToolSettings,
     ConfigError,
     OrganizationSettings,
     PostSettings,
     ProfileSettings,
+    SkillSettings,
+    ToolServerSettings,
     default_config,
 )
 from slife.libs.host.subagents import SubagentSpec
@@ -260,14 +263,52 @@ def test_opening_messages_lead_with_the_system_prompt_and_the_fixed_user_message
     assert "Your input arrives" in user
 
 
-def test_the_opening_user_message_is_one_text_for_every_mode() -> None:
-    """`user.j2` is the mode-agnostic loop protocol; the mode is in the system prompt."""
+def test_the_opening_user_message_has_a_task_variant() -> None:
+    """`user.j2` is the loop protocol; a task reads the one-run variant."""
     user = render_user_prompt()
+    task = render_user_prompt(task=True)
 
-    assert "_check_new_input" in user and "_check_new_answer" in user
-    assert "[RUN-PROMPT:" in user and "current time" in user
-    for phrase in ("a task, a reply, or a note", "from the user", "task description"):
-        assert phrase not in user, phrase
+    for text in (user, task):
+        assert "_check_new_input" in text and "_check_new_answer" in text
+        assert "[RUN-PROMPT:" in text and "current time" in text
+    assert "continuous conversation" in user and "message is waiting" in user
+    assert "continuous conversation" not in task
+    assert "one task run" in task and "final reply is the task result" in task
+    assert "message is waiting" not in task
+    for phrase in ("a task, a reply, or a note", "from the user"):
+        assert phrase not in user and phrase not in task, phrase
+
+
+def test_the_guide_lists_this_homes_configured_sources(
+    isolated_runtime: Path,
+) -> None:
+    """**The guide's sources section follows the home**, not a fixed list:
+    enabled config entries and installed skills that are not switched off."""
+    for name, description in (("demo", "a demo skill"), ("hidden", "off")):
+        folder = isolated_runtime / "skills" / name
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: {description}\n---\n\n# {name}\n",
+            encoding="utf-8",
+        )
+    live = replace(
+        default_config(),
+        mcp={
+            "serper": ToolServerSettings(name="serper"),
+            "off": ToolServerSettings(name="off", enabled=False),
+        },
+        rest_apis={"github": ToolServerSettings(name="github", kind="rest")},
+        cli={"rg": CliToolSettings(name="rg", command="rg")},
+        skills={"hidden": SkillSettings(enabled=False)},
+    )
+
+    guide = render_guide(live)
+
+    assert "- **MCP** (`{server}__{tool}`): serper.\n" in guide
+    assert "- **REST API** (`{server}__{operation}`): github.\n" in guide
+    assert "- **CLI** (`cli:<name>`): rg.\n" in guide
+    assert "- **Skills** (`skill:<name>`): demo.\n" in guide
+    assert "hidden" not in guide
 
 
 def test_the_agent_system_prompt_stacks_system_agent_and_the_guide(
@@ -294,10 +335,11 @@ def test_the_subagent_system_prompt_stacks_the_subagent_part_after_the_guide(
 
     assert [m.role for m in messages] == ["system", "user"]
     system = str(messages[0].content or "")
-    base = system.index("You are researcher, a terminal agent. Be concise.")
+    base = system.index("You are researcher. Be concise.")
     guide = system.index(GUIDE_LINE)
     part = system.index("▸ Subagent")
     assert base < guide < part
+    assert "a terminal agent" not in system
     assert "one of jack's subagents — your role is research" in system
     assert "Nobody is watching this conversation" in system
     assert "subagent_task_response" in system
@@ -308,15 +350,20 @@ def test_the_subagent_system_prompt_stacks_the_subagent_part_after_the_guide(
 def test_an_agent_task_appends_the_task_part_to_the_makers_prompt(
     isolated_runtime: Path,
 ) -> None:
+    from slife.libs.host.runtime import AgentClaim, write_claim
+
+    write_claim(AgentClaim.now("jack"))
     live = default_config()
 
-    agent_task = str(
-        opening_messages("jack", "", live, SubagentSpec(), kind="agent_task")[0].content
-    )
+    messages = opening_messages("jack", "", live, SubagentSpec(), kind="agent_task")
+    agent_task = str(messages[0].content or "")
+    assert messages[1].content == render_user_prompt(task=True)
     assert "▸ Agent task" in agent_task and "▸ Subagent" not in agent_task
     assert agent_task.index(GUIDE_LINE) < agent_task.index("▸ Agent task")
     assert "do not use `_async`" in agent_task
     assert "The task description is your input" in agent_task
+    assert "Nobody is waiting and nobody can answer a question." in agent_task
+    assert "`_approve` is not a question" in agent_task
     assert "Answer with the result itself" in agent_task
 
     subagent_task = str(
@@ -326,8 +373,11 @@ def test_an_agent_task_appends_the_task_part_to_the_makers_prompt(
     )
     assert subagent_task.index(GUIDE_LINE) < subagent_task.index("▸ Subagent")
     assert subagent_task.index("▸ Subagent") < subagent_task.index("▸ Agent task")
-    # Being last, the task part overrides the maker prompt's reply routing.
-    assert "Reply tools named above belong to the conversation you" in subagent_task
+    # Being last, the task part explicitly overrides the maker prompt's reply
+    # routing.
+    assert "Ignore the reply-routing instructions above" in subagent_task
+    assert "any reply tool in this task" in subagent_task
+    assert "Nobody is waiting" not in subagent_task
 
 
 def test_a_headless_agents_task_keeps_the_agents_prompt_and_appends_the_task(
@@ -346,6 +396,8 @@ def test_a_headless_agents_task_keeps_the_agents_prompt_and_appends_the_task(
     assert system.rindex(
         "Answer with the tool that reaches whoever asked"
     ) < system.rindex("▸ Agent task")
+    assert "Ignore the reply-routing instructions above" in system
+    assert "Nobody is waiting" not in system
 
 
 def test_the_task_part_is_an_identity_section_not_the_task_input() -> None:
@@ -355,6 +407,7 @@ def test_the_task_part_is_an_identity_section_not_the_task_input() -> None:
 
     assert task.lstrip().startswith("▸ Agent task")
     assert "one background task as yourself" in task
+    assert "Ignore the reply-routing instructions above" in task
     assert "Answer with the result itself" in task
     assert "do not use `_async`" in task
     for protocol in ("_check_new_input", "_check_new_answer", "RUN-PROMPT"):

@@ -373,7 +373,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 升级带来变化的 `slife.yaml` 时，安装器会把旧的更名为 `slife-deprecated.yaml`，并装入随附的版本；`context.yaml` 遵循同一规则，被替换的文件保留为 `context-deprecated.yaml`。`machine.yaml` 与 `slife.yaml` 一样随版本更新：旧文件更名为 `machine-deprecated.yaml`，随附版本就位。
 
-模型对其工具的指南不是 home 文件：它是 `guide.j2` 模板，按每次对话所选中的 `input` 与 `messages.live_context` 策略渲染后放进 system prompt。其中 harness 工具一段只列出这些策略的 `model_visible_tools()`（`_check_new_input` / `_check_new_answer` 仅在 `as_tool_pairs` 下出现；`_context_*` 随所选 live-context kind 而变），在 `basic` 下它还说明 `user.j2` 为 `as_tool_pairs` 提供的输入/回答协议。
+模型对其工具的指南不是 home 文件：它是 `guide.j2` 模板，按每次对话所选中的 `input` 与 `messages.live_context` 策略以及该 home 的已配置来源渲染后放进 system prompt。其中 harness 工具一段只列出这些策略的 `model_visible_tools()`（`_check_new_input` / `_check_new_answer` 仅在 `as_tool_pairs` 下出现；`_context_*` 随所选 live-context kind 而变）；来源一段列出该 home 的 `slife.yaml` 启用的 MCP server、REST API、CLI 条目以及已安装且未关闭的 skill；在 `basic` 下它还说明 `user.j2` 为 `as_tool_pairs` 提供的输入/回答协议。固定开场 user 消息（`user.j2`）在 agent task 下渲染为任务变体：单次任务运行，输入是任务描述，最终回复即任务结果。
 
 `slife.yaml` 与 `context.yaml` 可以安全地提交到版本库。它们不应包含秘密；每个凭据都是运行时解析的 `${VAR}` 引用。
 

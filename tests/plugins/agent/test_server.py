@@ -5946,7 +5946,8 @@ async def test_a_subagent_is_told_its_own_name_whose_it_is_and_where_work_comes_
 
     subagent_prompt = backend.calls[0][0][0].content
     maker_prompt = backend.calls[1][0][0].content
-    assert subagent_prompt.startswith("You are researcher,")
+    assert subagent_prompt.startswith("You are researcher. Be concise.")
+    assert "a terminal agent" not in subagent_prompt
     assert f"one of {DEFAULT_AGENT}'s subagents" in subagent_prompt, (
         "it is told whose it is, which is also the member it answers"
     )
@@ -6065,7 +6066,8 @@ async def test_a_subagents_prompt_is_its_own_and_says_what_it_is(context, hub) -
     await send(server, "one")
 
     named = backend.calls[0][0][0].content
-    assert named.startswith("You are researcher, a terminal agent. Be concise.")
+    assert named.startswith("You are researcher. Be concise.")
+    assert "a terminal agent" not in named
     assert f"one of {DEFAULT_AGENT}'s subagents — your role is code reviewer." in named
     assert f"from {DEFAULT_AGENT} or another subagent" in named
     assert backend.calls[1][0][0].content.startswith(f"You are {DEFAULT_AGENT},")

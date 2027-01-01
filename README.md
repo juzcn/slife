@@ -607,11 +607,16 @@ the live one, which is kept as `machine-deprecated.yaml`.
 
 The model's guide to its tools is not a home file: it is the `guide.j2`
 template, rendered per conversation for the selected `input` and
-`messages.live_context` policies and included in the system prompt.  Its
-harness-tool paragraph lists only those policies' `model_visible_tools()`
-(`_check_new_input` / `_check_new_answer` only under `as_tool_pairs`;
-`_context_*` per the selected live-context kind), and under `basic` it states
-the input and answer protocol `user.j2` carries for `as_tool_pairs`.
+`messages.live_context` policies and the home's configured sources and
+included in the system prompt.  Its harness-tool paragraph lists only those
+policies' `model_visible_tools()` (`_check_new_input` / `_check_new_answer`
+only under `as_tool_pairs`; `_context_*` per the selected live-context kind),
+its sources list names the enabled MCP servers, REST APIs and CLI entries of
+the home's config and the installed skills not switched off, and under `basic`
+it states the input and answer protocol `user.j2` carries for `as_tool_pairs`.
+The fixed opening user message (`user.j2`) has a task variant for an agent
+task: one task run, its input the task description and its final reply the
+task result.
 
 `slife.yaml` and `context.yaml` are safe to check in. They should contain no
 secrets; every credential is a `${VAR}` reference resolved at runtime.

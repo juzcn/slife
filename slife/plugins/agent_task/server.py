@@ -921,11 +921,12 @@ def build_server(
 
     async def run_loop(task: AgentTask, observer: RunObserver) -> RunResult:
         """One task's run: the head (the maker's system prompt with
-        `agent_task.j2` appended, plus the fixed `user.j2` message under
-        `as_tool_pairs`), then the task input — its name and description,
-        rendered from `agent_task_user.j2` — delivered as the `_check_new_input`
-        tool result under `as_tool_pairs` or as a `user` message under `basic`,
-        with the maker's own order around them — restore, rebuild, and the loop.
+        `agent_task.j2` appended, plus the task variant of the fixed `user.j2`
+        message under `as_tool_pairs`), then the task input — its name and
+        description, rendered from `agent_task_user.j2` — delivered as the
+        `_check_new_input` tool result under `as_tool_pairs` or as a `user`
+        message under `basic`, with the maker's own order around them — restore,
+        rebuild, and the loop.
 
         **The steps are the run runtime's** (`slife.libs.agent.runtime`),
         shared with the agent server: the head is the maker's system prompt
@@ -994,8 +995,8 @@ def build_server(
         model = ModelRef(f"{name}/{settings.model}", name, provider.api, settings.model)
         # **The maker's own head, built by the one builder.**  `kind="agent_task"`
         # appends `agent_task.j2` to the maker's system prompt (after
-        # `subagent.j2` for a subagent's task) and uses the common `user.j2`
-        # message; the task's input is `agent_task_user.j2` (its name and
+        # `subagent.j2` for a subagent's task) and renders the task variant of
+        # `user.j2`; the task's input is `agent_task_user.j2` (its name and
         # description), which `run.description` carries.  An empty system prompt
         # produces no message, exactly as for an ordinary conversation.
         head = opening_messages(

@@ -1,4 +1,21 @@
-This is a continuous conversation: there are no separate turns or sessions,
+{% if task %}This is one task run: your input is the task description, and your
+final reply is the task result.
+
+- Your input arrives as the result of the harness tool `_check_new_input`. The
+  harness calls it for you once; you never need to call it yourself.
+- When the run ends — you answer without calling any tool — the harness records
+  your final reply as the result of the harness tool `_check_new_answer`; that
+  reply is the task result. Ordinary tool calls and their results are kept in
+  the conversation as usual.
+- If a run cannot finish, a `[RUN-FAILED:{…}]` note (the harness stopped it) or
+  `[RUN-INTERRUPTED:{…}]` note (it was cancelled or stopped) is recorded as
+  that result instead of your answer.
+- The input that starts a run opens with a `[RUN-PROMPT:{…}]` prefix giving the
+  current time (`now`) and, when you have a plan, its items (`plan`); the prefix
+  is not part of the message.
+- Work normally: call tools in the ordinary way, wait for their results, and
+  answer.
+{% else %}This is a continuous conversation: there are no separate turns or sessions,
 just one sequence of messages.
 
 - Your input arrives as the result of the harness tool `_check_new_input`. When
@@ -15,3 +32,4 @@ just one sequence of messages.
   is not part of the message.
 - Work normally: call tools in the ordinary way, wait for their results, and
   answer.
+{% endif %}

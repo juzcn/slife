@@ -665,10 +665,9 @@ async def test_the_task_runs_as_the_agent_on_the_description(
 
     A task is the agent working on one background run: its system prompt is the
     agent's (`system.j2` + the agent part + the guide) with `agent_task.j2`
-    appended, its user message is the fixed `user.j2` text every conversation
-    has, and its input — the `_check_new_input` tool result — is the rendered
-    `agent_task_user.j2` (the task's name and description) under the per-run
-    `[RUN-PROMPT:{…}]` lead.
+    appended, its user message is the task variant of `user.j2`, and its input
+    — the `_check_new_input` tool result — is the rendered `agent_task_user.j2`
+    (the task's name and description) under the per-run `[RUN-PROMPT:{…}]` lead.
     """
     built = build(text_turn("three tries"), hub=hub, context=store, window=window)
     await start(built)
@@ -680,7 +679,7 @@ async def test_the_task_runs_as_the_agent_on_the_description(
     assert AGENT in system
     assert "▸ Agent task" in system
     assert "do not use `_async`" in system
-    assert "nobody can answer a question" in system
+    assert "`_approve` is not a question" in system
     assert "The task description is your input" in system
     assert "Answer with the result itself" in system
     assert "▸ Subagent" not in system
@@ -688,7 +687,8 @@ async def test_the_task_runs_as_the_agent_on_the_description(
     assert len(users) == 1
     head = users[0].content
     assert isinstance(head, str)
-    assert "This is a continuous conversation" in head
+    assert "This is one task run" in head
+    assert "This is a continuous conversation" not in head
     assert "[RUN-PROMPT:" in head and "current time" in head
     harness_id = next(
         call.id
@@ -744,7 +744,8 @@ async def test_a_task_of_an_unattended_agent_appends_the_task_after_its_prompt(
     assert text.rindex("Answer with the tool that reaches whoever asked") < text.rindex(
         "▸ Agent task"
     )
-    assert "belong to the conversation you" in text
+    assert "Ignore the reply-routing instructions above" in text
+    assert "Nobody is waiting" not in text
 
 
 async def test_the_context_is_rebuilt_exactly_once(

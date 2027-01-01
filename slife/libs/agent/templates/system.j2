@@ -1,4 +1,4 @@
-You are {{ agent_name }}, a terminal agent. Be concise.
+You are {{ agent_name }}{% if not subagent %}, a terminal agent{% endif %}. Be concise.
 {% if not subagent %}{% include "agent.j2" %}{% endif %}
 
 {{ guide }}

@@ -53,8 +53,12 @@ class InputPolicy(Protocol):
         """The harness tool names the catalogue must let through to the model."""
         ...
 
-    def opening_user_message(self) -> str | None:
-        """The fixed opening user text, or None when the conversation has none."""
+    def opening_user_message(self, *, task: bool = False) -> str | None:
+        """The fixed opening user text, or None when the conversation has none.
+
+        `task` asks for the agent-task variant: one task run whose input is the
+        task description and whose final reply is the task result.
+        """
         ...
 
     def input_tool(self) -> str | None:

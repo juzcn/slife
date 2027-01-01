@@ -12,13 +12,16 @@ instructions for every run mode**, stacked from parts:
   rules) when the run is an agent task — appended to the agent's or subagent's
   prompt;
 * `guide.j2` — the model's guide to its tools, rendered for the conversation's
-  selected `input` and `messages.live_context` policies: the harness tools it
-  names are the ones those policies own, and under `basic` it carries the input
-  and answer protocol that `user.j2` states for `as_tool_pairs`;
+  selected `input` and `messages.live_context` policies and the home's
+  configured sources: the harness tools it names are the ones those policies
+  own, the sources are the MCP servers, REST APIs, CLI entries and installed
+  skills the home's config enables, and under `basic` it carries the input and
+  answer protocol that `user.j2` states for `as_tool_pairs`;
 * `user.j2` — the fixed opening user message: the loop protocol — input via
   `_check_new_input`, the recorded final reply via `_check_new_answer`, the
   per-run `[RUN-PROMPT:{…}]` lead (its `now` is the current time) and the
-  failure notes.
+  failure notes.  A task run reads its variant: one run whose input is the
+  task description and whose final reply is the task result.
 * `agent_task_user.j2` — the agent task's input message: the task's name and
   description, rendered as the one message the task run receives through
   `_check_new_input`.
@@ -35,8 +38,9 @@ template and one f-string.
 
 **The two entry points are the difference between the prompt and an
 instruction.**  `render_system_prompt` renders the guide (`guide.j2`) for the
-conversation's policies and puts it into the context as `guide`, so `system.j2`
-carries it between the agent part and the subagent/task parts.
+conversation's policies and configured sources and puts it into the context as
+`guide`, so `system.j2` carries it between the agent part and the
+subagent/task parts.
 `render_instruction` is for the instruction templates, which are one run's text
 and the same in every home; it has no policy context, and a template it renders
 may not ask for the guide.
@@ -169,15 +173,47 @@ def render_instruction(template: str | Path, **context: object) -> str:
     return _render(template, {"guide": _NoGuide(), **context})
 
 
-def render_guide(live: Config) -> str:
-    """The model's guide to its tools, from `guide.j2` for *live*'s policies.
+def _configured_sources(live: Config) -> dict[str, list[str]]:
+    """The sources *live*'s home configures, for the guide's sources section.
 
-    **The template sees the selected policies, not the home.**  *harness_tools*
-    is the `input` policy's and the `messages.live_context` policy's
-    `model_visible_tools()` — the `_`-prefixed tools the model's list carries
-    for them — and *input_policy* / *messages_policy* are their names, so the
-    guide names only the harness tools this conversation has and states the
-    input protocol the selected input policy uses.
+    **Read from the conversation's home, not hard-coded**: the enabled MCP
+    servers, REST APIs and CLI entries of its config, and the skills installed
+    in its skills folder whose `skills:` entry is not switched off.  A missing
+    or unreadable skills folder is no skills, the same as an empty one.
+    """
+    from slife.libs.host.paths import home
+    from slife.plugins.skills import playbooks
+
+    skills: list[str] = []
+    try:
+        installed = playbooks.scan(home() / "skills")
+    except OSError:
+        installed = []
+    for skill in installed:
+        entry = playbooks.entry_for(skill, live.skills)
+        if entry is not None and not entry.enabled:
+            continue
+        skills.append(skill.name)
+    return {
+        "mcp_sources": [name for name, one in live.mcp.items() if one.enabled],
+        "rest_sources": [name for name, one in live.rest_apis.items() if one.enabled],
+        "cli_sources": [name for name, one in live.cli.items() if one.enabled],
+        "skill_sources": skills,
+    }
+
+
+def render_guide(live: Config) -> str:
+    """The model's guide to its tools, from `guide.j2` for *live*'s home.
+
+    **The template sees the selected policies and the home's configured
+    sources, not the rest of the home.**  *harness_tools* is the `input`
+    policy's and the `messages.live_context` policy's `model_visible_tools()`
+    — the `_`-prefixed tools the model's list carries for them — and
+    *input_policy* / *messages_policy* are their names, so the guide names only
+    the harness tools this conversation has and states the input protocol the
+    selected input policy uses.  The configured-source lists come from
+    `_configured_sources(live)`, so the guide names the sources this home
+    actually enables rather than a fixed list.
 
     Raises:
         ConfigError: If `guide.j2` cannot be read or rendered.
@@ -193,6 +229,7 @@ def render_guide(live: Config) -> str:
                 *input_policy.model_visible_tools(),
                 *messages_policy.model_visible_tools(),
             ],
+            **_configured_sources(live),
         },
     )
 
@@ -205,9 +242,9 @@ def render_system_prompt(
     `template` is empty for the shipped default, a bare name for one of the
     packaged templates, or a path to a template of its own.
 
-    **The guide is rendered from *live*'s selected policies** (`render_guide`)
-    and is in the context as `guide`, so `system.j2` carries it between the
-    agent part and the subagent/task parts.
+    **The guide is rendered from *live*'s selected policies and configured
+    sources** (`render_guide`) and is in the context as `guide`, so `system.j2`
+    carries it between the agent part and the subagent/task parts.
 
     Raises:
         ConfigError: If the template or `guide.j2` is missing or does not
@@ -306,12 +343,14 @@ def opening_messages(
     The system prompt is stacked by `system.j2`: an agent's own conversation is
     `system.j2` + `agent.j2` + the guide (`guide.j2`); a subagent's is
     `system.j2` + the guide + `subagent.j2`; a task's is the agent's or
-    subagent's prompt with `agent_task.j2` appended last.  The user message is
-    the same text for every mode; what differs by mode is the appended part of
-    the system prompt.
+    subagent's prompt with `agent_task.j2` appended last.  The opening user
+    message is `user.j2` too: the conversation protocol for a conversation,
+    and the one-task-run variant for a task (one input, the final reply is the
+    task result).
 
     `kind` is the run mode: empty (or `agent` / `subagent`) for a conversation,
-    or `agent_task` for a background agent task.
+    or `agent_task` for a background agent task.  A task's opening user
+    message is the task variant of `user.j2`.
 
     Rendered when the conversation starts rather than once at startup,
     because the agent name is a property of the *key* — the server is shared,
@@ -409,16 +448,17 @@ def opening_messages(
         )
     messages = [Message(role="system", content=system)] if system else []
     # **The opening user message belongs to the selected `input` policy.**
-    # `as_tool_pairs` opens with the fixed `user.j2` protocol text — its only
-    # `user` message — while `basic` folds nothing and opens on the system
-    # prompt alone, so its first `user` message is the first channel input.
-    opening = live.input_policy.opening_user_message()
+    # `as_tool_pairs` opens with the fixed `user.j2` protocol text (the task
+    # variant for a task) — its only `user` message — while `basic` folds
+    # nothing and opens on the system prompt alone, so its first `user` message
+    # is the first channel input.
+    opening = live.input_policy.opening_user_message(task=task)
     if opening:
         messages.append(Message(role="user", content=opening))
     return messages
 
 
-def render_user_prompt() -> str:
+def render_user_prompt(*, task: bool = False) -> str:
     """The fixed opening user message, rendered from `user.j2` for every mode
     of the `as_tool_pairs` input policy (`basic` opens on the system prompt alone).
 
@@ -427,8 +467,11 @@ def render_user_prompt() -> str:
     (`_check_new_answer`), the per-run `[RUN-PROMPT:{…}]` lead and the failure
     notes.  No clock is baked into the fixed head: the current time travels in
     each run's lead, which this message explains.
+
+    `task` renders the agent-task variant: one task run, its input the task
+    description delivered once, its final reply the task result.
     """
-    return render_instruction(USER_TEMPLATE)
+    return render_instruction(USER_TEMPLATE, task=task)
 
 
 def render_task_user(name: str, description: str) -> str:
