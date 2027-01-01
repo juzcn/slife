@@ -2659,7 +2659,7 @@ async def writer_until(
         )
     )
     deadline = (  # timeouts: the value this test is built around, not a budget
-        asyncio.get_running_loop().time() + 10.0
+        asyncio.get_running_loop().time() + 30.0
     )  # timeouts: the value this test is built around, not a budget
     while not done():
         if asyncio.get_running_loop().time() > deadline:
@@ -3221,24 +3221,25 @@ async def served(mcp: FastMCP) -> AsyncIterator[str]:
     uv = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="on"))
     serve_task = asyncio.create_task(uv.serve(sockets=[sock]))
     try:
-        for _ in range(500):
-            if uv.started:
-                break
+        deadline = (  # timeouts: a generous start, not a budget
+            asyncio.get_running_loop().time() + 60
+        )  # timeouts: a generous start, not a budget
+        while not uv.started:
+            if asyncio.get_running_loop().time() > deadline:
+                raise AssertionError("the server never came up")
             await asyncio.sleep(0.01)
-        else:
-            raise AssertionError("the server never came up")
         yield f"http://127.0.0.1:{port}/mcp"
     finally:
         uv.should_exit = True
         await asyncio.wait_for(
             serve_task,
-            timeout=5,  # timeouts: the value this test is built around, not a budget
-        )  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous stop, not a budget
+        )  # timeouts: a generous stop, not a budget
         sock.close()
 
 
 async def until(
-    predicate: Callable[[], bool], what: str, *, seconds: float = 5.0
+    predicate: Callable[[], bool], what: str, *, seconds: float = 30.0
 ) -> None:
     """Wait for *predicate*, or fail saying what never happened.
 

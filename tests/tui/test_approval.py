@@ -421,7 +421,7 @@ async def test_an_approval_over_a_watch_screen_is_drawn_where_it_can_be_seen() -
     async with app.run_test() as pilot:
         await pilot.pause()
         await open_a_watch(pilot, app, client)
-        await asyncio.wait_for(watch.watching.wait(), timeout=5)
+        await asyncio.wait_for(watch.watching.wait(), timeout=30)
         assert isinstance(app.screen, WatchScreen)
 
         # The prompt is submitted from the window's run, which is running
@@ -458,7 +458,7 @@ async def test_escape_on_a_watch_denies_the_approval_it_shows() -> None:
     async with app.run_test() as pilot:
         await pilot.pause()
         await open_a_watch(pilot, app, client)
-        await asyncio.wait_for(watch.watching.wait(), timeout=5)
+        await asyncio.wait_for(watch.watching.wait(), timeout=30)
 
         app._submit("do it", WINDOW_CHANNEL)
         await wait_for(
@@ -497,7 +497,7 @@ async def test_a_pending_approval_comes_back_when_the_watch_closes() -> None:
     async with app.run_test() as pilot:
         await pilot.pause()
         await open_a_watch(pilot, app, client)
-        await asyncio.wait_for(watch.watching.wait(), timeout=5)
+        await asyncio.wait_for(watch.watching.wait(), timeout=30)
 
         app._submit("do it", WINDOW_CHANNEL)
         await wait_for(

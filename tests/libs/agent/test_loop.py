@@ -19,6 +19,7 @@ from fakes import (
     RaisingObserver,
     ScriptedTurn,
     evaluate,
+    poll_until,
     text_turn,
 )
 
@@ -1155,12 +1156,9 @@ async def test_cancelling_a_finished_background_call_keeps_its_result() -> None:
     # `finished` is set from *inside* the coroutine, so the task is only half
     # done: `_runner` still has to record the result.  Wait for the registry's
     # own task to stop, rather than racing it with a sleep.
-    for _ in range(100):
-        if async_tasks._tasks[task_id].handle.done():
-            break
-        await asyncio.sleep(0.01)
-    else:
-        raise AssertionError("the background call never finished")
+    assert await poll_until(lambda: async_tasks._tasks[task_id].handle.done()), (
+        "the background call never finished"
+    )
 
     reply = await cancel_async({"task_id": task_id})
 

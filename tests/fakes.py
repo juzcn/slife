@@ -971,6 +971,29 @@ def answering(server: Any) -> Any:
     return factory
 
 
+async def poll_until(
+    predicate: Callable[[], bool],
+    *,
+    timeout: float = 30.0,
+    interval: float = 0.01,
+) -> bool:
+    """Wait for *predicate* to hold, polling; answers whether it held in time.
+
+    A test's wait for an in-process event is patience, not a budget: a loaded
+    CI runner stretches a few event-loop hops into seconds, so a fixed number
+    of polls is a flake waiting for a slow machine.  The bound is wall-clock
+    seconds and generous; a condition that holds answers at once.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        if predicate():
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        await asyncio.sleep(min(interval, remaining))
+
+
 async def wait_until_settled(hub: Any, *, timeout: float = 60.0) -> None:
     """Wait until every source the hub *requires* is ready.
 

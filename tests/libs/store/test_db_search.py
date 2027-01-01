@@ -896,7 +896,7 @@ async def test_the_loop_keeps_running_while_a_message_is_embedded(tmp_path) -> N
 
     class Slow(StubEmbedder):
         async def embed(self, texts):
-            await asyncio.wait_for(ran.wait(), timeout=5)
+            await asyncio.wait_for(ran.wait(), timeout=30)
             return await super().embed(texts)
 
     async def heartbeat() -> None:

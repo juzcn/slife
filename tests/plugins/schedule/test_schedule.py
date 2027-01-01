@@ -88,6 +88,7 @@ from slife.plugins.schedule.store import (
     SKIPPED,
     ScheduleStore,
 )
+from tests.fakes import poll_until
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
@@ -387,7 +388,7 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-async def until(predicate: Any, *, timeout: float = 5.0) -> None:
+async def until(predicate: Any, *, timeout: float = 30.0) -> None:
     """Wait for a background loop to get somewhere, or say it did not."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
@@ -1021,7 +1022,7 @@ async def test_two_run_now_calls_at_once_start_one_task(tasks: Tasks) -> None:
         first = asyncio.create_task(
             ask(client, SCHEDULE_RUN_NOW, {"name": "daily", "due_at": stamp})
         )
-        await asyncio.wait_for(tasks.entered.wait(), timeout=5)
+        await asyncio.wait_for(tasks.entered.wait(), timeout=30)
         second = asyncio.create_task(
             ask(client, SCHEDULE_RUN_NOW, {"name": "daily", "due_at": stamp})
         )
@@ -1082,10 +1083,9 @@ async def test_a_waiter_keeps_the_lock_its_holder_is_about_to_release(
     first = asyncio.create_task(holder("first", first_in))
     await first_in.wait()
     second = asyncio.create_task(holder("second", second_in))
-    for _ in range(100):
-        if locks._leases.get(key) == 2:
-            break
-        await asyncio.sleep(0.01)
+    assert await poll_until(lambda: locks._leases.get(key) == 2), (
+        "the waiter was never counted"
+    )
     assert not second_in.is_set(), "the second caller did not wait for the first"
     assert locks._leases[key] == 2, "the waiter was not counted before its wait"
 
@@ -1716,7 +1716,7 @@ async def test_a_run_now_during_a_dispatch_resolution_is_not_settled_failed(
         sweep_once(default_config(), tasks_client=gated, locks=RunLocks())
     )
     # The resolution holds the list it fetched before the manual run's task existed.
-    await asyncio.wait_for(gated.entered.wait(), timeout=5.0)
+    await asyncio.wait_for(gated.entered.wait(), timeout=30.0)
 
     async with Client(build(tasks=tasks)) as client:
         run = await ask(client, SCHEDULE_RUN_NOW, {"name": "daily", "due_at": stamp})

@@ -361,15 +361,17 @@ async def _over_http(server: FastMCP) -> AsyncGenerator[str]:
     uv = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="on"))
     serve_task = asyncio.create_task(uv.serve(sockets=[sock]))
     try:
-        for _ in range(200):
-            if uv.started:
-                break
+        deadline = (  # timeouts: a generous start, not a budget
+            asyncio.get_running_loop().time() + 60
+        )  # timeouts: a generous start, not a budget
+        while not uv.started:
+            if asyncio.get_running_loop().time() > deadline:
+                raise AssertionError("the server did not start")
             await asyncio.sleep(0.05)
-        assert uv.started, "the server did not start"
         yield f"http://127.0.0.1:{port}/mcp"
     finally:
         uv.should_exit = True
-        await asyncio.wait_for(serve_task, timeout=10)
+        await asyncio.wait_for(serve_task, timeout=30)
         sock.close()
 
 

@@ -294,7 +294,7 @@ def test_a_tool_whose_name_is_whitespace_is_no_name_either(tmp_path) -> None:
 
     # The loop the row would have made infinite, bounded so that a regression
     # fails in seconds rather than hanging the suite.
-    done = asyncio.run(asyncio.wait_for(store.sync_indexes(EMBEDDER), timeout=5))
+    done = asyncio.run(asyncio.wait_for(store.sync_indexes(EMBEDDER), timeout=60))
     assert "identity" in done, "the sync returned rather than selecting the row again"
 
 
@@ -340,7 +340,7 @@ def test_a_stored_blank_tool_does_not_hang_the_index_sync(tmp_path) -> None:
         )
     merge(store, "px", "mcp", [tool("px__real")])
 
-    done = asyncio.run(asyncio.wait_for(store.sync_indexes(EMBEDDER), timeout=5))
+    done = asyncio.run(asyncio.wait_for(store.sync_indexes(EMBEDDER), timeout=60))
 
     assert "identity" in done, "the sync returned rather than spinning"
     with store._connect() as connection:

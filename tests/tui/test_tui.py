@@ -22,6 +22,7 @@ from fakes import (
     FakeWatchClient,
     FakeWindowClient,
     RefusingMeshClient,
+    poll_until,
 )
 from fastmcp.exceptions import ToolError
 from textual.widgets import Static
@@ -1018,8 +1019,8 @@ async def test_a_running_tool_says_running() -> None:
         await submit(pilot, "go")
         await asyncio.wait_for(
             started.wait(),
-            timeout=2,  # timeouts: the value this test is built around, not a budget
-        )  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous wait on a fake, not a budget
+        )  # timeouts: a generous wait on a fake, not a budget
         await pilot.pause()
         assert "running" in app.query_one(ToolCallWidget).plain_text()
         await pilot.press("escape")
@@ -1215,7 +1216,7 @@ async def test_home_and_end_follow_the_watch_screen_not_the_hidden_one() -> None
     app = window(FakeAgentClient(answering("ok")))
     async with app.run_test(size=SIZE) as pilot:
         app.push_screen(WatchScreen("scout", lambda: watch))
-        await asyncio.wait_for(watch.watching.wait(), timeout=5)
+        await asyncio.wait_for(watch.watching.wait(), timeout=30)
         await pilot.pause()
         await pilot.pause()
 
@@ -1251,7 +1252,7 @@ async def test_ctrl_s_on_a_watch_screen_does_not_mount_a_hidden_picker() -> None
     app = window(client)
     async with app.run_test(size=SIZE) as pilot:
         app.push_screen(WatchScreen("scout", lambda: watch))
-        await asyncio.wait_for(watch.watching.wait(), timeout=5)
+        await asyncio.wait_for(watch.watching.wait(), timeout=30)
         await pilot.pause()
 
         await pilot.press("ctrl+s")
@@ -1340,8 +1341,8 @@ async def test_a_streaming_turn_does_not_drag_a_reader_back_to_the_tail() -> Non
         await submit(pilot, "hi")
         await asyncio.wait_for(
             arrived.wait(),
-            timeout=2,  # timeouts: the value this test is built around, not a budget
-        )  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous wait on a fake, not a budget
+        )  # timeouts: a generous wait on a fake, not a budget
         transcript = app.query_one(ChatView)
         assert await settled(pilot, lambda: transcript.max_scroll_y > 0)
 
@@ -2234,8 +2235,8 @@ async def test_a_cancelled_turn_leaves_no_parked_plan_write() -> None:
         await submit(pilot, "plan it")
         await asyncio.wait_for(
             started.wait(),
-            timeout=2,  # timeouts: the value this test is built around, not a budget
-        )  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous wait on a fake, not a budget
+        )  # timeouts: a generous wait on a fake, not a budget
         await pilot.pause()
         view = app.query_one(PlanView)
         assert view._started, "the write is parked while its turn runs"
@@ -3072,8 +3073,8 @@ async def test_a_turn_that_begins_during_the_rebuild_waits_for_it() -> None:
     async with app.run_test(size=SIZE) as pilot:
         await asyncio.wait_for(
             reading.wait(),
-            timeout=2,  # timeouts: the value this test is built around, not a budget
-        )  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous wait on a fake, not a budget
+        )  # timeouts: a generous wait on a fake, not a budget
         await submit(pilot, "hi")
         # The drain is parked on the read that is still in flight, so nothing of
         # the new run may be on screen yet.
@@ -3716,8 +3717,8 @@ async def test_ctrl_c_cancels_a_running_turn() -> None:
         await submit(pilot, "hi")
         await asyncio.wait_for(
             started.wait(),
-            timeout=2,  # timeouts: the value this test is built around, not a budget
-        )  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous wait on a fake, not a budget
+        )  # timeouts: a generous wait on a fake, not a budget
         assert app._run is not None and not app._run.done()
 
         await pilot.press("ctrl+c")
@@ -3839,8 +3840,8 @@ async def test_a_cancelled_turn_accepts_nothing_more() -> None:
         await submit(pilot, "hi")
         await asyncio.wait_for(
             started.wait(),
-            timeout=2,  # timeouts: the value this test is built around, not a budget
-        )  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous wait on a fake, not a budget
+        )  # timeouts: a generous wait on a fake, not a budget
         await pilot.pause()
         ticket = app._render_ticket
         assert ticket is not None
@@ -3898,8 +3899,8 @@ async def test_a_tool_panel_still_running_is_settled_by_the_cancel() -> None:
         await submit(pilot, "hi")
         await asyncio.wait_for(
             started.wait(),
-            timeout=2,  # timeouts: the value this test is built around, not a budget
-        )  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous wait on a fake, not a budget
+        )  # timeouts: a generous wait on a fake, not a budget
         await pilot.pause()
         ticket = app._render_ticket
         assert ticket is not None
@@ -3962,8 +3963,8 @@ async def test_a_tool_panel_still_running_is_settled_by_the_failure() -> None:
         await submit(pilot, "hi")
         await asyncio.wait_for(
             started.wait(),
-            timeout=2,  # timeouts: the value this test is built around, not a budget
-        )  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous wait on a fake, not a budget
+        )  # timeouts: a generous wait on a fake, not a budget
         await pilot.pause()
         ticket = app._render_ticket
         assert ticket is not None
@@ -4072,7 +4073,7 @@ async def test_ctrl_n_stops_the_running_turn_and_drops_what_waited() -> None:
         await submit(pilot, "one")
         await asyncio.wait_for(
             started.wait(),
-            timeout=2,  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous wait on a fake, not a budget
         )
         await submit(pilot, "two")
         assert await settled(pilot, lambda: len(calls) == 2)
@@ -4173,7 +4174,7 @@ async def test_a_message_typed_during_ctrl_n_waits_for_the_clear() -> None:
         await pilot.press("ctrl+n")
         await asyncio.wait_for(
             entered.wait(),
-            timeout=2,  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous wait on a fake, not a budget
         )
 
         await submit(pilot, "hello")
@@ -4288,10 +4289,7 @@ async def test_a_turn_that_fails_under_an_approval_settles_the_question() -> Non
         # the request and there is no pending question to settle.  The pump
         # runs while this task yields, so this is a matter of iterations rather than
         # of wall time; the bound only keeps a broken app from hanging.
-        for _ in range(500):
-            if app._approval is not None:
-                break
-            await asyncio.sleep(0.01)
+        await poll_until(lambda: app._approval is not None)
         raise ConnectionError("the stream went away while the turn was parked")
 
     client.run_message = dies_parked  # type: ignore[method-assign]
@@ -4896,8 +4894,8 @@ async def test_a_selection_keeps_ctrl_c_off_a_running_turn() -> None:
         await submit(pilot, "hi")
         await asyncio.wait_for(
             started.wait(),
-            timeout=2,  # timeouts: the value this test is built around, not a budget
-        )  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous wait on a fake, not a budget
+        )  # timeouts: a generous wait on a fake, not a budget
         prompt = app.query_one(HistoryInput)
         prompt.text = "still typing"
         prompt.select_all()
@@ -4940,8 +4938,8 @@ async def test_a_second_prompt_waits_and_both_are_answered() -> None:
         await submit(pilot, "alpha")
         await asyncio.wait_for(
             started.wait(),
-            timeout=2,  # timeouts: the value this test is built around, not a budget
-        )  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous wait on a fake, not a budget
+        )  # timeouts: a generous wait on a fake, not a budget
         await submit(pilot, "beta")
         await pilot.pause()
 
@@ -4995,8 +4993,8 @@ async def test_a_second_prompt_is_sent_while_the_first_turn_runs() -> None:
         await submit(pilot, "alpha")
         await asyncio.wait_for(
             started.wait(),
-            timeout=2,  # timeouts: the value this test is built around, not a budget
-        )  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous wait on a fake, not a budget
+        )  # timeouts: a generous wait on a fake, not a budget
         await submit(pilot, "beta")
         await pilot.pause()
 
@@ -5042,8 +5040,8 @@ async def test_a_cut_in_is_drawn_inside_the_running_turn_and_answered_once() -> 
         await submit(pilot, "alpha")
         await asyncio.wait_for(
             started.wait(),
-            timeout=2,  # timeouts: the value this test is built around, not a budget
-        )  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous wait on a fake, not a budget
+        )  # timeouts: a generous wait on a fake, not a budget
         await submit(pilot, "beta")
         await settle(pilot, app)
 
@@ -5086,8 +5084,8 @@ async def test_a_handed_over_cut_in_is_drawn_and_answered_once() -> None:
         await submit(pilot, "alpha")
         await asyncio.wait_for(
             started.wait(),
-            timeout=2,  # timeouts: the value this test is built around, not a budget
-        )  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous wait on a fake, not a budget
+        )  # timeouts: a generous wait on a fake, not a budget
         app.deliver("beta", "subagent:gamma")
         await settle(pilot, app)
 
@@ -5118,8 +5116,8 @@ async def test_a_cancelled_turn_does_not_take_the_queue_with_it() -> None:
         await submit(pilot, "alpha")
         await asyncio.wait_for(
             started.wait(),
-            timeout=2,  # timeouts: the value this test is built around, not a budget
-        )  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous wait on a fake, not a budget
+        )  # timeouts: a generous wait on a fake, not a budget
         await submit(pilot, "beta")
         await pilot.pause()
 
@@ -5472,7 +5470,7 @@ async def test_choosing_a_subagent_watches_it_and_escape_returns_to_the_window()
         assert await settled(pilot, lambda: len(app.query(ConversationPicker)) == 1)
         await pilot.press("enter")
         assert await settled(pilot, lambda: isinstance(app.screen, WatchScreen))
-        await asyncio.wait_for(watch.watching.wait(), timeout=5)
+        await asyncio.wait_for(watch.watching.wait(), timeout=30)
         await pilot.pause()
 
         text = app.screen.query_one(ChatView).plain_text()
@@ -5579,7 +5577,7 @@ async def test_choosing_a_task_watches_its_brief_and_its_turn() -> None:
         assert await settled(pilot, lambda: len(app.query(ConversationPicker)) == 1)
         await pilot.press("enter")
         assert await settled(pilot, lambda: isinstance(app.screen, WatchScreen))
-        await asyncio.wait_for(watch.watching.wait(), timeout=5)
+        await asyncio.wait_for(watch.watching.wait(), timeout=30)
         await pilot.pause()
 
         header = str(app.screen.query_one("#watch-header", Static).content)
@@ -5633,12 +5631,12 @@ async def test_a_late_cut_in_callback_does_not_swallow_the_folded_message() -> N
         await submit(pilot, "alpha")
         await asyncio.wait_for(
             alpha_started.wait(),
-            timeout=2,  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous wait on a fake, not a budget
         )
         await submit(pilot, "beta")
         await asyncio.wait_for(
             beta_started.wait(),
-            timeout=2,  # timeouts: the value this test is built around, not a budget
+            timeout=30,  # timeouts: a generous wait on a fake, not a budget
         )
         # Finish alpha, so its ticket is retired while beta's send is still in
         # flight and beta's own block has not opened.

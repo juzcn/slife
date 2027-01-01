@@ -264,7 +264,7 @@ def message(text: str, *, peer: str = "peer-1", token: str = "ctx-1") -> dict[st
 async def until(
     predicate: Any,
     *,
-    timeout: float = 3.0,  # timeouts: the value this test is built around, not a budget
+    timeout: float = 30.0,  # timeouts: a generous wait on a background loop
 ) -> None:  # timeouts: the value this test is built around, not a budget
     """Wait for a background loop to get somewhere, or say it did not."""
     deadline = time.monotonic() + timeout

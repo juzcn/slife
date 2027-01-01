@@ -2311,7 +2311,7 @@ async def test_a_private_rebuild_decides_without_moving_the_conversation() -> No
                 },
             )
         )
-        await asyncio.wait_for(parked.wait(), timeout=5)
+        await asyncio.wait_for(parked.wait(), timeout=30)
         # The conversation moves while the decision runs; a clone does not care.
         saved = await client.call_tool(
             "remember",

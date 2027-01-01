@@ -120,7 +120,7 @@ async def test_the_screen_draws_the_history_the_message_and_the_live_answer() ->
     app: App[None] = App()
     async with app.run_test(size=SIZE) as pilot:
         app.push_screen(WatchScreen("scout", lambda: watch))
-        await asyncio.wait_for(watch.watching.wait(), timeout=5)
+        await asyncio.wait_for(watch.watching.wait(), timeout=30)
         await pilot.pause()
 
         chat = app.screen.query_one(ChatView)
@@ -166,7 +166,7 @@ async def test_a_task_watch_draws_the_brief_and_signs_with_the_task() -> None:
     app: App[None] = App()
     async with app.run_test(size=SIZE) as pilot:
         app.push_screen(WatchScreen("research", lambda: watch, task=True))
-        await asyncio.wait_for(watch.watching.wait(), timeout=5)
+        await asyncio.wait_for(watch.watching.wait(), timeout=30)
         await pilot.pause()
 
         header = str(app.screen.query_one("#watch-header", Static).content)
@@ -201,7 +201,7 @@ async def test_the_watched_plan_is_drawn_and_updated_by_a_write() -> None:
     app: App[None] = App()
     async with app.run_test(size=SIZE) as pilot:
         app.push_screen(WatchScreen("scout", lambda: watch))
-        await asyncio.wait_for(watch.watching.wait(), timeout=5)
+        await asyncio.wait_for(watch.watching.wait(), timeout=30)
         await pilot.pause()
 
         view = app.screen.query_one(PlanView)
@@ -261,7 +261,7 @@ async def test_a_closed_turn_leaves_no_parked_plan_write() -> None:
     app: App[None] = App()
     async with app.run_test(size=SIZE) as pilot:
         app.push_screen(WatchScreen("scout", lambda: watch))
-        await asyncio.wait_for(watch.watching.wait(), timeout=5)
+        await asyncio.wait_for(watch.watching.wait(), timeout=30)
         await pilot.pause()
 
         view = app.screen.query_one(PlanView)
@@ -305,7 +305,7 @@ async def test_a_closed_conversation_says_why_and_keeps_the_screen() -> None:
     app: App[None] = App()
     async with app.run_test(size=SIZE) as pilot:
         app.push_screen(WatchScreen("scout", lambda: watch))
-        await asyncio.wait_for(watch.watching.wait(), timeout=5)
+        await asyncio.wait_for(watch.watching.wait(), timeout=30)
         await pilot.pause()
         await pilot.pause()
 
@@ -347,7 +347,7 @@ async def test_a_stream_that_does_not_open_with_history_is_said_so() -> None:
     app: App[None] = App()
     async with app.run_test(size=SIZE) as pilot:
         app.push_screen(WatchScreen("scout", lambda: watch))
-        await asyncio.wait_for(watch.watching.wait(), timeout=5)
+        await asyncio.wait_for(watch.watching.wait(), timeout=30)
         await pilot.pause()
 
         text = app.screen.query_one(ChatView).plain_text()
@@ -394,7 +394,7 @@ async def test_escape_cancels_a_surface_before_it_closes_the_watch() -> None:
     app = _WatchHost()
     async with app.run_test(size=SIZE) as pilot:
         app.push_screen(WatchScreen("scout", lambda: watch))
-        await asyncio.wait_for(watch.watching.wait(), timeout=5)
+        await asyncio.wait_for(watch.watching.wait(), timeout=30)
         await pilot.pause()
 
         panel = app.screen.query_one(SurfacePanel)

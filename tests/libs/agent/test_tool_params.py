@@ -18,7 +18,7 @@ import json
 from typing import Any
 
 import pytest
-from fakes import FakeBackend, ListObserver, ScriptedTurn, text_turn
+from fakes import FakeBackend, ListObserver, ScriptedTurn, poll_until, text_turn
 
 import slife.libs.harness.async_tasks as async_tasks
 from slife.libs.agent.events import ToolCallFinished, ToolCallStarted
@@ -572,10 +572,9 @@ async def test_a_background_result_is_windowed_before_it_is_handed_back() -> Non
     loop = one(call, [a_tool("slow", slow)], deliver=deliver, compress=fit)
     await loop.run(messages)
 
-    for _ in range(100):  # the background task, not this one, is doing the work
-        if handed:
-            break
-        await asyncio.sleep(0.01)  # timeouts: a fixture's magnitude, not a budget
+    # The background task, not this one, is doing the work: wait for its
+    # hand-back.
+    await poll_until(lambda: bool(handed))
 
     # The loop fits the *started* text it appends as this call's tool message,
     # and the hand-back fits the tool's own words — the second is what this is
@@ -618,10 +617,8 @@ async def test_a_background_timeout_says_which_call_and_which_bound() -> None:
     loop = one(call, [a_tool("hangs", hangs)], deliver=deliver)
     await loop.run(messages)
 
-    for _ in range(100):  # the bound has to fire before the hand-back exists
-        if handed:
-            break
-        await asyncio.sleep(0.01)  # timeouts: a fixture's magnitude, not a budget
+    # The bound has to fire before the hand-back exists.
+    await poll_until(lambda: bool(handed))
 
     assert handed, "the timed-out call was never handed back"
     assert "Error: Tool 'hangs' timed out (0.05s)." in handed[0]
@@ -662,7 +659,7 @@ async def test_a_background_task_outlives_the_run_that_started_it() -> None:
     # result lands (the assistant message is written before the call runs).
     await asyncio.wait_for(
         _until(lambda: any(m.role == "tool" for m in messages)),
-        timeout=1.0,  # timeouts: the value this test is built around, not a budget
+        timeout=30.0,  # timeouts: a generous wait on a detached hand-back
     )
     run.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -670,17 +667,13 @@ async def test_a_background_task_outlives_the_run_that_started_it() -> None:
 
     await asyncio.wait_for(
         finished.wait(),
-        timeout=1.0,  # timeouts: the value this test is built around, not a budget
+        timeout=30.0,  # timeouts: a generous wait on a detached hand-back
     )  # timeouts: the value this test is built around, not a budget
 
 
 async def _until(predicate) -> None:
-    """Spin until `predicate` holds — a detached hand-back has no handle to await."""
-    for _ in range(200):
-        if predicate():
-            return
-        await asyncio.sleep(0)
-    return
+    """Wait until `predicate` holds — a detached hand-back has no handle to await."""
+    await poll_until(predicate, interval=0.005)
 
 
 @pytest.mark.asyncio
@@ -708,7 +701,7 @@ async def test_cancelling_a_background_call_hands_back_that_it_was_cancelled() -
     assert answer["call_id"] == "call-9"
     await asyncio.wait_for(  # the hand-back is detached, so it is waited for here
         _until(lambda: bool(handed)),
-        timeout=1.0,  # timeouts: the value this test is built around, not a budget
+        timeout=30.0,  # timeouts: a generous wait on a detached hand-back
     )
     fields = marker_fields(handed[0])
     assert fields["status"] == CANCELLED

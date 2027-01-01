@@ -156,11 +156,11 @@ def _status_message(client: RecordingClient) -> str:
 
 
 async def _until(predicate, what: str) -> None:
-    for _ in range(400):
-        if predicate():
-            return
+    deadline = asyncio.get_running_loop().time() + 30  # timeouts: a test's patience
+    while not predicate():
+        if asyncio.get_running_loop().time() > deadline:
+            raise AssertionError(f"timed out waiting for {what}")
         await asyncio.sleep(0.005)
-    raise AssertionError(f"timed out waiting for {what}")
 
 
 @pytest.fixture

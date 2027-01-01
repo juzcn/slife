@@ -117,11 +117,28 @@ and this project versions releases by date (`YYYY.M.D`; earlier entries used
   from — a blank channel is refused so every input row and boundary decision
   knows its source.  The eval lane sends its prompts on `tui`.
 
+### Fixed
+
+- Removing a subagent mid-run no longer refuses with "still running a run; wait
+  for it" when the run settles in the same event-loop turn `wait_idle`'s
+  timeout fires: `Loop.wait_idle` reads the `idle` event itself after a
+  timed-out wait, and the removal cancels the resident loop when a run is
+  still in its opening and has no `run_task` yet.
+
 ### Changed
 
 - WeChat: `peer_wechat_id` is renamed to `wechat_id` — the
   `wechat_send_message` argument, the `[Wechat:{…}]` marker key (still the
   tool's argument names) and the `wechat_check_status` field.
+- pytest: the controller runs a hang watchdog (`tests/conftest.py`): two
+  minutes without test activity prints every worker's current test from the
+  status files the workers write, and four minutes aborts with the controller's
+  stacks and kills the workers instead of sitting until the CI step is
+  cancelled.  Test waits are wall-clock deadlines with generous patience rather
+  than fixed poll counts, so a loaded runner no longer turns them into flakes.
+- CI: the fast lane is split into two parallel shards per OS (`--shard K/N`),
+  the e2e lane runs as its own parallel job, lint/type check live in one
+  Ubuntu job, and `--maxfail=1` stops a failed lane at its first failure.
 
 ## [0.11.0] - 2026-12-31
 

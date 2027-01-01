@@ -63,7 +63,12 @@ from slife.plugins.cabinet.store import (
     slug,
     store_of,
 )
-from tests.fakes import FailingEmbedder, StubEmbedder, with_tool_result
+from tests.fakes import (
+    FailingEmbedder,
+    StubEmbedder,
+    poll_until,
+    with_tool_result,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -3302,11 +3307,9 @@ async def test_a_cancelled_copy_finishes_the_take_back_after_the_worker_stops(
     finally:
         release.set()
 
-    for _ in range(200):
-        if not target.exists():
-            break
-        await asyncio.sleep(0.01)
-    assert not target.exists(), "the worker finished the take-back"
+    assert await poll_until(lambda: not target.exists()), (
+        "the worker finished the take-back"
+    )
 
 
 # --- text a provider may hand as lone surrogates ------------------------------

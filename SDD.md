@@ -3710,10 +3710,19 @@ fake.
 - `uv run ruff format --check .`
 - `uv run pyright` (project code only; tests are excluded)
 
-CI runs on Ubuntu, macOS, and Windows with Python 3.13: a wheel build, an
-assertion that the interpreter can load SQLite extensions, lint and format
-checks, type checking, the fast lane, and the e2e lane. The suite is the gate;
-both lanes pass before a change is done (Appendix A, invariant 13).
+CI runs on Ubuntu, macOS, and Windows with Python 3.13: lint and format checks
+and type checking once on Ubuntu; on each OS the fast lane in two parallel
+shards (`--shard K/N`, a round-robin split in `tests/conftest.py`) and the e2e
+lane as separate jobs, each against a built wheel and an assertion that the
+interpreter can load SQLite extensions. The suite is the gate; both lanes pass
+before a change is done (Appendix A, invariant 13).
+
+`tests/conftest.py` also runs a hang watchdog in the controller: when no test
+activity has arrived for two minutes it prints each worker's current test (from
+the status files the workers write), and four minutes after the last activity —
+past the per-test faulthandler bound, i.e. a silence `pytest-xdist` did not
+recover from — it dumps the stacks and exits non-zero, so a wedged run fails
+with a diagnosis instead of waiting for the job timeout.
 
 ### 13.5 The context engineering lab
 

@@ -1149,7 +1149,7 @@ async def test_the_close_survives_the_cancellation_it_exists_for(
     with contextlib.suppress(asyncio.CancelledError):
         await task
 
-    await asyncio.wait_for(closed.wait(), timeout=1)
+    await asyncio.wait_for(closed.wait(), timeout=30)
     assert closed.is_set()
 
 

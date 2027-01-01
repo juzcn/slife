@@ -32,7 +32,7 @@ def turn_recorder() -> tuple[list[RunEvent], Callable[[RunEvent], Awaitable[None
     return sent, send
 
 
-async def settle(sent: list[RunEvent], wanted: int, *, timeout: float = 5.0) -> None:
+async def settle(sent: list[RunEvent], wanted: int, *, timeout: float = 30.0) -> None:
     """Wait until *sent* holds *wanted* events, or fail naming what arrived."""
     for _ in range(int(timeout / 0.01)):
         if len(sent) >= wanted:

@@ -43,6 +43,7 @@ from fakes import (
     StubEmbedder,
     a_home,
     plugin_transports,
+    poll_until,
     text_turn,
     upstream_server,
     with_compact_at,
@@ -601,7 +602,7 @@ async def watching(
             )
         )
         try:
-            await asyncio.wait_for(snapshot.wait(), timeout=10)
+            await asyncio.wait_for(snapshot.wait(), timeout=30)
             yield frames, call
         finally:
             call.cancel()
@@ -906,7 +907,7 @@ async def test_a_running_task_is_not_reported_with_a_finish_time(
     monkeypatch.setattr(module, "hand_over", gated_hand_over)
     built = build(text_turn("done"), hub=hub, context=store, window=window)
     await start(built)
-    await asyncio.wait_for(entered.wait(), timeout=10)
+    await asyncio.wait_for(entered.wait(), timeout=30)
 
     async with Client(built.mcp) as client:
         running = await ask(client, AGENT_TASK_STATUS, {"name": "research"})
@@ -1168,10 +1169,7 @@ async def test_two_tasks_decide_privately_and_leave_the_conversation_alone(
         await start(built, "two")
         # The second task's snapshot is taken while the first is parked: with
         # the write gone there is nothing to serialise, so its own rebuild runs.
-        for _ in range(100):
-            if second_in.is_set():
-                break
-            await asyncio.sleep(0.01)
+        assert await poll_until(second_in.is_set), "the second task never started"
         gate.set()
         await wait_for_handover(window, 2)
         assert len(built.backend.calls) == 2, "one model call per task"
@@ -1569,7 +1567,7 @@ async def test_a_watch_opens_with_the_brief_and_replays_a_turn_it_joined(
         assert "finished" in closed.reason
         assert any(isinstance(item, TextDelta) for item in frames)
 
-        result = await asyncio.wait_for(call, timeout=10)
+        result = await asyncio.wait_for(call, timeout=30)
 
     assert result.data == {"closed": True}
     await wait_for_handover(window)
@@ -1632,7 +1630,7 @@ async def test_a_watched_task_turn_coalesces_its_text_deltas(
         assert deltas[0] == TextDelta("a"), "the leading delta is not held"
         assert len(deltas) < len(text), "the burst did not coalesce"
         assert finished.text == text
-        await asyncio.wait_for(call, timeout=10)
+        await asyncio.wait_for(call, timeout=30)
     await wait_for_handover(window)
 
 
@@ -1652,7 +1650,7 @@ async def test_a_watch_of_a_stopped_task_says_what_happened(
     await settle(built)
 
     async with watching(built) as (frames, call):
-        result = await asyncio.wait_for(call, timeout=10)
+        result = await asyncio.wait_for(call, timeout=30)
 
     assert result.data == {"closed": True}
     assert [type(item) for item in frames] == [Snapshot, TaskBrief, Closed]
@@ -1676,7 +1674,7 @@ async def test_cancelling_a_watched_task_closes_with_cancelled(
         assert stopped["status"] == "cancelled"
 
         closed = await wait_for_frame(frames, Closed)
-        result = await asyncio.wait_for(call, timeout=10)
+        result = await asyncio.wait_for(call, timeout=30)
 
     assert result.data == {"closed": True}
     assert closed.reason == "the task was cancelled"

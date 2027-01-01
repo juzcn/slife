@@ -39,7 +39,7 @@ AGENT = "finance"
 POST = "finance-post"
 
 
-async def until(predicate: Any, what: str, *, timeout: float = 5.0) -> None:
+async def until(predicate: Any, what: str, *, timeout: float = 30.0) -> None:
     deadline = asyncio.get_running_loop().time() + timeout
     while not predicate():
         if asyncio.get_running_loop().time() > deadline:

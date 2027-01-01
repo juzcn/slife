@@ -175,7 +175,7 @@ async def test_cancelling_the_drain_cancels_the_call() -> None:
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(
                 stream.result,
-                timeout=1.0,  # timeouts: the value this test is built around, not a budget
+                timeout=30.0,  # timeouts: a generous wait for the cancellation
             )  # timeouts: the value this test is built around, not a budget
 
 

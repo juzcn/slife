@@ -38,6 +38,7 @@ from tests.fakes import (
     config_file,
     keep_the_context,
     plugin_transports,
+    poll_until,
     text_turn,
 )
 
@@ -1073,11 +1074,7 @@ async def test_a_switch_before_the_run_opens_does_not_move_its_backend(
     async with answering_server(isolated_runtime, backend=backend) as server:
         first = asyncio.create_task(send(server, "one"))
         # Wait until the run is parked between its snapshot and its backend.
-        for _ in range(500):
-            if started.is_set():
-                break
-            await asyncio.sleep(0.01)
-        assert started.is_set(), "the run never reached its await"
+        assert await poll_until(started.is_set), "the run never reached its await"
         async with Client(server) as client:
             switched = await ask(client, "model_switch", ref="local/small")
         release.set()

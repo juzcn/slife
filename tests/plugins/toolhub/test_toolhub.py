@@ -3502,7 +3502,7 @@ async def test_the_family_teardown_survives_a_management_call() -> None:
     await second.ready()
 
     closing = asyncio.create_task(family.close())
-    await asyncio.wait_for(entered.wait(), timeout=2.0)
+    await asyncio.wait_for(entered.wait(), timeout=30.0)
 
     # A management call arriving mid-teardown.  Switched off, so it starts no
     # attempt of its own: what is under test is the mapping growing, not a link.
