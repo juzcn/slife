@@ -16,22 +16,17 @@ atom arithmetic is `view.py`.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
 
-from slife.libs.agent.messages import Message
-from slife.libs.agent.tokens import estimate_message_tokens
-from slife.libs.live_context.contract import HarnessTool
+from slife.libs.live_context.contract import HarnessTool, KeptMessagesPolicy
 from slife.libs.live_context.kinds.model_managed import tools as mm_tools
 from slife.libs.live_context.kinds.model_managed.settings import (
     ModelManagedSettings,
 )
-from slife.libs.live_context.kinds.model_managed.view import CURRENT_PREFIX
 
 
 @dataclass(frozen=True)
-class ModelManagedPolicy:
+class ModelManagedPolicy(KeptMessagesPolicy):
     """The model-managed kind: the agent sets the view; the harness bounds it."""
 
     name: str = "model_managed"
@@ -56,23 +51,6 @@ class ModelManagedPolicy:
                 schema=mm_tools.EMPTY_SCHEMA,
             ),
         )
-
-    def required_tools(self) -> tuple[str, ...]:
-        return tuple(tool.name for tool in self.tools())
-
-    def model_visible_tools(self) -> tuple[str, ...]:
-        return tuple(tool.name for tool in self.tools() if tool.name.startswith("_"))
-
-    def message_cost(self, message: Mapping[str, Any]) -> int:
-        return estimate_message_tokens(message)
-
-    def live_id(self, messages: Sequence[Message], index: int, opening: int) -> str:
-        """The live id of the message at *index*: its saved id, `cur.N`, or `""`."""
-        if index < len(messages) and messages[index].mid:
-            return messages[index].mid
-        if index < opening:
-            return ""
-        return f"{CURRENT_PREFIX}{index - opening}"
 
 
 #: Production's shipped `model_managed` definition, for a built-in base.

@@ -20,17 +20,26 @@ from slife.libs.agent.tools import (
     CHECK_NEW_ANSWER,
     CHECK_NEW_INPUT,
     harness_call_name,
+    is_harness_call,
 )
 from slife.libs.input.kinds.basic.settings import BasicSettings
 
 
 def _wrapper_call(message: Message) -> ToolCall | None:
-    """The input/answer harness call an assistant message wraps, if it is one."""
+    """The input/answer harness call an assistant message wraps, if it is one.
+
+    **A harness call, not merely a tool named like one**: a model's own call to
+    `_check_new_input` or `_check_new_answer` keeps its provider call id and is
+    an ordinary tool exchange (`message_kind` in the store and the TUI restore
+    apply the same rule).
+    """
     if message.role != "assistant":
         return None
     if len(message.tool_calls) != 1:
         return None
     call = message.tool_calls[0]
+    if not is_harness_call(call.id):
+        return None
     return call if call.name in (CHECK_NEW_INPUT, CHECK_NEW_ANSWER) else None
 
 
@@ -91,7 +100,11 @@ class BasicPolicy:
         call: ToolCall | None = None,
     ) -> list[Message]:
         body: Any = with_lead(text, lead) if lead else text
-        content: Any = [{"type": "text", "text": body}, *attach] if attach else body
+        if attach:
+            text_parts = [{"type": "text", "text": body}] if body else []
+            content: Any = [*text_parts, *attach]
+        else:
+            content = body
         return [Message(role="user", content=content, channel=channel, at=at)]
 
     def answer_messages(

@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from slife.libs.host.paths import a2a_inbox_db, a2a_inbox_dbs
 from slife.libs.store.db import StaleSchema
 from slife.plugins.a2a.approval import ApprovalInfo
 from slife.plugins.a2a.inbound_store import InboundTask, iso_now
@@ -145,19 +144,6 @@ def test_open_tasks_names_a_restored_outbound_approval(tmp_path: Path) -> None:
     assert row["status"] == "unknown"
     assert row["kind"] == "approval"
     assert row["member"] == "jill"
-
-
-def test_the_scanner_finds_an_agents_inbox_in_its_home(
-    isolated_runtime: Path,
-) -> None:
-    path = a2a_inbox_db("jack")
-    InboxStore.open(path, agent="jack")
-
-    found = a2a_inbox_dbs()
-
-    assert [(ledger.home.resolve(), ledger.path.name) for ledger in found] == [
-        (isolated_runtime.resolve(), "a2a-inbox.db")
-    ]
 
 
 def test_a_decided_outbound_approval_is_not_an_open_task(tmp_path: Path) -> None:

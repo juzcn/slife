@@ -536,8 +536,8 @@ class Catalogue:
         a fan-out cannot run while the lock is held, so one that has not seen
         this file has already left its rows in `_held` for `seed` to write.
 
-        **An edited `tool_load` or source list is applied here**, because the
-        hub is shared and one home's edit cannot restart it.  `load_cached`
+        **A re-read home config is applied here**, because the hub is shared
+        and one home's edit cannot restart it.  `load_cached`
         answers the same `Config` object while the file is untouched, so the
         comparison is an identity — the same edit signal the plugin family uses
         — and a store opened from the old object is reconfigured in place
@@ -899,16 +899,6 @@ class Catalogue:
             for name in await off_loop((await self.store()).forget_source, source)
         ]
 
-    def _disabled_tools(self) -> tuple[str, ...]:
-        """The tools `tool_schema.tool_load.disable_tools` hides for this home.
-
-        Read from the config the call in front of us is served from; a fixed
-        test store with no config callable disables nothing.
-        """
-        if self._config is None:
-            return ()
-        return self._config().disabled_tools
-
     def _visible_harness_tools(self) -> tuple[str, ...]:
         """The selected input and live_context policies' model-visible harness tools.
 
@@ -990,8 +980,9 @@ class Catalogue:
         entry are rows this catalogue holds and no server offered, and leaving
         them out would be a smaller answer than the question — "how many tools
         are there" is about everything `ToolStore.merge` has been given, not
-        about what a model could call this moment.  See `ToolStore.count`, which
-        is the query and the argument.
+        about what a model could call this moment.  Names `disable_tools` hides
+        are left out, as `tool_list` leaves them out.  See `ToolStore.count`,
+        which is the query and the argument.
         """
         return await off_loop((await self.store()).count)
 
@@ -1032,9 +1023,9 @@ class Catalogue:
         """Move one tool in or out of the model's list.
 
         The answer is the store's *fact* — `loaded`, `unloaded`, `already`,
-        `unknown`, `no_load_state`, `disabled`, `error` — and the sentence a
-        model reads is built from it here, because a store that wrote prose
-        would be the second place model-facing text lived.
+        `unknown`, `no_load_state`, `disabled`, `error`, `disabled_tool` — and
+        the sentence a model reads is built from it here, because a store that
+        wrote prose would be the second place model-facing text lived.
         """
         return await off_loop((await self.store()).set_load, name, load_status)
 

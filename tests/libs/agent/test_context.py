@@ -28,7 +28,6 @@ from slife.libs.agent.context import (
     run_prompt_lead,
     run_prompt_note,
     with_lead,
-    with_note,
     without_lead,
 )
 
@@ -116,6 +115,3 @@ def test_lead_helpers_round_trip_and_keep_the_rest_of_the_content() -> None:
     assert without_lead(led, lead) == parts
     assert with_lead("", lead) == lead
     assert without_lead("untouched", lead) == "untouched"
-    assert with_note("hello", "[RUN:{}]") == "hello [RUN:{}]"
-    assert with_note(parts, "[note]") == [*parts, {"type": "text", "text": "[note]"}]
-    assert with_note("", "only") == "only"

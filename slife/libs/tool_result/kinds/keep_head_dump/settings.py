@@ -9,10 +9,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from slife.libs.host.section import Field, SectionError, bound, read_int
+from slife.libs.host.section import Field, bound, read_int
 from slife.libs.tool_result.contract import (
     DEFAULT_TOOL_RESULT_BYTES,
     MIN_TOOL_RESULT_BYTES,
+    migrated_to_bytes,
 )
 
 
@@ -36,19 +37,11 @@ class KeepHeadDumpSettings:
     bytes: int = DEFAULT_TOOL_RESULT_BYTES
 
 
-def _migrated_to_bytes(value: object, where: str) -> object:
-    """`tokens:` — the key's old name, with the sentence that says so."""
-    raise SectionError(
-        f"{where} is now `bytes` — the bound is a size, not a token budget; "
-        f"32 KiB is 32768, or leave the key out"
-    )
-
-
 #: The fields a `keep_head_dump` definition may write.
 FIELDS: tuple[Field, ...] = (
     # `tokens` first, so a definition that still says it gets the migration
     # sentence rather than a bound about `bytes`.
-    Field("tokens", _migrated_to_bytes),
+    Field("tokens", migrated_to_bytes),
     Field(
         "bytes",
         read_int,

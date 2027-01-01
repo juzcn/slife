@@ -8,9 +8,10 @@ the servers can be asked again.
 
 **One row is one context message** — the shapes the model was sent and received:
 an assistant message with its tool calls, a tool result, a user input delivered
-as the result of `_check_new_input`, a run's answer delivered as the result of
-`_check_new_answer`.  Messages are independent — no run grouping, no lifecycle.
-Nothing here deletes one.
+as the result of `_check_new_input` (or a plain `user` message under the
+`basic` input policy), a run's answer delivered as the result of
+`_check_new_answer` (or a plain assistant message under `basic`).  Messages are
+independent — no run grouping, no lifecycle.  Nothing here deletes one.
 
 **The schema separates what a message is from what it is found by.**  The
 `message` column holds the native LLM message (`Message.to_record()`) and
@@ -76,8 +77,7 @@ from slife.libs.agent.messages import Usage
 from slife.libs.agent.tools import (
     CHECK_NEW_ANSWER,
     CHECK_NEW_INPUT,
-    HARNESS_CALL_PREFIX,
-    is_harness_call,
+    harness_call_name,
 )
 from slife.libs.host.paths import MESSAGES_DB, work_path
 from slife.libs.paging import MAX_SQLITE_INT, page_window
@@ -573,15 +573,6 @@ def _cut(text: str, chars: int) -> str:
     return text[:chars] + "…"
 
 
-def _harness_tool(call_id: str) -> str:
-    """The tool name a harness call id was minted for, or `""`."""
-    if not is_harness_call(call_id):
-        return ""
-    rest = call_id[len(HARNESS_CALL_PREFIX) :]
-    name, separator, _hex = rest.rpartition("_")
-    return name if separator else rest
-
-
 #: The semantic classes a stored message can carry.
 KIND_INPUT = "input"
 KIND_ANSWER = "answer"
@@ -616,7 +607,7 @@ def message_kind(message: Mapping[str, Any]) -> str:
             return KIND_THINKING
         return KIND_ASSISTANT
     if role == "tool":
-        tool = _harness_tool(str(message.get("tool_call_id") or ""))
+        tool = harness_call_name(str(message.get("tool_call_id") or ""))
         if tool == CHECK_NEW_INPUT.removeprefix("_"):
             return KIND_INPUT
         if tool == CHECK_NEW_ANSWER.removeprefix("_"):

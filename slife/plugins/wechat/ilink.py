@@ -89,13 +89,10 @@ ITEM_TEXT = 1
 ITEM_IMAGE = 2
 ITEM_VOICE = 3
 ITEM_FILE = 4
-ITEM_VIDEO = 5
 
 #: `getuploadurl`'s media types.
 MEDIA_IMAGE = 1
-MEDIA_VIDEO = 2
 MEDIA_FILE = 3
-MEDIA_VOICE = 4
 
 #: The voice `encode_type` values, as file suffixes for the transcription tool.
 VOICE_SUFFIXES: dict[int, str] = {

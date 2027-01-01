@@ -876,11 +876,11 @@ written into it** (§5.5):
   final reply via `_check_new_answer`, the `[RUN-PROMPT:{…}]` lead carrying the
   current time (`now`) and `plan`, and the failure notes.
 * `basic` folds nothing: every channel input (the run's own input and a
-  mid-run cut-in alike) is a `user` message carrying the `[RUN-PROMPT:{…}]`
-  lead and its channel, a run's final answer is the plain assistant message,
-  and a failed or interrupted run closes as a plain assistant note. No `user.j2`
-  opening is added and `_check_new_input` / `_check_new_answer` are neither
-  served nor required.
+  mid-run cut-in alike) is a `user` message carrying its channel, with the
+  run's own input also carrying the `[RUN-PROMPT:{…}]` lead; a run's final
+  answer is the plain assistant message, and a failed or interrupted run closes
+  as a plain assistant note. No `user.j2` opening is added and
+  `_check_new_input` / `_check_new_answer` are neither served nor required.
 
 **`messages.db` is strategy-agnostic.** Rows hold native LLM messages whichever
 `input` policy wrote them, and a policy switch is a restart only: the saved
@@ -1123,9 +1123,10 @@ an ordinary tool panel (the screen decides by the pair's id class).
    executes the recall, closure, screen and budget work itself. A reply with no
    readable JSON object is an `Unanswered` decision, not a tool failure.
 2. **Thinking follows `messages.live_context.decision_thinking`, and the
-   temperature is 0.** `enabled` (the shipped default) asks for the model's
-   configured thinking; `omit` sends no thinking field (the model's default);
-   `disabled` sends the wire's explicit off. A decision call is one-shot and
+   temperature is 0.** `enabled` (the default when the key is omitted; the
+   shipped `context.yaml` sets `disabled`) asks for the model's configured
+   thinking; `omit` sends no thinking field (the model's default); `disabled`
+   sends the wire's explicit off. A decision call is one-shot and
    returns only structured data, so its thinking is neither read nor replayed;
    `compat.thinking: omit` stays the operator's per-model escape hatch. Zero
    sampling overrides the model's configured temperature for this call only: a
@@ -1377,6 +1378,25 @@ durable rebuild. A `_context_select` or `_context_trim` that cannot be applied
 (transport or store failure) is the tool's refusal with the failure state's
 words, and the context in hand or the view stays as it was.
 
+**The other two kinds are `model_managed` and `static_window`.** Both keep
+the same `{"kept": [...]}` live state and share the codec, save hook, restore
+RPC and live-id scheme with `message_granularity` (`KeptRuntime` in the contract);
+what differs is the flow. `model_managed` lets the agent own its view:
+`_context_view` lists the view (id, role, kind, tokens, preview, prompt window,
+projected tokens, hard bound) or sets it to the named ids (tool exchanges stay
+whole, saved ids from `message_list`/`message_search` may be named), and
+`_context_fit` is the harness's deterministic hard window bound (`fit_at` of the
+prompt window) that drops whole earliest atoms before a model call while it
+reserves room for its own report pair; there is no decision model, recall,
+screen or fixed row. `static_window` is the evaluation baseline: a fixed view
+seeded by the case's `context` and grown by each saved run, with no decision
+model, recall, screen, closure, trim or harness tool; seeded with the whole
+history it is the whole-context condition and seeded with the latest exchanges
+the recency-window condition. A live_context kind with a kept-id state sets
+`state_type` on `KeptRuntime` and implements `present` plus its own flow; the
+policy inherits its tool-name, message-cost and live-id defaults from
+`KeptMessagesPolicy`.
+
 **The figure is on demand.** `context_usage` — the fixed harness tool every
 kind gets, its name, description and answer in `slife.libs.agent.context`,
 served by the agent servers themselves and never a policy's tool — answers the
@@ -1426,7 +1446,7 @@ each kind's own. Where a surface has its own settings, they sit beside
 `tool_schema.tool_load` has `disable_tools` (the test switch: the named tools
 are hidden from the model's list, `tool_search`/`tool_list` and the counts, and
 refused when loaded or called, whatever their `autoload` or load state says;
-the harness tools the selected input and live_context policies write as pairs
+the harness tools any defined input / live_context policy writes as pairs
 cannot be disabled and the loader refuses such a list). Today `input`
 holds the input-folding strategies, `tool_schema` holds `tool_load`, and
 `messages` holds `tool_result` and `live_context`.
@@ -1447,7 +1467,7 @@ dotted path.
 | `input` | One kind per library package under `slife.libs.input.kinds/<kind>/`; shipped kinds `as_tool_pairs` (the shipped file's selection: inputs and answers are the `_check_new_input` / `_check_new_answer` harness tool pairs, `user.j2` is the only `user` message) and `basic` (no folding: every channel input is a `user` message, answers and failed-run notes are plain assistant messages, no `user.j2` opening, no input/answer harness tools). | No parameters. Both strategies keep the one continuous message stream; they differ only in its message shape, the opening head and the harness tools they own. |
 | `tool_schema.tool_load` | One kind per library package under `slife.libs.tool_load.kinds/<kind>/`; shipped kind `autoload_unload` (no new kinds planned). | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the fixed names in `REQUIRED_AUTOLOAD` must be present; the selected `input` policy's and `messages.live_context` policy's own tools are added by the loader from `required_tools()`, and a `_`-prefixed name those policies do not provide is refused). |
 | `messages.tool_result` | One kind per library package under `slife.libs.tool_result.kinds/<kind>/`; shipped kinds `keep_head_tail_dump` (the shipped file's selection: keeps the head and the tail within `bytes`, omits the middle, dumps the whole output) and `keep_head_dump` (keeps the head only). | `bytes` — that definition's UTF-8 byte window (default 32768, minimum 2048); each definition holds its own value, and the harness's fitting and the cabinet readers' cap read the selected policy's. |
-| `messages.live_context` | One kind per library package under `slife.libs.live_context.kinds/<kind>/`; shipped kind `message_granularity` — a message keep-list over the conversation's messages. | The kind's own settings class and fields (below; `message_granularity` has the five shared fields plus `decision_output`), plus the surface-level `compact_at` and `decision_thinking` shared by its policies. |
+| `messages.live_context` | One kind per library package under `slife.libs.live_context.kinds/<kind>/`; shipped kinds `message_granularity` (the shipped file's selection: a message keep-list over the conversation's messages), `model_managed` (the agent owns its view through `_context_view` / `_context_fit`) and `static_window` (the evaluation baseline: a fixed view with no decision model or harness tool). | The kind's own settings class and fields (below; `message_granularity` has the five shared fields plus `decision_output`), plus the surface-level `compact_at` and `decision_thinking` shared by its policies. |
 
 | Key (in a `messages.live_context` policy definition) | Meaning |
 |---|---|
@@ -1464,7 +1484,7 @@ The surface-level key beside `policy:` / `policies:`:
 | Key (under `messages.live_context`) | Meaning |
 |---|---|
 | `compact_at` | Fraction of the prompt budget at which a run compacts its live view; `0` is manual-only. It belongs to the surface, not a policy definition, so it applies to whichever policy is selected and the conversation snapshots it when it starts. |
-| `decision_thinking` | How every decision call (`select`, `screen`, `trim`) asks for model thinking: `enabled` (the shipped default) asks for the model's configured thinking, `omit` sends no thinking field (the model's default), `disabled` sends the wire's explicit off. The decision is one-shot and returns only structured data (no prose output), so its thinking is neither read nor replayed. |
+| `decision_thinking` | How every decision call (`select`, `screen`, `trim`) asks for model thinking: `enabled` asks for the model's configured thinking, `omit` sends no thinking field (the model's default), `disabled` sends the wire's explicit off. `enabled` is the default when the key is omitted; the shipped `context.yaml` sets `disabled`. The decision is one-shot and returns only structured data (no prose output), so its thinking is neither read nor replayed. |
 
 **Each surface owns the mechanical half of its policy.** The `input` policy
 (`InputPolicy`) owns the conversation's ingress shape: whether a fixed opening
@@ -3705,7 +3725,7 @@ and two optional research sections, inert unless written:
 - `trace:` — on in the shipped file (`enabled: true`; turn it off in a home
   you are not studying). With `enabled: true` it writes
   one JSONL event per rebuild under `trace.path` (default
-  `runtime/context-trace/`), outside `messages.db`: an event id, the slife
+  `runtime/context-trace`), outside `messages.db`: an event id, the slife
   version, the policy name, kind and settings, the decision, the embedding and
   reranker model facts, the ranked candidates with similarity and rerank
   scores, the head, carried-tail and base token costs, the budget arithmetic,

@@ -37,7 +37,7 @@ input:
   # note) as the `_check_new_answer` pair, with `user.j2` as the conversation's
   # only `user` message.  Its two harness tools are added to
   # `tool_schema.tool_load.autoload` by the loader from the selected policy.
-  policy: basic
+  policy: as_tool_pairs
   policies:
     basic:
       kind: basic
@@ -61,7 +61,7 @@ tool_schema:
     # General test switch (not a policy parameter): the named tools are hidden
     # from the model's list and refused when loaded or called, whatever their
     # `autoload` or load state says.  Empty in normal operation; the harness
-    # tools the selected input / live_context policies write as pairs cannot be
+    # tools any defined input / live_context policy writes as pairs cannot be
     # disabled.
     disable_tools: []
     policies:
@@ -120,11 +120,12 @@ messages:
   live_context:
     compact_at: 0.9
     # How a decision call (select, screen, trim) asks for model thinking:
-    # `enabled` (the shipped default) asks for the model's configured
-    # thinking, `omit` leaves the model's default, and `disabled` sends the
-    # wire's explicit off.  The decision is one-shot and outputs one JSON
-    # object only: its thinking is neither read nor replayed, and the harness
-    # executes the tool logic in code.
+    # `enabled` asks for the model's configured thinking, `omit` leaves the
+    # model's default, and `disabled` sends the wire's explicit off (the
+    # shipped value; `enabled` is the default when the key is omitted).  The
+    # decision is one-shot and outputs one JSON object only: its thinking is
+    # neither read nor replayed, and the harness executes the tool logic in
+    # code.
     decision_thinking: disabled
     policy: message_granularity
     policies:
@@ -155,8 +156,8 @@ messages:
       # keeps only wire legality and the hard window bound (`fit_at` of the
       # prompt window, enforced by `_context_fit` before every model call).
       # Select it under `live_context.policy` (a restart applies it), or
-      # compare the two kinds with
-      # `eval.policies: [message_granularity, model_managed]`.
+      # compare it with `message_granularity` by listing both under
+      # `eval.policies` (`static_window` is the fixed-view baseline).
       model_managed:
         kind: model_managed
         fit_at: 0.9

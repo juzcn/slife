@@ -31,11 +31,9 @@ from slife.libs.host.config import (
     default_config,
 )
 from slife.libs.host.paths import DATA_ENV_VAR, agent_dir
+from slife.libs.live_context.contract import CURRENT_PREFIX
 from slife.libs.live_context.kinds.message_granularity import (
     MESSAGE_GRANULARITY,
-)
-from slife.libs.live_context.kinds.message_granularity.document import (
-    CURRENT_PREFIX,
 )
 from slife.libs.plugin.audience import conversation_meta
 from slife.libs.store.db import MessageStore

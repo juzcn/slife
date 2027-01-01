@@ -32,7 +32,6 @@ from slife.libs.host.paths import (
     known_homes,
     local_path,
     machine_config_path,
-    message_dbs,
     register_home,
     replace_file,
     runtime_dir,
@@ -527,73 +526,26 @@ def test_a_home_is_registered_without_ever_truncating_the_record(
 
 
 def test_the_walks_span_every_home(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The two files a shared plugin finds its agents by, per home.
+    """The schedule ledger a shared plugin finds its agents by, per home.
 
-    Each is a walk of `agents/` because there is no registry of agents; with two
-    homes there are two of each, and a daemon that walked only its own would
-    never fire the other's schedules or resume its logins.
+    It is a walk of `agents/` because there is no registry of agents; with two
+    homes there are two, and a daemon that walked only its own would never fire
+    the other's schedules.
     """
     monkeypatch.setenv(DATA_ENV_VAR, str(tmp_path / "mine"))
     other = tmp_path / "other"
     for root in (tmp_path / "mine", other):
         jack = root / "agents" / "jack"
         jack.mkdir(parents=True)
-        (jack / "messages.db").write_bytes(b"")
         (jack / "schedule.db").write_bytes(b"")
     register_home(other)
 
-    assert [path.parent.parent.parent.name for path in message_dbs()] == [
-        "mine",
-        "other",
-    ]
     # A ledger comes with the home it is in, because the walker is the only
     # thing that knows it: the file name is the same in every home, and a
     # scheduler that has to fire one must do it *in* that home.
     found = schedule_dbs()
     assert [one.path.parent.parent.parent.name for one in found] == ["mine", "other"]
     assert [one.home.name for one in found] == ["mine", "other"]
-
-
-def test_message_dbs_finds_the_conversations_and_not_the_ledgers(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """**A suffix is not a description**, and that is the whole of the test.
-
-    The lookup must find a conversation by the middle of its name, not by
-    enumerating `agents/*/*.db`: `schedule.db` sits in the same directory and
-    matches that glob, so the scheduler's ledger would be opened as a
-    conversation store — two plugins on one SQLite file, against the one-writer
-    rule the layout exists to keep.  What is wanted is "a conversation", and only
-    the middle of the name says so.
-
-    **The two places the layout has, and no further.**  A subagent's
-    conversation is inside the container (`agents/jack/subagents/researcher/`)
-    and is found; a `messages.db` deeper than that — inside a subagent's cabinet,
-    say — is not, because the walk enumerates the places the layout has rather
-    than recursing into everything an agent keeps.
-    """
-    monkeypatch.setenv(DATA_ENV_VAR, str(tmp_path))
-    jack = agents_dir() / "jack"
-    jack.mkdir(parents=True)
-    for name in ("messages.db", "schedule.db"):
-        (jack / name).write_bytes(b"")
-    (jack / "wechat.yaml").write_text("token: x\n", encoding="utf-8")
-    researcher = jack / "subagents" / "researcher"
-    (researcher / "cabinet").mkdir(parents=True)
-    (researcher / "messages.db").write_bytes(b"")
-    (researcher / "schedule.db").write_bytes(b"")
-    (researcher / "cabinet" / "messages.db").write_bytes(b"")
-
-    found = {path.relative_to(agents_dir()).as_posix() for path in message_dbs()}
-
-    assert found == {
-        "jack/messages.db",
-        "jack/subagents/researcher/messages.db",
-    }
-    assert "jack/schedule.db" not in found, "a ledger is not a conversation"
-    assert "jack/subagents/researcher/cabinet/messages.db" not in found, (
-        "and neither is a name"
-    )
 
 
 @pytest.mark.skipif(

@@ -30,35 +30,14 @@ from slife.libs.agent.context import RUN_PROMPT_PREFIX
 from slife.libs.agent.messages import Message
 from slife.libs.agent.tokens import estimate_message_tokens, estimate_text_tokens
 from slife.libs.harness.markers import strip as strip_marker
-
-#: The prefix a message of the running run carries in its address.
-CURRENT_PREFIX = "cur."
+from slife.libs.live_context.contract import (
+    CURRENT_PREFIX,
+    content_text,
+    current_address,
+)
 
 #: The message marker the document renders before its JSON lines.
 MESSAGES_MARKER = "MESSAGES (one JSON object per line; use ids exactly as written):"
-
-
-def current_address(index: int) -> str:
-    """The address of the running run's message at *index*: `cur.{index}`."""
-    return f"{CURRENT_PREFIX}{int(index)}"
-
-
-def _content_text(content: Any) -> str:
-    """One message content as text: a string as it is, a list part by part."""
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        texts: list[str] = []
-        for part in content:
-            if not isinstance(part, dict):
-                continue
-            if part.get("type") == "text" and isinstance(part.get("text"), str):
-                if part["text"]:
-                    texts.append(part["text"])
-            else:
-                texts.append(f"[{part.get('type') or 'attachment'}]")
-        return " ".join(texts)
-    return ""
 
 
 def message_text(message: Mapping[str, Any]) -> str:
@@ -69,7 +48,7 @@ def message_text(message: Mapping[str, Any]) -> str:
     message a person sent, so it is stripped here as it is before a row is
     stored.
     """
-    text = strip_marker(_content_text(message.get("content")), RUN_PROMPT_PREFIX)
+    text = strip_marker(content_text(message.get("content")), RUN_PROMPT_PREFIX)
     parts: list[str] = [text] if text else []
     calls = message.get("tool_calls")
     if isinstance(calls, list):
@@ -215,27 +194,6 @@ def _live_rows(
         mark = {first, rows[-1].id} if first else {rows[-1].id}
         rows = [replace(row, fixed=True) if row.id in mark else row for row in rows]
     return rows
-
-
-def view_messages(
-    messages: Sequence[Message], hidden: Collection[str], opening: int = 0
-) -> list[Message]:
-    """The messages the model is sent: the live list minus the hidden ids.
-
-    **No annotation.**  A saved message's id is its `mid`; a running-run
-    message's id is `cur.{index - opening}`.  Hiding one message does not
-    renumber the ones around it.
-    """
-    hidden_ids = set(hidden)
-    out: list[Message] = []
-    for index, message in enumerate(messages):
-        mid = message.mid or (
-            current_address(index - opening) if index >= opening else ""
-        )
-        if mid and mid in hidden_ids:
-            continue
-        out.append(message)
-    return out
 
 
 def rows_of_view(messages: Sequence[Message], opening: int = 0) -> list[Row]:

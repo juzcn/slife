@@ -16,6 +16,7 @@ from slife.libs.tool_load.contract import (
     ToolLoadPolicy,
     ToolLoadSettings,
     ToolLoadTool,
+    nonblank_tool_names,
     required_autoload,
 )
 from slife.libs.tool_load.registry import (
@@ -37,6 +38,7 @@ __all__ = [
     "ToolLoadTool",
     "build_tool_load_policy",
     "kind_spec",
+    "nonblank_tool_names",
     "required_autoload",
     "shipped_tool_load_policy",
     "tool_load_policy_kinds",

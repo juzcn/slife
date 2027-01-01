@@ -24,12 +24,19 @@ call and the live conversation — is the hosts'.
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from fastmcp.exceptions import ToolError
+
+from slife.helpers.threads import off_loop
 from slife.libs.agent.messages import Message
-from slife.libs.plugin.protocol import unreadable
+from slife.libs.agent.tokens import estimate_message_tokens
+from slife.libs.plugin.protocol import describe, unreadable
+
+#: The prefix a message of the running run carries in its address.
+CURRENT_PREFIX = "cur."
 
 #: Policy parameters the offline replay recomputes from a recorded event.
 REPLAYED_SETTINGS: tuple[str, ...] = (
@@ -188,24 +195,6 @@ class Restored:
     messages: list[Message]
     state: Any
     context_tokens: int
-
-
-@dataclass(frozen=True)
-class Rebuilt:
-    """What one durable rebuild produced (kept for callers that inspect it)."""
-
-    messages: list[Message]
-    state: Any
-    covered: int
-    changed: bool
-    kept: int = 0
-    in_hand: int = 0
-    outside: int = 0
-    recalled: int = 0
-    decision: str = ""
-    reason: str = ""
-    screen: str = ""
-    rerank: str = ""
 
 
 class ContextTransport(Protocol):
@@ -419,19 +408,6 @@ def read_messages(payload: Mapping[str, Any]) -> list[Message]:
         ) from exc
 
 
-def read_message_ids(payload: Mapping[str, Any], key: str = "message_ids") -> list[int]:
-    """The message ids an answer carries: whole ints, never bools or text."""
-    raw = payload.get(key)
-    if not isinstance(raw, list):
-        raise unreadable("the context store", "return a message-id list", dict(payload))
-    for value in raw:
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise unreadable(
-                "the context store", "return a message-id list", dict(payload)
-            )
-    return list(raw)
-
-
 def read_count(payload: Mapping[str, Any], key: str) -> int:
     """One rebuild count, refused unless it is the int the store writes."""
     value = payload.get(key)
@@ -476,3 +452,324 @@ def gate_ranked(
         for message_id, similarity in ranked
         if similarity is None or similarity >= minimum
     ]
+
+
+# ── shared helpers of the kind runtimes ──────────────────────────────────────
+
+
+def current_address(index: int) -> str:
+    """The address of the running run's message at *index*: `cur.{index}`."""
+    return f"{CURRENT_PREFIX}{int(index)}"
+
+
+def content_text(content: Any) -> str:
+    """One message content as text: a string as it is, a list part by part."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        texts: list[str] = []
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "text" and isinstance(part.get("text"), str):
+                if part["text"]:
+                    texts.append(part["text"])
+            else:
+                texts.append(f"[{part.get('type') or 'attachment'}]")
+        return " ".join(texts)
+    return ""
+
+
+def saved_id(mid: Any) -> int | None:
+    """The saved message id a trace value names, or None for a running row."""
+    if isinstance(mid, bool):
+        return None
+    if isinstance(mid, int) and mid >= 0:
+        return mid
+    if isinstance(mid, str) and mid.isdigit():
+        return int(mid)
+    return None
+
+
+def kept_live_id(messages: Sequence[Message], index: int, opening: int) -> str:
+    """The live id of the message at *index*: its saved id, `cur.N`, or `""`."""
+    if index < len(messages) and messages[index].mid:
+        return messages[index].mid
+    if index < opening:
+        return ""
+    return f"{CURRENT_PREFIX}{index - opening}"
+
+
+def view_messages(
+    messages: Sequence[Message], hidden: Collection[str], opening: int = 0
+) -> list[Message]:
+    """The messages the model is sent: the live list minus the hidden ids.
+
+    **No annotation.**  A saved message's id is its `mid`; a running-run
+    message's id is `cur.{index - opening}`.  Hiding one message does not
+    renumber the ones around it.
+    """
+    hidden_ids = set(hidden)
+    out: list[Message] = []
+    for index, message in enumerate(messages):
+        mid = message.mid or (
+            current_address(index - opening) if index >= opening else ""
+        )
+        if mid and mid in hidden_ids:
+            continue
+        out.append(message)
+    return out
+
+
+def render_kept(
+    rows: Sequence[Mapping[str, Any]],
+    kept: Sequence[int],
+    *,
+    head: Sequence[Mapping[str, Any]] = (),
+) -> list[dict[str, Any]]:
+    """The messages of the kept ids, rendered from their stored rows.
+
+    The fixed head comes first, then each kept message in the given order with
+    its `_mid` (`str(message_id)`), `_at` (the row's `created_at`) and
+    `_channel` (the row's `channel`) on the envelope beside the body.  A
+    restored list and a rebuilt one are the same conversation.
+    """
+    wanted = {int(mid) for mid in kept}
+    built: list[dict[str, Any]] = [dict(message) for message in head]
+    for row in rows:
+        message_id = int(row["message_id"])
+        if message_id not in wanted:
+            continue
+        carried = dict(row["message"])
+        carried["_mid"] = str(message_id)
+        if row.get("created_at"):
+            carried["_at"] = str(row["created_at"])
+        if row.get("channel"):
+            carried["_channel"] = str(row["channel"])
+        built.append(carried)
+    return built
+
+
+def strict_records(store: Any, message_ids: Sequence[int]) -> list[Any]:
+    """The stored records, with a missing or damaged one as the tool's error."""
+    from slife.libs.store.db import MissingMessages, UnreadableMessages
+
+    try:
+        return store.messages_by_ids(message_ids)
+    except (MissingMessages, UnreadableMessages) as exc:
+        raise ToolError(str(exc)) from None
+
+
+class KeptMessagesPolicy:
+    """Default `MessagesPolicy` methods for a kind whose unit is one message.
+
+    `tools()` returns the kind's parameterless harness tool descriptors;
+    subclasses override it.  The rest is the same for every message keep-list:
+    the tool names come from the descriptors, a message costs its estimated
+    tokens, and a live id is its saved row id or `cur.N` from the opening.
+    """
+
+    def tools(self) -> tuple[HarnessTool, ...]:
+        return ()
+
+    def required_tools(self) -> tuple[str, ...]:
+        return tuple(tool.name for tool in self.tools())
+
+    def model_visible_tools(self) -> tuple[str, ...]:
+        return tuple(tool.name for tool in self.tools() if tool.name.startswith("_"))
+
+    def message_cost(self, message: Mapping[str, Any]) -> int:
+        return estimate_message_tokens(message)
+
+    def live_id(self, messages: Sequence[Message], index: int, opening: int) -> str:
+        return kept_live_id(messages, index, opening)
+
+
+class KeptRuntime:
+    """The shared flow of a live_context kind whose state is a `kept` id list.
+
+    Every such kind keeps an ordered list of saved message ids (`state.kept`)
+    plus a run-scoped opening index: the persistence codec, the save hook, the
+    restore RPC and the live-id scheme are one implementation.  A subclass sets
+    `state_type` and overrides the view (`present`) and the kind's own flow.
+    """
+
+    state_type: type[Any]
+
+    def __init__(self, policy: Any) -> None:
+        self.policy = policy
+
+    def fresh_state(self) -> Any:
+        """A brand-new conversation's live state: no saved messages kept."""
+        return self.state_type()
+
+    def initial_state(self, message_ids: Sequence[int]) -> Any:
+        """The live state keeping exactly those saved messages."""
+        kept: list[int] = []
+        for value in message_ids:
+            message_id = int(value)
+            if message_id not in kept:
+                kept.append(message_id)
+        return self.state_type(kept=kept)
+
+    def encode_state(self, state: Any) -> dict[str, Any]:
+        """The persisted payload: the kept message ids, in context order."""
+        return {"kept": [int(mid) for mid in state.kept]}
+
+    def decode_state(self, payload: Any) -> Any:
+        """The live state a stored payload describes; a damaged one is a ValueError."""
+        if payload is None:
+            return self.state_type()
+        if not isinstance(payload, Mapping) or set(payload) != {"kept"}:
+            raise ValueError(
+                f"a stored live state is one object holding kept, not {payload!r}"
+            )
+        raw = payload.get("kept")
+        if not isinstance(raw, list) or any(
+            isinstance(mid, bool) or not isinstance(mid, int) or mid < 0 for mid in raw
+        ):
+            raise ValueError(
+                f"a stored value did not read as message ids: live state kept ({raw!r})"
+            )
+        kept: list[int] = []
+        for mid in raw:
+            if mid not in kept:
+                kept.append(int(mid))
+        return self.state_type(kept=kept)
+
+    def on_run_saved(self, state: Any, message_ids: Sequence[int]) -> None:
+        """A saved run joins the live context: its message ids are kept in order."""
+        for value in message_ids:
+            message_id = int(value)
+            if message_id not in state.kept:
+                state.kept.append(message_id)
+
+    def opening(self, state: Any) -> int:
+        """Where the running run's messages start in the host's list."""
+        return state.run_opening
+
+    def set_opening(self, state: Any, index: int) -> None:
+        """Move the running run's opening index."""
+        state.run_opening = int(index)
+
+    def state_messages(self, state: Any) -> list[int]:
+        """The saved message ids the kept messages belong to, in order."""
+        return list(state.kept)
+
+    def live_id(self, messages: Sequence[Message], index: int, state: Any) -> str:
+        """The internal id the loop's events name the message at *index* with."""
+        return self.policy.live_id(messages, index, state.run_opening)
+
+    async def restore(
+        self,
+        transport: ContextTransport,
+        identity: tuple[str, str],
+        messages: Sequence[Message],
+    ) -> Restored:
+        """Put a conversation back on the messages it kept when it last stopped."""
+        payload = await transport.context_tool(
+            "restore",
+            {
+                "agent": identity[0],
+                "subagent": identity[1],
+                "messages": [message.to_wire() for message in messages],
+            },
+        )
+        restored = read_messages(payload)
+        state_payload = payload.get("state")
+        if state_payload is None:
+            raise unreadable("the context store", "return the live state", payload)
+        try:
+            state = self.decode_state(state_payload)
+        except ValueError as exc:
+            raise unreadable(
+                "the context store", "return the live state", payload
+            ) from exc
+        rows = payload.get("rows")
+        if not isinstance(rows, list):
+            raise unreadable("the context store", "return the stored rows", payload)
+        missing = payload.get("missing") or []
+        unreadable_rows = payload.get("unreadable") or []
+        if not isinstance(missing, list) or not isinstance(unreadable_rows, list):
+            raise unreadable(
+                "the context store", "report the restore's damage", payload
+            )
+        if missing or unreadable_rows:
+            raise RuntimeError(
+                "the stored conversation cannot be restored: "
+                + (
+                    f"message(s) {missing} in the live context have no row; "
+                    if missing
+                    else ""
+                )
+                + (
+                    f"the stored body of message(s) {unreadable_rows} cannot be read; "
+                    if unreadable_rows
+                    else ""
+                )
+                + "repair the message store (restore a backup, or delete it and "
+                "start afresh)"
+            )
+        context_tokens = 0
+        for row in rows:
+            if isinstance(row, dict):
+                found = row.get("context_tokens")
+                if isinstance(found, int) and not isinstance(found, bool) and found:
+                    context_tokens = found
+        return Restored(messages=restored, state=state, context_tokens=context_tokens)
+
+    async def store_restore(
+        self,
+        services: StoreServices,
+        stored: Any | None,
+        messages: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """The `restore` RPC's answer: the kept messages replayed from their rows.
+
+        `messages` is the fixed head (system prompt and opening user message),
+        returned unchanged in front of the restored rows.
+        """
+        if stored is None:
+            return self._empty_restore(messages)
+        try:
+            state = self.decode_state(stored)
+        except ValueError as exc:
+            raise ToolError(str(exc)) from None
+        if not state.kept:
+            return self._empty_restore(messages)
+        records, missing = await off_loop(services.store.fetch_messages, state.kept)
+        unreadable_rows = [
+            record.message_id for record in records if record.body_unreadable
+        ]
+        readable = [
+            record.to_wire() for record in records if not record.body_unreadable
+        ]
+        rebuilt = render_kept(readable, state.kept, head=messages)
+        services.logger.info(
+            "restored %d message(s) for %s",
+            len(rebuilt) - len(messages),
+            describe((services.agent, services.subagent)),
+        )
+        if missing or unreadable_rows:
+            services.logger.error(
+                "restore_damaged agent=%s missing=%s unreadable=%s",
+                describe((services.agent, services.subagent)),
+                missing,
+                unreadable_rows,
+            )
+        return {
+            "messages": rebuilt,
+            "state": self.encode_state(state),
+            "rows": readable,
+            "missing": missing,
+            "unreadable": unreadable_rows,
+        }
+
+    def _empty_restore(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
+        return {
+            "messages": list(messages),
+            "state": self.encode_state(self.state_type()),
+            "rows": [],
+            "missing": [],
+            "unreadable": [],
+        }

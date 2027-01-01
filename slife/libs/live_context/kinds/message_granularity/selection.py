@@ -133,7 +133,7 @@ def fixed_ids(rows: Sequence[Row]) -> set[str]:
 
 def selectable_rows(rows: Sequence[Row]) -> list[str]:
     """The ids in *rows* a selection may drop: all rows but the fixed ones."""
-    fixed = {row.id for row in rows if row.fixed}
+    fixed = fixed_ids(rows)
     return [row.id for row in rows if row.id and row.id not in fixed]
 
 

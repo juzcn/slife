@@ -70,9 +70,9 @@ its hub (`_AllowedHub`); `--tools all` leaves the hub unfiltered.  The
 report's provenance records the list.
 
 Run it as `python -m slife.lab.eval --home <data> --cases <cases.yaml>
-[--policy NAME ...] [--repeat N] [--tag TAG ...] [--tools memory|all]
-[--out FILE]`.  Live runs need the machine's servers; `main` brings them up
-with the launcher unless `--no-start` is given.
+[--policy NAME ...] [--input-policy NAME ...] [--repeat N] [--tag TAG ...]
+[--tools memory|all] [--out FILE]`.  Live runs need the machine's servers;
+`main` brings them up with the launcher unless `--no-start` is given.
 """
 
 from __future__ import annotations
@@ -962,6 +962,7 @@ def _write_rows_csv(rows: Sequence[Mapping[str, Any]], path: Path) -> None:
         "tags",
         "policy",
         "input_policy",
+        "input_kind",
         "repeat",
         "agent",
         "status",
@@ -969,7 +970,7 @@ def _write_rows_csv(rows: Sequence[Mapping[str, Any]], path: Path) -> None:
         "failed_checks",
         "answer",
         "answers",
-        "runs",
+        "messages",
         "iterations",
         "model",
         "stop_reason",
@@ -1239,11 +1240,13 @@ async def run(
     """Run *cases* through the real run pipeline under each named policy.
 
     *policies* names `messages.live_context` definitions and *input_policies*
-    names `input` definitions; the matrix runs every pair of them (the
-    selected `input.policy` alone when *input_policies* is omitted).  When more
-    than one input policy is given — or the named one is not the selected one —
-    each condition is labelled `<live>+<input>` so the two strategies compare
-    as paired conditions with the same `comparisons` statistics.
+    names `input` definitions; the matrix runs every pair of them (with no
+    explicit list, `eval.input_policies` when non-empty, otherwise the selected
+    `input.policy` alone).  When more than one input policy is given — or the
+    named one is not the selected one — each condition is labelled
+    `<live>+<input>` so the two strategies compare as paired conditions with
+    the same `comparisons` statistics.  A policy name containing `+` that
+    makes two conditions share a label is refused.
 
     Writes the JSON matrix report to *out* (default `runtime/eval-matrix.json`),
     and optional summary/row CSV files.  The run directory
@@ -1324,6 +1327,17 @@ async def run(
                 else f"{live_name}+{input_name}"
             )
             conditions.append((label, live_name, input_name))
+    labels_seen = [label for label, _live, _input in conditions]
+    repeated_labels = sorted(
+        {label for label in labels_seen if labels_seen.count(label) > 1}
+    )
+    if repeated_labels:
+        raise ValueError(
+            "condition label(s) repeat: "
+            + ", ".join(repeated_labels)
+            + " — a policy name containing '+' collides with the <live>+<input> "
+            "label"
+        )
     run_tag = uuid.uuid4().hex[:8]
     trace_root = home_dir / "runtime" / "eval-trace" / run_tag
     run_dir = home_dir / "runtime" / "eval-runs" / run_tag
@@ -1377,6 +1391,7 @@ async def run(
             )
             for row in condition_rows:
                 row["input_policy"] = input_name
+                row["input_kind"] = resolved_inputs[input_name].kind
             rows.extend(condition_rows)
             if decisions_path.is_file():
                 decision_paths[label] = str(decisions_path)

@@ -95,6 +95,9 @@ def test_basic_folds_nothing() -> None:
         {"type": "text", "text": f"{lead} look"},
         image,
     ]
+    # An image-only input has no empty text part to send.
+    (bare,) = BASIC.input_messages(text="", channel="tui", attach=(image,), at="t3")
+    assert bare.content == [image]
 
     (answer,) = BASIC.answer_messages(
         text="done", thinking="why", reasoning={"blocks": []}, at="t4"
@@ -413,6 +416,19 @@ def test_basic_unwraps_harness_pairs_saved_by_as_tool_pairs() -> None:
     ]
     assert BASIC.restored_messages(ordinary) == ordinary
     assert BASIC.restored_messages(input_pair[:0]) == []
+    # A model's own call to a harness-named tool is an ordinary exchange.
+    model_called = [
+        _saved(
+            Message(
+                role="assistant",
+                content=None,
+                tool_calls=[ToolCall(id="call_1", name=CHECK_NEW_INPUT)],
+            ),
+            "10",
+        ),
+        _saved(Message(role="tool", content="hi", tool_call_id="call_1"), "11"),
+    ]
+    assert BASIC.restored_messages(model_called) == model_called
 
 
 def test_as_tool_pairs_folds_basic_rows_into_pairs_deterministically() -> None:

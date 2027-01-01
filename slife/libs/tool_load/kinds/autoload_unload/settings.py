@@ -10,18 +10,15 @@ from dataclasses import dataclass
 
 from slife.libs.host.section import (
     Field,
-    SectionError,
     bound,
     read_int,
     read_list,
 )
-from slife.libs.tool_load.contract import DEFAULT_TOOL_LOAD, REQUIRED_AUTOLOAD
-
-
-def _autoload_names_are_entered(names: tuple[str, ...], where: str) -> None:
-    """A tool name in the autoload list cannot be blank."""
-    if any(not name.strip() for name in names):
-        raise SectionError(f"{where}: a tool name cannot be blank")
+from slife.libs.tool_load.contract import (
+    DEFAULT_TOOL_LOAD,
+    REQUIRED_AUTOLOAD,
+    nonblank_tool_names,
+)
 
 
 @dataclass(frozen=True)
@@ -65,5 +62,5 @@ FIELDS: tuple[Field, ...] = (
             "search it cannot keep",
         ),
     ),
-    Field("autoload", read_list, check=_autoload_names_are_entered),
+    Field("autoload", read_list, check=nonblank_tool_names),
 )

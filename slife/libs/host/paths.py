@@ -678,8 +678,8 @@ def _write_atomically(path: Path, text: str) -> None:
     opened and emptied first, and the JSON arrives afterwards — and `known_homes`
     lets a `ValueError` out by design: a record it cannot read is a file to look
     at, not a home that is not there (SDD Appendix C).  So a daemon walking the
-    registry in that window — the context store's lifespan pass (`message_dbs`),
-    the scheduler's poll (`schedule_dbs`), WeChat's resume — would fail its
+    registry in that window — the scheduler's poll (`schedule_dbs`), WeChat's
+    resume — would fail its
     *start-up* pass on an empty file that was never damaged, only in flight: a
     server the launcher reports as FAILED and an exit 2 on a first start.
 
@@ -745,48 +745,9 @@ def homes_dir() -> Path:
     return path
 
 
-#: The conversation store's own file name, spelt once.  Public where the other
-#: two per-agent names below are private, because `slife.libs.store.db.database_path`
-#: *builds* this one while `slife-context` *finds* them — the name is used on
-#: both sides of that split, so a second spelling is a second thing to change.
+#: The conversation store's own file name, spelt once: `database_path` builds
+#: every path from it, so a second spelling would be a second thing to change.
 MESSAGES_DB = "messages.db"
-
-
-def message_dbs() -> list[Path]:
-    """Every conversation store on this machine: an agent's own, and its subagents'.
-
-    **The pattern, named — and the name is the whole point.**  A
-    `glob("*/*.db")` is not a description of the message files at all:
-    `schedule.db` sits in the same directory and matches it, so the pass would
-    open the *scheduler's* ledger as a `MessageStore` and write the message
-    schema into it — two plugins sharing one SQLite file, which is the one thing
-    `SDD` §8.1 says the file layout is for.  A suffix `*.db` means "a database";
-    what is wanted here is "a conversation", and only the middle of the name
-    says which.
-
-    **Two places, and they are the ones `agent_dir` lays down**: the agent's
-    conversation, then each subagent's own (`agents/jack/messages.db`,
-    `agents/jack/subagents/researcher/messages.db`).  Enumerated rather than globbed
-    recursively, because a recursion is a walk of *everything* under an agent —
-    a cabinet's index, whatever a tool saved — and what is being looked for here
-    is the one file whose name is `messages.db`, at the agent's own level or under
-    `subagents/`.
-
-    **Every home, not this process's** (`known_homes`), because the store
-    reading these is shared: a context daemon serving two homes has to have
-    opened the conversations of both.
-    """
-    found: list[Path] = []
-    for root in known_homes():
-        agents = root / "agents"
-        if not agents.is_dir():
-            continue
-        for directory in sorted(agents.iterdir()):
-            if not directory.is_dir():
-                continue
-            found.extend(sorted(directory.glob(MESSAGES_DB)))
-            found.extend(sorted(directory.glob(f"{SUBAGENTS_DIR}/*/{MESSAGES_DB}")))
-    return found
 
 
 #: The ledger's own file name, spelt once: `schedule_db` builds a path from it
@@ -851,7 +812,7 @@ def schedule_db(agent: str) -> Path:
 
 
 #: One member's durable approval inbox.  **The file's own name, spelt once**:
-#: `a2a_inbox_db` writes it and `a2a_inbox_dbs` walks for it.
+#: `a2a_inbox_db` lays a member's path down with it.
 A2A_INBOX_DB = "a2a-inbox.db"
 
 
@@ -862,28 +823,10 @@ def a2a_inbox_db(agent: str, subagent: str = "") -> Path:
     ) / A2A_INBOX_DB
 
 
-def a2a_inbox_dbs() -> list[Ledger]:
-    """Every member's approval inbox on this machine, each with its home.
-
-    The same road as `schedule_dbs`: a shared process finds the members it
-    serves by walking every known home.  Both layouts are walked even though
-    the remote network is the only writer — a file a future build puts
-    under a subagent is found rather than silently ignored.
-    """
-    found: list[Ledger] = []
-    for root in known_homes():
-        agents = root / "agents"
-        for path in sorted(agents.glob(f"*/{A2A_INBOX_DB}")):
-            found.append(Ledger(home=root, path=path))
-        for path in sorted(agents.glob(f"*/{SUBAGENTS_DIR}/*/{A2A_INBOX_DB}")):
-            found.append(Ledger(home=root, path=path))
-    return found
-
-
 #: The directory an agent's subagents live in, under the agent's own — spelt once
 #: because `subagent_path` lays paths down with it (`agent_dir` goes through it)
-#: and the walks (`message_dbs`, `a2a_inbox_dbs`, `subagent_dirs`) find them by
-#: it.  **The name is the relationship and the reason
+#: and `subagent_dirs` finds them by it.  **The name is the relationship and
+#: the reason
 #: the layout is safe**: everything else under `agents/<agent>/` is a fixed name
 #: this build writes (`cabinet/`, `media/`, `messages.db`), so a subagent called
 #: `cabinet` would be *that* directory — and one segment makes that

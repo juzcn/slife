@@ -77,45 +77,21 @@ TEMPLATE_DIR = Path(__file__).parent / "templates"
 #: The system prompt template: the base and assembler of every system prompt.
 DEFAULT_TEMPLATE = "system.j2"
 
-#: The agent part, included by `system.j2` for an agent's own conversation (and
-#: its tasks): the post and principal, approval levels, the staffing snapshot,
-#: and the unattended reply routing when nobody is watching.
-AGENT_PROMPT = "agent.j2"
-
 #: The fixed opening user message: the conversation's head after the system
-#: prompt, and the loop protocol half of the complete instructions.  It is one
-#: text for every run mode: input arrives as the result of `_check_new_input`,
-#: the run's final reply is recorded as the result of `_check_new_answer`, the
-#: per-run `[RUN-PROMPT:{…}]` lead carries the current time and plan, and a run
-#: that cannot finish records a failure note.  It is re-rendered at restore so
-#: a template edit reaches an existing conversation.
+#: prompt, and the loop protocol half of the complete instructions.  The
+#: `as_tool_pairs` input policy opens with it for every run mode: input arrives
+#: as the result of `_check_new_input`, the run's final reply is recorded as the
+#: result of `_check_new_answer`, the per-run `[RUN-PROMPT:{…}]` lead carries
+#: the current time and plan, and a run that cannot finish records a failure
+#: note.  It is re-rendered at restore so a template edit reaches an existing
+#: conversation.
 USER_TEMPLATE = "user.j2"
 
-#: The subagent part, included by `system.j2` after `AGENTS.md` for a
-#: subagent's conversation (and its tasks): whose subagent it is, its role, the
-#: unattended fact and the reply tools that reach whoever asked.  A bare name,
-#: so it is looked up among the templates shipped beside `system.j2`.
-#:
-#: **One template for every role.**  `role` reaches it as a word ("You are one
-#: of jill's subagents — your role is code reviewer") and not yet as a choice of
-#: *file*: a per-role template is the step this design leaves open, and it is
-#: left open on purpose rather than guessed at — a role that selects
-#: `prompts/<role>.j2` needs an answer for a role with no file, and that answer
-#: is a design decision.
-SUBAGENT_PROMPT = "subagent.j2"
-
-#: The agent-task part, included by `system.j2` last for a task run: a
-#: background task as the conversation it stands in for, one run, on a copy of
-#: the context and tools, with the final reply as the task result and no
-#: `_async` or nested task.  Being last, it overrides the maker prompt's reply
-#: routing.
-AGENT_TASK_PROMPT = "agent_task.j2"
-
 #: The agent task's user message: the task's name and description, rendered as
-#: the one input its run receives through `_check_new_input`.  It is the task's
-#: own user turn — `user.j2` is the fixed opening message every conversation
-#: has, while this is what the task was asked to do; the rules that make the
-#: run a task are the system prompt's `agent_task.j2` section.
+#: the one input its run receives.  It is the task's own user turn — `user.j2`
+#: is the fixed opening message an `as_tool_pairs` conversation has, while this
+#: is what the task was asked to do; the rules that make the run a task are the
+#: system prompt's `agent_task.j2` section.
 AGENT_TASK_USER_TEMPLATE = "agent_task_user.j2"
 
 
@@ -352,10 +328,10 @@ def opening_messages(
 
     **And it is told what it is, from its own file** (`subagent_spec`): the
     `role` the agent named it with is the one thing from that file the prompt
-    uses.  Its part is `subagent.j2` (`SUBAGENT_PROMPT`), appended after
+    uses.  Its part is `subagent.j2`, appended after
     `AGENTS.md`, because an agent's own prompt cannot say whose subagent it is.
 
-    **A task appends `agent_task.j2`** (`AGENT_TASK_PROMPT`) to the current
+    **A task appends `agent_task.j2`** to the current
     agent's or subagent's prompt, after every other part: it states the task's
     one-run rules and, being last, overrides the maker prompt's reply routing —
     a task answers with its final reply, not through a reply tool.
@@ -432,7 +408,8 @@ def opening_messages(
 
 
 def render_user_prompt() -> str:
-    """The fixed opening user message, rendered from `user.j2` for every mode.
+    """The fixed opening user message, rendered from `user.j2` for every mode
+    of the `as_tool_pairs` input policy (`basic` opens on the system prompt alone).
 
     It is the loop-protocol half of the complete instructions — how input
     arrives (`_check_new_input`), how the run's final reply is recorded
@@ -446,8 +423,9 @@ def render_user_prompt() -> str:
 def render_task_user(name: str, description: str) -> str:
     """The agent task's one input, rendered from `agent_task_user.j2`.
 
-    A task run's input arrives through `_check_new_input` like any message;
-    what arrives is the task's name and description, rendered here.  The rules
+    A task run's input arrives like any message — as `_check_new_input`'s
+    result under `as_tool_pairs`, as its `user` message under `basic`; what
+    arrives is the task's name and description, rendered here.  The rules
     that make the run a task are the system prompt's `agent_task.j2` section,
     not this message.
     """

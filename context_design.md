@@ -78,7 +78,7 @@
 `context.yaml` 的 `input` 下，每一种策略是一个独立的库（`slife.libs.input.kinds/<kind>/`），策略之间只改变消息的形状，不改变「一条连续消息流」这一前提。当前定义两个策略：
 
 - **`as_tool_pairs`**（当前选中的策略）：所有渠道的输入都通过 harness 工具 `_check_new_input` 的结果进入上下文，模型一次运行的最终 assistant 消息（以及失败/中断的 `[RUN-FAILED:…]`/`[RUN-INTERRUPTED:…]` 记号）通过 `_check_new_answer` 的结果进入上下文，其余工具调用与结果作为普通消息对记录；固定开头用户消息 `user.j2` 是整段对话中唯一的 `user` 消息。`input_messages`、`answer_messages`、`note_messages` 由策略库各自实现。`_check_new_input`/`_check_new_answer` 属于该策略：它们从 `tool_schema.tool_load.autoload` 与目录的模型可见集合中随策略切换而增减。
-- **`basic`**（完全不折叠）：所有渠道进入的消息都直接作为 `user` 消息（运行自己的输入与运行中的插话一样，携带 `[RUN-PROMPT:{…}]` 前缀和 `channel`），运行的最终回答就是普通的 assistant 消息，失败/中断的记号也是普通 assistant 消息；不插入固定的 `user.j2` 开头消息，也不注册、不列出 `_check_new_input`/`_check_new_answer` 两个工具。
+- **`basic`**（完全不折叠）：所有渠道进入的消息都直接作为 `user` 消息（运行自己的输入携带 `[RUN-PROMPT:{…}]` 前缀，运行中的插话不带该前缀；两者都携带 `channel`），运行的最终回答就是普通的 assistant 消息，失败/中断的记号也是普通 assistant 消息；不插入固定的 `user.j2` 开头消息，也不注册、不列出 `_check_new_input`/`_check_new_answer` 两个工具。
 
 两个策略都保持同一条连续消息流：输入（无论写成工具对还是 `user` 消息）送达后都会触发 `messages.live_context` 策略的选择与重建，回答（无论写成 `_check_new_answer` 对还是普通 assistant 消息）都逐条落盘、跨重启恢复。`messages.db` 存的是原生 LLM 消息，与策略无关：切换 `input.policy` 并重启后，已保存的消息在投影给模型时按当前策略重写（`basic` 把 `as_tool_pairs` 的输入/回答工具对拆成普通 `user`/assistant 消息；`as_tool_pairs` 把 `basic` 的普通消息折回工具对，`user.j2` 仍是唯一的 `user` 消息），原始行不被改写，因此两种策略可以交替启动同一个 `messages.db`。TUI 按消息的 `role` 自动适配两种形态：`user` 行画成用户气泡（保留 channel），普通 assistant 行画成回答（携带失败/中断记号时画成 harness 提示行），普通工具调用画成工具面板。eval lane 可以用 `--input-policy as_tool_pairs --input-policy basic`（或 `eval.input_policies`）在同一批 case 上把两个策略作为条件对比较，history 也按策略各自的形状写入。
 
@@ -92,7 +92,7 @@
 messages:
   live_context:
     compact_at: 0.9
-    decision_thinking: enabled
+    decision_thinking: disabled
     policy: message_granularity
     policies:
       message_granularity:
@@ -114,13 +114,13 @@ messages:
 | `rerank_min_score` | 0.3 | 交叉编码器重排的分数下限 |
 | `decision_output` | 1024 | 每页为决策模型的回答（keep-list）预留的 token 数 |
 | `compact_at`（surface 共享） | 0.9 | 最近一次调用的总 token 达到 prompt_window 的 90% 时触发自动压缩；0 表示关闭自动压缩 |
-| `decision_thinking`（surface 共享） | enabled | 决策调用是否请求模型思考：`enabled` 请求模型配置的 thinking，`omit` 不发 thinking 字段（用模型默认），`disabled` 显式关闭 |
+| `decision_thinking`（surface 共享） | disabled | 决策调用是否请求模型思考：`enabled` 请求模型配置的 thinking，`omit` 不发 thinking 字段（用模型默认），`disabled` 显式关闭；省略该键时代码默认 `enabled`，随附文件选 `disabled` |
 
 修改 `context.yaml` 后需要重启 slife 才生效。
 
 ### 5.2 状态：消息保留表与消息地址
 
-在 `message_granularity` 中，View 由三部分组成：固定头部（系统提示词与由 `user.j2` 渲染的固定开头用户消息）、持久保留的已保存消息、当前运行尚未落盘的消息尾部（carried tail）；运行内的临时隐藏再从中减去一部分消息。
+在 `message_granularity` 中，View 由三部分组成：固定头部（系统提示词，以及 `as_tool_pairs` 下由 `user.j2` 渲染的固定开头用户消息；`basic` 下没有后者）、持久保留的已保存消息、当前运行尚未落盘的消息尾部（carried tail）；运行内的临时隐藏再从中减去一部分消息。
 
 Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存消息的消息行 id（整数），按时间排序。`hidden`（本次运行被隐藏的消息）、`compact_hold`（本次运行是否停止再次自动压缩）、`rebuilt`（本次运行是否已重建）与 `run_opening`（当前运行消息在消息列表中的起点）只在运行内有效。当前运行的消息不进入 `kept`，它们随运行尾部整体携带。
 
@@ -193,15 +193,21 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存消�
 
 被丢掉的消息 id 加入本次运行的 `hidden`。`hidden` 只在本次运行内有效、从不持久化：下一次运行开始时清空，视图回到完整的持久状态。若本次运行一条都没丢（或决策失败、回答不可读），则置 `compact_hold`，不再自动重试，直到下一次运行或一次 `_context_select` 重建把它清掉。`_context_trim` 的返回会说明丢了几条，并强调消息日志保留每一条、下一次运行仍从完整对话开始。
 
-### 5.5 单一策略与评测
+### 5.5 live_context 的三种 kind 与评测
 
-会话天生是消息粒度的，`messages.live_context` 只有 `message_granularity` 一种 kind。同一 kind 可以在 `context.yaml` 中以不同名字定义多份不同参数的策略，放进同一个评测矩阵比较。状态编码为 `{"kept": [消息行 id, ...]}`。
+会话天生是消息粒度的。`context.yaml` 定义并可选三种 `messages.live_context` kind，它们共用同一种状态编码 `{"kept": [消息行 id, ...]}`，因此切换策略并重启后同一个 `messages.db` 仍然可读：
+
+- **`message_granularity`**（随附选中的策略）：§5.1–§5.4 描述的完整流程——决策模型给出 keep-list 与召回条件，召回、筛选、闭合与预算裁剪，并有自动/手动压缩。
+- **`model_managed`**：智能体自己管理视图。它用 `_context_view` 读取视图（含 prompt 窗口、投影 token 数与硬上限）或把视图设为指定 id 集合，用 `message_list`/`message_read`/`message_search` 查消息日志；没有决策模型、召回、筛选与固定行，harness 只保证合法性（工具交换保持完整）并在每次模型调用前用确定性的 `_context_fit` 执行硬上限（`fit_at`，默认 0.9 的 prompt 窗口），按整原子从最早丢弃，并为自己的报告对留出余量。
+- **`static_window`**：评测基线，固定视图、无决策模型、无召回/筛选/闭合/压缩、无 harness 工具；视图就是初始种子（case 的 `context`）加上每次保存追加的 id——种子为全部历史时是 whole-context 条件，种子为最近若干交换时是 recency-window 条件。
+
+同一 kind 可以在 `context.yaml` 中以不同名字定义多份不同参数的策略，放进同一个评测矩阵比较；`eval.policies` 默认列出 `message_granularity` 与 `model_managed`。
 
 ### 5.6 可观察、可重放与可评测
 
 打开 `trace.enabled` 后，每一次重建都向独立于对话存储的 JSONL 写入一条事件（`v: 2`）：策略名与 kind、设置、prompt_window 与最近用量、`in_hand`（手中的消息 id，当前运行为 `cur.N`）、`outside`、`pages`/`screen_pages`、`head_tokens`/`carried_tokens`/`base_cost`/`budget`、第一次选择的保留 `keep`、召回条件 `recall` 与其漏斗 `recall_funnel`（以消息 id 计）、召回的结果 `recalled`、筛选状态 `screen` 与 `screen_offered`/`screen_kept`、预算裁剪前的 `pre_trim`、最终 `final` 与被裁掉的 `trimmed`、渲染后的 `tokens` 以及是否 `changed`。即使不打开 trace，运行日志也会记录 `message_select_decided`、`message_recall_funnel`、`message_screen_decided` 和 `recall_rebuilt` 的最终计数。
 
-离线重放（`slife.lab.replay`）对 `message_granularity` 事件重算策略负责的那部分算术：召回顺序由记录的漏斗按新策略的 `min_similarity`、`rerank_min_score` 重新门控；第一次选择与筛选的 keep 结果取自记录；闭合、消息预算（可由 `--ceiling` 覆盖）与预算裁剪根据消息库中的原始行重新计算。改变 `keyword_weight` 或 `recall_page_limit` 会影响线上检索本身，无法离线重算，报告把它们标为「继承」。`matches_recorded` 给出重放结果是否与记录的 `final` 一致。
+离线重放（`slife.lab.replay`）对 `message_granularity` 事件重算策略负责的那部分算术（`static_window` 不写重建事件；`model_managed` 写自己的视图重建事件，两者的重放都直接采用记录的 `final`）：召回顺序由记录的漏斗按新策略的 `min_similarity`、`rerank_min_score` 重新门控；第一次选择与筛选的 keep 结果取自记录；闭合、消息预算（可由 `--ceiling` 覆盖）与预算裁剪根据消息库中的原始行重新计算。改变 `keyword_weight` 或 `recall_page_limit` 会影响线上检索本身，无法离线重算，报告把它们标为「继承」。`matches_recorded` 给出重放结果是否与记录的 `final` 一致。
 
 在真实流水线的评测（`slife.lab.eval`）中，case 的 `history` 按所选 `input` 策略的形状写入消息库（`as_tool_pairs` 下为 `_check_new_input` / `_check_new_answer` 工具对，`basic` 下为普通 `user` / assistant 消息），`context` 与 `relevant` 按 history exchange 编号指定初始上下文与标注；`--input-policy`（或 `eval.input_policies`）可把两个输入策略作为 `<live>+<input>` 条件对参与同一矩阵与配对比较；exchange 可带 `at`，写入消息库时使用该真实写入时间，因此基于真实对话构建的 case 保留原来的时间线；任务提示写在 `messages` 字段中。每个条件产出成功率、context recall、token 成本、模型调用次数、上下文大小与重建次数等指标，并可做条件间的配对比较。运行自身的 usage 不含决策与筛选调用（§5.3），因此 context 插件把每次决策调用（`select`/`screen`/`trim`）的 kind、agent、模型、usage、耗时与错误报告给 observer，eval lane 将其记录为 `decisions-<n>.jsonl` 并在每行与汇总中单独计为 `decision_usage`/`all_tokens`，使需要额外决策调用的策略与不调用决策模型的策略按完整成本比较。基于真实对话的 `context-eval/real-turns-cases.yaml` 用真实写时间戳，探针允许模型查阅历史消息工具但禁止联网搜索，使 `message_granularity` 与 `model_managed` 都能各自通过自身机制作答。
 

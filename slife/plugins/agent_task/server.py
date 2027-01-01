@@ -40,19 +40,20 @@ twice under a description the model wrote rather than anything the person
 said.  A task reads a clone of the caller's context and adds nothing to it — no
 run, and no context decision written back.
 
-**Five of the model's tools are served here rather than by the agent server.**
-A task is a live run, but the agent server's live run is a different one — the
-same conversation id, a different message list, in a different process — so the
-five tools that act on a live run are the task's own
-(`LIVE_CONVERSATION_TOOLS`).  `_check_new_input` has nothing to hand over: a task
-has no inbox and no harness cut-in, so it answers "nothing waiting" and never
-touches the maker's queue.  `attach_image` injects into the task's own single
-user message — the rendered task input (`agent_task_user.j2`) — because that
-message *is* the run's request, and the cabinet key route is asked of the
-cabinet directly, as the agent server asks it.  `_context_trim` and `_context_select` act on the task's
-own list and its clone of the history, and `context_usage` reads the task's own
-view and budget.  A by-name call reaches the same five bodies; none is left to
-fall through to the hub.
+**The tools that act on a live run are served here rather than by the agent
+server.**  A task is a live run, but the agent server's live run is a different
+one — the same conversation id, a different message list, in a different
+process — so those tools are the task's own (`LIVE_CONVERSATION_TOOLS` plus the
+selected policies' tools).  `_check_new_input` has nothing to hand over: a task
+has no inbox and no harness cut-in, so under `as_tool_pairs` it answers "nothing
+waiting" and never touches the maker's queue (`basic` serves neither
+`_check_new_input` nor `_check_new_answer`).  `attach_image` injects into the
+task's own single user message — the rendered task input (`agent_task_user.j2`) —
+because that message *is* the run's request, and the cabinet key route is asked
+of the cabinet directly, as the agent server asks it.  `_context_trim` and
+`_context_select` act on the task's own list and its clone of the history, and
+`context_usage` reads the task's own view and budget.  A by-name call reaches the
+same bodies; none is left to fall through to the hub.
 
 **A running task is watchable, and the watch is a read.**  The run's observer
 publishes to the task's tap and watchers (`slife.libs.agent.watchhub`, shared
@@ -748,9 +749,10 @@ def build_server(
         """The bodies behind `LIVE_CONVERSATION_TOOLS`, for **this task's own
         run**.
 
-        **The five tools are the task's because the list is.**  A task is a single
-        user message and a single run; `_check_new_input` has no inbox to hand
-        anything over from and no harness cut-in to serve, `attach_image`
+        **These tools are the task's because the list is.**  A task is a single
+        user message and a single run; `_check_new_input` (served only under
+        `as_tool_pairs`) has no inbox to hand anything over from and no harness
+        cut-in to serve, `attach_image`
         injects into the task's own message list so the picture is on the task's
         *next* model call, `_context_select` edits the task's clone with
         `publish=False`, and `context_usage` reads the task's own view and
@@ -919,10 +921,11 @@ def build_server(
 
     async def run_loop(task: AgentTask, observer: RunObserver) -> RunResult:
         """One task's run: the head (the maker's system prompt with
-        `agent_task.j2` appended, plus the fixed `user.j2` message), then the
-        task input — its name and description, rendered from `agent_task_user.j2`
-        — delivered as the `_check_new_input` tool result, with the maker's own
-        order around them — restore, rebuild, and the loop.
+        `agent_task.j2` appended, plus the fixed `user.j2` message under
+        `as_tool_pairs`), then the task input — its name and description,
+        rendered from `agent_task_user.j2` — delivered as the `_check_new_input`
+        tool result under `as_tool_pairs` or as a `user` message under `basic`,
+        with the maker's own order around them — restore, rebuild, and the loop.
 
         **The steps are the run runtime's** (`slife.libs.agent.runtime`),
         shared with the agent server: the head is the maker's system prompt
@@ -1157,7 +1160,10 @@ def build_server(
                     # writes the description as a `user` message rather than a
                     # `_check_new_input` pair.
                     run.delivered = True
-                    return AutoInput(text=run.description, lead=lead)
+                    # The watcher's TaskBrief already shows the description; a
+                    # cut-in event would draw it a second time (and under
+                    # `basic`, as a `You>` bubble nobody said).
+                    return AutoInput(text=run.description, lead=lead, announce=False)
                 return AutoCall(input_tool, lead=lead)
             if call := await kind.boundary_call(task_context(task, run)):
                 return call

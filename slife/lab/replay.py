@@ -9,7 +9,8 @@ without calling a model or an embedder: *with the same decision and the same
 candidates, what would this policy have selected, how large would the context
 have been, and would it have fit?*  The event is replayed by its policy
 kind's runtime: `message_granularity` re-gates the recorded funnel and
-recomputes message closure, the message budget and the budget trim; an event
+recomputes message closure, the message budget and the budget trim, while
+`model_managed` and `static_window` keep their recorded view; an event
 recorded by another kind is unreplayable.
 
 **What it does not re-decide.**  The decision model's `keep`/`recall` and the
@@ -172,25 +173,6 @@ class Replayed:
         wanted = set(self.relevant)
         return len(wanted & set(self.target)) / len(self.target) if self.target else 0.0
 
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "policy": self.policy,
-            "ceiling": self.ceiling,
-            "base_cost": self.base_cost,
-            "budget": self.budget,
-            "headroom": self.headroom,
-            "kept": self.kept,
-            "over_budget": self.over_budget,
-            "target": self.target,
-            "rendered_tokens": self.rendered_tokens,
-            "prompt_window": self.prompt_window,
-            "fits_window": self.fits_window,
-            "overflow_tokens": self.overflow_tokens,
-            "utilization": round(self.utilization, 4),
-            "matches_recorded": self.matches_recorded,
-            "recorded_tokens": self.recorded_tokens,
-        }
-
 
 def replay_event(
     event: Mapping[str, Any],
@@ -206,8 +188,8 @@ def replay_event(
     the event's payload is the kind's trace shape, and its arithmetic — cost,
     budget, score floors, fit, render — is recomputed from the stored rows so a
     policy change is the only difference.  An event another kind recorded is
-    refused: the two kinds' decisions and selections name different units
-    (runs vs messages) and one cannot be replayed as the other.
+    refused: each kind's trace carries its own fields and one cannot be
+    replayed as the other.
 
     Raises:
         ValueError: If the event was recorded by another kind, a run the event
@@ -363,9 +345,18 @@ def _saved_ids(ids: Sequence[Any]) -> list[int]:
 
 
 def decision_summary(events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """How the live conversation chose, over every traced rebuild."""
+    """How the live conversation chose, over every traced rebuild.
+
+    Only a decision over a message document (`message_granularity`) has the
+    `keep`/`recall`/`screen` fields counted here; a kind that records a view
+    edit instead (`model_managed`) still counts toward `events` and `changed`.
+    """
     counts: Counter[str] = Counter()
     for event in events:
+        if event.get("changed"):
+            counts["changed"] += 1
+        if "keep" not in event:
+            continue
         keep = event.get("keep") or []
         counts["keep_listed"] += 1
         if not keep:
@@ -385,8 +376,6 @@ def decision_summary(events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             chosen = event.get("screen_kept")
             if isinstance(chosen, list) and set(_saved_ids(chosen)) != offered:
                 counts["screen_reduced"] += 1
-        if event.get("changed"):
-            counts["changed"] += 1
     return {"events": len(events), **dict(sorted(counts.items()))}
 
 
@@ -423,7 +412,9 @@ def recall_summary(
         recall = event.get("recall_funnel")
         kept = [int(message_id) for message_id in event.get("recall_kept") or []]
         final = set(_saved_ids(event.get("final") or []))
-        pre = base | set(kept)
+        # A view edit with no decision/recall funnel has no pre-screen stage:
+        # its selection is the final view itself.
+        pre = base | set(kept) if "keep" in event else final
         pre_hits += len(set(relevant) & pre)
         final_hits += len(set(relevant) & final)
         relevant_total += len(set(relevant))

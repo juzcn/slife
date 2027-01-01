@@ -799,20 +799,24 @@ def with_disabled_tools(config: Config, *names: str) -> Config:
 def with_input(config: Config, policy: Any) -> Config:
     """*config* with the `input` surface selecting *policy*.
 
-    The selected policy's harness tools replace the previous policy's in
-    `tool_schema.tool_load.autoload`, the same invariant the config loader
-    keeps when `input.policy` is edited.
+    Uses `ContextConfig.selecting`, the same switch the loader's `selecting()`
+    keeps: the selected policy's harness tools replace the previous policy's in
+    `tool_schema.tool_load.autoload`.  A policy not yet defined on the surface
+    is added under its name first.
     """
-    updated = _select_surface(config, "input", policy)
-    old_tools = config.input_policy.required_tools()
-    new_tools = policy.required_tools()
-    load = updated.tool_load_policy
-    autoload = tuple(name for name in load.settings.autoload if name not in old_tools)
-    autoload = (*autoload, *(name for name in new_tools if name not in autoload))
-    updated_load = AutoloadUnloadPolicy(
-        name=load.name, settings=replace(load.settings, autoload=autoload)
-    )
-    return _select_surface(updated, "tool_schema.tool_load", updated_load)
+    context = config.context_config
+    surface = context.surfaces["input"]
+    if policy.name not in surface.policies:
+        context = replace(
+            context,
+            surfaces={
+                **context.surfaces,
+                "input": replace(
+                    surface, policies={**surface.policies, policy.name: policy}
+                ),
+            },
+        )
+    return replace(config, context_config=context.selecting("input", policy.name))
 
 
 def with_compact_at(config: Config, compact_at: float) -> Config:

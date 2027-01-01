@@ -38,7 +38,7 @@ from slife.libs.agent.tools import (
     CHECK_NEW_ANSWER,
     CHECK_NEW_INPUT,
     FUNC_TOOL_UNLOAD,
-    HARNESS_CALL_PREFIX,
+    harness_call_name,
     is_harness_call,
 )
 from slife.libs.harness import notes
@@ -198,7 +198,7 @@ def _draw_assistant(
     for call in calls:
         if not is_harness_call(call.id):
             continue
-        if _harness_name(call.id) != CHECK_NEW_ANSWER.removeprefix("_"):
+        if harness_call_name(call.id) != CHECK_NEW_ANSWER.removeprefix("_"):
             continue
         result = results.get(call.id)
         if result is None:
@@ -232,7 +232,7 @@ def _draw_assistant(
         result_mid = str(result_id) if result_id else ""
         mids = (mid, result_mid) if result_mid else (mid,)
         if is_harness_call(call.id):
-            name = _harness_name(call.id)
+            name = harness_call_name(call.id)
             if name == CHECK_NEW_INPUT.removeprefix("_"):
                 if text:
                     chat.add_user(
@@ -294,12 +294,6 @@ def _draw_tool(
         0,
         mids=mids,
     )
-
-
-def _harness_name(call_id: str) -> str:
-    rest = call_id[len(HARNESS_CALL_PREFIX) :]
-    name, separator, _ = rest.rpartition("_")
-    return name if separator else rest
 
 
 def _text(content: Any) -> str:

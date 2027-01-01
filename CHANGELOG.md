@@ -15,8 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `as_tool_pairs` folds every channel input into the `_check_new_input` tool
   pair and every run's answer into the `_check_new_answer` pair, with `user.j2`
   as the only `user` message.  The new `basic` strategy folds nothing: every
-  channel input is a `user` message carrying the `[RUN-PROMPT:{…}]` lead and
-  its channel, a run's answer is the plain assistant message, and neither
+  channel input is a `user` message carrying its channel (the run's own input
+  also carries the `[RUN-PROMPT:{…}]` lead), a run's answer is the plain
+  assistant message, and neither
   `user.j2` nor the two input/answer harness tools are used.  Both keep the
   single continuous no-session/no-turn stream; the input policy owns the
   opening head, its harness tools, its autoload/visibility entries, and the
@@ -35,8 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   parameter): the named tools are hidden from the model's list,
   `tool_search`/`tool_list` and the catalogue counts, seeded unloaded, and
   refused when loaded or called — the test switch for taking tools away from
-  the model.  Harness tools the selected policies write as pairs cannot be
-  disabled (refused at config load).
+  the model.  Harness tools any defined input / live_context policy writes as
+  pairs cannot be disabled (a defined policy may be selected by the eval lane;
+  refused at config load).
 - The eval lane compares `input` strategies: `run(..., input_policies=...)`,
   `eval.input_policies` (empty = the selected `input.policy`) and
   `--input-policy NAME ...` run every `(live_context, input)` condition

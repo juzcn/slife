@@ -982,9 +982,8 @@ def test_a_disabled_tool_is_hidden_and_cannot_be_loaded(tmp_path) -> None:
 
     injected = [row["name"] for row in store.injectable(["agent"])["tools"]]
     assert injected == ["message_search", "note_write"]
-    assert store.route("message_read")["load_status"] == UNLOADED, (
-        "a disabled name is not seeded loaded by autoload"
-    )
+    assert store.route("message_read") is None, "a disabled name is not routed"
+    assert "message_read" not in store.names(), "and is out of the typo hints"
 
     found = asyncio.run(store.search(keywords=["Does"], embedder=EMBEDDER))
     found_names = {row["name"] for row in found["results"]}
@@ -994,9 +993,13 @@ def test_a_disabled_tool_is_hidden_and_cannot_be_loaded(tmp_path) -> None:
     page = store.page(limit=20)
     assert [row["name"] for row in page["tools"]] == ["message_search", "note_write"]
     assert page["total"] == 2
+    assert store.count() == 2, "the catalogue's size count leaves disabled out too"
 
     refused = store.set_load("message_read", LOADED)
     assert refused["outcome"] == "disabled_tool"
+    assert refused["tool"]["load_status"] == UNLOADED, (
+        "a disabled name is not seeded loaded by autoload"
+    )
     # Unloading a disabled name is an ordinary no-op/state move.
     assert store.set_load("message_read", UNLOADED)["outcome"] in (
         "unloaded",

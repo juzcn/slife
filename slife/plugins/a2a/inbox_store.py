@@ -6,10 +6,9 @@ request received before a restart is re-offered when an attended window joins
 again.  Only approvals are written here: an ordinary task's bridge dies with
 the process, and SDD §9.2 says so.
 
-**The file is also how the plugin finds members**, the schedule ledger's road:
-`paths.a2a_inbox_dbs` walks every home for `agents/*/a2a-inbox.db`.  There is
-no migration: a file with a table this build does not declare is refused,
-naming the file and the missing column, and is not touched.
+One file belongs to one member (`paths.a2a_inbox_db`).  There is no
+migration: a file with a table this build does not declare is refused, naming
+the file and the missing column, and is not touched.
 """
 
 from __future__ import annotations

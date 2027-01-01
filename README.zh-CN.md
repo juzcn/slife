@@ -367,7 +367,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 `slife.yaml` 是必需的，并且必须在 `providers:` 下点名至少一个 provider，在 `embeddings:` 下点名至少一个 embedding provider。文件缺失时，启动会停止，并用一行错误指出搜索过的目录或文件；文件无法加载时，启动会停止，并指出文件与错误。
 
-**与它并列的 `context.yaml`** 保存该 home 的上下文工程：一棵 surface 树，每个 surface 定义自己的具名策略并选中其中一个，不存在总的 context policy。今天 `input` 下是输入折叠策略（channel 输入与运行答复如何进入消息流：`as_tool_pairs` 折叠为 harness 工具对，`user.j2` 是唯一的 user 消息；`basic` 把所有 channel 输入写成 `user` 消息、运行答复写成普通 assistant 消息），`tool_schema` 下有 `tool_load`（autoload 列表与上限），`messages` 下有 `tool_result`（超长工具结果保留窗口——头部，或头尾——并 dump 到文件）和 `live_context`（消息粒度的 keep-list 策略）。每个定义由一个 `kind`（该 surface 的 `slife.libs.<surface>.kinds/` 下按需加载的独立实现库）和该 surface 的参数组成；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife.yaml` 一起加载；无法读取的 surface、选择或参数会在加载时被拒绝。**修改 `context.yaml` 需要重启**：该文件在 slife 启动时读取，切换或修改策略都要重启 slife 才生效；运行中的进程沿用启动时的策略（选中的策略拥有 server 启动时注册的 harness 工具与 endpoint，每个对话在启动时快照其策略）。`slife.yaml` 中残留的 `agent:`、`agent-task:`、`context:`、`tool_load:` 或 `tool_result:` 会作为未知键被拒绝。它可选的 `trace:`（默认关闭）和 `eval:` 节用于配置下文所述的上下文实验室。
+**与它并列的 `context.yaml`** 保存该 home 的上下文工程：一棵 surface 树，每个 surface 定义自己的具名策略并选中其中一个，不存在总的 context policy。今天 `input` 下是输入折叠策略（channel 输入与运行答复如何进入消息流：`as_tool_pairs` 折叠为 harness 工具对，`user.j2` 是唯一的 user 消息；`basic` 把所有 channel 输入写成 `user` 消息、运行答复写成普通 assistant 消息），`tool_schema` 下有 `tool_load`（autoload 列表与上限），`messages` 下有 `tool_result`（超长工具结果保留窗口——头部，或头尾——并 dump 到文件）和 `live_context`（模型看到的对话消息视图：`message_granularity` 的 keep-list、由智能体自己管理的 `model_managed` 视图，或固定的 `static_window` 基线）。每个定义由一个 `kind`（该 surface 的 `slife.libs.<surface>.kinds/` 下按需加载的独立实现库）和该 surface 的参数组成；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife.yaml` 一起加载；无法读取的 surface、选择或参数会在加载时被拒绝。**修改 `context.yaml` 需要重启**：该文件在 slife 启动时读取，切换或修改策略都要重启 slife 才生效；运行中的进程沿用启动时的策略（选中的策略拥有 server 启动时注册的 harness 工具与 endpoint，每个对话在启动时快照其策略）。`slife.yaml` 中残留的 `agent:`、`agent-task:`、`context:`、`tool_load:` 或 `tool_result:` 会作为未知键被拒绝。它可选的 `trace:`（随附文件开启；不在研究的 home 里可以关掉）和 `eval:` 节用于配置下文所述的上下文实验室。
 
 **一台机器还有一个配置文件**：`~/.slife/machine.yaml`（或 `SLIFE_MACHINE_CONFIG` 点名的文件）；开发环境（工作目录即本检出）读取检出根目录的 `machine.yaml`。它只持有机器级单例配置——`servers:`、`file-tunnel:` 和 `wsl_port_offset:`——一台机器一套插件 endpoint、一条隧道、一个端口偏移，供该机器的每个 home 共享，因为插件按设计就是共享的。home 的 `slife.yaml` 写这些键会被按名拒绝。该文件可选；缺失的节使用内置默认值。
 
@@ -450,7 +450,7 @@ tool_schema:
         kind: autoload_unload
         threshold: 100       # 已加载工具上限；超过后逐出最久未用
         autoload: [tool_search, tool_list, ...]  # 启动即加载、永不被逐出
-      disable_tools: []      # surface 级测试开关：对模型隐藏这些工具
+    disable_tools: []        # surface 级测试开关：对模型隐藏这些工具
 messages:
   tool_result:
     policy: keep_head_tail_dump
@@ -463,6 +463,7 @@ messages:
         bytes: 32768         # 头尾平均保留，省略中部，完整输出 dump 到文件
   live_context:
     compact_at: 0.9            # surface 级共享参数；0 关闭自动压缩
+    decision_thinking: disabled  # 决策调用：enabled | omit | disabled
     policy: message_granularity
     policies:
       message_granularity:
@@ -473,11 +474,19 @@ messages:
         keyword_weight: 1.0
         rerank_min_score: 0.3
         decision_output: 1024
+      model_managed:
+        kind: model_managed
+        fit_at: 0.9            # prompt 窗口的硬上限比例
+        keyword_weight: 1.0
+      static_window:
+        kind: static_window
+        keyword_weight: 1.0
 trace:
-  enabled: false             # true 时每次 rebuild 写一条 JSONL 事件
+  enabled: true              # true 时每次 rebuild 写一条 JSONL 事件
   path: runtime/context-trace
 eval:
-  policies: [message_granularity] # slife.lab.replay 与 eval lane 的默认值
+  policies: [message_granularity, model_managed]  # slife.lab.replay 与 eval lane 的默认值
+  input_policies: []         # 留空：只运行选中的 input.policy
   ceiling_sweep: []
   out: runtime/eval-report.json
 ```
@@ -536,7 +545,7 @@ cases:
 
 `message_list`、`message_search`、`message_read` 和 `message_summarize` 用于浏览模型自己的历史。`message_search`、`cabinet_search` 和 `tool_search` 共用一种回答形式：输入 `keywords` 和 `sentences`，输出 `results`、`best`、`confidence`、`browsed` 和 `limit`。
 
-送达的消息在输入消息上以 `[RUN-PROMPT:{…}]` 开头（包含 `now`，存在计划时还有 `plan`）——`as_tool_pairs` 下是 `_check_new_input` 的结果，`basic` 下是 `user` 消息。未以回答结束的运行以 harness 的 `[RUN-FAILED:{…}]` 或 `[RUN-INTERRUPTED:{…}]` 收尾——`as_tool_pairs` 下作为 `_check_new_answer` 的结果，`basic` 下作为普通 assistant 消息。大写开头的 marker 是 harness 的注解；像 `[Wechat:{…}]` 这样词形的 marker 是发送者写的，会随消息一起存储。
+运行自己的输入在输入消息上以 `[RUN-PROMPT:{…}]` 开头（包含 `now`，存在计划时还有 `plan`）——`as_tool_pairs` 下是 `_check_new_input` 的结果，`basic` 下是 `user` 消息；运行中的插话以同样的形态到达并携带自己的 `channel`，但不带该前缀。未以回答结束的运行以 harness 的 `[RUN-FAILED:{…}]` 或 `[RUN-INTERRUPTED:{…}]` 收尾——`as_tool_pairs` 下作为 `_check_new_answer` 的结果，`basic` 下作为普通 assistant 消息。大写开头的 marker 是 harness 的注解；像 `[Wechat:{…}]` 这样词形的 marker 是发送者写的，会随消息一起存储。
 
 ### 工具
 

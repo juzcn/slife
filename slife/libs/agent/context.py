@@ -4,7 +4,7 @@ What a conversation looks like once it is written down for a model — the
 `[RUN-PROMPT:{…}]` lead a run opens with, the `[RUN-FAILED:…]` /
 `[RUN-INTERRUPTED:…]` notes that close a run that could not answer, the one
 formatter for a context figure, the usage read's shared tool text and report,
-and the content helpers (`with_lead`, `without_lead`, `with_note`) — plus the
+and the content helpers (`with_lead`, `without_lead`) — plus the
 id-list rules every selection shares (`normalise_ids`, `normalise_mids`).
 
 **None of this is one policy's contract.**  Every `messages.live_context` kind
@@ -136,9 +136,10 @@ def run_prompt_note(facts: Mapping[str, Any]) -> str:
     """The fixed head of a run's prompt, built from the facts its caller has.
 
     **A prompt for the run about to execute, not a record of one.**  It is
-    prepended to the `_check_new_input` tool result when the input pair is
-    written and removed before the message row is saved, so it never enters the
-    store or the index.  `facts` is the whole payload; a missing key is silence.
+    prepended to the delivered input (`_check_new_input`'s tool result under
+    `as_tool_pairs`, the `user` message under `basic`) and removed before the
+    message row is saved, so it never enters the store or the index.  `facts`
+    is the whole payload; a missing key is silence.
     """
     return wrap(RUN_PROMPT_PREFIX, facts)
 
@@ -172,8 +173,9 @@ def run_failed_note(error: str) -> str:
     """The note a run ends with when it could not go on, and why.
 
     **A capitals marker in the harness's voice**, so a model reading its own
-    history does not take it for something it said.  It is written as the
-    result of the `_check_new_answer` pair that closes the run.
+    history does not take it for something it said.  It closes the run as the
+    `_check_new_answer` result under `as_tool_pairs`, or as a plain assistant
+    message under `basic`.
     """
     return wrap(RUN_FAILED_PREFIX, {"by": "harness", "error": error})
 
@@ -213,25 +215,12 @@ def run_interrupted_reason(content: Any) -> str | None:
     return _marker_field(content, RUN_INTERRUPTED_PREFIX, "reason")
 
 
-def with_note(content: Any, note: str) -> Any:
-    """A message's content with the note appended.
-
-    Two shapes, because content is a string or a list of parts: text is
-    appended to text, and a part-list gains a text part.
-    """
-    if isinstance(content, str):
-        return f"{content} {note}" if content.strip() else note
-    if isinstance(content, list):
-        return [*content, {"type": "text", "text": note}]
-    return note
-
-
 def with_lead(content: Any, note: str) -> Any:
     """A message's content with a leading note — the inverse of `without_lead`.
 
-    Two shapes for `with_note`'s reason, and one rule of its own: the note is
-    joined by a single space that `without_lead` takes back, so the person's own
-    leading whitespace survives the round trip.
+    Two shapes, because content is a string or a list of parts, and one rule
+    of its own: the note is joined by a single space that `without_lead` takes
+    back, so the person's own leading whitespace survives the round trip.
     """
     if isinstance(content, str):
         return f"{note} {content}" if content.strip() else note

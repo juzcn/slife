@@ -17,19 +17,14 @@ from typing import Any
 
 from fastmcp.exceptions import ToolError
 
-from slife.helpers.threads import off_loop
 from slife.libs.agent.messages import Message
 from slife.libs.live_context.contract import (
     AgentContext,
-    ContextTransport,
     DecisionCall,
     DecisionMaterial,
-    Restored,
+    KeptRuntime,
     StoreServices,
-    read_messages,
 )
-from slife.libs.live_context.kinds.static_window.policy import StaticWindowPolicy
-from slife.libs.plugin.protocol import unreadable
 
 
 @dataclass
@@ -40,155 +35,20 @@ class SWState:
     run_opening: int = 0
 
 
-def _render_kept(
-    rows: Sequence[Mapping[str, Any]],
-    kept: Sequence[int],
-    *,
-    head: Sequence[Mapping[str, Any]] = (),
-) -> list[dict[str, Any]]:
-    """The messages of the kept ids: fixed head, then each kept row with `_mid`,
-    `_at` and `_channel` on the envelope."""
-    wanted = {int(mid) for mid in kept}
-    built: list[dict[str, Any]] = [dict(message) for message in head]
-    for row in rows:
-        message_id = int(row["message_id"])
-        if message_id not in wanted:
-            continue
-        carried = dict(row["message"])
-        carried["_mid"] = str(message_id)
-        if row.get("created_at"):
-            carried["_at"] = str(row["created_at"])
-        if row.get("channel"):
-            carried["_channel"] = str(row["channel"])
-        built.append(carried)
-    return built
-
-
-class StaticWindowRuntime:
+class StaticWindowRuntime(KeptRuntime):
     """The static-window flow: codec, view, restore; no decisions, no tools."""
 
-    def __init__(self, policy: StaticWindowPolicy) -> None:
-        self.policy = policy
+    state_type = SWState
 
     # ── live state: codec and view ──────────────────────────────────────
-
-    def fresh_state(self) -> SWState:
-        return SWState()
-
-    def initial_state(self, message_ids: Sequence[int]) -> SWState:
-        kept: list[int] = []
-        for value in message_ids:
-            message_id = int(value)
-            if message_id not in kept:
-                kept.append(message_id)
-        return SWState(kept=kept)
-
-    def encode_state(self, state: SWState) -> dict[str, Any]:
-        return {"kept": [int(mid) for mid in state.kept]}
-
-    def decode_state(self, payload: Any) -> SWState:
-        if payload is None:
-            return SWState()
-        if not isinstance(payload, Mapping) or set(payload) != {"kept"}:
-            raise ValueError(
-                f"a stored live state is one object holding kept, not {payload!r}"
-            )
-        raw = payload.get("kept")
-        if not isinstance(raw, list) or any(
-            isinstance(mid, bool) or not isinstance(mid, int) or mid < 0 for mid in raw
-        ):
-            raise ValueError(
-                f"a stored value did not read as message ids: live state kept ({raw!r})"
-            )
-        kept: list[int] = []
-        for mid in raw:
-            if mid not in kept:
-                kept.append(int(mid))
-        return SWState(kept=kept)
 
     def new_run(self, state: SWState) -> None:
         return None
 
-    def on_run_saved(self, state: SWState, message_ids: Sequence[int]) -> None:
-        for value in message_ids:
-            message_id = int(value)
-            if message_id not in state.kept:
-                state.kept.append(message_id)
-
-    def opening(self, state: SWState) -> int:
-        return state.run_opening
-
-    def set_opening(self, state: SWState, index: int) -> None:
-        state.run_opening = int(index)
-
-    def state_messages(self, state: SWState) -> list[int]:
-        return list(state.kept)
-
     def present(self, messages: Sequence[Message], state: SWState) -> list[Message]:
         return list(messages)
 
-    def live_id(self, messages: Sequence[Message], index: int, state: SWState) -> str:
-        return self.policy.live_id(messages, index, state.run_opening)
-
     # ── agent side ──────────────────────────────────────────────────────
-
-    async def restore(
-        self,
-        transport: ContextTransport,
-        identity: tuple[str, str],
-        messages: Sequence[Message],
-    ) -> Restored:
-        """Put a conversation back on the view it had when it last stopped."""
-        payload = await transport.context_tool(
-            "restore",
-            {
-                "agent": identity[0],
-                "subagent": identity[1],
-                "messages": [message.to_wire() for message in messages],
-            },
-        )
-        restored = read_messages(payload)
-        state_payload = payload.get("state")
-        if state_payload is None:
-            raise unreadable("the context store", "return the live state", payload)
-        try:
-            state = self.decode_state(state_payload)
-        except ValueError as exc:
-            raise unreadable(
-                "the context store", "return the live state", payload
-            ) from exc
-        rows = payload.get("rows")
-        if not isinstance(rows, list):
-            raise unreadable("the context store", "return the stored rows", payload)
-        missing = payload.get("missing") or []
-        unreadable_rows = payload.get("unreadable") or []
-        if not isinstance(missing, list) or not isinstance(unreadable_rows, list):
-            raise unreadable(
-                "the context store", "report the restore's damage", payload
-            )
-        if missing or unreadable_rows:
-            raise RuntimeError(
-                "the stored conversation cannot be restored: "
-                + (
-                    f"message(s) {missing} in the live context have no row; "
-                    if missing
-                    else ""
-                )
-                + (
-                    f"the stored body of message(s) {unreadable_rows} cannot be read; "
-                    if unreadable_rows
-                    else ""
-                )
-                + "repair the message store (restore a backup, or delete it and "
-                "start afresh)"
-            )
-        context_tokens = 0
-        for row in rows:
-            if isinstance(row, dict):
-                found = row.get("context_tokens")
-                if isinstance(found, int) and not isinstance(found, bool) and found:
-                    context_tokens = found
-        return Restored(messages=restored, state=state, context_tokens=context_tokens)
 
     def input_delivered(self, state: SWState, channel: str = "") -> None:
         return None
@@ -210,49 +70,6 @@ class StaticWindowRuntime:
         raise KeyError("the static_window policy asks no decision model")
 
     # ── store side ──────────────────────────────────────────────────────
-
-    async def store_restore(
-        self,
-        services: StoreServices,
-        stored: Any | None,
-        messages: list[dict[str, Any]],
-    ) -> dict[str, Any]:
-        """The `restore` RPC's answer: the kept messages replayed from their rows."""
-        if stored is None:
-            return self._empty_restore(messages)
-        try:
-            state = self.decode_state(stored)
-        except ValueError as exc:
-            raise ToolError(str(exc)) from None
-        if not state.kept:
-            return self._empty_restore(messages)
-        records, missing = await off_loop(services.store.fetch_messages, state.kept)
-        unreadable_rows = [
-            record.message_id for record in records if record.body_unreadable
-        ]
-        readable = [
-            record.to_wire() for record in records if not record.body_unreadable
-        ]
-        rebuilt = _render_kept(readable, state.kept, head=messages)
-        services.logger.info(
-            "static_window restored %d message(s)", len(rebuilt) - len(messages)
-        )
-        return {
-            "messages": rebuilt,
-            "state": self.encode_state(state),
-            "rows": readable,
-            "missing": missing,
-            "unreadable": unreadable_rows,
-        }
-
-    def _empty_restore(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
-        return {
-            "messages": list(messages),
-            "state": self.encode_state(SWState()),
-            "rows": [],
-            "missing": [],
-            "unreadable": [],
-        }
 
     async def store_rebuild(
         self,

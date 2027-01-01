@@ -8,10 +8,11 @@ the watch/transcript reads, with `reset` clearing a conversation's context.
 
 **One loop, many runs.**  A conversation is one continuous message stream in
 one loop task.  Each submission to `send_message` joins the inbox, streams the
-resident loop's events for its run, and returns that run's answer: the run
-begins with the input delivered as the `_check_new_input` pair and closes with
-the answer recorded as the `_check_new_answer` pair.  Between runs the loop
-waits on `Loop.ready`.
+resident loop's events for its run, and returns that run's answer: under the
+`as_tool_pairs` input policy the run begins with the input delivered as the
+`_check_new_input` pair and closes with the answer recorded as the
+`_check_new_answer` pair (`basic` writes a plain `user` message and a plain
+assistant answer instead).  Between runs the loop waits on `Loop.ready`.
 
 **Three subsystems sit beside it, and they take this module's narrow surface**
 (`loops`, `current()`, `this_home()`) rather than a share of one closure:
@@ -1079,7 +1080,9 @@ class AgentCore:
                 describe((loop.agent, loop.subagent)),
             )
 
-    def take_waiting(self, conversation_id: ConversationId, run: str = "") -> str:
+    def take_waiting(
+        self, conversation_id: ConversationId, run: str = ""
+    ) -> str | None:
         """The first message waiting for one conversation, taken for delivery.
 
         **The delivery itself, and the reason `_check_new_input` is a real tool
@@ -1119,23 +1122,25 @@ class AgentCore:
         point the pair is about to be appended with nothing awaited in between
         — so a take whose pair never lands still owes itself a run.
 
-        Returns `""` for nothing to deliver: no such conversation, an empty
+        Returns `None` for nothing to deliver: no such conversation, an empty
         queue, or a cut-in that carries images.  That last one is the single
         refusal — a tool result carries text, so delivering a cut-in's images
         through it would drop what somebody attached; the message keeps its
         place and its own run instead.  The run's own input is not refused: it
         is delivered by the harness with its images attached after the pair.
+        An empty string is a delivered message whose words are empty (an
+        image-only submission), distinct from nothing having been taken.
         """
         loop = self.conversations.get(conversation_key(*conversation_id))
         if loop is None or not loop.inbox:
-            return ""
+            return None
         if run and run != loop.run_token:
             # Another run on the same id — an agent task of this conversation is
             # the live case — is not this loop's.
-            return ""
+            return None
         waiting = loop.inbox[0]
         if waiting.images and waiting is not loop.active:
-            return ""
+            return None
         loop.inbox.popleft()
         loop.injected.append(waiting)
         return waiting.prompt
@@ -1500,7 +1505,7 @@ class AgentCore:
                             taken = self.take_waiting(
                                 (loop.agent, loop.subagent), loop.run_token
                             )
-                            if taken:
+                            if taken is not None:
                                 entry = loop.injected[-1]
                                 owner = entry is item
                                 return AutoInput(
@@ -2155,7 +2160,7 @@ class AgentCore:
             return NOTHING_WAITING
         run = run_of(request_meta(ctx))
         taken = self.take_waiting(conversation_id, run)
-        if taken:
+        if taken is not None:
             return taken
         if self.waiting_images(conversation_id, run):
             return (

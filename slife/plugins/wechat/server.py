@@ -192,7 +192,7 @@ def marker(wechat_id: str, context_token: str | None = None) -> str:
     in what the model remembers, where `slife.libs.agent.context.RUN_PROMPT_PREFIX`'s capitals
     read as the harness's own annotation.  The space that sets a marker off from
     what it sits beside is outside the bracket, and it is the joiner's to add —
-    `_hand_over` here, `slife.libs.agent.context.with_note` there.
+    `_hand_over` here adds the one before the message.
     """
     payload: dict[str, str] = {"wechat_id": wechat_id}
     if context_token is not None:
@@ -1334,8 +1334,7 @@ class Wechat:
             )
             return
         # The space that sets the marker off from the message is added *here*:
-        # outside the bracket is the joiner's side of the seam, which is where
-        # `slife.libs.agent.context.with_note` puts the one before a footnote.
+        # outside the bracket is the joiner's side of the seam.
         prompt = f"{marker(peer, token)} {text}"
         task = self._spawn(self._answer(session, peer, token, prompt))
         session.inflight.add(task)

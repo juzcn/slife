@@ -28,6 +28,8 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from slife.libs.host.section import SectionError
+
 #: How much of one tool result a model is handed, **in UTF-8 bytes**.  One
 #: number for both sides: the harness spends it on the head it carries for a
 #: result too large for the conversation, and the tools that hand text back —
@@ -47,6 +49,14 @@ DEFAULT_TOOL_RESULT_BYTES = 32_768
 #: long provider call id and the home-relative path — cannot give a model a
 #: readable head below 2 KiB.
 MIN_TOOL_RESULT_BYTES = 2_048
+
+
+def migrated_to_bytes(value: object, where: str) -> object:
+    """`tokens:` — the key's old name, with the sentence that says so."""
+    raise SectionError(
+        f"{where} is now `bytes` — the bound is a size, not a token budget; "
+        f"32 KiB is 32768, or leave the key out"
+    )
 
 
 class ToolResultSettings(Protocol):

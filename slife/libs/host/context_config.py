@@ -44,9 +44,10 @@ definition or parameter edit — is a restart, not a hot reload** — the select
 policy owns harness tools and endpoints registered when the servers start, so
 restart slife to apply it.
 
-Two optional sections exist for research and are inert unless written:
-`trace:` (one JSONL event per rebuild, `trace.enabled: false` in the shipped
-copy) and `eval:` (defaults for `python -m slife.lab.replay`).
+Two optional sections exist for research: `trace:` (one JSONL event per
+rebuild; `trace.enabled: true` in the shipped copy, so turn it off in a home
+you are not studying) and `eval:` (defaults for `python -m slife.lab.replay`
+and `slife.lab.eval`).
 """
 
 from __future__ import annotations
@@ -85,6 +86,7 @@ from slife.libs.live_context import (
 from slife.libs.live_context.registry import kind_spec as live_context_kind_spec
 from slife.libs.tool_load import (
     ToolLoadPolicy,
+    nonblank_tool_names,
     required_autoload,
     shipped_tool_load_policy,
     tool_load_policy_kinds,
@@ -113,9 +115,9 @@ class ContextConfigError(ValueError):
 class TraceSettings:
     """Whether and where rebuilds are traced, relative to the home or its file.
 
-    **Off unless written**: the shipped `context.yaml` sets `enabled: false`
-    so an installed home does not write research data; a researcher flips the
-    switch in the home's file.
+    The dataclass default is `False` for a config that omits the section;
+    the shipped `context.yaml` sets `enabled: true`, so an installed home
+    traces until its operator turns it off in the home's file.
     """
 
     enabled: bool = False
@@ -160,10 +162,11 @@ class LiveContextSettings:
     #: The fraction of the prompt budget at which a run compacts its live
     #: view; `0` is manual-only.  Snapshotted when a conversation starts.
     compact_at: float = 0.9
-    #: How a decision call asks for model thinking: `enabled` (the shipped
-    #: default) asks for the model's configured thinking, `omit` sends no
-    #: thinking field (a reasoning model uses its own default), and `disabled`
-    #: sends the wire's explicit off.  The decision is one-shot and returns
+    #: How a decision call asks for model thinking: `enabled` asks for the
+    #: model's configured thinking, `omit` sends no thinking field (a reasoning
+    #: model uses its own default), and `disabled` sends the wire's explicit
+    #: off.  `enabled` is the default when the key is omitted; the shipped
+    #: `context.yaml` sets `disabled`.  The decision is one-shot and returns
     #: only structured data (one JSON object, no prose): thinking is neither
     #: read nor replayed, and the harness executes the tool logic in code.
     decision_thinking: str = "enabled"
@@ -178,8 +181,8 @@ class ToolLoadSurfaceSettings:
     the catalogue's counts, and are refused when loaded or called — whatever
     their `autoload` or load state says.  It exists so a test or experiment can
     take tools away from the model without editing the policy definition; the
-    harness tools the selected `input` and `messages.live_context` policies
-    write as pairs cannot be disabled (the loader refuses it).
+    harness tools any defined `input` or `messages.live_context` policy writes
+    as pairs cannot be disabled (the loader refuses it).
     """
 
     disable_tools: tuple[str, ...] = ()
@@ -249,10 +252,6 @@ class ContextConfig:
         """The selected `input` policy."""
         return self.selected("input")
 
-    def input_names(self) -> tuple[str, ...]:
-        """The defined `input` policy names, sorted."""
-        return tuple(sorted(self.surfaces["input"].policies))
-
     def input_named(self, name: str) -> InputPolicy:
         """The `input` definition *name* names, or a refusal."""
         return self.named("input", name)
@@ -279,10 +278,6 @@ class ContextConfig:
         """The selected `messages.live_context` policy."""
         return self.selected("messages.live_context")
 
-    def messages_names(self) -> tuple[str, ...]:
-        """The defined `messages.live_context` policy names, sorted."""
-        return tuple(sorted(self.surfaces["messages.live_context"].policies))
-
     def messages_named(self, name: str) -> MessagesPolicy:
         """The `messages.live_context` definition *name* names, or a refusal."""
         return self.named("messages.live_context", name)
@@ -305,12 +300,6 @@ class ContextConfig:
     def messages_decision_thinking(self) -> str:
         """The `messages.live_context` surface's shared decision thinking mode."""
         return self.messages_settings().decision_thinking
-
-    def selected_policies(self) -> dict[str, Any]:
-        """The selected policy of every surface, keyed by its dotted path."""
-        return {
-            path: surface.policy() for path, surface in sorted(self.surfaces.items())
-        }
 
     def selecting(self, path: str, name: str) -> ContextConfig:
         """A copy with surface *path* selecting definition *name*.
@@ -453,14 +442,8 @@ _LIVE_CONTEXT_SURFACE_FIELDS: tuple[Field, ...] = (
 )
 
 
-def _nonblank_tool_names(names: tuple[str, ...], where: str) -> None:
-    """A tool name in a surface-level tool list cannot be blank."""
-    if any(not name.strip() for name in names):
-        raise SectionError(f"{where}: a tool name cannot be blank")
-
-
 _TOOL_LOAD_SURFACE_FIELDS: tuple[Field, ...] = (
-    Field("disable_tools", read_list, check=_nonblank_tool_names),
+    Field("disable_tools", read_list, check=nonblank_tool_names),
 )
 _SURFACE_SETTINGS: dict[str, tuple[Any, tuple[Field, ...]]] = {
     "messages.live_context": (LiveContextSettings(), _LIVE_CONTEXT_SURFACE_FIELDS),
@@ -619,14 +602,25 @@ def _parse_surface(
     # `input` and `messages.live_context` policies write into conversations are
     # added to `autoload`; disabling one would hide a tool a recorded pair
     # names, which the provider rejects as an undeclared tool.  The refusal is
-    # here because both policies' tool sets are in hand at this point.
-    if path == "tool_schema.tool_load" and shared is not None and policy_tools:
-        clash = sorted(set(shared.disable_tools) & set(policy_tools))
+    # here because both policies' tool sets are in hand at this point — and it
+    # covers tools of *every* defined policy, not only the selected ones,
+    # because `selecting()` (the eval lane's condition switch) may select any
+    # defined policy without re-reading this file.
+    if path == "tool_schema.tool_load" and shared is not None:
+        harness_tools = {
+            name
+            for surface_path in ("input", "messages.live_context")
+            for surface in [out.get(surface_path)]
+            if surface is not None
+            for policy in surface.policies.values()
+            for name in policy.required_tools()
+        }
+        clash = sorted(set(shared.disable_tools) & harness_tools)
         if clash:
             raise SectionError(
                 f"{path}.disable_tools: {', '.join(clash)} — these harness tools "
-                "are written into conversations as pairs by the selected input / "
-                "messages.live_context policies and cannot be disabled"
+                "are written into conversations as pairs by a defined input / "
+                "messages.live_context policy and cannot be disabled"
             )
     out[path] = Surface(
         path=path, selected=selected, policies=policies, settings=shared

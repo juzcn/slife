@@ -571,7 +571,9 @@ run's answer as a plain assistant message), `tool_schema` holds `tool_load`
 (the autoload list and cap), and `messages` holds `tool_result` (how an
 oversized tool result keeps its window — head, or head and tail — and is
 dumped to a file) and `live_context`
-(a message-granular keep-list over the conversation's messages). Each definition is
+(what the model sees of the conversation's messages: the `message_granularity`
+keep-list, the agent-owned `model_managed` view, or the fixed `static_window`
+baseline). Each definition is
 a `kind` (an implementation package under that surface's `slife.libs.<surface>.kinds/`,
 loaded on demand by its registry) plus that surface's parameters; the same kind may be defined twice under different names
 to compare two settings. `context.yaml` is required, seeded by the installer,
@@ -583,7 +585,8 @@ policy owns the harness tools and endpoints the servers register, and each
 conversation snapshots its policy when it starts). A leftover `agent:`,
 `agent-task:`, `context:`,
 `tool_load:` or `tool_result:` in `slife.yaml` is refused as an unknown key. Its optional
-`trace:` (off by default) and `eval:` sections configure the context lab
+`trace:` (on in the shipped file; turn it off in a home you are not studying)
+and `eval:` sections configure the context lab
 described below.
 
 **A machine has one more configuration file**: `machine.yaml` at
@@ -700,7 +703,7 @@ tool_schema:
         kind: autoload_unload
         threshold: 100       # loaded-tool cap; past it the LRU are evicted
         autoload: [tool_search, tool_list, ...]  # start loaded, never evicted
-      disable_tools: []      # surface-level test switch: hide these names from the model
+    disable_tools: []        # surface-level test switch: hide these names from the model
 messages:
   tool_result:
     policy: keep_head_tail_dump
@@ -713,6 +716,7 @@ messages:
         bytes: 32768         # keep head and tail evenly, omit the middle, dump all
   live_context:
     compact_at: 0.9            # surface-level shared parameter; 0 disables automatic compaction
+    decision_thinking: disabled  # enabled | omit | disabled for the decision calls
     policy: message_granularity
     policies:
       message_granularity:
@@ -723,11 +727,19 @@ messages:
         keyword_weight: 1.0
         rerank_min_score: 0.3
         decision_output: 1024
+      model_managed:
+        kind: model_managed
+        fit_at: 0.9            # hard bound of the prompt window
+        keyword_weight: 1.0
+      static_window:
+        kind: static_window
+        keyword_weight: 1.0
 trace:
-  enabled: false             # true writes one JSONL event per rebuild
+  enabled: true              # true writes one JSONL event per rebuild
   path: runtime/context-trace
 eval:
-  policies: [message_granularity] # defaults for slife.lab.replay and the eval lane
+  policies: [message_granularity, model_managed]  # defaults for replay and the eval lane
+  input_policies: []         # empty: only the selected input.policy
   ceiling_sweep: []
   out: runtime/eval-report.json
 ```
@@ -749,9 +761,9 @@ estimate — outside `messages.db`.
 
 `python -m slife.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...]
 [--labels FILE]` replays those events offline through the named `messages`
-definitions — ceiling, `min_similarity`, `rerank_min_score`, cost, fit and
-render (or, for `message_granularity`, the recalled funnel re-gate, closure,
-message budget and budget trim) — and writes
+definitions — for `message_granularity`, the recalled funnel re-gate, closure,
+message budget and budget trim; `model_managed` and `static_window` keep their
+recorded view — and writes
 the report named by `eval.out`: decision counts, the message-corpus profile and
 composition, per-policy overflow, token, message, over-budget, headroom and
 match counts with bootstrap intervals, and paired comparisons across policies
@@ -886,9 +898,10 @@ own history. `message_search`, `cabinet_search` and `tool_search` share one answ
 shape: `keywords` and `sentences` in, `results`, `best`, `confidence`, `browsed`
 and `limit` out.
 
-A delivered message opens with `[RUN-PROMPT:{…}]` (`now`, and `plan` when
+A run's own input opens with `[RUN-PROMPT:{…}]` (`now`, and `plan` when
 there is one) on its input message — the `_check_new_input` result under
-`as_tool_pairs`, the `user` message under `basic`. A run that did not end on
+`as_tool_pairs`, the `user` message under `basic`; a mid-run cut-in arrives
+carrying its channel, without the lead, in the same shape. A run that did not end on
 its answer closes with the harness's `[RUN-FAILED:{…}]` or
 `[RUN-INTERRUPTED:{…}]` as the `_check_new_answer` result under
 `as_tool_pairs`, or as a plain assistant message under `basic`.

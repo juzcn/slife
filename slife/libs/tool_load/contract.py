@@ -19,6 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from slife.libs.host.section import SectionError
 from slife.libs.input.contract import InputPolicy
 from slife.libs.live_context.contract import MessagesPolicy
 
@@ -32,6 +33,13 @@ DEFAULT_TOOL_LOAD = 100
 #: than a batch — and a load past the configured budget evicts the least
 #: recently used tools, so one call asks for the names it needs now.
 MAX_LOAD_NAMES = 50
+
+
+def nonblank_tool_names(names: tuple[str, ...], where: str) -> None:
+    """A tool name in a definition's list cannot be blank."""
+    if any(not name.strip() for name in names):
+        raise SectionError(f"{where}: a tool name cannot be blank")
+
 
 #: The tools every configuration starts with in the model's list, **and the one
 #: part of `tool_schema.tool_load.autoload` that is not the operator's choice**.

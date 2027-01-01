@@ -1399,14 +1399,16 @@ class ToolStore:
         known: Iterable[str] | None,
         disable_tools: Iterable[str] = (),
     ) -> None:
-        """Apply an edited `tool_load` or source list to a store already open.
+        """Apply a re-read home config's settings and source list to a store already open.
 
         **The hub keeps one store per home for as long as it lives**, and the
         budget and the boot pass are fixed at construction: restarting the
         *agent* reuses the shared hub, so without this an edit to the caller's
         `slife.yaml` would only take effect when the machine's daemons were
         restarted, which is not something a person editing one home's file can
-        do for the hub serving the others.
+        do for the hub serving the others.  (`context.yaml` is not re-read on
+        its own by `load_cached`; a policy or parameter edit there takes a
+        restart of the stack, as `slife.libs.host.context_config` states.)
 
         The pass is `seed_autoload`'s, so an edited list loads what it names and
         leaves every other state alone, exactly as it would at a start; `reset`
@@ -1429,8 +1431,9 @@ class ToolStore:
         this layer has no business writing prose.  The facts are `unknown` (no
         such row), `no_load_state` (a skill is a document, not something to
         load), `disabled` and `error` (its owner is switched off, or is not
-        answering), `already` (it is where the caller wants it), and the two
-        states themselves when the row moved.
+        answering), `disabled_tool` (the home's `disable_tools` hides this
+        name, so it cannot be loaded), `already` (it is where the caller wants
+        it), and the two states themselves when the row moved.
 
         The guards are checked here rather than by the caller so that "cannot be
         loaded" is one statement in one place — and so that the row returned is
@@ -1644,16 +1647,30 @@ class ToolStore:
         )
         return victims
 
+    def _disabled_clause(self) -> tuple[str, list[Any]]:
+        """The `name NOT IN (...)` filter for `self.disabled`, or empty.
+
+        One builder so every model-facing query (search, page, counts, names,
+        routing) excludes the same names with the same bound parameters.
+        """
+        if not self.disabled:
+            return "", []
+        disabled = sorted(self.disabled)
+        return f"name NOT IN ({_marks(disabled)})", disabled
+
     def route(self, name: str) -> dict[str, Any] | None:
         """The row for one advertised name, or `None` if there is no such tool.
 
         What a call needs and what the gate does not carry: which source owns
         the name, and what that source calls the tool itself.  A routed call is
-        gated on there being an instance behind the name and **not** on the load
-        state — loading is about what the model can *see*, and a name it just
-        found with `tool_search` is a name it can use.
+        gated on there being an instance behind the name, on **not** being
+        hidden by `disable_tools`, and **not** on the load state — loading is
+        about what the model can *see*, and a name it just found with
+        `tool_search` is a name it can use.
         """
         name = storable(name)
+        if name in self.disabled:
+            return None
         with self._connect() as connection:
             row = connection.execute(
                 "SELECT * FROM tool WHERE name = ?", (name,)
@@ -1666,12 +1683,18 @@ class ToolStore:
         **Not a listing for a model** (`tool_search` is), and not paged: it is
         only asked when a name missed, where the answer is a suggestion or the
         fact that none is close.  The caller has the ratio logic
-        (`slife.libs.plugin.protocol.close_names`); this is the rows it runs over.
+        (`slife.libs.plugin.protocol.close_names`); this is the rows it runs
+        over.  A name `disable_tools` hides is left out, so a typo hint cannot
+        suggest a tool the model cannot use.
         """
+        clause, values = self._disabled_clause()
+        where = f" WHERE {clause}" if clause else ""
         with self._connect() as connection:
             return [
                 str(row[0])
-                for row in connection.execute("SELECT name FROM tool ORDER BY name")
+                for row in connection.execute(
+                    f"SELECT name FROM tool{where} ORDER BY name", values
+                )
             ]
 
     def count(self) -> int:
@@ -1688,13 +1711,22 @@ class ToolStore:
         this is the size of the set.  Neither does a source's health: a server
         that is down keeps its rows on purpose (`merge` and `forget_source` argue
         that), and they are still tools the catalogue has — which is why a search
-        can still find them.
+        can still find them.  **Disabled names (`disable_tools`) are left out**,
+        the same way `page` and `search` leave them out, so this number agrees
+        with the model-facing totals; `source_counts`' `tools` still reports
+        what each source offered, disabled rows included.
 
         One `COUNT(*)` over the table, so it is cheap enough for a display to
         ask on the same path that reads the model's list.
         """
+        clause, values = self._disabled_clause()
+        where = f" WHERE {clause}" if clause else ""
         with self._connect() as connection:
-            return int(connection.execute("SELECT COUNT(*) FROM tool").fetchone()[0])
+            return int(
+                connection.execute(
+                    f"SELECT COUNT(*) FROM tool{where}", values
+                ).fetchone()[0]
+            )
 
     def source_counts(self, sources: Sequence[str]) -> dict[str, dict[str, int]]:
         """Per source: how many tools it has, and how many the model holds.
@@ -1719,9 +1751,9 @@ class ToolStore:
         values = list(live)
         if live:
             gate = f" AND source_id IN ({_marks(live)})"
-            if self.disabled:
-                disabled = sorted(self.disabled)
-                gate += f" AND name NOT IN ({_marks(disabled)})"
+            clause, disabled = self._disabled_clause()
+            if clause:
+                gate += f" AND {clause}"
                 values.extend(disabled)
         else:
             gate = " AND 0"
@@ -1820,9 +1852,9 @@ class ToolStore:
             status=status,
             load_status=load_status,
         )
-        if self.disabled:
-            disabled = sorted(self.disabled)
-            clauses.append(f"name NOT IN ({_marks(disabled)})")
+        clause, disabled = self._disabled_clause()
+        if clause:
+            clauses.append(clause)
             values.extend(disabled)
         if unloaded_only:
             clauses.append(f"NOT ({_held_sql()})")
@@ -1985,7 +2017,8 @@ class ToolStore:
         `status` saying which (`disabled`, `error`), because the alternative is a
         browse that hides the tools a model is looking for exactly when
         something is wrong.  `load_status` travels for the hub to render as
-        `loaded`; this layer does not decide what a model is told.
+        `loaded`; this layer does not decide what a model is told.  Names
+        `disable_tools` hides are left out of the page and of `total`.
 
         **`total` counts what the filters match, not the page.**  It is the
         whole answer to "is there more", and `offset` is how the rest is read —
@@ -2010,9 +2043,9 @@ class ToolStore:
             status=status,
             load_status=load_status,
         )
-        if self.disabled:
-            disabled = sorted(self.disabled)
-            clauses.append(f"name NOT IN ({_marks(disabled)})")
+        clause, disabled = self._disabled_clause()
+        if clause:
+            clauses.append(clause)
             values.extend(disabled)
         where = filter_clause(clauses)
         with self._connect() as connection:

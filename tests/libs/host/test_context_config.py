@@ -111,7 +111,10 @@ def test_a_context_file_loads_its_surfaces_and_defaults(tmp_path: Path) -> None:
     ]
     assert loaded.input_policy().name == "as_tool_pairs"
     assert loaded.input_policy().kind == "as_tool_pairs"
-    assert loaded.input_names() == ("as_tool_pairs", "basic")
+    assert tuple(sorted(loaded.surfaces["input"].policies)) == (
+        "as_tool_pairs",
+        "basic",
+    )
     assert loaded.tool_load_policy().name == "default"
     assert loaded.tool_load_policy().kind == "autoload_unload"
     assert loaded.tool_load_policy().settings.threshold == 50
@@ -121,7 +124,7 @@ def test_a_context_file_loads_its_surfaces_and_defaults(tmp_path: Path) -> None:
     assert loaded.tool_result_policy().name == "head"
     assert loaded.tool_result_policy().kind == "keep_head_dump"
     assert loaded.tool_result_policy().settings.bytes == 4096
-    assert loaded.messages_names() == (
+    assert tuple(sorted(loaded.surfaces["messages.live_context"].policies)) == (
         "message_granularity",
         "message_granularity_tight",
     )
@@ -337,6 +340,26 @@ def test_the_load_policy_defaults_to_the_required_names(tmp_path: Path) -> None:
     )
     with pytest.raises(ContextConfigError, match="cannot be blank"):
         load_context_config(path)
+
+
+def test_disable_tools_refuses_the_harness_tools_of_every_defined_policy(
+    tmp_path: Path,
+) -> None:
+    """A disable_tools name that *any* defined policy's pairs need is refused.
+
+    Not only the selected policy's: `selecting()` (the eval lane's condition
+    switch) can select another definition without re-reading the file, and its
+    harness tools would then be disabled while its pairs declare them.
+    """
+    text = MINIMAL.replace(
+        "  policy: as_tool_pairs\n",
+        "  policy: basic\n",
+    ).replace(
+        "  tool_load:\n    policy: default\n",
+        "  tool_load:\n    policy: default\n    disable_tools: [_check_new_input]\n",
+    )
+    with pytest.raises(ContextConfigError, match="cannot be disabled"):
+        load_context_config(_write(tmp_path, text))
 
 
 def test_tool_load_disable_tools_is_a_surface_setting(tmp_path: Path) -> None:

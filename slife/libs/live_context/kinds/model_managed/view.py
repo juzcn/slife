@@ -22,10 +22,8 @@ from slife.libs.agent.context import RUN_PROMPT_PREFIX
 from slife.libs.agent.messages import Message
 from slife.libs.agent.tokens import estimate_message_tokens
 from slife.libs.harness.markers import strip as strip_marker
+from slife.libs.live_context.contract import content_text, current_address
 from slife.libs.store.db import message_kind
-
-#: The prefix a message of the running run carries in its address.
-CURRENT_PREFIX = "cur."
 
 #: How much of a message's text the view listing shows.
 PREVIEW_CHARS = 100
@@ -43,29 +41,6 @@ class Row:
     message: Mapping[str, Any]
 
 
-def current_address(index: int) -> str:
-    """The address of the running run's message at *index*: `cur.{index}`."""
-    return f"{CURRENT_PREFIX}{int(index)}"
-
-
-def _content_text(content: Any) -> str:
-    """One message content as text: a string as it is, a list part by part."""
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        texts: list[str] = []
-        for part in content:
-            if not isinstance(part, dict):
-                continue
-            if part.get("type") == "text" and isinstance(part.get("text"), str):
-                if part["text"]:
-                    texts.append(part["text"])
-            else:
-                texts.append(f"[{part.get('type') or 'attachment'}]")
-        return " ".join(texts)
-    return ""
-
-
 def preview(message: Mapping[str, Any], limit: int = PREVIEW_CHARS) -> str:
     """The short text the view listing shows for one message.
 
@@ -73,7 +48,7 @@ def preview(message: Mapping[str, Any], limit: int = PREVIEW_CHARS) -> str:
     what a person sent; a message with no prose shows its tool calls and, when
     there is nothing else, its thinking.
     """
-    text = strip_marker(_content_text(message.get("content")), RUN_PROMPT_PREFIX)
+    text = strip_marker(content_text(message.get("content")), RUN_PROMPT_PREFIX)
     parts: list[str] = [text] if text else []
     calls = message.get("tool_calls")
     if isinstance(calls, list):
@@ -259,28 +234,3 @@ def fit_drops(rows: Sequence[Row], *, budget: int) -> list[str]:
         dropped.extend(row.id for row in group)
         total -= sum(row.tokens for row in group)
     return dropped
-
-
-def render_kept(
-    rows: Sequence[Mapping[str, Any]],
-    kept: Sequence[int],
-    *,
-    head: Sequence[Mapping[str, Any]] = (),
-) -> list[dict[str, Any]]:
-    """The messages of the kept ids: fixed head, then each kept row with `_mid`,
-    `_at` (the row's `created_at`) and `_channel` (the row's `channel`) on the
-    envelope."""
-    wanted = {int(mid) for mid in kept}
-    built: list[dict[str, Any]] = [dict(message) for message in head]
-    for row in rows:
-        message_id = int(row["message_id"])
-        if message_id not in wanted:
-            continue
-        carried = dict(row["message"])
-        carried["_mid"] = str(message_id)
-        if row.get("created_at"):
-            carried["_at"] = str(row["created_at"])
-        if row.get("channel"):
-            carried["_channel"] = str(row["channel"])
-        built.append(carried)
-    return built

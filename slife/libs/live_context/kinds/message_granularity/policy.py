@@ -15,22 +15,17 @@ and the decision model reads an in-memory message document.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
 
-from slife.libs.agent.messages import Message
-from slife.libs.agent.tokens import estimate_message_tokens
-from slife.libs.live_context.contract import HarnessTool
+from slife.libs.live_context.contract import HarnessTool, KeptMessagesPolicy
 from slife.libs.live_context.kinds.message_granularity import tools as mg_tools
-from slife.libs.live_context.kinds.message_granularity.document import CURRENT_PREFIX
 from slife.libs.live_context.kinds.message_granularity.settings import (
     MessageGranularitySettings,
 )
 
 
 @dataclass(frozen=True)
-class MessageGranularityPolicy:
+class MessageGranularityPolicy(KeptMessagesPolicy):
     """The message-granularity kind: messages are the unit a context selects."""
 
     name: str = "message_granularity"
@@ -57,23 +52,6 @@ class MessageGranularityPolicy:
                 schema=mg_tools.EMPTY_SCHEMA,
             ),
         )
-
-    def required_tools(self) -> tuple[str, ...]:
-        return tuple(tool.name for tool in self.tools())
-
-    def model_visible_tools(self) -> tuple[str, ...]:
-        return tuple(tool.name for tool in self.tools() if tool.name.startswith("_"))
-
-    def message_cost(self, message: Mapping[str, Any]) -> int:
-        return estimate_message_tokens(message)
-
-    def live_id(self, messages: Sequence[Message], index: int, opening: int) -> str:
-        """The internal id of the message at *index* (never shown to the agent)."""
-        if index < len(messages) and messages[index].mid:
-            return messages[index].mid
-        if index < opening:
-            return ""
-        return f"{CURRENT_PREFIX}{index - opening}"
 
 
 #: Production's shipped `message_granularity` definition, for a built-in base.

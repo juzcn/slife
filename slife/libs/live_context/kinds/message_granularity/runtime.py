@@ -50,17 +50,21 @@ from slife.libs.harness.async_tasks import CHANNEL as ASYNC_TOOL_CHANNEL
 from slife.libs.live_context.contract import (
     INHERITED_SETTINGS,
     AgentContext,
-    ContextTransport,
     DecisionCall,
     DecisionMaterial,
-    Restored,
+    KeptRuntime,
     StoreServices,
     ToolRefusal,
     Unanswered,
     context_messages,
     gate_ranked,
+    read_count,
     read_messages,
+    render_kept,
+    saved_id,
+    strict_records,
     tool_for,
+    view_messages,
 )
 from slife.libs.live_context.kinds.message_granularity import selection
 from slife.libs.live_context.kinds.message_granularity.document import (
@@ -72,19 +76,10 @@ from slife.libs.live_context.kinds.message_granularity.document import (
     pack_pages,
     row_of,
     rows_from_wire,
-    view_messages,
     visible_rows,
-)
-from slife.libs.live_context.kinds.message_granularity.policy import (
-    MessageGranularityPolicy,
 )
 from slife.libs.plugin.protocol import UnreadableAnswer, describe, unreadable
 from slife.libs.plugin.vocabulary import AGENT_TASK_CHANNEL
-from slife.libs.store.db import (
-    MessageStore,
-    MissingMessages,
-    UnreadableMessages,
-)
 from slife.libs.store.textindex import EmptyQuery
 
 logger = logging.getLogger(__name__)
@@ -203,62 +198,12 @@ def _trace_id(mid: str) -> int | str:
     return int(mid) if mid.isdigit() else mid
 
 
-def _saved_id(mid: Any) -> int | None:
-    """The saved message id a trace value names, or None for a running row."""
-    if isinstance(mid, bool):
-        return None
-    if isinstance(mid, int) and mid >= 0:
-        return mid
-    if isinstance(mid, str) and mid.isdigit():
-        return int(mid)
-    return None
-
-
-class MessageGranularityRuntime:
+class MessageGranularityRuntime(KeptRuntime):
     """The `message_granularity` flow — the kind's agent-side and store-side halves."""
 
-    def __init__(self, policy: MessageGranularityPolicy) -> None:
-        self.policy = policy
+    state_type = MGState
 
     # ── live state: codec and view ──────────────────────────────────────
-
-    def fresh_state(self) -> MGState:
-        """A brand-new conversation's live state: no saved messages kept."""
-        return MGState()
-
-    def initial_state(self, message_ids: Sequence[int]) -> MGState:
-        """The live state keeping exactly those saved messages."""
-        kept: list[int] = []
-        for value in message_ids:
-            message_id = int(value)
-            if message_id not in kept:
-                kept.append(message_id)
-        return MGState(kept=kept)
-
-    def encode_state(self, state: MGState) -> dict[str, Any]:
-        """The persisted payload: the kept message ids, in context order."""
-        return {"kept": [int(mid) for mid in state.kept]}
-
-    def decode_state(self, payload: Any) -> MGState:
-        """The live state a stored payload describes; a damaged one is a ValueError."""
-        if payload is None:
-            return MGState()
-        if not isinstance(payload, Mapping) or set(payload) != {"kept"}:
-            raise ValueError(
-                f"a stored live state is one object holding kept, not {payload!r}"
-            )
-        raw = payload.get("kept")
-        if not isinstance(raw, list) or any(
-            isinstance(mid, bool) or not isinstance(mid, int) or mid < 0 for mid in raw
-        ):
-            raise ValueError(
-                f"a stored value did not read as message ids: live state kept ({raw!r})"
-            )
-        kept: list[int] = []
-        for mid in raw:
-            if mid not in kept:
-                kept.append(int(mid))
-        return MGState(kept=kept)
 
     def new_run(self, state: MGState) -> None:
         """A new run's view starts whole; its rebuild attempt has not been made."""
@@ -268,92 +213,9 @@ class MessageGranularityRuntime:
         state.rebuilt = False
         state.select_undeclared = False
 
-    def on_run_saved(self, state: MGState, message_ids: Sequence[int]) -> None:
-        """A saved run joins the live context: its message ids are kept in order."""
-        for value in message_ids:
-            message_id = int(value)
-            if message_id not in state.kept:
-                state.kept.append(message_id)
-
-    def opening(self, state: MGState) -> int:
-        """Where the running run's messages start in the host's list."""
-        return state.run_opening
-
-    def set_opening(self, state: MGState, index: int) -> None:
-        """Move the running run's opening index."""
-        state.run_opening = int(index)
-
-    def state_messages(self, state: MGState) -> list[int]:
-        """The saved message ids the kept messages belong to, in order."""
-        return list(state.kept)
-
     def present(self, messages: Sequence[Message], state: MGState) -> list[Message]:
         """The messages the model is sent: the live list minus the hidden ids."""
         return view_messages(messages, state.hidden, state.run_opening)
-
-    def live_id(self, messages: Sequence[Message], index: int, state: MGState) -> str:
-        """The internal id the loop's events name the message at *index* with."""
-        return self.policy.live_id(messages, index, state.run_opening)
-
-    # ── agent side: restore ─────────────────────────────────────────────
-
-    async def restore(
-        self,
-        transport: ContextTransport,
-        identity: tuple[str, str],
-        messages: Sequence[Message],
-    ) -> Restored:
-        """Put a conversation back on the messages it kept when it last stopped."""
-        payload = await transport.context_tool(
-            "restore",
-            {
-                "agent": identity[0],
-                "subagent": identity[1],
-                "messages": [message.to_wire() for message in messages],
-            },
-        )
-        restored = read_messages(payload)
-        state_payload = payload.get("state")
-        if state_payload is None:
-            raise unreadable("the context store", "return the live state", payload)
-        try:
-            state = self.decode_state(state_payload)
-        except ValueError as exc:
-            raise unreadable(
-                "the context store", "return the live state", payload
-            ) from exc
-        rows = payload.get("rows")
-        if not isinstance(rows, list):
-            raise unreadable("the context store", "return the stored rows", payload)
-        missing = payload.get("missing") or []
-        unreadable_rows = payload.get("unreadable") or []
-        if not isinstance(missing, list) or not isinstance(unreadable_rows, list):
-            raise unreadable(
-                "the context store", "report the restore's damage", payload
-            )
-        if missing or unreadable_rows:
-            raise RuntimeError(
-                "the stored conversation cannot be restored: "
-                + (
-                    f"message(s) {missing} in the live context have no row; "
-                    if missing
-                    else ""
-                )
-                + (
-                    f"the stored body of message(s) {unreadable_rows} cannot be read; "
-                    if unreadable_rows
-                    else ""
-                )
-                + "repair the message store (restore a backup, or delete it and "
-                "start afresh)"
-            )
-        context_tokens = 0
-        for row in rows:
-            if isinstance(row, dict):
-                found = row.get("context_tokens")
-                if isinstance(found, int) and not isinstance(found, bool) and found:
-                    context_tokens = found
-        return Restored(messages=restored, state=state, context_tokens=context_tokens)
 
     # ── agent side: the run boundary ────────────────────────────────────
 
@@ -476,7 +338,7 @@ class MessageGranularityRuntime:
                     payload,
                 )
             counts = {
-                key: _read_count(payload, key)
+                key: read_count(payload, key)
                 for key in (
                     "kept",
                     "in_hand",
@@ -583,7 +445,7 @@ class MessageGranularityRuntime:
             not isinstance(mid, str) for mid in dropped
         ):
             raise unreadable("the context store", "return the hidden ids", payload)
-        seen = _read_count(payload, "seen")
+        seen = read_count(payload, "seen")
         decision = payload.get("decision", "")
         tokens = payload.get("tokens", "")
         if not isinstance(decision, str) or not isinstance(tokens, str):
@@ -625,64 +487,6 @@ class MessageGranularityRuntime:
             kind=kind,
         )
 
-    # ── store side: restore ─────────────────────────────────────────────
-
-    async def store_restore(
-        self,
-        services: StoreServices,
-        stored: Any | None,
-        messages: list[dict[str, Any]],
-    ) -> dict[str, Any]:
-        """The `restore` RPC's answer: the kept messages replayed from their rows.
-
-        `messages` is the fixed head (system prompt and opening user message),
-        returned unchanged in front of the restored rows.
-        """
-        if stored is None:
-            return self._empty_restore(messages)
-        try:
-            state = self.decode_state(stored)
-        except ValueError as exc:
-            raise _tool_error(str(exc)) from None
-        if not state.kept:
-            return self._empty_restore(messages)
-        records, missing = await off_loop(_fetch, services.store, state.kept)
-        unreadable_rows = [
-            record.message_id for record in records if record.body_unreadable
-        ]
-        readable = [
-            record.to_wire() for record in records if not record.body_unreadable
-        ]
-        rebuilt = render_kept(readable, state.kept, head=messages)
-        services.logger.info(
-            "restored %d message(s) for %s",
-            len(rebuilt) - len(messages),
-            describe((services.agent, services.subagent)),
-        )
-        if missing or unreadable_rows:
-            services.logger.error(
-                "restore_damaged agent=%s missing=%s unreadable=%s",
-                describe((services.agent, services.subagent)),
-                missing,
-                unreadable_rows,
-            )
-        return {
-            "messages": rebuilt,
-            "state": self.encode_state(state),
-            "rows": readable,
-            "missing": missing,
-            "unreadable": unreadable_rows,
-        }
-
-    def _empty_restore(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
-        return {
-            "messages": list(messages),
-            "state": self.encode_state(MGState()),
-            "rows": [],
-            "missing": [],
-            "unreadable": [],
-        }
-
     # ── store side: the rebuild pipeline ────────────────────────────────
 
     async def store_rebuild(
@@ -709,13 +513,13 @@ class MessageGranularityRuntime:
         try:
             in_state = self.decode_state(state)
         except ValueError as exc:
-            raise _tool_error(str(exc)) from None
+            raise ToolError(str(exc)) from None
         stored = await off_loop(store.context)
         if stored is not None:
             try:
                 self.decode_state(stored)
             except ValueError as exc:
-                raise _tool_error(str(exc)) from None
+                raise ToolError(str(exc)) from None
         rows = rows_from_wire(messages, carried=carried)
         saved_rows = [row for row in rows if not row.id.startswith(CURRENT_PREFIX)]
         running_rows = [row for row in rows if row.id.startswith(CURRENT_PREFIX)]
@@ -813,7 +617,7 @@ class MessageGranularityRuntime:
                 json.dumps(stage.order),
             )
             if stage.kept:
-                records = await off_loop(_strict_records, store, stage.kept)
+                records = await off_loop(strict_records, store, stage.kept)
                 # **A recalled message may be half an exchange**: a text recall
                 # finds the tool result and not the call.  Its partners join the
                 # recalled rows so the closure can keep the exchange whole.
@@ -888,7 +692,7 @@ class MessageGranularityRuntime:
         # ── render and publish ───────────────────────────────────────────
         final_int_ids = [int(mid) for mid in final_ids]
         if final_int_ids:
-            records = await off_loop(_strict_records, store, final_int_ids)
+            records = await off_loop(strict_records, store, final_int_ids)
             rebuilt = render_kept(
                 [record.to_wire() for record in records], final_int_ids, head=head
             )
@@ -1147,7 +951,7 @@ class MessageGranularityRuntime:
             return order, "", []
         if not services.rerank:
             return order, "unavailable", []
-        records = await off_loop(_strict_records, services.store, order)
+        records = await off_loop(strict_records, services.store, order)
         ids = [int(record.message_id) for record in records]
         documents = [_rerank_text(record.message) for record in records]
         try:
@@ -1205,7 +1009,7 @@ class MessageGranularityRuntime:
         try:
             self.decode_state(state)
         except ValueError as exc:
-            raise _tool_error(str(exc)) from None
+            raise ToolError(str(exc)) from None
         hidden_set = set(hidden)
         rows = [
             row
@@ -1354,14 +1158,14 @@ class MessageGranularityRuntime:
         base_ids = [
             mid
             for value in event.get("keep") or []
-            if (mid := _saved_id(value)) is not None
+            if (mid := saved_id(value)) is not None
         ]
         funnel = event.get("recall_funnel")
         if funnel is None:
             order = [
                 mid
                 for value in event.get("recall_kept") or []
-                if (mid := _saved_id(value)) is not None
+                if (mid := saved_id(value)) is not None
             ]
             inherited: tuple[str, ...] = ()
             mismatches: tuple[str, ...] = ()
@@ -1379,12 +1183,12 @@ class MessageGranularityRuntime:
         screen_offered = {
             mid
             for value in event.get("screen_offered") or []
-            if (mid := _saved_id(value)) is not None
+            if (mid := saved_id(value)) is not None
         }
         screen_kept = {
             mid
             for value in event.get("screen_kept") or []
-            if (mid := _saved_id(value)) is not None
+            if (mid := saved_id(value)) is not None
         }
         # **The screen's drops are the offered-minus-kept rows only.**  A
         # counterfactual floor can recall messages the screen was never shown;
@@ -1395,7 +1199,7 @@ class MessageGranularityRuntime:
         recorded_final = [
             mid
             for value in event.get("final") or []
-            if (mid := _saved_id(value)) is not None
+            if (mid := saved_id(value)) is not None
         ]
         # **A recalled message may be half an exchange**, and the live rebuild
         # adds its exchange partners so closure can keep the exchange whole
@@ -1441,7 +1245,7 @@ class MessageGranularityRuntime:
         ]
         complete = _ordered_rows([*base_rows, *recalled_rows])
         keep_now = [
-            row.id for row in complete if _saved_id(row.id) not in dropped_by_screen
+            row.id for row in complete if saved_id(row.id) not in dropped_by_screen
         ]
         complete_keep = selection.close(complete, keep_now, fixed=())
         saved_complete = list(complete)
@@ -1552,61 +1356,6 @@ def _replayed_order(funnel: Mapping[str, Any], policy: Any) -> list[int]:
     return order
 
 
-def _fetch(
-    store: MessageStore, message_ids: Sequence[int]
-) -> tuple[list[Any], list[int]]:
-    """The stored records, with missing ids carried rather than dropped."""
-    return store.fetch_messages(message_ids)
-
-
-def _strict_records(store: MessageStore, message_ids: Sequence[int]) -> list[Any]:
-    """Those records, with a missing or damaged one as the tool's error."""
-    try:
-        return store.messages_by_ids(message_ids)
-    except (MissingMessages, UnreadableMessages) as exc:
-        raise ToolError(str(exc)) from None
-
-
-def render_kept(
-    rows: Sequence[Mapping[str, Any]],
-    kept: Sequence[int],
-    *,
-    head: Sequence[Mapping[str, Any]] = (),
-) -> list[dict[str, Any]]:
-    """The messages of the kept ids, rendered from their stored rows.
-
-    The fixed head comes first, then each kept message in the given order with
-    its `_mid` (`str(message_id)`), `_at` (the row's `created_at`) and
-    `_channel` (the row's `channel`) on the envelope beside the body.  A
-    restored list and a rebuilt one are the same conversation.
-    """
-    wanted = {int(mid) for mid in kept}
-    built: list[dict[str, Any]] = [dict(message) for message in head]
-    for row in rows:
-        message_id = int(row["message_id"])
-        if message_id not in wanted:
-            continue
-        carried = dict(row["message"])
-        carried["_mid"] = str(message_id)
-        if row.get("created_at"):
-            carried["_at"] = str(row["created_at"])
-        if row.get("channel"):
-            carried["_channel"] = str(row["channel"])
-        built.append(carried)
-    return built
-
-
 def _rerank_text(message: Mapping[str, Any]) -> str:
     """The text a cross-encoder judges for one message, clipped."""
     return message_text(message)[:RERANK_DOC_CHARS]
-
-
-def _read_count(payload: Mapping[str, Any], key: str) -> int:
-    value = payload.get(key)
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise unreadable("the context store", "report the rebuild's counts", payload)
-    return value
-
-
-def _tool_error(sentence: str) -> ToolError:
-    return ToolError(sentence)

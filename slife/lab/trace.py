@@ -7,8 +7,8 @@ made about it, and the trace's schema is free to change without touching a
 schema the delivered system owns.
 
 **One record per rebuild call, written only when `context.yaml` sets
-`trace.enabled: true`** — off in the shipped file, so an installed home writes
-nothing until somebody asks.  A line carries what the rebuild had and what it
+`trace.enabled: true`** — on in the shipped file, so turn it off in a home you
+are not studying.  A line carries what the rebuild had and what it
 did — the conversation and its prompt window, the decision's `keep`/`recall`,
 the ranked candidates with their similarity and rerank scores, each run's
 estimated cost, the budget arithmetic, the recall's kept/over-budget ids, the
