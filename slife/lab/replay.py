@@ -19,11 +19,12 @@ mechanical policy's rebuild half (cost, budget, fit, render) and the recorded
 score floors (`min_similarity`, `rerank_min_score`).  A policy that re-screens
 would need the model, and that is a live experiment, not this one.  Retrieval
 itself — the hybrid pool and its order — depends on the query, the store and
-the embedder; `keyword_weight` and `recall_page_limit` therefore come from the
-recorded event, and a definition that changes them is flagged in its row rather
-than silently reported as replayed.  The compaction half's `compact_at` is not
-replayed either: a trace event records a rebuild, so the `messages.live_context`
-surface's shared threshold is recorded in provenance and left to the live run.
+the embedder; the surface's `keyword_weight` and the definition's
+`recall_page_limit` therefore come from the recorded event, and a current config
+that changes them is flagged in its row rather than silently reported as
+replayed.  The compaction half's `compact_at` is not replayed either: a trace
+event records a rebuild, so the `messages.live_context` surface's shared
+threshold is recorded in provenance and left to the live run.
 The screen's
 recorded outcome is reported beside the replay so a reader can see when the
 pre-screen selection the replay measures was narrowed in life.  For
@@ -181,15 +182,15 @@ def replay_event(
     *,
     ceiling: float | None = None,
     relevant: Sequence[int] = (),
+    keyword_weight: float | None = None,
 ) -> Replayed:
     """Put one recorded event through *policy* under *ceiling*.
 
     **The replay is the policy's kind's** (`MessagesRuntime.replay_event`):
     the event's payload is the kind's trace shape, and its arithmetic — cost,
     budget, score floors, fit, render — is recomputed from the stored rows so a
-    policy change is the only difference.  An event another kind recorded is
-    refused: each kind's trace carries its own fields and one cannot be
-    replayed as the other.
+    policy change is the only difference.  *keyword_weight* is the surface's
+    current shared retrieval weight, passed for the inherited-settings check.
 
     Raises:
         ValueError: If the event was recorded by another kind, a run the event
@@ -204,7 +205,13 @@ def replay_event(
         )
     runtime = kind_runtime(policy)
     return Replayed(
-        **runtime.replay_event(event, store, ceiling=ceiling, relevant=relevant)
+        **runtime.replay_event(
+            event,
+            store,
+            ceiling=ceiling,
+            relevant=relevant,
+            keyword_weight=keyword_weight,
+        )
     )
 
 
@@ -564,6 +571,7 @@ def _policy_rows(
     confidence: float,
     resamples: int,
     seed: int,
+    keyword_weight: float | None = None,
 ) -> tuple[dict[str, Any], list[Replayed | dict[str, Any]]]:
     outcomes: list[Replayed | dict[str, Any]] = []
     for index, event in enumerate(events):
@@ -579,6 +587,7 @@ def _policy_rows(
                     policy,
                     ceiling=ceiling,
                     relevant=labels.get(index, ()),
+                    keyword_weight=keyword_weight,
                 )
             )
         except Exception as exc:  # noqa: BLE001 — a bad row is a report line
@@ -985,6 +994,7 @@ def run(
                 confidence=confidence,
                 resamples=resamples,
                 seed=seed,
+                keyword_weight=loaded.messages_keyword_weight(),
             )
             rows.append(row)
             row_outcomes.append((row, per_event))

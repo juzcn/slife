@@ -1343,8 +1343,8 @@ model. Only the page holding a `cur.*` row asks `recall` (the last page when no
    the keyword leg's AND and the meaning query when no sentence is given, and
    `since`/`until`/`anchor` select a period (time-ordered from `newest` or
    `oldest` when no question is asked; `anchor` is ignored with a question).
-   The legs are fused by weighted RRF (k=60, `keyword_weight` on the keyword
-   leg), each leg retrieving `recall_page_limit` candidates; the union passes
+   The legs are fused by weighted RRF (k=60, the surface's `keyword_weight` on
+   the keyword leg), each leg retrieving `recall_page_limit` candidates; the union passes
    through `min_similarity` (candidates with no measured similarity are
    exempt) and then, when the embedder names a `rerank_model`, through the
    cross-encoder (`rerank_min_score`) in ranked order. The surviving messages,
@@ -1380,7 +1380,8 @@ model. Only the page holding a `cur.*` row asks `recall` (the last page when no
    `(decision: …)` when they apply.
 
 **Trace and logs.** With trace enabled each rebuild writes one JSONL event
-(`v: 2`) under `trace.path`: policy name and kind, settings, `prompt_window`,
+(`v: 2`) under `trace.path`: policy name and kind, settings, surface settings
+(`keyword_weight`), `prompt_window`,
 `context_tokens`, model, `in_hand` ids (`cur.N` for the running run), `outside`,
 `carried`, `pages`/`screen_pages`, `head_tokens`/`carried_tokens`/`base_cost`/
 `budget`, the first keep, the recall condition and funnel (ranked, gated,
@@ -1501,7 +1502,7 @@ dotted path.
 | `input` | One kind per library package under `slife.libs.input.kinds/<kind>/`; shipped kinds `as_tool_pairs` (the shipped file's selection: inputs and answers are the `_check_new_input` / `_check_new_answer` harness tool pairs, `user.j2` is the only `user` message) and `basic` (no folding: every channel input is a `user` message, answers and failed-run notes are plain assistant messages, no `user.j2` opening, no input/answer harness tools). | No parameters. Both strategies keep the one continuous message stream; they differ only in its message shape, the opening head and the harness tools they own. |
 | `tool_schema.tool_load` | One kind per library package under `slife.libs.tool_load.kinds/<kind>/`; shipped kind `autoload_unload` (no new kinds planned). | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the fixed names in `REQUIRED_AUTOLOAD` must be present; the selected `input` policy's and `messages.live_context` policy's own tools are added by the loader from `required_tools()`, and a `_`-prefixed name those policies do not provide is refused). |
 | `messages.tool_result` | One kind per library package under `slife.libs.tool_result.kinds/<kind>/`; shipped kinds `keep_head_tail_dump` (the shipped file's selection: keeps the head and the tail within `bytes`, omits the middle, dumps the whole output) and `keep_head_dump` (keeps the head only). | `bytes` — that definition's UTF-8 byte window (default 32768, minimum 2048); each definition holds its own value, and the harness's fitting and the cabinet readers' cap read the selected policy's. |
-| `messages.live_context` | One kind per library package under `slife.libs.live_context.kinds/<kind>/`; shipped kinds `message_granularity` (the shipped file's selection: a message keep-list over the conversation's messages), `model_managed` (the agent owns its view through `_context_view` / `_context_fit`) and `static_window` (the evaluation baseline: a fixed view with no decision model or harness tool). | The kind's own settings class and fields (below; `message_granularity` has the five shared fields plus `decision_output`, `exclude_channels` and `exclude_types`), plus the surface-level `compact_at` and `decision_thinking` shared by its policies. |
+| `messages.live_context` | One kind per library package under `slife.libs.live_context.kinds/<kind>/`; shipped kinds `message_granularity` (the shipped file's selection: a message keep-list over the conversation's messages), `model_managed` (the agent owns its view through `_context_view` / `_context_fit`) and `static_window` (the evaluation baseline: a fixed view with no decision model or harness tool). | The kind's own settings class and fields (below; `message_granularity` has `ceiling`, `recall_page_limit`, `min_similarity`, `rerank_min_score`, `decision_output`, `exclude_channels` and `exclude_types`; `model_managed` has `fit_at`; `static_window` none), plus the surface-level `compact_at`, `decision_thinking` and `keyword_weight` shared by its policies. |
 
 | Key (in a `messages.live_context` policy definition) | Meaning |
 |---|---|
@@ -1509,7 +1510,6 @@ dotted path.
 | `ceiling` | Fraction of the **prompt budget** (`context_window - max_tokens`) the rebuilt kept message set may take: `ceiling × prompt_window − base` (the fixed head and the running tail). The transient trim enforces no budget. |
 | `recall_page_limit` | Candidates each leg retrieves; fusion returns their union uncut, and the floors decide membership from there. |
 | `min_similarity` | Similarity a measured candidate must reach; keyword hits are exempt. |
-| `keyword_weight` | Weighted RRF's weight on the keyword leg; the meaning leg is 1.0. `message_search` reads the selected policy's weight. |
 | `rerank_min_score` | The cross-encoder score a candidate must reach, 0–1; the shipped `0.3` drops keyword incidentals, `0.0` keeps everything it returned. |
 | `decision_output` | (`message_granularity`) Tokens reserved for the decision model's answer out of the page budget. |
 | `exclude_channels` | (`message_granularity`) Channel names whose delivery is a one-shot background result, not new input: a folded delivery on one of them leaves the boundary's selection standing. Each entry matches the channel exactly or as its `name:` prefix; shipped `[async-tool, agent-task]`. |
@@ -1521,6 +1521,7 @@ The surface-level key beside `policy:` / `policies:`:
 |---|---|
 | `compact_at` | Fraction of the prompt budget at which a run compacts its live view; `0` is manual-only. It belongs to the surface, not a policy definition, so it applies to whichever policy is selected and the conversation snapshots it when it starts. |
 | `decision_thinking` | How every decision call (`select`, `screen`, `trim`) asks for model thinking: `enabled` asks for the model's configured thinking, `omit` sends no thinking field (the model's default), `disabled` sends the wire's explicit off. `enabled` is the default when the key is omitted; the shipped `context.yaml` sets `disabled`. The decision is one-shot and returns only structured data (no prose output), so its thinking is neither read nor replayed. |
+| `keyword_weight` | Weighted RRF's weight on the keyword leg of hybrid retrieval; the meaning leg is always 1.0, and `0` removes the keyword leg. `message_search` (the fixed tool) and the rebuild's recall read this one value, whichever policy is selected; the shipped value is `1.0`. |
 
 **Each surface owns the mechanical half of its policy.** The `input` policy
 (`InputPolicy`) owns the conversation's ingress shape: whether a fixed opening
@@ -1578,10 +1579,10 @@ recall funnel by `min_similarity` and `rerank_min_score`, takes the recorded
 select keep and screen keep as inputs, and recomputes closure, the message
 budget (`ceiling × prompt_window − base`) and the budget trim from the stored
 rows, so `matches_recorded` compares its replayed final message selection with
-the recorded final. `keyword_weight` and `recall_page_limit`
-shaped the live retrieval, so they are inherited from the recorded event and a
-definition that changes them is flagged in its row rather than silently
-presented as replayed. The compaction threshold belongs to the live run: replay
+the recorded final. The surface's `keyword_weight` and the definition's
+`recall_page_limit` shaped the live retrieval, so they are inherited from the
+recorded event and a current config that changes them is flagged in its row
+rather than silently presented as replayed. The compaction threshold belongs to the live run: replay
 records the definitions' and surfaces' settings in provenance and does not
 replay a run's compaction. An event recorded by another kind is unreplayable: a
 policy replays only an event its own kind recorded.

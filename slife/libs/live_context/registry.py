@@ -22,7 +22,6 @@ from slife.libs.host.section import Field
 from slife.libs.live_context.contract import (
     MessagesPolicy,
     MessagesRuntime,
-    MessagesSettings,
 )
 
 
@@ -32,7 +31,7 @@ class KindSpec:
 
     kind: str
     #: The settings dataclass — called with no arguments, its defaults.
-    settings: Callable[[], MessagesSettings]
+    settings: Callable[[], Any]
     #: The fields a definition of this kind may write.
     fields: tuple[Field, ...]
     build: Callable[[str, Any], MessagesPolicy]
@@ -130,9 +129,7 @@ def kind_spec(kind: str) -> KindSpec:
     return loader()
 
 
-def build_messages_policy(
-    name: str, kind: str, settings: MessagesSettings
-) -> MessagesPolicy:
+def build_messages_policy(name: str, kind: str, settings: Any) -> MessagesPolicy:
     """One named `messages.live_context` policy definition."""
     return kind_spec(kind).build(name, settings)
 

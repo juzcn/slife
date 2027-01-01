@@ -137,6 +137,13 @@ and this project versions releases by date (`YYYY.M.D`; earlier entries used
 
 ### Changed
 
+- `messages.live_context`'s `keyword_weight` is a surface-level shared setting
+  (beside `compact_at` and `decision_thinking`), not a field of the
+  `message_granularity`, `model_managed` or `static_window` definitions:
+  `message_search` (the fixed tool) and the rebuild's recall read the one value
+  whichever policy is selected, and rebuild trace events record it under
+  `surface_settings`.  The `MessagesSettings` protocol is removed — kinds'
+  settings are their own fields only.
 - WeChat: `peer_wechat_id` is renamed to `wechat_id` — the
   `wechat_send_message` argument, the `[Wechat:{…}]` marker key (still the
   tool's argument names) and the `wechat_check_status` field.

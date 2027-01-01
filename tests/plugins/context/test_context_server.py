@@ -195,6 +195,23 @@ def _policy_settings(config, **changes):
     )
 
 
+def _surface_settings(config, **changes):
+    """*config* with the `messages.live_context` surface's shared settings replaced."""
+    surface = config.context_config.surfaces["messages.live_context"]
+    return replace(
+        config,
+        context_config=replace(
+            config.context_config,
+            surfaces={
+                **config.context_config.surfaces,
+                "messages.live_context": replace(
+                    surface, settings=replace(surface.settings, **changes)
+                ),
+            },
+        ),
+    )
+
+
 def _rows_of(document: str) -> list[dict[str, Any]]:
     """The JSON row lines a decision document carries."""
     return [
@@ -848,7 +865,7 @@ async def test_search_reads_only_the_callers_conversation() -> None:
 
 @pytest.mark.asyncio
 async def test_search_reads_the_callers_keyword_weight() -> None:
-    """The search fuses on the same `context.keyword_weight` the rebuild does.
+    """The search fuses on the surface's shared `keyword_weight`, as recall does.
 
     A weight of zero removes the keyword leg: the keyword hit is the message
     that carries `alpha beta 工具`, and the meaning leg ranks the assistant row
@@ -856,7 +873,7 @@ async def test_search_reads_the_callers_keyword_weight() -> None:
     the end of the page; with the default weight it leads the fusion.
     """
     mine, callers = default_config(), default_config()
-    callers = _policy_settings(callers, keyword_weight=0.0)
+    callers = _surface_settings(callers, keyword_weight=0.0)
     server = build_server(mine, embedder=EMBEDDER, source=lambda: callers)
 
     async with Client(server) as client:

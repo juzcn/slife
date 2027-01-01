@@ -120,7 +120,6 @@ messages:
         ceiling: 0.8
         recall_page_limit: 80
         min_similarity: 0.52
-        keyword_weight: 1.0
         rerank_min_score: 0.3
 """
 
@@ -841,6 +840,7 @@ def test_context_engineering_sections_live_in_context_yaml(tmp_path) -> None:
     assert config.messages_policy.settings.ceiling == 0.8
     assert config.messages_compact_at == 0.9
     assert config.messages_decision_thinking == "enabled"
+    assert config.messages_keyword_weight == 1.0
     assert config.tool_load_policy.name == "default"
     assert config.tool_result_policy.name == "keep_head_dump"
 

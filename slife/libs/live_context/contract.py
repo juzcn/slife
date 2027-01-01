@@ -44,6 +44,9 @@ REPLAYED_SETTINGS: tuple[str, ...] = (
     "min_similarity",
     "rerank_min_score",
 )
+#: Retrieval parameters the offline replay takes from the record instead of
+#: recomputing: the definition's `recall_page_limit` and the surface's shared
+#: `keyword_weight` (both shaped the live retrieval).
 INHERITED_SETTINGS: tuple[str, ...] = ("keyword_weight", "recall_page_limit")
 
 
@@ -75,18 +78,6 @@ def tool_for(policy: MessagesPolicy, role: str) -> HarnessTool:
     raise KeyError(f"the {policy.kind!r} policy defines no {role!r} tool")
 
 
-class MessagesSettings(Protocol):
-    """The settings attributes shared code reads from any live_context policy.
-
-    A kind's own settings class carries its own definition fields; the shared
-    code reads only the one every kind answers — `keyword_weight`, which
-    `message_search` searches with.
-    """
-
-    @property
-    def keyword_weight(self) -> float: ...
-
-
 class MessagesPolicy(Protocol):
     """What a `messages.live_context` policy is: the value a definition names.
 
@@ -114,8 +105,10 @@ class MessagesPolicy(Protocol):
     def settings(self) -> Any:
         """The definition's parameters — the kind's own settings dataclass.
 
-        The shared code reads only `keyword_weight` (`MessagesSettings`); every
-        other parameter belongs to the kind and its definitions.
+        Shared code reads none of them: retrieval weight, compaction threshold
+        and the rest shared across kinds live on the surface's own settings
+        (`slife.libs.host.context_config.LiveContextSettings`), so every policy
+        reads one value for them.
         """
         ...
 
@@ -246,6 +239,9 @@ class StoreServices:
     trace: Callable[[dict[str, Any]], Awaitable[None]]
     tracing: bool
     logger: logging.Logger
+    #: The `messages.live_context` surface's shared keyword-leg weight of the
+    #: hybrid retrieval, read by the rebuild's recall.
+    keyword_weight: float = 1.0
 
 
 class MessagesRuntime(Protocol):
@@ -388,8 +384,13 @@ class MessagesRuntime(Protocol):
         *,
         ceiling: float | None = None,
         relevant: Sequence[int] = (),
+        keyword_weight: float | None = None,
     ) -> dict[str, Any]:
-        """One recorded rebuild event put through this policy, as a `Replayed` field dict."""
+        """One recorded rebuild event put through this policy, as a `Replayed` field dict.
+
+        *keyword_weight* is the surface's current shared retrieval weight, for
+        the row's inherited-settings comparison; None leaves it uncompared.
+        """
         ...
 
 

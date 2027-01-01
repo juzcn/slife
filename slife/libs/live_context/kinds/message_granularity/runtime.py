@@ -749,6 +749,7 @@ class MessageGranularityRuntime(KeptRuntime):
                     "policy": self.policy.name,
                     "policy_kind": self.policy.kind,
                     "settings": asdict(settings),
+                    "surface_settings": {"keyword_weight": services.keyword_weight},
                     "in_hand": [_trace_id(row.id) for row in rows],
                     "outside": outside,
                     "carried": carried,
@@ -941,7 +942,7 @@ class MessageGranularityRuntime(KeptRuntime):
                 anchor=anchor,
                 limit=settings.recall_page_limit,
                 exclude=in_hand,
-                keyword_weight=settings.keyword_weight,
+                keyword_weight=services.keyword_weight,
             )
         except EmptyQuery:
             services.logger.info("recall_query_has_no_term")
@@ -1152,6 +1153,7 @@ class MessageGranularityRuntime(KeptRuntime):
         *,
         ceiling: float | None = None,
         relevant: Sequence[int] = (),
+        keyword_weight: float | None = None,
     ) -> dict[str, Any]:
         """Put one recorded rebuild through this policy under *ceiling*.
 
@@ -1190,13 +1192,15 @@ class MessageGranularityRuntime(KeptRuntime):
         else:
             order = _replayed_order(funnel, policy)
             inherited = INHERITED_SETTINGS
-            recorded_settings = event.get("settings") or {}
+            recorded = dict(event.get("settings") or {})
+            recorded.update(event.get("surface_settings") or {})
             own = asdict(settings)
+            if keyword_weight is not None:
+                own["keyword_weight"] = keyword_weight
             mismatches = tuple(
                 name
                 for name in INHERITED_SETTINGS
-                if name in recorded_settings
-                and recorded_settings[name] != own.get(name)
+                if name in recorded and name in own and recorded[name] != own[name]
             )
         screen_offered = {
             mid

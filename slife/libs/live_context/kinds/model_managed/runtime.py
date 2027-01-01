@@ -663,6 +663,7 @@ class ModelManagedRuntime(KeptRuntime):
         *,
         ceiling: float | None = None,
         relevant: Sequence[int] = (),
+        keyword_weight: float | None = None,
     ) -> dict[str, Any]:
         """Put a recorded view rebuild through this policy under *ceiling*."""
         settings = self.policy.settings

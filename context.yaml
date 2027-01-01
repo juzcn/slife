@@ -113,12 +113,16 @@ messages:
   # (`message_granularity`).  Defining the same kind twice under different
   # names gives two selectable policies to compare.
   #
-  # `compact_at` and `decision_thinking` are the surface's own shared
-  # parameters, not a policy's: they apply to whichever policy is selected.
-  # Policy definitions share no parameters — a field another kind also names is
-  # that kind's own.
+  # `compact_at`, `decision_thinking` and `keyword_weight` are the surface's
+  # own shared parameters, not a policy's: they apply to whichever policy is
+  # selected.  Policy definitions share no parameters — a field another kind
+  # also names is that kind's own.
   live_context:
     compact_at: 0.9
+    # Weighted RRF's weight on the keyword leg of hybrid retrieval (the
+    # meaning leg is always 1.0): `message_search` and the rebuild's recall
+    # both read this one value.  `0` removes the keyword leg.
+    keyword_weight: 1.0
     # How a decision call (select, screen, trim) asks for model thinking:
     # `enabled` asks for the model's configured thinking, `omit` leaves the
     # model's default, and `disabled` sends the wire's explicit off (the
@@ -138,7 +142,6 @@ messages:
         ceiling: 0.8
         recall_page_limit: 80
         min_similarity: 0.52
-        keyword_weight: 1.0
         rerank_min_score: 0.3
         decision_output: 1024
         # Channels whose delivery is a background result (a one-shot result),
@@ -163,7 +166,6 @@ messages:
       #   ceiling: 0.6
       #   recall_page_limit: 80
       #   min_similarity: 0.52
-      #   keyword_weight: 1.0
       #   rerank_min_score: 0.3
       #   exclude_channels: [async-tool, agent-task]
       #   exclude_types: [task_response, cancel_task, broadcast]
@@ -178,14 +180,12 @@ messages:
       model_managed:
         kind: model_managed
         fit_at: 0.9
-        keyword_weight: 1.0
       # Baseline: a fixed view (no decision model, no harness tool).  The view
       # is the seeded keep-list (the case's `context`) and grows by each saved
       # run: seeded with the whole history = whole-context condition; seeded
       # with the last exchanges = recency-window condition.
       static_window:
         kind: static_window
-        keyword_weight: 1.0
 
 # Research data: one JSONL event per rebuild under the path below.  On in the
 # shipped file; turn it off in a home you are not studying.

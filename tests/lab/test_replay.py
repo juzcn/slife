@@ -27,12 +27,14 @@ RECORDED_SETTINGS: dict[str, Any] = {
     "ceiling": 0.8,
     "recall_page_limit": 80,
     "min_similarity": 0.52,
-    "keyword_weight": 1.0,
     "rerank_min_score": 0.3,
     "decision_output": 1024,
     "exclude_channels": ["async-tool", "agent-task"],
     "exclude_types": ["task_response", "cancel_task", "broadcast"],
 }
+
+#: The surface settings a recorded event holds beside the policy's.
+RECORDED_SURFACE_SETTINGS: dict[str, Any] = {"keyword_weight": 1.0}
 
 LAB_CONFIG = """\
 version: 2
@@ -57,6 +59,7 @@ messages:
         kind: keep_head_dump
   live_context:
     compact_at: 0.9
+    keyword_weight: 1.0
     policy: message_granularity
     policies:
       message_granularity:
@@ -64,17 +67,16 @@ messages:
         ceiling: 0.8
         recall_page_limit: 80
         min_similarity: 0.52
-        keyword_weight: 1.0
         rerank_min_score: 0.3
         decision_output: 1024
       message_granularity_low_floor:
         kind: message_granularity
         ceiling: 0.8
         rerank_min_score: 0.0
-      message_granularity_different_weight:
+      message_granularity_different_recall:
         kind: message_granularity
         ceiling: 0.8
-        keyword_weight: 0.5
+        recall_page_limit: 40
       message_granularity_tiny:
         kind: message_granularity
         ceiling: 0.0001
@@ -173,6 +175,7 @@ def _event(
         "policy": "message_granularity",
         "policy_kind": "message_granularity",
         "settings": dict(RECORDED_SETTINGS),
+        "surface_settings": dict(RECORDED_SURFACE_SETTINGS),
         "head_tokens": head_tokens,
         "carried_tokens": carried_tokens,
         "base_cost": head_tokens + carried_tokens,
@@ -566,6 +569,7 @@ messages:
         kind: keep_head_dump
   live_context:
     compact_at: 0.9
+    keyword_weight: 1.0
     policy: message_granularity
     policies:
       message_granularity:
@@ -573,16 +577,15 @@ messages:
         ceiling: 0.8
         recall_page_limit: 80
         min_similarity: 0.52
-        keyword_weight: 1.0
         rerank_min_score: 0.3
       low_floor:
         kind: message_granularity
         ceiling: 0.8
         rerank_min_score: 0.0
-      different_weight:
+      different_recall:
         kind: message_granularity
         ceiling: 0.8
-        keyword_weight: 0.5
+        recall_page_limit: 40
 trace:
   enabled: true
   path: runtime/context-trace
@@ -645,16 +648,28 @@ async def test_replay_reapplies_the_recorded_score_floors(
     loaded = load_context_config(home / "context.yaml")
 
     recorded = replay.replay_event(
-        event, store, loaded.messages_named("message_granularity")
+        event,
+        store,
+        loaded.messages_named("message_granularity"),
+        keyword_weight=loaded.messages_keyword_weight(),
     )
     loosened = replay.replay_event(event, store, loaded.messages_named("low_floor"))
     assert recorded.target == [2] and recorded.matches_recorded
     assert loosened.target == [1, 2, 3]
     assert not loosened.matches_recorded
+    reweighted = replay.replay_event(
+        event,
+        store,
+        loaded.messages_named("message_granularity"),
+        keyword_weight=0.5,
+    )
+    assert reweighted.matches_recorded
+    assert reweighted.inherited == ("keyword_weight", "recall_page_limit")
+    assert reweighted.mismatches == ("keyword_weight",)
 
     report = replay.run(
         home,
-        policies=["message_granularity", "low_floor", "different_weight"],
+        policies=["message_granularity", "low_floor", "different_recall"],
         out=tmp_path / "report.json",
     )
     rows = {row["policy"]: row for row in report["policies"]}
@@ -665,8 +680,8 @@ async def test_replay_reapplies_the_recorded_score_floors(
         "recall_page_limit",
     ]
     assert rows["low_floor"]["matches_recorded"] == 0
-    assert rows["different_weight"]["matches_recorded"] == 1
-    assert rows["different_weight"]["inherited_differences"] == ["keyword_weight"]
+    assert rows["different_recall"]["matches_recorded"] == 1
+    assert rows["different_recall"]["inherited_differences"] == ["recall_page_limit"]
     assert rows["message_granularity"]["replayed_settings"] == [
         "ceiling",
         "min_similarity",
@@ -858,6 +873,12 @@ async def test_the_report_records_provenance_intervals_and_comparisons(
         ]
         == 0.9
     )
+    assert (
+        provenance["surfaces"]["messages.live_context"]["surface_settings"][
+            "keyword_weight"
+        ]
+        == 1.0
+    )
     assert len(next(iter(provenance["trace_digests"].values()))) == 64
     assert report["statistics"] == {
         "confidence": 0.95,
@@ -931,7 +952,7 @@ async def test_message_granularity_replay_reapplies_floors_and_labels(
     """The replay re-gates the recorded funnel and scores labels against messages.
 
     A zero rerank floor selects the message the recorded floor excluded; a
-    changed `keyword_weight` is inherited and flagged.  Labels name message
+    changed `recall_page_limit` is inherited and flagged.  Labels name message
     ids, the same unit the trace's ids and the replay's target use.  The rows
     are plain messages, not harness pairs, so a recalled row has no exchange
     partner to join it.
@@ -978,7 +999,7 @@ async def test_message_granularity_replay_reapplies_floors_and_labels(
         policies=[
             "message_granularity",
             "message_granularity_low_floor",
-            "message_granularity_different_weight",
+            "message_granularity_different_recall",
         ],
         labels=labels,
         out=tmp_path / "report.json",
@@ -992,9 +1013,9 @@ async def test_message_granularity_replay_reapplies_floors_and_labels(
     assert rows["message_granularity"]["matches_recorded"] == 1
     assert rows["message_granularity"]["inherited_differences"] == []
     assert rows["message_granularity_low_floor"]["matches_recorded"] == 0
-    assert rows["message_granularity_different_weight"]["matches_recorded"] == 1
-    assert rows["message_granularity_different_weight"]["inherited_differences"] == [
-        "keyword_weight"
+    assert rows["message_granularity_different_recall"]["matches_recorded"] == 1
+    assert rows["message_granularity_different_recall"]["inherited_differences"] == [
+        "recall_page_limit"
     ]
     assert rows["message_granularity"]["replayed_settings"] == [
         "ceiling",

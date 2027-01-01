@@ -72,6 +72,7 @@ messages:
   live_context:
     compact_at: 0.75
     decision_thinking: enabled
+    keyword_weight: 1.5
     policy: message_granularity
     policies:
       message_granularity:
@@ -143,10 +144,13 @@ def test_a_context_file_loads_its_surfaces_and_defaults(tmp_path: Path) -> None:
     assert tight.settings.exclude_types == ("task_response", "cancel_task", "broadcast")
     assert loaded.messages_compact_at() == 0.75, "the surface setting is shared"
     assert loaded.messages_decision_thinking() == "enabled"
+    assert loaded.messages_keyword_weight() == 1.5
     assert not hasattr(base.settings, "compact_at")
     assert not hasattr(tight.settings, "compact_at")
     assert not hasattr(base.settings, "decision_thinking")
     assert not hasattr(tight.settings, "decision_thinking")
+    assert not hasattr(base.settings, "keyword_weight")
+    assert not hasattr(tight.settings, "keyword_weight")
     assert loaded.trace.enabled is True
     assert loaded.trace_root(home) == home / "runtime" / "context-trace"
     assert loaded.eval.policies == ("message_granularity", "message_granularity_tight")
@@ -165,6 +169,7 @@ def test_the_defaults_are_one_policy_per_surface(tmp_path: Path) -> None:
     assert loaded.messages_policy().name == "message_granularity"
     assert loaded.messages_compact_at() == 0.9
     assert loaded.messages_decision_thinking() == "enabled"
+    assert loaded.messages_keyword_weight() == 1.0
     assert loaded.trace.enabled is False
     assert loaded.eval.policies == ("message_granularity",)
     assert loaded.eval.input_policies == ()
@@ -275,6 +280,14 @@ def test_an_unknown_message_policy_is_refused_naming_the_defined_ones(
         MINIMAL.replace(
             "        kind: message_granularity\n",
             "        kind: message_granularity\n        exclude_types: ['']\n",
+        ),
+        MINIMAL.replace(
+            "        kind: message_granularity\n",
+            "        kind: message_granularity\n        keyword_weight: 1.0\n",
+        ),
+        MINIMAL.replace(
+            "  live_context:\n",
+            "  live_context:\n    keyword_weight: -1\n",
         ),
         MINIMAL.replace(
             "  live_context:\n",
@@ -500,6 +513,7 @@ def test_load_resolves_the_selected_message_policy(tmp_path: Path) -> None:
     assert config.messages_policy.settings.recall_page_limit == 120
     assert config.messages_compact_at == 0.75
     assert config.messages_decision_thinking == "enabled"
+    assert config.messages_keyword_weight == 1.5
     assert config.tool_load_policy.name == "default"
     assert config.tool_load_policy.settings.threshold == 50
     assert config.tool_result_policy.name == "head"

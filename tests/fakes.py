@@ -717,7 +717,6 @@ messages:
         ceiling: 0.8
         recall_page_limit: 80
         min_similarity: 0.52
-        keyword_weight: 1.0
         rerank_min_score: 0.3
 trace:
   enabled: false

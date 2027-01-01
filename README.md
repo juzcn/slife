@@ -719,6 +719,7 @@ messages:
   live_context:
     compact_at: 0.9            # surface-level shared parameter; 0 disables automatic compaction
     decision_thinking: disabled  # enabled | omit | disabled for the decision calls
+    keyword_weight: 1.0        # surface-level shared keyword-leg weight of hybrid retrieval
     policy: message_granularity
     policies:
       message_granularity:
@@ -726,7 +727,6 @@ messages:
         ceiling: 0.8           # of the prompt budget (window - max_tokens)
         recall_page_limit: 80
         min_similarity: 0.52
-        keyword_weight: 1.0
         rerank_min_score: 0.3
         decision_output: 1024
         exclude_channels: [async-tool, agent-task]  # one-shot results: no re-selection when folded
@@ -734,10 +734,8 @@ messages:
       model_managed:
         kind: model_managed
         fit_at: 0.9            # hard bound of the prompt window
-        keyword_weight: 1.0
       static_window:
         kind: static_window
-        keyword_weight: 1.0
 trace:
   enabled: true              # true writes one JSONL event per rebuild
   path: runtime/context-trace
@@ -773,9 +771,9 @@ composition, per-policy overflow, token, message, over-budget, headroom and
 match counts with bootstrap intervals, and paired comparisons across policies
 (tokens, message count, utilization, over-budget messages, overflow and labeled
 recall). A trace directory is searched recursively, so the eval lane's nested
-per-policy trace trees replay directly. `keyword_weight` and
-`recall_page_limit` come from the recorded retrieval and a definition that
-changes them is flagged; an event is replayed only by its own kind. `--labels`
+per-policy trace trees replay directly. The surface's `keyword_weight` and the
+definition's `recall_page_limit` come from the recorded retrieval and a config
+that changes them is flagged; an event is replayed only by its own kind. `--labels`
 adds relevance-labeled recall metrics, `--csv` and `--outcomes` export summary
 and per-event tables.
 

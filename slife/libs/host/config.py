@@ -2184,6 +2184,11 @@ class Config:
         return self.context_config.messages_decision_thinking()
 
     @property
+    def messages_keyword_weight(self) -> float:
+        """The `messages.live_context` surface's shared `keyword_weight`."""
+        return self.context_config.messages_keyword_weight()
+
+    @property
     def tool_load_policy(self) -> ToolLoadPolicy:
         """The policy `tool_schema.tool_load` selects: autoload names and the cap."""
         return self.context_config.tool_load_policy()

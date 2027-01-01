@@ -53,6 +53,7 @@ messages:
         kind: keep_head_dump
   live_context:
     compact_at: 0.9
+    keyword_weight: 1.0
     policy: message_granularity
     policies:
       message_granularity:
@@ -60,7 +61,6 @@ messages:
         ceiling: 0.8
         recall_page_limit: 80
         min_similarity: 0.52
-        keyword_weight: 1.0
         rerank_min_score: 0.3
         decision_output: 1024
       message_granularity_tiny:
@@ -69,7 +69,6 @@ messages:
       model_managed:
         kind: model_managed
         fit_at: 0.9
-        keyword_weight: 1.0
 trace:
   enabled: false
   path: runtime/context-trace
@@ -230,7 +229,17 @@ async def test_the_matrix_measures_success_recall_and_cost(
         == 0.9
     )
     assert (
+        report["provenance"]["surfaces"]["messages.live_context"]["surface_settings"][
+            "keyword_weight"
+        ]
+        == 1.0
+    )
+    assert (
         "compact_at"
+        not in report["provenance"]["policies"]["message_granularity"]["settings"]
+    )
+    assert (
+        "keyword_weight"
         not in report["provenance"]["policies"]["message_granularity"]["settings"]
     )
     assert [row["policy"] for row in report["aggregates"]] == [
@@ -1063,7 +1072,6 @@ async def test_the_matrix_runs_model_managed_beside_message_granularity(
     assert report["provenance"]["policies"]["model_managed"]["kind"] == "model_managed"
     assert report["provenance"]["policies"]["model_managed"]["settings"] == {
         "fit_at": 0.9,
-        "keyword_weight": 1.0,
     }
     by_case_policy = {(row["case"], row["policy"]): row for row in report["rows"]}
     managed = by_case_policy[("recall-trump", "model_managed")]

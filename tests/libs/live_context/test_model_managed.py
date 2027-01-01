@@ -182,11 +182,13 @@ def test_the_registry_builds_the_model_managed_kind_and_its_tools() -> None:
     }
     assert policy.required_tools() == ("_context_view", "_context_fit")
     assert policy.model_visible_tools() == ("_context_view", "_context_fit")
-    assert policy.settings.keyword_weight == 1.0
+    assert not hasattr(policy.settings, "keyword_weight"), (
+        "keyword_weight is the surface's"
+    )
     spec = kind_spec("model_managed")
-    assert [field.key for field in spec.fields] == ["fit_at", "keyword_weight"]
+    assert [field.key for field in spec.fields] == ["fit_at"]
     assert isinstance(spec.settings(), ModelManagedSettings)
-    assert (spec.settings().fit_at, spec.settings().keyword_weight) == (0.9, 1.0), (
+    assert spec.settings().fit_at == 0.9, (
         "the kind's own defaults, not a configuration file's"
     )
 

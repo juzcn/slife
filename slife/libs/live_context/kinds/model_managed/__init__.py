@@ -4,7 +4,7 @@ The kind's package owns:
 
 * `policy.py` — `ModelManagedPolicy`, the pure value: tool descriptors, the
   message price and the live-id scheme;
-* `settings.py` — the kind's definition fields (`fit_at`, `keyword_weight`);
+* `settings.py` — the kind's definition fields (`fit_at`);
 * `tools.py` — the names, descriptions and schema of `_context_view` (list or
   set the view) and `_context_fit` (the hard bound);
 * `view.py` — the pure row arithmetic: addresses, atoms (tool exchanges whole),

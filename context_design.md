@@ -93,6 +93,7 @@ messages:
   live_context:
     compact_at: 0.9
     decision_thinking: disabled
+    keyword_weight: 1.0
     policy: message_granularity
     policies:
       message_granularity:
@@ -100,7 +101,6 @@ messages:
         ceiling: 0.8
         recall_page_limit: 80
         min_similarity: 0.52
-        keyword_weight: 1.0
         rerank_min_score: 0.3
         decision_output: 1024
         exclude_channels: [async-tool, agent-task]
@@ -112,12 +112,12 @@ messages:
 | `ceiling` | 0.8 | 历史消息可占的 prompt_window 比例；预算 = ceiling × prompt_window − 固定头部 − 当前运行尾部 |
 | `recall_page_limit` | 80 | 每条召回通道最多取回的候选消息数 |
 | `min_similarity` | 0.52 | 召回候选的相似度下限 |
-| `keyword_weight` | 1.0 | 混合检索中关键词通道的权重 |
 | `rerank_min_score` | 0.3 | 交叉编码器重排的分数下限 |
 | `decision_output` | 1024 | 每页为决策模型的回答（keep-list）预留的 token 数 |
 | `exclude_channels` | `[async-tool, agent-task]` | 后台结果渠道：送达这些渠道的消息（一次性结果）折入运行中的一次运行时不重新触发选择；每项按完整渠道名或 `name:` 前缀匹配 |
 | `exclude_types` | `[task_response, cancel_task, broadcast]` | 消息开头 marker 的 `type` 字段属于结果或通知（而非新输入）的类型：折入运行中的一次运行时不重新触发选择；适用于 `peer_agent:<peer>`、`agent:<name>`、`subagent:<name>` 等共享渠道上的 A2A 交换 |
 | `compact_at`（surface 共享） | 0.9 | 最近一次调用的总 token 达到 prompt_window 的 90% 时触发自动压缩；0 表示关闭自动压缩 |
+| `keyword_weight`（surface 共享） | 1.0 | 混合检索中关键词通道的权重（语义通道恒为 1.0）；`message_search` 与重建的召回读取同一个值，0 表示去掉关键词通道 |
 | `decision_thinking`（surface 共享） | disabled | 决策调用是否请求模型思考：`enabled` 请求模型配置的 thinking，`omit` 不发 thinking 字段（用模型默认），`disabled` 显式关闭；省略该键时代码默认 `enabled`，随附文件选 `disabled` |
 
 修改 `context.yaml` 后需要重启 slife 才生效。
@@ -211,7 +211,7 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存消�
 
 打开 `trace.enabled` 后，每一次重建都向独立于对话存储的 JSONL 写入一条事件（`v: 2`）：策略名与 kind、设置、prompt_window 与最近用量、`in_hand`（手中的消息 id，当前运行为 `cur.N`）、`outside`、`pages`/`screen_pages`、`head_tokens`/`carried_tokens`/`base_cost`/`budget`、第一次选择的保留 `keep`、召回条件 `recall` 与其漏斗 `recall_funnel`（以消息 id 计）、召回的结果 `recalled`、筛选状态 `screen` 与 `screen_offered`/`screen_kept`、预算裁剪前的 `pre_trim`、最终 `final` 与被裁掉的 `trimmed`、渲染后的 `tokens` 以及是否 `changed`。即使不打开 trace，运行日志也会记录 `message_select_decided`、`message_recall_funnel`、`message_screen_decided` 和 `recall_rebuilt` 的最终计数。
 
-离线重放（`slife.lab.replay`）对 `message_granularity` 事件重算策略负责的那部分算术（`static_window` 不写重建事件；`model_managed` 写自己的视图重建事件，两者的重放都直接采用记录的 `final`）：召回顺序由记录的漏斗按新策略的 `min_similarity`、`rerank_min_score` 重新门控；第一次选择与筛选的 keep 结果取自记录；闭合、消息预算（可由 `--ceiling` 覆盖）与预算裁剪根据消息库中的原始行重新计算。改变 `keyword_weight` 或 `recall_page_limit` 会影响线上检索本身，无法离线重算，报告把它们标为「继承」。`matches_recorded` 给出重放结果是否与记录的 `final` 一致。
+离线重放（`slife.lab.replay`）对 `message_granularity` 事件重算策略负责的那部分算术（`static_window` 不写重建事件；`model_managed` 写自己的视图重建事件，两者的重放都直接采用记录的 `final`）：召回顺序由记录的漏斗按新策略的 `min_similarity`、`rerank_min_score` 重新门控；第一次选择与筛选的 keep 结果取自记录；闭合、消息预算（可由 `--ceiling` 覆盖）与预算裁剪根据消息库中的原始行重新计算。改变 surface 的 `keyword_weight` 或定义的 `recall_page_limit` 会影响线上检索本身，无法离线重算，报告把它们标为「继承」。`matches_recorded` 给出重放结果是否与记录的 `final` 一致。
 
 在真实流水线的评测（`slife.lab.eval`）中，case 的 `history` 按所选 `input` 策略的形状写入消息库（`as_tool_pairs` 下为 `_check_new_input` / `_check_new_answer` 工具对，`basic` 下为普通 `user` / assistant 消息），`context` 与 `relevant` 按 history exchange 编号指定初始上下文与标注；`--input-policy`（或 `eval.input_policies`）可把两个输入策略作为 `<live>+<input>` 条件对参与同一矩阵与配对比较；exchange 可带 `at`，写入消息库时使用该真实写入时间，因此基于真实对话构建的 case 保留原来的时间线；任务提示写在 `messages` 字段中。每个条件产出成功率、context recall、token 成本、模型调用次数、上下文大小与重建次数等指标，并可做条件间的配对比较。运行自身的 usage 不含决策与筛选调用（§5.3），因此 context 插件把每次决策调用（`select`/`screen`/`trim`）的 kind、agent、模型、usage、耗时与错误报告给 observer，eval lane 将其记录为 `decisions-<n>.jsonl` 并在每行与汇总中单独计为 `decision_usage`/`all_tokens`，使需要额外决策调用的策略与不调用决策模型的策略按完整成本比较。基于真实对话的 `context-eval/real-turns-cases.yaml` 用真实写时间戳，探针允许模型查阅历史消息工具但禁止联网搜索，使 `message_granularity` 与 `model_managed` 都能各自通过自身机制作答。
 

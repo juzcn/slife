@@ -15,9 +15,9 @@ three top-level surfaces:
   dump file: `keep_head_dump` keeps the head, `keep_head_tail_dump` keeps the
   head and the tail and omits the middle) and `live_context` (each definition
   is a `kind` plus its parameters — `ceiling`, `recall_page_limit`,
-  `min_similarity`, `keyword_weight`, `rerank_min_score`, `decision_output`,
-  `exclude_channels`, `exclude_types` — a message-granularity keep-list over
-  the conversation's messages).
+  `min_similarity`, `rerank_min_score`, `decision_output`, `exclude_channels`,
+  `exclude_types` — a message-granularity keep-list over the conversation's
+  messages).
 
 Every leaf surface node has `policy:` (the selected definition name) and
 `policies:` (named definitions, each a `kind` and that surface's parameters);
@@ -25,8 +25,10 @@ other mapping keys are sub-surfaces.  **Policy definitions share no
 parameters**: a field name two kinds happen to write is each kind's own.
 Two surfaces also have surface-level settings beside `policy:` and `policies:`
 that apply to whichever policy the surface selects: `messages.live_context` has
-`compact_at` (the fixed `context_usage` tool reads that one surface parameter)
-and `decision_thinking`, and `tool_schema.tool_load` has `disable_tools` — the
+`compact_at` (the fixed `context_usage` tool reads that one surface parameter),
+`decision_thinking` and `keyword_weight` (the fixed `message_search` tool and
+the rebuild's recall read that one retrieval weight), and
+`tool_schema.tool_load` has `disable_tools` — the
 test switch that hides the named tools from the model's list and refuses them
 whatever the policy's `autoload` or load state says.  The
 same kind may be defined more than once under different names, so two
@@ -157,7 +159,10 @@ class LiveContextSettings:
     two kinds write is each kind's own.  `compact_at` belongs here because the
     fixed `context_usage` tool reads one threshold whatever policy is selected;
     `decision_thinking` belongs here because the decision and screen calls are
-    the plugin's one contract, whichever kind shapes the call.
+    the plugin's one contract, whichever kind shapes the call; `keyword_weight`
+    belongs here because `message_search` is the plugin's fixed tool and the
+    rebuild's recall reads the same weight — one home, one vote between the
+    keyword and meaning legs, whichever policy is selected.
     """
 
     #: The fraction of the prompt budget at which a run compacts its live
@@ -171,6 +176,10 @@ class LiveContextSettings:
     #: only structured data (one JSON object, no prose): thinking is neither
     #: read nor replayed, and the harness executes the tool logic in code.
     decision_thinking: str = "enabled"
+    #: Weighted RRF's weight on the keyword leg of hybrid retrieval (the
+    #: meaning leg is always 1.0): `message_search` and the rebuild's recall
+    #: both read it.  `0` removes the keyword leg.
+    keyword_weight: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -290,7 +299,7 @@ class ContextConfig:
         if not isinstance(settings, LiveContextSettings):
             raise ContextConfigError(
                 "messages.live_context has no surface settings (expected "
-                "compact_at and decision_thinking)"
+                "compact_at, decision_thinking and keyword_weight)"
             )
         return settings
 
@@ -301,6 +310,10 @@ class ContextConfig:
     def messages_decision_thinking(self) -> str:
         """The `messages.live_context` surface's shared decision thinking mode."""
         return self.messages_settings().decision_thinking
+
+    def messages_keyword_weight(self) -> float:
+        """The `messages.live_context` surface's shared keyword-leg weight."""
+        return self.messages_settings().keyword_weight
 
     def selecting(self, path: str, name: str) -> ContextConfig:
         """A copy with surface *path* selecting definition *name*.
@@ -439,6 +452,11 @@ _LIVE_CONTEXT_SURFACE_FIELDS: tuple[Field, ...] = (
             "{value!r} is not a decision thinking mode — write `omit`, "
             "`disabled` or `enabled`",
         ),
+    ),
+    Field(
+        "keyword_weight",
+        read_number,
+        check=bound(lambda weight: weight >= 0, "{value} is negative"),
     ),
 )
 

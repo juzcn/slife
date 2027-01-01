@@ -109,6 +109,7 @@ class StaticWindowRuntime(KeptRuntime):
         *,
         ceiling: float | None = None,
         relevant: Sequence[int] = (),
+        keyword_weight: float | None = None,
     ) -> dict[str, Any]:
         """The static window writes no rebuild events; replay is the recorded state."""
         final = list(event.get("final") or [])

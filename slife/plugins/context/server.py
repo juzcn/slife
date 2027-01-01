@@ -916,6 +916,7 @@ def build_server(
             trace=trace_event,
             tracing=trace.enabled,
             logger=logger,
+            keyword_weight=config_now.messages_keyword_weight,
         )
 
     @mcp.tool
@@ -1259,7 +1260,7 @@ def build_server(
                 until=until,
                 limit=limit,
                 exclude=live,
-                keyword_weight=current().messages_policy.settings.keyword_weight,
+                keyword_weight=current().messages_keyword_weight,
             )
         )[: page_limit(limit)]
         # **A damaged hit is flagged, not fatal.**  A search page is a read like
