@@ -939,7 +939,7 @@ def build_server(
         **The head and the model are the maker's, not the agent's.**  A task
         stands in for the conversation that asked for it, so an agent's task
         runs on the agent's system prompt with `agent_task.j2` appended and the
-        default model, and a subagent's task runs on `system.j2` + `AGENTS.md` +
+        default model, and a subagent's task runs on `system.j2` + the guide +
         `subagent.j2` + `agent_task.j2` and the model its own record names.  The
         two are the same choice the agent server makes when it opens that
         conversation, and they are read from `subagent_spec` — the library both

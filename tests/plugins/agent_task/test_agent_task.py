@@ -664,7 +664,7 @@ async def test_the_task_runs_as_the_agent_on_the_description(
     """The agent's prompt with the task part appended, the task input as input.
 
     A task is the agent working on one background run: its system prompt is the
-    agent's (`system.j2` + the agent part + `AGENTS.md`) with `agent_task.j2`
+    agent's (`system.j2` + the agent part + the guide) with `agent_task.j2`
     appended, its user message is the fixed `user.j2` text every conversation
     has, and its input — the `_check_new_input` tool result — is the rendered
     `agent_task_user.j2` (the task's name and description) under the per-run

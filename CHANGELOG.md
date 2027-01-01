@@ -143,6 +143,15 @@ and this project versions releases by date (`YYYY.M.D`; earlier entries used
 
 ### Changed
 
+- The model's guide moved from the home file `AGENTS.md` into the shipped
+  template `slife/libs/agent/templates/guide.j2`, rendered per conversation
+  from the selected `input` and `messages.live_context` policies: its
+  harness-tool paragraph lists only those policies' `model_visible_tools()`
+  (`_check_new_input` / `_check_new_answer` only under `as_tool_pairs`, the
+  live-context kind's `_context_*` tools, none for `static_window`) and under
+  `basic` it states the input/answer protocol `user.j2` carries for
+  `as_tool_pairs`.  The installer no longer seeds `AGENTS.md` and a home no
+  longer requires it.
 - `messages.live_context`'s `keyword_weight` is a surface-level shared setting
   (beside `compact_at` and `decision_thinking`), not a field of the
   `message_granularity`, `model_managed` or `static_window` definitions:

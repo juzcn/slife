@@ -42,7 +42,7 @@
 | **catalogue** | 模型可以发现的所有工具、playbook、job 和命令。 |
 | **job** | `jobs/` 里的一个 Python 函数，暴露为工具 `job__<name>`。 |
 | **dump** | 因为对对话而言过大而完整保存在文件柜中的工具输出。 |
-| **home** | 一个数据目录：配置（`slife.yaml`、`context.yaml`）、`AGENTS.md`、skills、jobs、agents。 |
+| **home** | 一个数据目录：配置（`slife.yaml`、`context.yaml`）、skills、jobs、agents。 |
 | **运行时目录** | 共享 server 在整台机器范围内的记录、锁和日志。 |
 
 ## 环境要求
@@ -102,7 +102,7 @@ powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.c
 
 已经打开的 shell 会保留它启动时的 `PATH`；安装器最后几行会打印需要执行的 `source` 行，或者请打开一个新终端。
 
-只有当机器上没有 Python 3.13 时才会安装它；`uv python upgrade 3.13` 可将其升级到更新的补丁版本。安装器会把随附的 `skills/` 和 `jobs/` 放入数据目录，**覆盖同名文件**；你用其他名字添加的 skill 或 job 不受影响。`AGENTS.md` 同样会被覆盖——它是系统给模型的工具指南，不是供你编辑的文件。`slife.yaml` 和 `context.yaml` 随版本更新：随附版本有变化时，你原来的文件会被更名为 `slife-deprecated.yaml` 或 `context-deprecated.yaml`，随附版本就位。安装器要安装什么，读取的是**随附**的 `slife.yaml`（连同其 `context.yaml`）和 `machine.yaml`，绝不是你 home 里的文件：升级不依赖你的修改。机器级配置文件也随版本更新：随附版本有变化时，你原来的文件会被更名为 `machine-deprecated.yaml`，随附版本就位。
+只有当机器上没有 Python 3.13 时才会安装它；`uv python upgrade 3.13` 可将其升级到更新的补丁版本。安装器会把随附的 `skills/` 和 `jobs/` 放入数据目录，**覆盖同名文件**；你用其他名字添加的 skill 或 job 不受影响。`slife.yaml` 和 `context.yaml` 随版本更新：随附版本有变化时，你原来的文件会被更名为 `slife-deprecated.yaml` 或 `context-deprecated.yaml`，随附版本就位。安装器要安装什么，读取的是**随附**的 `slife.yaml`（连同其 `context.yaml`）和 `machine.yaml`，绝不是你 home 里的文件：升级不依赖你的修改。机器级配置文件也随版本更新：随附版本有变化时，你原来的文件会被更名为 `machine-deprecated.yaml`，随附版本就位。
 
 从源码检出目录运行时，就在那里运行安装器：
 
@@ -149,7 +149,7 @@ uv run credstore set DEEPSEEK_API_KEY
 export DEEPSEEK_API_KEY=...
 ```
 
-`slife.yaml` 和它旁边的 `context.yaml` 是必需的——没有内置配置或上下文策略。安装器把这两个随附文件放入新的 home；源码检出使用代码旁的 `slife.yaml` 和 `context.yaml`。`AGENTS.md` 同样必需；它由安装器写入，重装会替换它。机器级文件 `machine.yaml` 由安装器播种到默认 home 旁（`~/.slife/machine.yaml`），并随版本更新：旧的保留为 `machine-deprecated.yaml`。源码检出读取自己的 `machine.yaml`。
+`slife.yaml` 和它旁边的 `context.yaml` 是必需的——没有内置配置或上下文策略。安装器把这两个随附文件放入新的 home；源码检出使用代码旁的 `slife.yaml` 和 `context.yaml`。机器级文件 `machine.yaml` 由安装器播种到默认 home 旁（`~/.slife/machine.yaml`），并随版本更新：旧的保留为 `machine-deprecated.yaml`。源码检出读取自己的 `machine.yaml`。
 
 ### Docker
 
@@ -373,7 +373,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 升级带来变化的 `slife.yaml` 时，安装器会把旧的更名为 `slife-deprecated.yaml`，并装入随附的版本；`context.yaml` 遵循同一规则，被替换的文件保留为 `context-deprecated.yaml`。`machine.yaml` 与 `slife.yaml` 一样随版本更新：旧文件更名为 `machine-deprecated.yaml`，随附版本就位。
 
-`AGENTS.md` 与配置并列，同样必需。它是模型对其工具的指南，包含在每个对话开头的 system prompt 中。它是系统的交付物，不是供人编辑的文件：重装会替换它，也不存在 `AGENTS-default.md`。
+模型对其工具的指南不是 home 文件：它是随附的 `guide.j2` 模板，按每次对话所选中的 `input` 与 `messages.live_context` 策略渲染后放进 system prompt。其中 harness 工具一段只列出这些策略的 `model_visible_tools()`（`_check_new_input` / `_check_new_answer` 仅在 `as_tool_pairs` 下出现；`_context_*` 随所选 live-context kind 而变），在 `basic` 下它还说明 `user.j2` 为 `as_tool_pairs` 提供的输入/回答协议。
 
 `slife.yaml` 与 `context.yaml` 可以安全地提交到版本库。它们不应包含秘密；每个凭据都是运行时解析的 `${VAR}` 引用。
 
@@ -809,7 +809,6 @@ a2a_subagent:
 <data>/
   slife.yaml                  configuration; required
   context.yaml                 context surfaces and their policies; required
-  AGENTS.md                    the model's guide to its tools; required
   skills/                      <name>/SKILL.md playbooks
   jobs/                        <name>.py code-defined tools
   agents/

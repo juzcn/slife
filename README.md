@@ -60,7 +60,7 @@ a reader does belongs in the design document.
 | **Catalogue** | Every tool, playbook, job, and command the model may discover. |
 | **Job** | One Python function in `jobs/`, exposed as the tool `job__<name>`. |
 | **Dump** | A tool output stored whole in the cabinet because it was too large for the conversation. |
-| **Home** | A data directory: configuration (`slife.yaml`, `context.yaml`), `AGENTS.md`, skills, jobs, agents. |
+| **Home** | A data directory: configuration (`slife.yaml`, `context.yaml`), skills, jobs, agents. |
 | **Runtime directory** | The machine-wide records, locks, and logs of the shared servers. |
 
 ## Requirements
@@ -138,8 +138,7 @@ lines print the `source` line to run, or open a new terminal.
 Python 3.13 is installed only when the machine has none; `uv python upgrade 3.13`
 moves it to a newer patch. The installer seeds the bundled `skills/` and `jobs/`
 into the data directory, **overwriting files of the same name**; a skill or job
-you added under another name stays untouched. `AGENTS.md` is overwritten too —
-it is the system's guide to the model's tools, not a file to edit. `slife.yaml`
+you added under another name stays untouched. `slife.yaml`
 and `context.yaml` follow the release: when the shipped copy changes, your
 current file is renamed to `slife-deprecated.yaml` or `context-deprecated.yaml`
 and the shipped one takes its place. What the installer installs is read from
@@ -201,8 +200,7 @@ export DEEPSEEK_API_KEY=...
 `slife.yaml` and `context.yaml` beside it are required — there is no built-in
 configuration or context policy. The installer seeds both shipped files into a
 new home; a checkout uses the `slife.yaml` and `context.yaml` beside its code.
-`AGENTS.md` is required too; the installer writes it, and a reinstall replaces
-it. The machine-level file `machine.yaml` is seeded beside the default home
+The machine-level file `machine.yaml` is seeded beside the default home
 (`~/.slife/machine.yaml`) only when absent; a checkout reads its own
 `machine.yaml`.
 
@@ -607,10 +605,13 @@ follows the same rule, the replaced file kept as `context-deprecated.yaml`.
 `machine.yaml` follows the release the same way: a changed shipped copy replaces
 the live one, which is kept as `machine-deprecated.yaml`.
 
-`AGENTS.md` sits beside the configuration and is required as well. It is the
-model's guide to its tools, included in the system prompt every conversation
-opens with. It is the system's deliverable, not a file to edit: a reinstall
-replaces it, and there is no `AGENTS-default.md`.
+The model's guide to its tools is not a home file: it is the shipped `guide.j2`
+template, rendered per conversation for the selected `input` and
+`messages.live_context` policies and included in the system prompt.  Its
+harness-tool paragraph lists only those policies' `model_visible_tools()`
+(`_check_new_input` / `_check_new_answer` only under `as_tool_pairs`;
+`_context_*` per the selected live-context kind), and under `basic` it states
+the input and answer protocol `user.j2` carries for `as_tool_pairs`.
 
 `slife.yaml` and `context.yaml` are safe to check in. They should contain no
 secrets; every credential is a `${VAR}` reference resolved at runtime.
@@ -1401,7 +1402,6 @@ reads its own `machine.yaml` instead. A data directory (a **home**) contains:
 <data>/
   slife.yaml                  configuration; required
   context.yaml                 context surfaces and their policies; required
-  AGENTS.md                    the model's guide to its tools; required
   skills/                      <name>/SKILL.md playbooks
   jobs/                        <name>.py code-defined tools
   agents/

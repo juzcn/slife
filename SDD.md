@@ -75,7 +75,7 @@ reviewers checking a change against the invariants.
 | **Approval level** | `machine` or `human`, per action class; a class nobody writes takes the default, and a missing default is `human`. |
 | **Conversation id** | The pair `(agent, subagent)` identifying the conversation a call is for; the subagent component is empty for an agent's own conversation. |
 | **Conversation key** | `(home, agent, subagent)`: the identity a shared server keys per-conversation state by; unique on a machine. |
-| **Home** | A data directory holding `slife.yaml`, `context.yaml`, `AGENTS.md`, `skills/`, `jobs/`, and `agents/`. A home may contain several agents. |
+| **Home** | A data directory holding `slife.yaml`, `context.yaml`, `skills/`, `jobs/`, and `agents/`. A home may contain several agents. |
 | **Plugin** | One of slife's own MCP servers, started and shared by the launcher. An external MCP server is not a plugin. |
 | **Family** | A plugin that owns one configuration section or folder and declares the rows it holds to the hub. |
 | **Source** | The name a plugin files rows under: an `mcp:` server, a `rest-api:` document, or the whole of a `skills`, `cli`, or `job` collection. |
@@ -100,7 +100,7 @@ reviewers checking a change against the invariants.
 | OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages APIs | Model wire protocols. |
 | `slife.yaml` | Annotated configuration reference shipped with the project. |
 | `context.yaml` | Annotated reference of the context surfaces and their policies, shipped beside `slife.yaml` and installed into every home. |
-| `AGENTS.md` | The model's guide to its tools: a home file beside the configuration, shipped and installed into every home; the system's deliverable, not a document to edit. |
+| `slife/libs/agent/templates/guide.j2` | The model's guide to its tools: a shipped template rendered per conversation for the selected `input` and `messages.live_context` policies — its harness-tool paragraph lists only their `model_visible_tools()`, and under `basic` it states the input/answer protocol `user.j2` carries for `as_tool_pairs`. |
 
 ### 1.6 Document conventions
 
@@ -543,15 +543,15 @@ file that exists and cannot be read stops it naming the file and the mistake.
 `slife.yaml` must name at least one provider and at least one embedding
 provider: there is no built-in provider or embedder.
 
-`AGENTS.md` is required as well: the model's guide to its tools,
-included in the system prompt and read from the home at that moment, so a
-replacement reaches the next conversation. **It is the system's deliverable, not
-the operator's document**: a person may read it, an edit is not supported, and a
-reinstall replaces it, with no `AGENTS-default.md` beside it. A home without one
-is refused where the prompt is rendered. The system prompt is stacked from
-shipped templates and is not configurable: `system.j2` + `agent.j2` +
-`AGENTS.md` for an agent, `system.j2` + `AGENTS.md` + `subagent.j2` for a
-subagent, and `agent_task.j2` appended last for a task; the task's input is
+The model's guide to its tools is the shipped `guide.j2` template, rendered
+when the system prompt is and not a home document. **It sees the selected
+policies, not the home**: its harness-tool paragraph names only their
+`model_visible_tools()` (the `_check_new_*` pair under `as_tool_pairs`, the
+live-context kind's `_context_*` tools), and under `basic` it states the
+input/answer protocol `user.j2` carries for `as_tool_pairs`. The system prompt
+is stacked from shipped templates and is not configurable: `system.j2` +
+`agent.j2` + the guide for an agent, `system.j2` + the guide + `subagent.j2` for
+a subagent, and `agent_task.j2` appended last for a task; the task's input is
 `agent_task_user.j2`, and under the shipped `as_tool_pairs` input policy the
 fixed opening user message (`user.j2`) makes it the complete loop instructions.
 The installer
@@ -629,7 +629,7 @@ new pair and re-renders the system prompt's charter paragraph.
 **Staffing is a fact, not a setting**: `staffing_of` reads the claim and answers
 `attended`, `unattended` or `unknown`, and the prompt, card and approval path
 share that one reader. **A subagent is not a post**: it takes no post and no
-charter, and its system prompt is `system.j2` + `AGENTS.md` + `subagent.j2`.
+charter, and its system prompt is `system.j2` + the guide + `subagent.j2`.
 
 ### 4.4 `status`, `down`, and `logs`
 
@@ -669,7 +669,7 @@ second half. A subagent:
   `peer_agent_take_post` and `peer_agent_leave_post` refuse a subagent caller
   (§4.5.3);
 - has its own role-specific system prompt part (`subagent.j2`, appended after
-  `AGENTS.md`), its own `subagent.yaml`, and its own stored conversation,
+  the guide), its own `subagent.yaml`, and its own stored conversation,
   cabinet, and media directory;
 - has no process, no window, and no claim on an agent name; it is unattended in
   §7.7's sense — its runs are never `watched`, `_approve` runs the classic
@@ -731,7 +731,7 @@ network meets.
 #### 4.5.2 Role
 
 - **`role`** is a word included in the subagent's prompt. Its system prompt is
-  the base `system.j2` and `AGENTS.md` with the shipped `subagent.j2` appended,
+  the base `system.j2` and the guide with the shipped `subagent.j2` appended,
   because a subagent must be told what it is, whose it is, and where its work
   comes from. That section states the unattended fact too — nobody is watching
   and there is no one to ask — as a headless agent's prompt does (§10.5).
@@ -904,7 +904,7 @@ continuous sequence of messages — there is no turn boundary and no session; th
 input policy only chooses the message shape. **The system prompt is stacked by
 `system.j2`**: the identity line; `agent.j2` for an agent's own
 conversation (post, principal, approval levels, staffing, the unattended reply
-routing); the home's `AGENTS.md`; `subagent.j2` for a subagent's conversation
+routing); the guide (`guide.j2`, rendered for the selected policies); `subagent.j2` for a subagent's conversation
 (whose subagent, role, unattended reply tools); and `agent_task.j2` last for a
 task run (one background task as the conversation it stands in for, final reply
 is the task result, one run, no `_async` or nested task). A task run's input is
@@ -2762,8 +2762,8 @@ the system whose context nobody decided. That rebuild is **private**: the task's
 `_context_select` (or the kind's select tool) runs on the clone `restore` read
 and publishes nothing, so a task cannot move the conversation's live-context
 state; the state a restart replays is the principal's. Its head is the maker's
-system prompt — `system.j2` + `agent.j2` + `AGENTS.md` for an agent's task, or
-`system.j2` + `AGENTS.md` + `subagent.j2` for a subagent's task — with
+system prompt — `system.j2` + `agent.j2` + the guide for an agent's task, or
+`system.j2` + the guide + `subagent.j2` for a subagent's task — with
 `agent_task.j2` appended last, plus the fixed `user.j2` message when the
 selected input policy has one; the task input arrives, rendered from
 `agent_task_user.j2` (its name and description), as the `_check_new_input`
@@ -3347,7 +3347,7 @@ it a maintenance burden.
 
 ### 11.3 Data directory
 
-A home is a data directory: `slife.yaml`, `context.yaml`, `AGENTS.md`,
+A home is a data directory: `slife.yaml`, `context.yaml`,
 `skills/`, `jobs/`, `agents/` (one directory per agent), and `agents/tools.db`
 (the shared catalogue). `--data-dir` and `SLIFE_DATA_DIR` name the home. A
 child process is spawned with the resolved directory, so a relative path cannot

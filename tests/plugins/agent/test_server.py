@@ -5283,9 +5283,9 @@ async def test_a_staffing_snapshot_reaches_the_prompt_and_refreshes(
             if message.role == "system"
         )
 
-    assert "unfilled" in system_prompt(0)
+    assert "approver — unfilled" in system_prompt(0)
     assert f"{DEFAULT_AGENT} (online)" in system_prompt(1)
-    assert "unfilled" not in system_prompt(1)
+    assert "approver — unfilled" not in system_prompt(1)
 
 
 class FakeA2A:
