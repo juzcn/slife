@@ -1515,9 +1515,9 @@ dotted path.
 | `recall_page_limit` | Candidates each leg retrieves; fusion returns their union uncut, and the floors decide membership from there. |
 | `min_similarity` | Similarity a measured candidate must reach; keyword hits are exempt. |
 | `rerank_min_score` | The cross-encoder score a candidate must reach, 0–1; the default `0.3` drops keyword incidentals, `0.0` keeps everything it returned. |
-| `decision_output` | (`message_granularity`) Tokens reserved for the decision model's answer out of the page budget. |
-| `exclude_channels` | (`message_granularity`) Channel names whose delivery is a one-shot background result, not new input: a folded delivery on one of them leaves the boundary's selection standing. Each entry matches the channel exactly or as its `name:` prefix; default `[async-tool, agent-task]`. |
-| `exclude_types` | (`message_granularity`) `type` values of a leading `[Name:{…}]` marker whose message is a result or notice rather than new input: a folded delivery carrying one leaves the boundary's selection standing. Covers the A2A channels (`peer_agent:`, `agent:`, `subagent:`) a task result shares with ordinary messages; default `[task_response, cancel_task, broadcast]`. |
+| `decision_output` | (`message_granularity`) The decision model's answer allowance per page: the per-call `max_tokens` of every decision call, and what paging reserves for the answer out of the page budget. Default `4096` (message-granularity pages hold hundreds of messages). |
+| `exclude_channels` | (`message_granularity`) Channel names whose delivery is a one-shot background result, not new input: a delivery on one of them never triggers a boundary selection — folded into a running run or opening a run of its own — and leaves the boundary's selection standing. Each entry matches the channel exactly or as its `name:` prefix; default `[async-tool, agent-task]`. |
+| `exclude_types` | (`message_granularity`) `type` values of a leading `[Name:{…}]` marker whose message is a result or notice rather than new input: a delivery carrying one never triggers a boundary selection, mid-run or opening a run, and leaves the boundary's selection standing. Covers the A2A channels (`peer_agent:`, `agent:`, `subagent:`) a task result shares with ordinary messages; default `[task_response, cancel_task, broadcast]`. |
 
 The surface-level key beside `policy:` / `policies:`:
 

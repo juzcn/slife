@@ -798,9 +798,9 @@ def test_the_state_is_the_kept_message_ids_and_the_transient_fields() -> None:
 
     state.hidden.add("cur.1")
     state.compact_hold = True
-    state.rebuilt = True
+    state.rebuilt = False
     runtime.new_run(state)
-    assert (state.hidden, state.compact_hold, state.rebuilt) == (set(), False, False)
+    assert (state.hidden, state.compact_hold, state.rebuilt) == (set(), False, True)
     runtime.set_opening(state, 7)
     assert runtime.opening(state) == 7
 
@@ -810,13 +810,17 @@ def test_the_state_is_the_kept_message_ids_and_the_transient_fields() -> None:
     assert state.rebuilt is False
     # A background tool result or an agent task's answer (a scheduled run's
     # answer arrives as one) is a result, not new input: it leaves the
-    # boundary's answer standing.
+    # boundary's answer standing — and one that opens a run finds the flag
+    # already standing, so the run's first boundary does not ask either.
     for channel in (
         "async-tool:desktop-commander__start_process",
         "agent-task:research",
         "agent-task:paper@2026-12-31T09:00:00+08:00",
     ):
         state.rebuilt = True
+        runtime.input_delivered(state, channel=channel)
+        assert state.rebuilt is True, channel
+        runtime.new_run(state)
         runtime.input_delivered(state, channel=channel)
         assert state.rebuilt is True, channel
     # Every other channel re-decides — real inputs, groups, and unknown ones.

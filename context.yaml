@@ -125,15 +125,17 @@ messages:
         recall_page_limit: 80     # candidates each recall leg retrieves
         min_similarity: 0.52      # measured-similarity floor for recall candidates (keyword-only hits exempt)
         rerank_min_score: 0.01    # cross-encoder floor for recalled candidates (0.3 gated out LongMemEval recall: top-1 scored ~0.04)
-        decision_output: 1024     # tokens reserved for the decision model's answer per page
-        # A folded delivery on one of these channels is a one-shot result, not
-        # new input, and does not re-trigger the boundary selection.  Each entry
-        # matches the channel exactly or as its `name:` prefix.
+        decision_output: 4096     # decision answer allowance per page: the call's max_tokens and its page-budget reserve (a message-granularity page holds hundreds of messages)
+        # A delivery on one of these channels is a one-shot result, not new
+        # input, and never triggers the boundary selection — whether it folds
+        # into a running run or arrives to an idle conversation and opens a run
+        # of its own.  Each entry matches the channel exactly or as its
+        # `name:` prefix.
         exclude_channels: [async-tool, agent-task]
         # A2A message markers (`[PeerAgent:{…}]`, `[Agent:{…}]`,
         # `[Subagent:{…}]`) whose `type` is a result or notice rather than new
-        # input: no re-selection when folded.  `task_request`, `task_input`,
-        # `approval`, ordinary and group messages still re-decide.
+        # input: no selection either, mid-run or opening a run.  `task_request`,
+        # `task_input`, `approval`, ordinary and group messages still re-decide.
         exclude_types: [task_response, cancel_task, broadcast]
       # The agent owns its view: `_context_view` lists the view or sets it to
       # the ids it names (saved ids from message_list/message_search may be

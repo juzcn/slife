@@ -221,6 +221,7 @@ def build_request(
     tool_choice: str = "",
     thinking: str = "",
     temperature: float | None = None,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """The request body, containing only what the config asked for.
 
@@ -253,6 +254,8 @@ def build_request(
         settings = replace(settings, thinking=thinking)
     if temperature is not None:
         settings = replace(settings, temperature=temperature)
+    if max_tokens is not None:
+        settings = replace(settings, max_tokens=max_tokens)
     forced_tool(tools, tool_choice)
     request: dict[str, Any] = {
         "model": settings.model,

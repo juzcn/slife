@@ -21,8 +21,12 @@ class MessageGranularitySettings:
     * `recall_page_limit` — how many candidates each leg of a recall retrieves.
     * `min_similarity` — the similarity floor a measured candidate must reach.
     * `rerank_min_score` — the cross-encoder floor.
-    * `decision_output` — tokens reserved for the decision model's answer (the
-      keep-list) out of the page budget.
+    * `decision_output` — the decision model's answer allowance per page: the
+      most tokens one decision call may generate (the model server's per-call
+      `max_tokens`), and what paging reserves for that answer out of the page
+      budget.  A message-granularity page can show hundreds of messages, so the
+      keep-list can be a few thousand tokens; `1024` was sized for turn-sized
+      pages.
     * `exclude_channels` — the channels whose delivery is a background result
       (a one-shot result), not new input: a folded delivery on one of them
       leaves the boundary's selection standing.  Each entry matches the channel
@@ -42,7 +46,7 @@ class MessageGranularitySettings:
     recall_page_limit: int = 80
     min_similarity: float = 0.52
     rerank_min_score: float = 0.3
-    decision_output: int = 1024
+    decision_output: int = 4096
     exclude_channels: tuple[str, ...] = (ASYNC_TOOL_CHANNEL, AGENT_TASK_CHANNEL)
     exclude_types: tuple[str, ...] = ("task_response", "cancel_task", "broadcast")
 

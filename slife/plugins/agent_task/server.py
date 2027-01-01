@@ -1154,6 +1154,12 @@ def build_server(
             nonlocal input_offered
             if not run.delivered and not input_offered:
                 input_offered = True
+                # **The description is this task's new input.**  The task has
+                # no inbox delivery to run `input_delivered` on its behalf (the
+                # agent server's `auto_invoke` does that for every input it
+                # hands over), and `new_run` leaves the boundary settled — so
+                # without this call the rebuild once per run would never fire.
+                kind.input_delivered(run.state, text=run.description)
                 input_tool = run.input_policy.input_tool()
                 if input_tool is None:
                     # **The unfolded task input**: the `basic` input policy

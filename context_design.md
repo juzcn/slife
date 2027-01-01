@@ -102,7 +102,7 @@ messages:
         recall_page_limit: 80
         min_similarity: 0.52
         rerank_min_score: 0.3
-        decision_output: 1024
+        decision_output: 4096
         exclude_channels: [async-tool, agent-task]
         exclude_types: [task_response, cancel_task, broadcast]
 ```
@@ -113,9 +113,9 @@ messages:
 | `recall_page_limit` | 80 | 每条召回通道最多取回的候选消息数 |
 | `min_similarity` | 0.52 | 召回候选的相似度下限 |
 | `rerank_min_score` | 0.3 | 交叉编码器重排的分数下限 |
-| `decision_output` | 1024 | 每页为决策模型的回答（keep-list）预留的 token 数 |
-| `exclude_channels` | `[async-tool, agent-task]` | 后台结果渠道：送达这些渠道的消息（一次性结果）折入运行中的一次运行时不重新触发选择；每项按完整渠道名或 `name:` 前缀匹配 |
-| `exclude_types` | `[task_response, cancel_task, broadcast]` | 消息开头 marker 的 `type` 字段属于结果或通知（而非新输入）的类型：折入运行中的一次运行时不重新触发选择；适用于 `peer_agent:<peer>`、`agent:<name>`、`subagent:<name>` 等共享渠道上的 A2A 交换 |
+| `decision_output` | 4096 | 每页决策模型的回答额度：单次决策调用的 `max_tokens`，也是分页为回答（keep-list）预留的 token 数；消息粒度的一页可能包含数百条消息，keep-list 可达数千 token（1024 是按 turn 粒度的页定的） |
+| `exclude_channels` | `[async-tool, agent-task]` | 后台结果渠道：送达这些渠道的消息（一次性结果）不重新触发选择——无论是折入运行中的一次运行，还是结果到达空闲对话、由它自己开启一次运行；每项按完整渠道名或 `name:` 前缀匹配 |
+| `exclude_types` | `[task_response, cancel_task, broadcast]` | 消息开头 marker 的 `type` 字段属于结果或通知（而非新输入）的类型：同样不重新触发选择（折入运行中或开启新运行都一样）；适用于 `peer_agent:<peer>`、`agent:<name>`、`subagent:<name>` 等共享渠道上的 A2A 交换 |
 | `compact_at`（surface 共享） | 0.9 | 最近一次调用的总 token 达到 prompt_window 的 90% 时触发自动压缩；0 表示关闭自动压缩 |
 | `keyword_weight`（surface 共享） | 1.0 | 混合检索中关键词通道的权重（语义通道恒为 1.0）；`message_search` 与重建的召回读取同一个值，0 表示去掉关键词通道 |
 | `decision_thinking`（surface 共享） | disabled | 决策调用是否请求模型思考：`enabled` 请求模型配置的 thinking，`omit` 不发 thinking 字段（用模型默认），`disabled` 显式关闭；省略该键时代码默认 `enabled`；参考配置选 `disabled` |

@@ -215,11 +215,20 @@ class MessageGranularityRuntime(KeptRuntime):
     # ── live state: codec and view ──────────────────────────────────────
 
     def new_run(self, state: MGState) -> None:
-        """A new run's view starts whole; its rebuild attempt has not been made."""
+        """A new run's view starts whole, with no boundary decision due yet.
+
+        **`rebuilt` starts settled.**  The run's opening input is delivered
+        through `input_delivered` like any other, and that is where the
+        decision is scheduled: an input that is new input clears the flag, an
+        excluded background result leaves it set.  Starting the run with the
+        flag unset made the first boundary ask for `_context_select` even when
+        the delivery that opened the run was an `agent-task:` or `async-tool:`
+        result — the rebuild the exclusions exist to prevent.
+        """
         state.hidden.clear()
         state.compact_hold = False
         state.trimmed_usage = 0
-        state.rebuilt = False
+        state.rebuilt = True
         state.select_undeclared = False
 
     def present(self, messages: Sequence[Message], state: MGState) -> list[Message]:
@@ -239,11 +248,11 @@ class MessageGranularityRuntime(KeptRuntime):
         setting; shipped: `async-tool`, `agent-task`), and an A2A task result or
         notice enters with a result marker `type` (the policy's `exclude_types`
         setting; shipped: `task_response`, `cancel_task`, `broadcast`).  Both
-        leave `rebuilt` set: the running run's messages already stay fixed and
-        the saved rows are the same the last selection saw.  Every other
-        delivery clears `rebuilt`, so a person's message, a peer's task request,
-        task input or message, a group message and an approval request still
-        re-decide.
+        leave `rebuilt` as it is: a running run's selection keeps standing, and
+        a result that opens a run finds `rebuilt` already set by `new_run`, so
+        no selection is asked for it either.  Every other delivery clears
+        `rebuilt`, so a person's message, a peer's task request, task input or
+        message, a group message and an approval request still re-decide.
         """
         settings = self.policy.settings
         if _excluded_delivery(
@@ -255,8 +264,9 @@ class MessageGranularityRuntime(KeptRuntime):
     async def boundary_call(self, ctx: AgentContext) -> AutoCall | None:
         """The `_context_select` call when a decision is due, or `None`.
 
-        Called at every boundary; it fires after the run opens and again after
-        each `_check_new_input` delivery (`input_delivered` clears `rebuilt`).
+        Called at every boundary; it fires once a delivered input that is new
+        input has cleared `rebuilt` (`input_delivered`) — at the run's opening
+        and again after each delivery.
 
         **Only a call actually made settles the boundary.**  The tool list is
         rebuilt before every model call, so a `_context_select` the catalogue

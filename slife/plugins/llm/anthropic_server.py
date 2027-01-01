@@ -467,18 +467,22 @@ def build_request(
     tool_choice: str = "",
     thinking: str = "",
     temperature: float | None = None,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """The request body, containing only what the config asked for.
 
     `tool_choice` names the one tool the call must use and `thinking` overrides
     the model's configured value for this call; the forced-choice guard is
     `server_common.forced_tool`.  `compat.thinking: omit` is the operator's and
-    the per-call override does not reopen it.
+    the per-call override does not reopen it.  `max_tokens` overrides the
+    model's configured completion request for this call only.
     """
     if thinking and settings.reasoning and settings.thinking != "omit":
         settings = replace(settings, thinking=thinking)
     if temperature is not None:
         settings = replace(settings, temperature=temperature)
+    if max_tokens is not None:
+        settings = replace(settings, max_tokens=max_tokens)
     forced_tool(tools, tool_choice)
     max_tokens = settings.max_tokens or DEFAULT_MAX_TOKENS
     thinking_block = thinking_parameter(settings, max_tokens)

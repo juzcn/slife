@@ -254,14 +254,18 @@ class _TurnBuilder:
 
 
 def call_options(
-    tool_choice: str, thinking: str, temperature: float | None = None
+    tool_choice: str,
+    thinking: str,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """The per-call options a streamer or request builder receives, when set.
 
     Empty is the wire's ordinary behaviour, and a scripted streamer in a test
     keeps its four-argument call: always-present keywords would break every one
-    of them for an option none of those tests set.  `temperature` is forwarded
-    only when the caller named one — the decision calls ask for 0 — so a call
+    of them for an option none of those tests set.  `temperature` and
+    `max_tokens` are forwarded only when the caller named one — the decision
+    calls ask for 0 and for the decision's own output allowance — so a call
     with no override keeps the model's configured value (or its absence).
     """
     options: dict[str, Any] = {}
@@ -271,6 +275,8 @@ def call_options(
         options["thinking"] = thinking
     if temperature is not None:
         options["temperature"] = temperature
+    if max_tokens is not None:
+        options["max_tokens"] = max_tokens
     return options
 
 
@@ -342,6 +348,7 @@ async def stream_chat_impl(
     tool_choice: str = "",
     thinking: str = "",
     temperature: float | None = None,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Run one streamed model call and return the assembled result.
 
@@ -374,9 +381,11 @@ async def stream_chat_impl(
     deterministically instead: the SDK stream is closed and the lease released
     on the way out, whichever way out it is.
 
-    **The two per-call options are forwarded only when set** (`call_options`):
-    `tool_choice` forces the one tool the decision calls must use, and
-    `thinking` overrides the model's configured value for this call.
+    **The per-call options are forwarded only when set** (`call_options`):
+    `tool_choice` forces the one tool the decision calls must use, `thinking`
+    overrides the model's configured value for this call, and `max_tokens`
+    holds the call to its own output allowance instead of the model's
+    configured one.
 
     **Display deltas are coalesced on the way out** (`pacing.delta_coalesce`):
     a fast local model streams a token every few milliseconds, and the display
@@ -404,7 +413,7 @@ async def stream_chat_impl(
                 [Message.from_wire(m) for m in messages],
                 [ToolSpec.from_wire(t) for t in tools],
                 model,
-                **call_options(tool_choice, thinking, temperature),
+                **call_options(tool_choice, thinking, temperature, max_tokens),
             )
         ) as events:
             async for event in events:
@@ -964,6 +973,7 @@ def sdk_streamer(
         tool_choice: str = "",
         thinking: str = "",
         temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> AsyncGenerator[ProviderEvent]:
         # Held for the whole stream, not just to look the provider up: the
         # client is what carries the response being read below, and a config
@@ -975,7 +985,7 @@ def sdk_streamer(
                 messages,
                 tools,
                 settings,
-                **call_options(tool_choice, thinking, temperature),
+                **call_options(tool_choice, thinking, temperature, max_tokens),
             )
             response = await start(clients.client(provider), request)
             translate = translator()
@@ -1127,6 +1137,7 @@ def build_llm_server(*, name: str, streamer: Streamer) -> FastMCP:
         tool_choice: str = "",
         thinking: str = "",
         temperature: float | None = None,
+        max_tokens: int | None = None,
     ) -> dict[str, Any]:
         """Stream one chat completion.
 
@@ -1176,6 +1187,11 @@ def build_llm_server(*, name: str, streamer: Streamer) -> FastMCP:
             temperature: A sampling temperature to use for this call only;
                 omitted uses the model's configured value. The decision calls
                 send 0, because a selection should not vary between runs.
+            max_tokens: The most tokens this call may generate; omitted uses
+                the model's configured `max_tokens`. The decision calls send
+                the policy's `decision_output`, so a decision that falls into a
+                repetition loop stops in seconds rather than streaming until
+                the caller's request deadline.
         """
         who = f"{agent}/{subagent}" if subagent else agent or "(unstated)"
         what = kind or "(unstated)"
@@ -1191,6 +1207,7 @@ def build_llm_server(*, name: str, streamer: Streamer) -> FastMCP:
                 tool_choice=tool_choice,
                 thinking=thinking,
                 temperature=temperature,
+                max_tokens=max_tokens,
             )
         except Exception as exc:
             # **A failed call carries the identity on the line**: FastMCP's own

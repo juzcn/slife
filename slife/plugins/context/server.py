@@ -514,26 +514,39 @@ async def _stream_chat(
                 name=API_SERVER_NAMES[provider.api],
                 fallback_tool="stream_chat",
             )
-    result = await _watched_stream_call(
-        clients[url],
-        {
-            "provider": name,
-            "model": settings.model,
-            "agent": agent,
-            "subagent": subagent,
-            # The model server's usage line says whose call it served and what
-            # kind: reading the decision apart from the run's own calls is the
-            # whole reason the word travels.
-            "kind": kind,
-            "tools": [],
-            "thinking": thinking,
-            # **Zero sampling.**  The decision is a selection, so the same
-            # conversation should produce the same answer; a provider that is
-            # configured for variety is overridden for this call only.
-            "temperature": 0.0,
-            "messages": asked,
-        },
-    )
+    arguments: dict[str, Any] = {
+        "provider": name,
+        "model": settings.model,
+        "agent": agent,
+        "subagent": subagent,
+        # The model server's usage line says whose call it served and what
+        # kind: reading the decision apart from the run's own calls is the
+        # whole reason the word travels.
+        "kind": kind,
+        "tools": [],
+        "thinking": thinking,
+        # **Zero sampling.**  The decision is a selection, so the same
+        # conversation should produce the same answer; a provider that is
+        # configured for variety is overridden for this call only.
+        "temperature": 0.0,
+        "messages": asked,
+    }
+    cap = _decision_output_cap(config)
+    if cap > 0:
+        # **The decision's own output allowance, not the model's.**  The answer
+        # is one keep-list; the policy's `decision_output` is what the pager
+        # reserved for it.  Left to the model's configured `max_tokens` (hundreds
+        # of thousands of tokens) a repeating model streams until the caller's
+        # request clock — a screen answer of 356k tokens ran 768 s while the
+        # rebuild's own RPC deadline is 300 s — and the stalled answer is then
+        # reported as a transport timeout.
+        if thinking == "enabled":
+            # Thinking is paid out of the same cap (the adapters budget it at
+            # half of `max_tokens`), so a thinking decision is given twice the
+            # allowance: the answer keeps its whole `decision_output`.
+            cap *= 2
+        arguments["max_tokens"] = cap
+    result = await _watched_stream_call(clients[url], arguments)
     if not isinstance(result.data, dict):
         raise unreadable("the model server", "return a stream_chat result", result.data)
     try:
@@ -542,6 +555,18 @@ async def _stream_chat(
         raise unreadable(
             "the model server", "return a stream_chat result", result.data
         ) from exc
+
+
+def _decision_output_cap(config: Config) -> int:
+    """The most tokens one decision answer may generate: the policy's
+    `decision_output`.
+
+    **The setting is the call's cap, not only a page-budget reservation.**  A
+    policy that asks no decision model has no such field, and answers 0 so the
+    call keeps the model's configured completion request.
+    """
+    settings = getattr(config.messages_policy, "settings", None)
+    return int(getattr(settings, "decision_output", 0) or 0)
 
 
 def decision_text(result: StreamChatResult) -> str:

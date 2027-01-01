@@ -2447,6 +2447,30 @@ def test_a_call_can_override_the_configured_temperature() -> None:
     assert "temperature" not in openai_build_request([], [], bare)
 
 
+def test_a_call_can_override_the_configured_output_allowance() -> None:
+    """The decision calls send their own answer allowance; the run's own calls
+    keep the model's configured `max_tokens`.
+
+    Without the per-call override a decision inherits the model's completion
+    request — hundreds of thousands of tokens for a reasoning model — so a
+    repeating answer streams until the caller's request deadline.
+    """
+    native = ModelSettings(model="m", max_tokens=393216)
+    assert openai_build_request([], [], native, max_tokens=4096)["max_tokens"] == 4096
+    assert (
+        anthropic_build_request([], [], native, max_tokens=4096)["max_tokens"] == 4096
+    )
+    assert (
+        responses_build_request([], [], native, max_tokens=4096)["max_output_tokens"]
+        == 4096
+    )
+
+    # No override: the configured value stands on every wire.
+    assert openai_build_request([], [], native)["max_tokens"] == 393216
+    assert anthropic_build_request([], [], native)["max_tokens"] == 393216
+    assert responses_build_request([], [], native)["max_output_tokens"] == 393216
+
+
 def test_openai_thinking_is_opt_in() -> None:
     """The OpenAI-compatible wire has no standard thinking field.
 

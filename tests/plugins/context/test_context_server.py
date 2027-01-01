@@ -3076,6 +3076,65 @@ async def test_a_live_stream_outlasting_the_stall_window_succeeds(
     assert result.data["stop_reason"] == "stop"
 
 
+@pytest.mark.asyncio
+async def test_a_decision_call_is_held_to_the_policys_decision_output() -> None:
+    """A decision call sends the policy's `decision_output` as its `max_tokens`.
+
+    **The setting is the call's output allowance, not only a page-budget
+    reserve.**  Left to the model's own `max_tokens` (hundreds of thousands of
+    tokens for a reasoning model) a repeating decision streams until the
+    caller's request deadline — a 356k-token screen answer ran 768 s against a
+    300 s rebuild clock — instead of stopping with an unreadable answer that
+    the fail-open path reports in seconds.
+    """
+    config = default_config()
+    name, provider, settings = config.resolve("")
+    url = config.server(provider.api).url
+    fake = _FakeChatClient(
+        delay=0.0,
+        data=StreamChatResult(text="{}", stop_reason="stop").to_wire(),
+    )
+    result = await context_server._stream_chat(
+        config,
+        cast(Any, {url: fake}),
+        asyncio.Lock(),
+        "jack",
+        "",
+        "",
+        [{"role": "user", "content": "the document"}],
+        thinking="disabled",
+        kind="decision",
+    )
+    assert result.text == "{}"
+    arguments = fake.calls[0]["arguments"]
+    assert arguments["provider"] == name
+    assert arguments["model"] == settings.model
+    assert arguments["max_tokens"] == config.messages_policy.settings.decision_output
+    assert arguments["max_tokens"] == context_server._decision_output_cap(config)
+
+    # A thinking decision is given twice the allowance: thinking is budgeted at
+    # half of the call's cap, so the answer keeps its whole `decision_output`.
+    thinking_fake = _FakeChatClient(
+        delay=0.0,
+        data=StreamChatResult(text="{}", stop_reason="stop").to_wire(),
+    )
+    await context_server._stream_chat(
+        config,
+        cast(Any, {url: thinking_fake}),
+        asyncio.Lock(),
+        "jack",
+        "",
+        "",
+        [{"role": "user", "content": "the document"}],
+        thinking="enabled",
+        kind="decision",
+    )
+    assert (
+        thinking_fake.calls[0]["arguments"]["max_tokens"]
+        == config.messages_policy.settings.decision_output * 2
+    )
+
+
 class NoStructuredContent:
     """A model server from another build: it answers with no wire format.
 

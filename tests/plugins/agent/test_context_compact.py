@@ -703,6 +703,69 @@ async def test_a_background_result_does_not_trigger_context_select(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("policy", INPUT_POLICIES, ids=lambda p: p.name)
 @pytest.mark.parametrize(
+    ("channel", "prompt"),
+    [
+        ("async-tool:desktop-commander__start_process", "a background result"),
+        ("agent-task:research", "a background result"),
+        ("agent-task:paper@2026-12-31T09:00:00+08:00", "a background result"),
+        (
+            "peer_agent:jill",
+            '[PeerAgent:{"from": "jill", "type": "task_response", "task_id": "t"}] done',
+        ),
+    ],
+    ids=["async-tool", "agent-task", "scheduled-agent-task", "peer-task-response"],
+)
+async def test_a_background_result_opening_a_run_does_not_trigger_context_select(
+    tmp_path, monkeypatch, channel: str, prompt: str, policy: Any
+) -> None:
+    """**A background result arriving to an idle conversation is not new input either.**
+
+    The result opens the run itself; its delivery still goes through the
+    policy's exclusion, so the run's first boundary asks for no
+    `_context_select` — the same rule as a result folded into a running run.
+    """
+    monkeypatch.setenv(DATA_ENV_VAR, str(a_home(tmp_path)))
+    cfg = input_config(policy)
+    documents: list[list[dict[str, Any]]] = []
+
+    async def counting(
+        agent: str,
+        subagent: str,
+        model: str,
+        messages: list[dict[str, Any]],
+        *,
+        usage: str = "",
+    ) -> str:
+        documents.append(document_rows(messages))
+        return await keep_the_context(agent, subagent, model, messages, usage=usage)
+
+    backend = FakeBackend(answered("noted"))
+    async with wired(cfg, backend, keep_everything, ask=counting) as server:
+        async with Client(server) as client:
+            result = await client.call_tool(
+                "send_message",
+                {
+                    "agent": DEFAULT_AGENT,
+                    "prompt": prompt,
+                    "channel": channel,
+                },
+            )
+
+    assert result.data["text"] == "noted"
+    assert documents == [], "a background result does not ask for a selection"
+    selects = [
+        call
+        for message in stored_messages()
+        if message.get("role") == "assistant"
+        for call in (message.get("tool_calls") or [])
+        if call["function"]["name"] == "_context_select"
+    ]
+    assert selects == [], "no selection pair for a background result"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("policy", INPUT_POLICIES, ids=lambda p: p.name)
+@pytest.mark.parametrize(
     ("channel", "kind", "exempt"),
     [
         ("peer_agent:jill", "task_response", True),
