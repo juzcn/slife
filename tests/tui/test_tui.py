@@ -671,9 +671,9 @@ async def test_a_cut_in_note_strips_the_channel_marker() -> None:
     takes it back off everywhere it draws somebody's words (`ChatView.add_user`
     does, and SDD §10.2 states the rule).  The cut-in note is the other place a
     channel's words are drawn, so it must strip the same vocabulary rather than
-    put `peer_wechat_id` on somebody's screen.
+    put `wechat_id` on somebody's screen.
     """
-    marked = '[Wechat:{"peer_wechat_id": "peer-1"}] hello'
+    marked = '[Wechat:{"wechat_id": "peer-1"}] hello'
 
     def respond(prompt: str, on_event):
         on_event(MessageCutIn(text=marked, channel="wechat"))
@@ -685,7 +685,7 @@ async def test_a_cut_in_note_strips_the_channel_marker() -> None:
         text = shown(app)
 
     assert "[hello]" in text
-    assert "peer_wechat_id" not in text, "the marker is the model's, not the person's"
+    assert "wechat_id" not in text, "the marker is the model's, not the person's"
 
 
 async def test_a_cut_in_from_this_window_keeps_words_that_look_like_a_marker() -> None:
@@ -695,7 +695,7 @@ async def test_a_cut_in_from_this_window_keeps_words_that_look_like_a_marker() -
     begins like one is their words and stays as typed — the same rule the user
     line keeps (`is_own_channel`).
     """
-    typed = '[Wechat:{"peer_wechat_id": "peer-1"}] hello'
+    typed = '[Wechat:{"wechat_id": "peer-1"}] hello'
 
     def respond(prompt: str, on_event):
         on_event(MessageCutIn(text=typed, channel="tui"))
@@ -706,7 +706,7 @@ async def test_a_cut_in_from_this_window_keeps_words_that_look_like_a_marker() -
         await submit(pilot, "start")
         text = shown(app)
 
-    assert "peer_wechat_id" in text, "a person's own words are not rewritten"
+    assert "wechat_id" in text, "a person's own words are not rewritten"
 
 
 async def test_model_output_is_not_parsed_as_markup() -> None:
@@ -2419,7 +2419,7 @@ async def test_a_restored_message_from_another_channel_wears_it() -> None:
         stored(
             Message(
                 role="user",
-                content='[Wechat:{"peer_wechat_id": "peer-1"}] 你好',
+                content='[Wechat:{"wechat_id": "peer-1"}] 你好',
             ),
             asked="2020-03-04T09:05:00+08:00",
             channel="wechat",
@@ -2497,7 +2497,7 @@ async def test_the_persons_own_words_are_never_unwrapped() -> None:
     line of a log — and they are shown as typed, which is the one place the guard
     can be checked from: through the window, on its own channel.
     """
-    typed = '[Wechat:{"peer_wechat_id": "peer-1"}] hello'
+    typed = '[Wechat:{"wechat_id": "peer-1"}] hello'
     client = answering_with(stored(Message(role="user", content=typed)))
     app = window(client)
     async with app.run_test(size=SIZE) as pilot:
@@ -2520,7 +2520,7 @@ async def test_a_row_with_no_channel_keeps_the_persons_words_whole() -> None:
     start with a marker would lose its front on the way back — the one outcome
     the guard beside this one exists to prevent.
     """
-    typed = '[Wechat:{"peer_wechat_id": "peer-1"}] hello'
+    typed = '[Wechat:{"wechat_id": "peer-1"}] hello'
     client = answering_with(stored(Message(role="user", content=typed), channel=""))
     app = window(client)
     async with app.run_test(size=SIZE) as pilot:
@@ -2614,7 +2614,7 @@ async def test_a_restored_cut_in_strips_the_channel_marker() -> None:
             ),
             Message(
                 role="tool",
-                content='[Wechat:{"peer_wechat_id": "peer-1"}] hello',
+                content='[Wechat:{"wechat_id": "peer-1"}] hello',
                 tool_call_id="_harness_check_new_input_1",
                 channel="wechat",
             ),
@@ -2627,7 +2627,7 @@ async def test_a_restored_cut_in_strips_the_channel_marker() -> None:
         text = shown(app)
 
     assert "Wechat> hello" in text
-    assert "peer_wechat_id" not in text
+    assert "wechat_id" not in text
 
 
 async def test_a_restored_result_reads_like_a_live_one() -> None:
@@ -5195,7 +5195,7 @@ async def test_a_message_handed_over_by_another_channel_runs_as_if_typed() -> No
     client = FakeAgentClient(answering("你好"))
     app = SlifeApp("http://test/mcp", client_factory=lambda: client, agent="jack")
     async with app.run_test(size=SIZE) as pilot:
-        app.deliver('[Wechat:{"peer_wechat_id": "p1"}] hi', "wechat")
+        app.deliver('[Wechat:{"wechat_id": "p1"}] hi', "wechat")
         await settle(pilot, app)
         text = shown(app)
         channels = client.channels
@@ -5203,7 +5203,7 @@ async def test_a_message_handed_over_by_another_channel_runs_as_if_typed() -> No
     assert "Wechat> hi" in text
     # The marker is the model's and not the reader's, exactly as for a run read
     # back out of the record.
-    assert "peer_wechat_id" not in text
+    assert "wechat_id" not in text
     assert "jack> 你好" in text
     assert channels == ["wechat"]
 

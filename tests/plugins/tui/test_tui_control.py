@@ -513,7 +513,7 @@ async def test_a_message_handed_to_the_window_runs_and_appears_as_a_run() -> Non
                 await submitted(
                     channel,
                     "jack",
-                    text='[Wechat:{"peer_wechat_id": "p1"}] hi',
+                    text='[Wechat:{"wechat_id": "p1"}] hi',
                     channel="wechat",
                 )
                 for _ in range(40):
@@ -521,7 +521,7 @@ async def test_a_message_handed_to_the_window_runs_and_appears_as_a_run() -> Non
             text = app.query_one(ChatView).plain_text()
 
     assert "Wechat> hi" in text
-    assert "peer_wechat_id" not in text
+    assert "wechat_id" not in text
     assert client.channels == ["wechat"]
 
 

@@ -54,7 +54,7 @@ def test_wrap_takes_a_payload_already_serialised() -> None:
 def test_both_markers_come_off_and_nothing_else_does() -> None:
     """One call, every prefix — which is what the window does, and what makes
     adding a channel a line in a list rather than a branch in a function."""
-    wechat_text = f'{wechat.MARKER_PREFIX}{{"peer_wechat_id": "p"}}] 你好'
+    wechat_text = f'{wechat.MARKER_PREFIX}{{"wechat_id": "p"}}] 你好'
     task_text = f'{MARKER_PREFIX}{{"task_id": "x"}}] three tries'
     assert markers.strip(wechat_text, *MARKERS) == "你好"
     assert markers.strip(task_text, *MARKERS) == "three tries"

@@ -132,7 +132,7 @@ async def test_representative_returns_blocks_are_visible_to_the_model() -> None:
         "cabinet_search": ("`matched_in`", "`similarity`"),
         "note_list": ("`entries`",),
         "file_read": ("`text`", "`next`"),
-        "wechat_check_status": ("`peer_wechat_id`", "`context_token`"),
+        "wechat_check_status": ("`wechat_id`", "`context_token`"),
     }.items():
         description = tools[name]["description"] or ""
         for field in fields:

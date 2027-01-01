@@ -102,7 +102,7 @@ async def test_a_wechat_message_becomes_a_run_and_the_reply_goes_back(stack) -> 
                     name="wechat_send_message",
                     arguments=json.dumps(
                         {
-                            "peer_wechat_id": PEER,
+                            "wechat_id": PEER,
                             "context_token": TOKEN,
                             "text": reply,
                         }
@@ -117,7 +117,7 @@ async def test_a_wechat_message_becomes_a_run_and_the_reply_goes_back(stack) -> 
         # The marker is content, and it is what the model replies from: the
         # peer and the conversation token travel with the message because the
         # run's own record cannot carry them.
-        assert handover.text.startswith('[Wechat:{"peer_wechat_id": "wx-peer"'), (
+        assert handover.text.startswith('[Wechat:{"wechat_id": "wx-peer"'), (
             handover.text[:120]
         )
         assert TOKEN in handover.text

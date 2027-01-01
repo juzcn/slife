@@ -338,7 +338,7 @@ async def test_a_call_that_does_not_say_whose_it_is_gets_nowhere() -> None:
             (
                 "wechat_send_message",
                 {
-                    "peer_wechat_id": "peer-1",
+                    "wechat_id": "peer-1",
                     "context_token": "ctx-1",
                     "text": "hi",
                 },
@@ -350,7 +350,7 @@ async def test_a_call_that_does_not_say_whose_it_is_gets_nowhere() -> None:
         named = await ask(client, "wechat_check_status", agent="jack")
 
     assert named["connected"] is False, "and no login was ever scanned"
-    assert named["peer_wechat_id"] == ""
+    assert named["wechat_id"] == ""
 
 
 # --- logging in ---------------------------------------------------------------
@@ -392,7 +392,7 @@ async def test_a_scan_becomes_a_saved_login(monkeypatch: pytest.MonkeyPatch) -> 
     # The account that scanned is a peer a message can reach, and it is said as
     # that rather than as somebody who has written — nobody has yet.
     assert after["heard_from"] is False
-    assert after["peer_wechat_id"] == "bot-user-9"
+    assert after["wechat_id"] == "bot-user-9"
     # **And the window is told, because this is a link coming up while somebody
     # is watching** — the one arrival that is news, as against a saved login
     # picked up at start-up (`test_a_login_resumed_at_start_up_says_nothing`).
@@ -667,9 +667,9 @@ def test_unwrapping_takes_a_leader_and_leaves_everything_else() -> None:
     display that ate any of them would be losing somebody's words to make a
     point about punctuation.
     """
-    inside = 'we discussed [Wechat:{"peer_wechat_id": "p"}] and moved on'
+    inside = 'we discussed [Wechat:{"wechat_id": "p"}] and moved on'
     assert markers.strip(inside, wechat.MARKER_PREFIX) == inside
-    torn = '[Wechat:{"peer_wechat_id": "p"'
+    torn = '[Wechat:{"wechat_id": "p"'
     assert markers.strip(torn, wechat.MARKER_PREFIX) == torn
     assert markers.strip("plain words", wechat.MARKER_PREFIX) == "plain words"
     assert markers.strip("", wechat.MARKER_PREFIX) == ""
@@ -695,7 +695,7 @@ async def test_a_message_becomes_a_turn_with_the_marker(
         await made.close()
 
     assert made.delivery.prompts == [
-        ("jack", '[Wechat:{"peer_wechat_id": "peer-1", "context_token": "ctx-1"}] 你好')
+        ("jack", '[Wechat:{"wechat_id": "peer-1", "context_token": "ctx-1"}] 你好')
     ]
 
 
@@ -739,7 +739,7 @@ async def test_a_redelivery_is_dropped_and_a_real_repeat_is_not(
     made.bridge.messages = [message("ok")]
     # The envelope alone: the space that separates it from the message is the
     # joiner's, so it is written here the way `_hand_over` writes it.
-    marker = '[Wechat:{"peer_wechat_id": "peer-1", "context_token": "ctx-1"}]'
+    marker = '[Wechat:{"wechat_id": "peer-1", "context_token": "ctx-1"}]'
     try:
         await made.plugin.start()
         await until(lambda: made.delivery.prompts)
@@ -1077,7 +1077,7 @@ async def test_a_reply_carries_the_peer_and_the_conversation(
         answer = await ask(
             client,
             "wechat_send_message",
-            peer_wechat_id="peer-1",
+            wechat_id="peer-1",
             text="在的",
             context_token="ctx-1",
         )
@@ -1143,7 +1143,7 @@ async def test_a_rejected_send_is_not_reported_as_sent(
         served(http=made.bridge, deliver=made.delivery, note=made.notes)
     ) as client:
         with pytest.raises(ToolError, match="rejected the send"):
-            await ask(client, "wechat_send_message", peer_wechat_id="peer-1", text="hi")
+            await ask(client, "wechat_send_message", wechat_id="peer-1", text="hi")
         after = await ask(client, "wechat_check_status")
 
     assert after["connected"] is False
@@ -1166,7 +1166,7 @@ async def test_a_refused_send_keeps_the_login(monkeypatch: pytest.MonkeyPatch) -
         served(http=made.bridge, deliver=made.delivery, note=made.notes)
     ) as client:
         with pytest.raises(ToolError, match="ret=-2"):
-            await ask(client, "wechat_send_message", peer_wechat_id="peer-1", text="hi")
+            await ask(client, "wechat_send_message", wechat_id="peer-1", text="hi")
         after = await ask(client, "wechat_check_status")
 
     assert after["connected"] is True
@@ -1182,7 +1182,7 @@ async def test_nothing_is_sent_to_nobody(monkeypatch: pytest.MonkeyPatch) -> Non
         served(http=made.bridge, deliver=made.delivery, note=made.notes)
     ) as client:
         with pytest.raises(ToolError, match="neither may be empty"):
-            await ask(client, "wechat_send_message", peer_wechat_id="", text="")
+            await ask(client, "wechat_send_message", wechat_id="", text="")
 
     assert made.bridge.sent == []
 
@@ -1831,7 +1831,7 @@ async def test_a_message_off_the_wire_is_handed_to_the_window(
                 # The marker is the plugin's, and it is what the model answers
                 # with: it goes through the window untouched.
                 "text": (
-                    '[Wechat:{"peer_wechat_id": "peer-1", "context_token": "ctx-1"}] hi'
+                    '[Wechat:{"wechat_id": "peer-1", "context_token": "ctx-1"}] hi'
                 ),
                 "channel": "wechat",
             },
@@ -2420,7 +2420,7 @@ async def test_an_outbound_image_is_encrypted_uploaded_and_sent(
         answer = await ask(
             client,
             "wechat_send_message",
-            peer_wechat_id="peer-1",
+            wechat_id="peer-1",
             context_token="ctx-1",
             image=str(picture),
         )
@@ -2467,7 +2467,7 @@ async def test_an_outbound_file_is_sent_as_a_file_item(
         answer = await ask(
             client,
             "wechat_send_message",
-            peer_wechat_id="peer-1",
+            wechat_id="peer-1",
             context_token="ctx-1",
             file="report.txt",
         )
@@ -2496,7 +2496,7 @@ async def test_text_and_image_are_sent_as_separate_messages(
         answer = await ask(
             client,
             "wechat_send_message",
-            peer_wechat_id="peer-1",
+            wechat_id="peer-1",
             context_token="ctx-1",
             text="look",
             image=str(picture),
@@ -2521,7 +2521,7 @@ async def test_an_unreadable_outbound_source_sends_nothing(
             await ask(
                 client,
                 "wechat_send_message",
-                peer_wechat_id="peer-1",
+                wechat_id="peer-1",
                 text="look",
                 image="missing.png",
             )

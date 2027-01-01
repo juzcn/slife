@@ -38,7 +38,7 @@ answer it: that takes the peer's id and the conversation's `context_token`, and
 neither is anything the run's own record carries (`channel` says `wechat` and
 nothing more).  So the prompt is prefixed —
 
-    [Wechat:{"peer_wechat_id": "…", "context_token": "…"}] 你好
+    [Wechat:{"wechat_id": "…", "context_token": "…"}] 你好
 
 — with the JSON keys *named after the arguments of `wechat_send_message`*, so
 that replying is copying two values across rather than translating between two
@@ -180,7 +180,7 @@ QR_MAX_ATTEMPTS = 3
 # spelling, and a reader of either does not load the other's process.
 
 
-def marker(peer_wechat_id: str, context_token: str | None = None) -> str:
+def marker(wechat_id: str, context_token: str | None = None) -> str:
     """The prefix an incoming message carries, naming who it is from.
 
     See the module docstring: the keys mirror `wechat_send_message`'s arguments
@@ -194,7 +194,7 @@ def marker(peer_wechat_id: str, context_token: str | None = None) -> str:
     what it sits beside is outside the bracket, and it is the joiner's to add —
     `_hand_over` here, `slife.libs.agent.context.with_note` there.
     """
-    payload: dict[str, str] = {"peer_wechat_id": peer_wechat_id}
+    payload: dict[str, str] = {"wechat_id": wechat_id}
     if context_token is not None:
         payload["context_token"] = context_token
     return wrap(MARKER_PREFIX, payload)
@@ -1958,7 +1958,7 @@ class Wechat:
             # about "connected" a model cannot see from anywhere else.
             "polling": session.polling,
             "hours_left": round(hours_left, 1),
-            "peer_wechat_id": peer,
+            "wechat_id": peer,
             "context_token": token,
             # **Whether that peer wrote, or is this login's own account.**  Both
             # are a peer a message can reach and only the first is a reply, so an
@@ -2031,7 +2031,7 @@ class Wechat:
             raise ToolError("WeChat is not connected — call `wechat_login` first.")
         if not peer.strip() or not (text.strip() or image.strip() or file.strip()):
             raise ToolError(
-                "`peer_wechat_id` and at least one of `text`, `image` or `file` "
+                "`wechat_id` and at least one of `text`, `image` or `file` "
                 "are needed; neither may be empty."
             )
         image_data: bytes | None = None
@@ -2321,7 +2321,7 @@ def build_server(
         Returns:
             `connected` (a message can go out), `polling`, `hours_left`; `qr_state`
             (`waiting`, `scanned`, `expired`, `error`), `qr` (drawn code), `qr_url`;
-            `error` (what the bridge reported wrong); `peer_wechat_id`, `context_token`
+            `error` (what the bridge reported wrong); `wechat_id`, `context_token`
             (who a reply goes to) and `heard_from` (whether they wrote to you);
             `login_saved`/`login_error` for the login file, `cursor_saved`/`cursor_error`
             for the ack cursor.
@@ -2332,7 +2332,7 @@ def build_server(
     @mcp.tool(name="wechat_send_message", meta=FOR_THE_MODEL)
     async def wechat_send_message(
         ctx: Context,
-        peer_wechat_id: str,
+        wechat_id: str,
         text: str = "",
         context_token: str = "",
         image: str = "",
@@ -2347,7 +2347,7 @@ def build_server(
         image or file is several messages, in the order text, image, file.
 
         Args:
-            peer_wechat_id: The id to send to, from the message's marker or
+            wechat_id: The id to send to, from the message's marker or
                 `wechat_check_status`.
             text: The message body. Empty when sending only an image or file.
             context_token: The conversation's token, from the same place. Empty
@@ -2365,7 +2365,7 @@ def build_server(
         agent = plugin.caller(ctx)
         return await plugin.send(
             plugin.session(agent),
-            peer_wechat_id,
+            wechat_id,
             context_token,
             text,
             image=image,
