@@ -585,7 +585,7 @@ policy owns the harness tools and endpoints the servers register, and each
 conversation snapshots its policy when it starts). A leftover `agent:`,
 `agent-task:`, `context:`,
 `tool_load:` or `tool_result:` in `slife.yaml` is refused as an unknown key. Its optional
-`trace:` (on in the shipped file; turn it off in a home you are not studying)
+`trace:` (on in the reference `context.yaml`; turn it off in a home you are not studying)
 and `eval:` sections configure the context lab
 described below.
 
@@ -605,7 +605,7 @@ follows the same rule, the replaced file kept as `context-deprecated.yaml`.
 `machine.yaml` follows the release the same way: a changed shipped copy replaces
 the live one, which is kept as `machine-deprecated.yaml`.
 
-The model's guide to its tools is not a home file: it is the shipped `guide.j2`
+The model's guide to its tools is not a home file: it is the `guide.j2`
 template, rendered per conversation for the selected `input` and
 `messages.live_context` policies and included in the system prompt.  Its
 harness-tool paragraph lists only those policies' `model_visible_tools()`
@@ -687,7 +687,7 @@ cli:
 
 `context.yaml` is the tree of surfaces. Each leaf surface has `policy:` (the
 selected definition) and `policies:` (named definitions, each a `kind` and that
-surface's parameters). The shipped file:
+surface's parameters). For example:
 
 ```yaml
 version: 2
@@ -747,7 +747,7 @@ eval:
   out: runtime/eval-report.json
 ```
 
-The shipped `slife.yaml`, `context.yaml` and `machine.yaml` are annotated in
+The `slife.yaml`, `context.yaml` and `machine.yaml` files are annotated in
 place and are the reference for every key.
 
 ### Context engineering lab
@@ -832,7 +832,7 @@ cases:
     relevant: [1]            # history exchanges the context should hold
 ```
 
-The shipped `context.yaml` enables tracing (turn it off in a home you are not
+The reference `context.yaml` enables tracing (turn it off in a home you are not
 studying). A runnable example case suite is
 `context-eval/eval-cases.yaml`.
 
@@ -868,7 +868,7 @@ There is no approval gate before a write.
 A conversation is one continuous stream of messages with no session and no
 turn boundary, and a conversation does not accumulate an unbounded context.
 **The `input` surface decides how inputs and answers enter the stream**
-(`context.yaml`): with the shipped `as_tool_pairs` policy, user input enters
+(`context.yaml`): with the `as_tool_pairs` policy, user input enters
 as the result of the harness tool `_check_new_input` and the final assistant
 message of a run enters as the result of `_check_new_answer` (the harness
 writes both pairs itself), and `user.j2` is the only user message; with
@@ -878,8 +878,8 @@ conversation's `messages.db` is strategy-agnostic: switching `input.policy` and
 restarting keeps the history, rendering saved rows in the selected strategy's
 shape for the model. After every
 delivered input (including the run's first) — except a result or notice folded
-into a running run: the policy's `exclude_channels` (shipped `async-tool:<tool>`,
-`agent-task:<name>`) or a leading marker `type` in its `exclude_types` (shipped
+into a running run: the policy's `exclude_channels` (default `async-tool:<tool>`,
+`agent-task:<name>`) or a leading marker `type` in its `exclude_types` (default
 the A2A task result `task_response`, withdrawal `cancel_task` and fire-and-forget
 `broadcast`; ordinary messages and task requests still re-decide) — the harness
 asks the decision model which saved messages to keep and which earlier messages to
@@ -1069,7 +1069,7 @@ configured and inert.
 | `localhost.run` | An `ssh` client | A random `*.lhr.life` hostname that rotates every few hours; TLS terminates at the provider. |
 | `cloudflare` | The `cloudflared` binary | A `*.trycloudflare.com` hostname stable for the process's lifetime. |
 
-The built-in default is `ngrok`. The shipped `machine.yaml` selects `cloudflare`,
+The built-in default is `ngrok`. The reference `machine.yaml` selects `cloudflare`,
 which needs no account; set `default:` to `localhost.run` if `cloudflared` is not
 installed. A tunnel that is not up, or whose URL cannot be reached, is refused
 rather than handed out. The `tunnel_status` tool reports the state, URL,
@@ -1101,7 +1101,7 @@ A replacement is the whole document; an omitted tag or period is cleared.
 A dump is a tool output too large for the conversation. It is stored whole in its
 file, keyed by the tool call id; the conversation carries a marked window within
 the selected `messages.tool_result` policy's `bytes` — `keep_head_tail_dump`
-(the shipped selection) keeps the head and the tail evenly and omits the middle,
+keeps the head and the tail evenly and omits the middle,
 `keep_head_dump` keeps the head only. `dump_read` reads any
 part by line or character, and
 `dump_grep` finds a literal within one line and answers both addresses.

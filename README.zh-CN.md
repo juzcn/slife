@@ -367,13 +367,13 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 `slife.yaml` 是必需的，并且必须在 `providers:` 下点名至少一个 provider，在 `embeddings:` 下点名至少一个 embedding provider。文件缺失时，启动会停止，并用一行错误指出搜索过的目录或文件；文件无法加载时，启动会停止，并指出文件与错误。
 
-**与它并列的 `context.yaml`** 保存该 home 的上下文工程：一棵 surface 树，每个 surface 定义自己的具名策略并选中其中一个，不存在总的 context policy。今天 `input` 下是输入折叠策略（channel 输入与运行答复如何进入消息流：`as_tool_pairs` 折叠为 harness 工具对，`user.j2` 是唯一的 user 消息；`basic` 把所有 channel 输入写成 `user` 消息、运行答复写成普通 assistant 消息），`tool_schema` 下有 `tool_load`（autoload 列表与上限），`messages` 下有 `tool_result`（超长工具结果保留窗口——头部，或头尾——并 dump 到文件）和 `live_context`（模型看到的对话消息视图：`message_granularity` 的 keep-list、由智能体自己管理的 `model_managed` 视图，或固定的 `static_window` 基线）。每个定义由一个 `kind`（该 surface 的 `slife.libs.<surface>.kinds/` 下按需加载的独立实现库）和该 surface 的参数组成；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife.yaml` 一起加载；无法读取的 surface、选择或参数会在加载时被拒绝。**修改 `context.yaml` 需要重启**：该文件在 slife 启动时读取，切换或修改策略都要重启 slife 才生效；运行中的进程沿用启动时的策略（选中的策略拥有 server 启动时注册的 harness 工具与 endpoint，每个对话在启动时快照其策略）。`slife.yaml` 中残留的 `agent:`、`agent-task:`、`context:`、`tool_load:` 或 `tool_result:` 会作为未知键被拒绝。它可选的 `trace:`（随附文件开启；不在研究的 home 里可以关掉）和 `eval:` 节用于配置下文所述的上下文实验室。
+**与它并列的 `context.yaml`** 保存该 home 的上下文工程：一棵 surface 树，每个 surface 定义自己的具名策略并选中其中一个，不存在总的 context policy。今天 `input` 下是输入折叠策略（channel 输入与运行答复如何进入消息流：`as_tool_pairs` 折叠为 harness 工具对，`user.j2` 是唯一的 user 消息；`basic` 把所有 channel 输入写成 `user` 消息、运行答复写成普通 assistant 消息），`tool_schema` 下有 `tool_load`（autoload 列表与上限），`messages` 下有 `tool_result`（超长工具结果保留窗口——头部，或头尾——并 dump 到文件）和 `live_context`（模型看到的对话消息视图：`message_granularity` 的 keep-list、由智能体自己管理的 `model_managed` 视图，或固定的 `static_window` 基线）。每个定义由一个 `kind`（该 surface 的 `slife.libs.<surface>.kinds/` 下按需加载的独立实现库）和该 surface 的参数组成；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife.yaml` 一起加载；无法读取的 surface、选择或参数会在加载时被拒绝。**修改 `context.yaml` 需要重启**：该文件在 slife 启动时读取，切换或修改策略都要重启 slife 才生效；运行中的进程沿用启动时的策略（选中的策略拥有 server 启动时注册的 harness 工具与 endpoint，每个对话在启动时快照其策略）。`slife.yaml` 中残留的 `agent:`、`agent-task:`、`context:`、`tool_load:` 或 `tool_result:` 会作为未知键被拒绝。它可选的 `trace:`（参考配置默认开启；不在研究的 home 里可以关掉）和 `eval:` 节用于配置下文所述的上下文实验室。
 
 **一台机器还有一个配置文件**：`~/.slife/machine.yaml`（或 `SLIFE_MACHINE_CONFIG` 点名的文件）；开发环境（工作目录即本检出）读取检出根目录的 `machine.yaml`。它只持有机器级单例配置——`servers:`、`file-tunnel:` 和 `wsl_port_offset:`——一台机器一套插件 endpoint、一条隧道、一个端口偏移，供该机器的每个 home 共享，因为插件按设计就是共享的。home 的 `slife.yaml` 写这些键会被按名拒绝。该文件可选；缺失的节使用内置默认值。
 
 升级带来变化的 `slife.yaml` 时，安装器会把旧的更名为 `slife-deprecated.yaml`，并装入随附的版本；`context.yaml` 遵循同一规则，被替换的文件保留为 `context-deprecated.yaml`。`machine.yaml` 与 `slife.yaml` 一样随版本更新：旧文件更名为 `machine-deprecated.yaml`，随附版本就位。
 
-模型对其工具的指南不是 home 文件：它是随附的 `guide.j2` 模板，按每次对话所选中的 `input` 与 `messages.live_context` 策略渲染后放进 system prompt。其中 harness 工具一段只列出这些策略的 `model_visible_tools()`（`_check_new_input` / `_check_new_answer` 仅在 `as_tool_pairs` 下出现；`_context_*` 随所选 live-context kind 而变），在 `basic` 下它还说明 `user.j2` 为 `as_tool_pairs` 提供的输入/回答协议。
+模型对其工具的指南不是 home 文件：它是 `guide.j2` 模板，按每次对话所选中的 `input` 与 `messages.live_context` 策略渲染后放进 system prompt。其中 harness 工具一段只列出这些策略的 `model_visible_tools()`（`_check_new_input` / `_check_new_answer` 仅在 `as_tool_pairs` 下出现；`_context_*` 随所选 live-context kind 而变），在 `basic` 下它还说明 `user.j2` 为 `as_tool_pairs` 提供的输入/回答协议。
 
 `slife.yaml` 与 `context.yaml` 可以安全地提交到版本库。它们不应包含秘密；每个凭据都是运行时解析的 `${VAR}` 引用。
 
@@ -431,7 +431,7 @@ cli:
     install: uv pip install yt-dlp
 ```
 
-`context.yaml` 保存 surface 树。每个叶子 surface 有 `policy:`（选中的定义）和 `policies:`（具名定义，每个是一个 `kind` 加该 surface 的参数）。随附文件：
+`context.yaml` 保存 surface 树。每个叶子 surface 有 `policy:`（选中的定义）和 `policies:`（具名定义，每个是一个 `kind` 加该 surface 的参数）。例如：
 
 ```yaml
 version: 2
@@ -491,7 +491,7 @@ eval:
   out: runtime/eval-report.json
 ```
 
-随附的 `slife.yaml`、`context.yaml` 和 `machine.yaml` 就地带有注解，是每个 key 的参考。
+`slife.yaml`、`context.yaml` 和 `machine.yaml` 就地带有注解，是每个 key 的参考。
 
 ### Context engineering 实验室
 
@@ -516,7 +516,7 @@ cases:
     relevant: [1]            # 期望上下文包含的 history exchange
 ```
 
-随附的 `context.yaml` 开启 trace（不在研究的 home 里可以关掉）。可运行的示例 case 文件见 `context-eval/eval-cases.yaml`。
+`context.yaml` 默认开启 trace（不在研究的 home 里可以关掉）。可运行的示例 case 文件见 `context-eval/eval-cases.yaml`。
 
 ### 编辑配置
 
@@ -539,7 +539,7 @@ cases:
 
 ### 对话与记忆
 
-对话是一条连续的消息流，没有 session，也没有 turn 边界，也不会无界地累积上下文。**`input` surface 决定输入与回答如何进入这条流**（`context.yaml`）：默认的 `as_tool_pairs` 策略下，用户输入以 harness 工具 `_check_new_input` 的结果进入流中，模型一次运行的最后一条 assistant 消息以 `_check_new_answer` 的结果进入（这两组 pair 由 harness 自己写入），`user.j2` 是唯一的 user 消息；`basic` 策略完全不折叠：每个 channel 输入都是 `user` 消息，运行的回答是普通的 assistant 消息，并且不提供这两个工具。对话的 `messages.db` 与策略无关：切换 `input.policy` 并重启后历史保留，已保存的行在投影给模型时按所选策略的形状渲染。每有一条输入送达（包括本次运行的第一个输入；折入运行中的一次运行时的结果或通知不重新触发——策略的 `exclude_channels`（随附 `async-tool:<tool>`、`agent-task:<name>`）或消息开头 marker 的 `type` 属于 `exclude_types`（随附 A2A 任务结果 `task_response`、撤回 `cancel_task` 与 fire-and-forget 事件 `broadcast`；普通消息与 task 请求仍会重新触发）），harness 都会询问决策模型：保留哪些已保存的消息、从日志召回哪些更早的消息（`keep`/`recall`），有召回时再对召回的消息做一次筛选，然后以这些选择加上本次运行自己的消息运行。模型也可以自己调用 `_context_select`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；选中 `messages.live_context` policy 的 `ceiling`（在 `context.yaml` 中）把重建后的保留消息上限设为「ceiling × prompt 预算 − 固定头部与当前运行尾部」，超过预算时按时间从最早的整个工具交换开始裁剪，报告会注明 `budget trimmed N message(s)`。
+对话是一条连续的消息流，没有 session，也没有 turn 边界，也不会无界地累积上下文。**`input` surface 决定输入与回答如何进入这条流**（`context.yaml`）：在 `as_tool_pairs` 策略下，用户输入以 harness 工具 `_check_new_input` 的结果进入流中，模型一次运行的最后一条 assistant 消息以 `_check_new_answer` 的结果进入（这两组 pair 由 harness 自己写入），`user.j2` 是唯一的 user 消息；`basic` 策略完全不折叠：每个 channel 输入都是 `user` 消息，运行的回答是普通的 assistant 消息，并且不提供这两个工具。对话的 `messages.db` 与策略无关：切换 `input.policy` 并重启后历史保留，已保存的行在投影给模型时按所选策略的形状渲染。每有一条输入送达（包括本次运行的第一个输入；折入运行中的一次运行时的结果或通知不重新触发——策略的 `exclude_channels`（默认 `async-tool:<tool>`、`agent-task:<name>`）或消息开头 marker 的 `type` 属于 `exclude_types`（默认是 A2A 任务结果 `task_response`、撤回 `cancel_task` 与 fire-and-forget 事件 `broadcast`；普通消息与 task 请求仍会重新触发）），harness 都会询问决策模型：保留哪些已保存的消息、从日志召回哪些更早的消息（`keep`/`recall`），有召回时再对召回的消息做一次筛选，然后以这些选择加上本次运行自己的消息运行。模型也可以自己调用 `_context_select`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；选中 `messages.live_context` policy 的 `ceiling`（在 `context.yaml` 中）把重建后的保留消息上限设为「ceiling × prompt 预算 − 固定头部与当前运行尾部」，超过预算时按时间从最早的整个工具交换开始裁剪，报告会注明 `budget trimmed N message(s)`。
 
 一次运行超过该预算的 `messages.live_context` surface 共享 `compact_at`（默认 0.9）时，会用 `_context_trim` 把自己不再需要的内容从视图中隐藏；回答会报告隐藏后视图的 `estimated message tokens ~N (P%)`，日志保留一切，下一次运行从完整对话开始。模型可以随时用 `context_usage` 查询上一次模型调用的实测 token 用量和自动压缩阈值，而不必让每次请求都携带一个数字。
 
@@ -643,7 +643,7 @@ unexpose_local_file(token)   -> the URL stops working
 | `localhost.run` | `ssh` 客户端 | 随机的 `*.lhr.life` 主机名，每隔几小时轮换；TLS 在 provider 处终止。 |
 | `cloudflare` | `cloudflared` 二进制 | 进程生命周期内稳定的 `*.trycloudflare.com` 主机名。 |
 
-内置默认值是 `ngrok`。随附的 `machine.yaml` 选择 `cloudflare`，它不需要账号；如果未安装 `cloudflared`，把 `default:` 设为 `localhost.run`。未启动、或 URL 无法访问的隧道会被拒绝，而不是被交出去。`tunnel_status` 工具报告状态、URL、可达性、边缘地址和所用的二进制；它是内部诊断工具，不暴露给模型。
+内置默认值是 `ngrok`。参考 `machine.yaml` 选择 `cloudflare`，它不需要账号；如果未安装 `cloudflared`，把 `default:` 设为 `localhost.run`。未启动、或 URL 无法访问的隧道会被拒绝，而不是被交出去。`tunnel_status` 工具报告状态、URL、可达性、边缘地址和所用的二进制；它是内部诊断工具，不暴露给模型。
 
 ### 文件柜
 
@@ -662,7 +662,7 @@ unexpose_local_file(token)   -> the URL stops working
 
 替换是整篇文档；省略的 tag 或 period 会被清空。
 
-dump 是对对话而言过大的工具输出。它完整存储在它的文件中，以工具调用 id 为键；对话携带一个标有 marker 的窗口，大小在选中 `messages.tool_result` policy 的 `bytes` 之内——`keep_head_tail_dump`（随附配置选中它）头尾各占一半、省略中部，`keep_head_dump` 只保留头部。`dump_read` 按行或按字符读取任意部分；`dump_grep` 在单行内查找字面量，并同时回答两个地址。
+dump 是对对话而言过大的工具输出。它完整存储在它的文件中，以工具调用 id 为键；对话携带一个标有 marker 的窗口，大小在选中 `messages.tool_result` policy 的 `bytes` 之内——`keep_head_tail_dump` 头尾各占一半、省略中部，`keep_head_dump` 只保留头部。`dump_read` 按行或按字符读取任意部分；`dump_grep` 在单行内查找字面量，并同时回答两个地址。
 
 已保存的文件用同一套读取器（`file_read`、`file_grep`）在其解码后的文本上读取和搜索。两者都流式处理，因此内存中存放的是窗口，而不是整个文件；文件永远不会被截断，`next` 请求下一个窗口。PDF、图片或压缩包会以其字节的有界转义渲染显示。
 

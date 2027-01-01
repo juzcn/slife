@@ -77,7 +77,7 @@
 
 `context.yaml` 的 `input` 下，每一种策略是一个独立的库（`slife.libs.input.kinds/<kind>/`），策略之间只改变消息的形状，不改变「一条连续消息流」这一前提。当前定义两个策略：
 
-- **`as_tool_pairs`**（当前选中的策略）：所有渠道的输入都通过 harness 工具 `_check_new_input` 的结果进入上下文，模型一次运行的最终 assistant 消息（以及失败/中断的 `[RUN-FAILED:…]`/`[RUN-INTERRUPTED:…]` 记号）通过 `_check_new_answer` 的结果进入上下文，其余工具调用与结果作为普通消息对记录；固定开头用户消息 `user.j2` 是整段对话中唯一的 `user` 消息。`input_messages`、`answer_messages`、`note_messages` 由策略库各自实现。`_check_new_input`/`_check_new_answer` 属于该策略：它们从 `tool_schema.tool_load.autoload` 与目录的模型可见集合中随策略切换而增减。
+- **`as_tool_pairs`**：所有渠道的输入都通过 harness 工具 `_check_new_input` 的结果进入上下文，模型一次运行的最终 assistant 消息（以及失败/中断的 `[RUN-FAILED:…]`/`[RUN-INTERRUPTED:…]` 记号）通过 `_check_new_answer` 的结果进入上下文，其余工具调用与结果作为普通消息对记录；固定开头用户消息 `user.j2` 是整段对话中唯一的 `user` 消息。`input_messages`、`answer_messages`、`note_messages` 由策略库各自实现。`_check_new_input`/`_check_new_answer` 属于该策略：它们从 `tool_schema.tool_load.autoload` 与目录的模型可见集合中随策略切换而增减。
 - **`basic`**（完全不折叠）：所有渠道进入的消息都直接作为 `user` 消息（运行自己的输入携带 `[RUN-PROMPT:{…}]` 前缀，运行中的插话不带该前缀；两者都携带 `channel`），运行的最终回答就是普通的 assistant 消息，失败/中断的记号也是普通 assistant 消息；不插入固定的 `user.j2` 开头消息，也不注册、不列出 `_check_new_input`/`_check_new_answer` 两个工具。
 
 两个策略都保持同一条连续消息流：输入（无论写成工具对还是 `user` 消息）送达后都会触发 `messages.live_context` 策略的选择与重建（后台结果渠道 `async-tool`、`agent-task` 除外，见 §5.3），回答（无论写成 `_check_new_answer` 对还是普通 assistant 消息）都逐条落盘、跨重启恢复。`messages.db` 存的是原生 LLM 消息，与策略无关：切换 `input.policy` 并重启后，已保存的消息在投影给模型时按当前策略重写（`basic` 把 `as_tool_pairs` 的输入/回答工具对拆成普通 `user`/assistant 消息；`as_tool_pairs` 把 `basic` 的普通消息折回工具对，`user.j2` 仍是唯一的 `user` 消息），原始行不被改写，因此两种策略可以交替启动同一个 `messages.db`。TUI 按消息的 `role` 自动适配两种形态：`user` 行画成用户气泡（保留 channel），普通 assistant 行画成回答（携带失败/中断记号时画成 harness 提示行），普通工具调用画成工具面板。eval lane 可以用 `--input-policy as_tool_pairs --input-policy basic`（或 `eval.input_policies`）在同一批 case 上把两个策略作为条件对比较，history 也按策略各自的形状写入。
@@ -118,7 +118,7 @@ messages:
 | `exclude_types` | `[task_response, cancel_task, broadcast]` | 消息开头 marker 的 `type` 字段属于结果或通知（而非新输入）的类型：折入运行中的一次运行时不重新触发选择；适用于 `peer_agent:<peer>`、`agent:<name>`、`subagent:<name>` 等共享渠道上的 A2A 交换 |
 | `compact_at`（surface 共享） | 0.9 | 最近一次调用的总 token 达到 prompt_window 的 90% 时触发自动压缩；0 表示关闭自动压缩 |
 | `keyword_weight`（surface 共享） | 1.0 | 混合检索中关键词通道的权重（语义通道恒为 1.0）；`message_search` 与重建的召回读取同一个值，0 表示去掉关键词通道 |
-| `decision_thinking`（surface 共享） | disabled | 决策调用是否请求模型思考：`enabled` 请求模型配置的 thinking，`omit` 不发 thinking 字段（用模型默认），`disabled` 显式关闭；省略该键时代码默认 `enabled`，随附文件选 `disabled` |
+| `decision_thinking`（surface 共享） | disabled | 决策调用是否请求模型思考：`enabled` 请求模型配置的 thinking，`omit` 不发 thinking 字段（用模型默认），`disabled` 显式关闭；省略该键时代码默认 `enabled`；参考配置选 `disabled` |
 
 修改 `context.yaml` 后需要重启 slife 才生效。
 
@@ -134,7 +134,7 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存消�
 
 ### 5.3 每条输入后的重建：select → recall → screen → closure → budget
 
-每一条送达的输入消息（运行的首条输入，以及运行中折入的消息——在 `as_tool_pairs` 下经 `_check_new_input` 进入，在 `basic` 下作为 `user` 消息进入）送达之后，harness 都会自动调用一次 `_context_select`；例外是结果与通知类的送达——由策略设置的 `exclude_channels`（随附值 `[async-tool, agent-task]`：后台工具调用的结果 `async-tool:<tool>` 与 agent task 的回答 `agent-task:<name>`，定时运行也以它到达）和 `exclude_types`（随附值 `[task_response, cancel_task, broadcast]`：A2A 消息开头 `[PeerAgent:{…}]`/`[Agent:{…}]`/`[Subagent:{…}]` marker 的 `type` 字段）列出——它们是一次性的结果或通知而不是新输入，折入正在运行的一次运行时不重新触发选择（`input_delivered` 对这些送达保留 `rebuilt` 标志）。A2A 语义上：普通消息（`message`、`group_message`）与 task 消息（`task_request`、`task_input`、`approval`）都是新输入，会重新触发选择；task 的结果（`task_response`，含 unreachable/acknowledged 通知）、任务撤回（`cancel_task`）与 fire-and-forget 事件（`broadcast`）不触发。若结果到达时没有运行在跑、由它开启一次新的运行，该次运行开头的选择照常发生。智能体在运行中也可以自己再次调用它。重建在上下文插件（store 侧）的管线中完成：先由决策模型给出「保留清单」和可选的召回条件，必要时召回历史消息，再让决策模型在「保留的 + 召回的」完整行上做最终筛选，最后由 harness 做合法性闭合与消息预算裁剪。重建成功后，本次运行的临时隐藏被清空，视图回到持久状态。
+每一条送达的输入消息（运行的首条输入，以及运行中折入的消息——在 `as_tool_pairs` 下经 `_check_new_input` 进入，在 `basic` 下作为 `user` 消息进入）送达之后，harness 都会自动调用一次 `_context_select`；例外是结果与通知类的送达——由策略设置的 `exclude_channels`（默认 `[async-tool, agent-task]`：后台工具调用的结果 `async-tool:<tool>` 与 agent task 的回答 `agent-task:<name>`，定时运行也以它到达）和 `exclude_types`（默认 `[task_response, cancel_task, broadcast]`：A2A 消息开头 `[PeerAgent:{…}]`/`[Agent:{…}]`/`[Subagent:{…}]` marker 的 `type` 字段）列出——它们是一次性的结果或通知而不是新输入，折入正在运行的一次运行时不重新触发选择（`input_delivered` 对这些送达保留 `rebuilt` 标志）。A2A 语义上：普通消息（`message`、`group_message`）与 task 消息（`task_request`、`task_input`、`approval`）都是新输入，会重新触发选择；task 的结果（`task_response`，含 unreachable/acknowledged 通知）、任务撤回（`cancel_task`）与 fire-and-forget 事件（`broadcast`）不触发。若结果到达时没有运行在跑、由它开启一次新的运行，该次运行开头的选择照常发生。智能体在运行中也可以自己再次调用它。重建在上下文插件（store 侧）的管线中完成：先由决策模型给出「保留清单」和可选的召回条件，必要时召回历史消息，再让决策模型在「保留的 + 召回的」完整行上做最终筛选，最后由 harness 做合法性闭合与消息预算裁剪。重建成功后，本次运行的临时隐藏被清空，视图回到持久状态。
 
 #### （1）消息文档
 
@@ -201,7 +201,7 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存消�
 
 会话天生是消息粒度的。`context.yaml` 定义并可选三种 `messages.live_context` kind，它们共用同一种状态编码 `{"kept": [消息行 id, ...]}`，因此切换策略并重启后同一个 `messages.db` 仍然可读：
 
-- **`message_granularity`**（随附选中的策略）：§5.1–§5.4 描述的完整流程——决策模型给出 keep-list 与召回条件，召回、筛选、闭合与预算裁剪，并有自动/手动压缩。
+- **`message_granularity`**：§5.1–§5.4 描述的完整流程——决策模型给出 keep-list 与召回条件，召回、筛选、闭合与预算裁剪，并有自动/手动压缩。
 - **`model_managed`**：智能体自己管理视图。它用 `_context_view` 读取视图（含 prompt 窗口、投影 token 数与硬上限）或把视图设为指定 id 集合，用 `message_list`/`message_read`/`message_search` 查消息日志；没有决策模型、召回、筛选与固定行，harness 只保证合法性（工具交换保持完整）并在每次模型调用前用确定性的 `_context_fit` 执行硬上限（`fit_at`，默认 0.9 的 prompt 窗口），按整原子从最早丢弃，并为自己的报告对留出余量。
 - **`static_window`**：评测基线，固定视图、无决策模型、无召回/筛选/闭合/压缩、无 harness 工具；视图就是初始种子（case 的 `context`）加上每次保存追加的 id——种子为全部历史时是 whole-context 条件，种子为最近若干交换时是 recency-window 条件。
 
