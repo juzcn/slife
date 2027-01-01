@@ -15,6 +15,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from slife.libs.agent import attachments
 from slife.libs.agent.context import with_lead
 from slife.libs.agent.loop import harness_call
 from slife.libs.agent.messages import Message, ToolCall
@@ -22,18 +23,74 @@ from slife.libs.agent.tools import (
     CHECK_NEW_ANSWER,
     CHECK_NEW_INPUT,
     HARNESS_CALL_PREFIX,
-    is_harness_call,
+    harness_call_name,
 )
 from slife.libs.input.kinds.as_tool_pairs.settings import AsToolPairsSettings
 
 
-def _harness_name(call_id: str) -> str:
-    """The tool a harness call id was minted for, or `""`."""
-    if not is_harness_call(call_id):
-        return ""
-    rest = call_id[len(HARNESS_CALL_PREFIX) :]
-    name, separator, _hex = rest.rpartition("_")
-    return name if separator else rest
+def _projected_call(name: str, mid: str) -> ToolCall:
+    """The deterministic call a projected row of the other strategy wraps.
+
+    Derived from the stored row id, so the same history projects to the same
+    request on every model call — the provider's prompt cache sees an
+    unchanged prefix.  The `r` marker keeps it clear of the time-based ids
+    `harness_call` mints for live pairs.
+    """
+    return ToolCall(
+        id=f"{HARNESS_CALL_PREFIX}{name.removeprefix('_')}_r{mid}",
+        name=name,
+    )
+
+
+def _attachment_text(text: str) -> bool:
+    """Whether one text part is an attachment address or a not-kept note."""
+    stripped = text.lstrip()
+    if stripped.startswith(attachments.IMAGE_PREFIX):
+        return True
+    return (
+        stripped.startswith("[")
+        and " not stored:" in stripped
+        and stripped.endswith("]")
+    )
+
+
+def _attachment_only(message: Message) -> bool:
+    """Whether a user message is only a media carrier (no words of its own).
+
+    Under `as_tool_pairs` images ride a media `user` message after the input
+    pair; such a row is this strategy's own shape and must not be folded into
+    another input pair when history is projected.  Its parts are the live
+    attachment blocks (`image_url`, `file`, `input_audio`) or, once stored or
+    repaired, their `[Image:…]` address / `[image not stored: …]` notes.
+    """
+    content = message.content
+    if message.role != "user" or not isinstance(content, list) or not content:
+        return False
+    for part in content:
+        if not isinstance(part, dict):
+            return False
+        if part.get("type") == "text" and not _attachment_text(
+            str(part.get("text") or "")
+        ):
+            return False
+    return True
+
+
+def _as_text(content: Any) -> str:
+    """One message content as text (a string as it is, a part list joined)."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "text" and isinstance(part.get("text"), str):
+                parts.append(part["text"])
+            else:
+                parts.append(f"[{part.get('type') or 'attachment'}]")
+        return "\n".join(part for part in parts if part)
+    return "" if content is None else str(content)
 
 
 @dataclass(frozen=True)
@@ -116,7 +173,7 @@ class AsToolPairsPolicy:
         ]
 
     def is_input_message(self, message: Message) -> bool:
-        return message.role == "tool" and _harness_name(
+        return message.role == "tool" and harness_call_name(
             message.tool_call_id or ""
         ) == CHECK_NEW_INPUT.removeprefix("_")
 
@@ -125,6 +182,69 @@ class AsToolPairsPolicy:
             *_harness_pair(CHECK_NEW_INPUT, user, f"{tag}i"),
             *_harness_pair(CHECK_NEW_ANSWER, assistant, f"{tag}a"),
         ]
+
+    def restored_messages(self, messages: Sequence[Message]) -> list[Message]:
+        """**Fold `basic`'s plain saved messages into this strategy's pairs.**
+
+        A `messages.db` written under `basic` stores each channel input as a
+        `user` message and each answer as a plain assistant message.  Under
+        `as_tool_pairs` the model reads history in this strategy's shape —
+        `user.j2` stays the only `user` message — so a saved `user` message is
+        projected as an input pair and a saved plain assistant message (prose,
+        no tool calls) as an answer pair.  Ordinary tool exchanges and rows
+        already in this strategy's shape pass through; the synthesized call ids
+        are deterministic from the row id, so the projection is stable across
+        model calls.
+        """
+        out: list[Message] = []
+        for message in messages:
+            if message.role == "user" and not _attachment_only(message):
+                call = _projected_call(CHECK_NEW_INPUT, message.mid)
+                out.append(
+                    Message(
+                        role="assistant",
+                        content=None,
+                        tool_calls=[call],
+                        at=message.at,
+                    )
+                )
+                out.append(
+                    Message(
+                        role="tool",
+                        content=_as_text(message.content),
+                        tool_call_id=call.id,
+                        channel=message.channel,
+                        at=message.at,
+                    )
+                )
+                continue
+            if (
+                message.role == "assistant"
+                and not message.tool_calls
+                and message.content
+            ):
+                call = _projected_call(CHECK_NEW_ANSWER, message.mid)
+                out.append(
+                    Message(
+                        role="assistant",
+                        content=None,
+                        thinking=message.thinking,
+                        reasoning=message.reasoning,
+                        tool_calls=[call],
+                        at=message.at,
+                    )
+                )
+                out.append(
+                    Message(
+                        role="tool",
+                        content=_as_text(message.content),
+                        tool_call_id=call.id,
+                        at=message.at,
+                    )
+                )
+                continue
+            out.append(message)
+        return out
 
 
 def _harness_pair(name: str, result: str, call_id: str) -> list[dict[str, Any]]:

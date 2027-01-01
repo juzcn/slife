@@ -858,7 +858,10 @@ as the result of the harness tool `_check_new_input` and the final assistant
 message of a run enters as the result of `_check_new_answer` (the harness
 writes both pairs itself), and `user.j2` is the only user message; with
 `basic` nothing is folded — every channel input is a `user` message, a run's
-answer is the plain assistant message, and neither tool is served. After every
+answer is the plain assistant message, and neither tool is served. A
+conversation's `messages.db` is strategy-agnostic: switching `input.policy` and
+restarting keeps the history, rendering saved rows in the selected strategy's
+shape for the model. After every
 delivered input (including the run's first) the harness asks the decision
 model which saved messages to keep and which earlier messages to recall from
 the log (`keep`/`recall`), screens the recalled messages when any came back,

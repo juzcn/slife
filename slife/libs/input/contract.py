@@ -103,3 +103,43 @@ class InputPolicy(Protocol):
     def history_rows(self, user: str, assistant: str, tag: str) -> list[dict[str, Any]]:
         """One past exchange as message bodies seeded into a conversation's store."""
         ...
+
+    def restored_messages(self, messages: Sequence[Message]) -> list[Message]:
+        """Saved messages put into this strategy's shape for the model request.
+
+        **`messages.db` is strategy-agnostic**: it stores native LLM messages
+        whichever `input` policy wrote them.  When a conversation is rendered
+        for the model under this policy — after a restart that switched
+        strategies, or for rows left by the other strategy in a running
+        conversation — the saved rows (those carrying a row id, `mid`) are put
+        through this method: `basic` unwraps the other strategy's input/answer
+        harness pairs into plain messages, `as_tool_pairs` folds the other
+        strategy's plain user/assistant messages into pairs.  The fixed head
+        and the running run's messages carry no row id and are not passed
+        here.  Rows already in this strategy's shape come back unchanged.
+        """
+        ...
+
+
+def adapt_saved(policy: InputPolicy, messages: Sequence[Message]) -> list[Message]:
+    """*messages* with each contiguous run of saved (id-carrying) rows adapted.
+
+    The projection a model call is sent: the fixed head and the running run's
+    own messages carry no live id (`mid`) and pass through; every run of saved
+    messages goes through `policy.restored_messages`.  Rendering is
+    deterministic so repeated calls (and the provider's prompt cache) see the
+    same request for the same history.
+    """
+    out: list[Message] = []
+    block: list[Message] = []
+    for message in messages:
+        if message.mid:
+            block.append(message)
+            continue
+        if block:
+            out.extend(policy.restored_messages(block))
+            block = []
+        out.append(message)
+    if block:
+        out.extend(policy.restored_messages(block))
+    return out

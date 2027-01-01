@@ -132,7 +132,7 @@ from slife.libs.host.config import Config
 from slife.libs.host.paths import home, subagent_file
 from slife.libs.host.runtime import STAFFING_ATTENDED, post_of, staffing_of
 from slife.libs.host.subagents import SubagentSpec, subagent_spec
-from slife.libs.input.contract import InputPolicy
+from slife.libs.input.contract import InputPolicy, adapt_saved
 from slife.libs.live_context.contract import (
     AgentContext,
     ToolRefusal,
@@ -732,6 +732,20 @@ class AgentCore:
         # keeps the backend it started on, and only the next run reads the
         # loop's current reference.
         runtime = kind_runtime(loop.policy)
+
+        def present(messages: list[Message]) -> list[Message]:
+            """The model's projection: the live view with saved rows adapted.
+
+            The live list keeps the stored rows exactly as `messages.db` holds
+            them; the selected `input` policy puts the saved (id-carrying)
+            rows into its own shape here — at the one boundary every model
+            call crosses — so a conversation written under the other strategy
+            restores and continues under this one.
+            """
+            return adapt_saved(
+                loop.input_policy, runtime.present(messages, loop.live_state)
+            )
+
         return await self.runtime.make_loop(
             conversation_id,
             ModelRef(
@@ -755,7 +769,7 @@ class AgentCore:
             # compaction hides messages from the kind's live state; the list the
             # loop advances, the record and the store never see that view.  The
             # selected kind's runtime renders the view.
-            present=lambda messages: runtime.present(messages, loop.live_state),
+            present=present,
             live_id=lambda messages, index: runtime.live_id(
                 messages, index, loop.live_state
             ),

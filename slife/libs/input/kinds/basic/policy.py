@@ -16,7 +16,45 @@ from typing import Any
 
 from slife.libs.agent.context import with_lead
 from slife.libs.agent.messages import Message, ToolCall
+from slife.libs.agent.tools import (
+    CHECK_NEW_ANSWER,
+    CHECK_NEW_INPUT,
+    harness_call_name,
+)
 from slife.libs.input.kinds.basic.settings import BasicSettings
+
+
+def _wrapper_call(message: Message) -> ToolCall | None:
+    """The input/answer harness call an assistant message wraps, if it is one."""
+    if message.role != "assistant":
+        return None
+    if len(message.tool_calls) != 1:
+        return None
+    call = message.tool_calls[0]
+    return call if call.name in (CHECK_NEW_INPUT, CHECK_NEW_ANSWER) else None
+
+
+def _unwrapped(call_message: Message, result: Message) -> Message:
+    """The plain message one harness pair stands for."""
+    call = call_message.tool_calls[0]
+    at = result.at or call_message.at
+    mid = result.mid or call_message.mid
+    if call.name == CHECK_NEW_INPUT:
+        return Message(
+            role="user",
+            content=result.content,
+            channel=result.channel,
+            at=at,
+            mid=mid,
+        )
+    return Message(
+        role="assistant",
+        content=result.content,
+        thinking=call_message.thinking,
+        reasoning=call_message.reasoning,
+        at=at,
+        mid=mid,
+    )
 
 
 @dataclass(frozen=True)
@@ -85,6 +123,91 @@ class BasicPolicy:
             {"role": "user", "content": user},
             {"role": "assistant", "content": assistant},
         ]
+
+    def restored_messages(self, messages: Sequence[Message]) -> list[Message]:
+        """**Unwrap the `as_tool_pairs` harness pairs into plain messages.**
+
+        A `messages.db` written under `as_tool_pairs` stores every input and
+        answer as an assistant tool call plus its tool result; under `basic`
+        those two tools are not served and their pairs would name undeclared
+        tools.  Each pair is folded into the message this strategy would have
+        written — a `user` message for `_check_new_input` (the result's words,
+        channel and time), an `assistant` message for `_check_new_answer` (the
+        result's words with the call's reasoning).  A lone result row (when
+        only its half survived in the kept list) and a wrapper with prose are
+        handled too; ordinary tool exchanges and rows already in this
+        strategy's shape pass through unchanged.
+        """
+        out: list[Message] = []
+        items = list(messages)
+        index = 0
+        while index < len(items):
+            message = items[index]
+            call = _wrapper_call(message)
+            if call is not None:
+                result = items[index + 1] if index + 1 < len(items) else None
+                if (
+                    result is not None
+                    and result.role == "tool"
+                    and result.tool_call_id == call.id
+                ):
+                    if message.content:
+                        out.append(
+                            Message(
+                                role="assistant",
+                                content=message.content,
+                                thinking=message.thinking,
+                                reasoning=message.reasoning,
+                                at=message.at,
+                                mid=message.mid,
+                            )
+                        )
+                    out.append(_unwrapped(message, result))
+                    index += 2
+                    continue
+                # Its result row is gone: keep whatever prose or reasoning the
+                # wrapper carried; an empty wrapper has nothing to keep.
+                if message.content or message.thinking:
+                    out.append(
+                        Message(
+                            role="assistant",
+                            content=message.content or message.thinking or None,
+                            thinking=message.thinking,
+                            reasoning=message.reasoning,
+                            at=message.at,
+                            mid=message.mid,
+                        )
+                    )
+                index += 1
+                continue
+            if message.role == "tool":
+                name = harness_call_name(message.tool_call_id or "")
+                if name == CHECK_NEW_INPUT.removeprefix("_"):
+                    out.append(
+                        Message(
+                            role="user",
+                            content=message.content,
+                            channel=message.channel,
+                            at=message.at,
+                            mid=message.mid,
+                        )
+                    )
+                    index += 1
+                    continue
+                if name == CHECK_NEW_ANSWER.removeprefix("_"):
+                    out.append(
+                        Message(
+                            role="assistant",
+                            content=message.content,
+                            at=message.at,
+                            mid=message.mid,
+                        )
+                    )
+                    index += 1
+                    continue
+            out.append(message)
+            index += 1
+        return out
 
 
 #: The shipped `basic` definition, for a built-in base.

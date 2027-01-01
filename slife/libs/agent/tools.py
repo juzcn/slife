@@ -390,6 +390,20 @@ def is_harness_call(call_id: str) -> bool:
     return call_id.startswith(HARNESS_CALL_PREFIX)
 
 
+def harness_call_name(call_id: str) -> str:
+    """The tool a harness call id was minted for, or `""` for a model's call.
+
+    A harness call id is `_harness_<tool name without its leading underscore>_<hex>`;
+    the conversion back to the tool's own name is done where pairs are read
+    back (`slife.libs.input`, the TUI, the store).
+    """
+    if not is_harness_call(call_id):
+        return ""
+    rest = call_id[len(HARNESS_CALL_PREFIX) :]
+    name, separator, _hex = rest.rpartition("_")
+    return name if separator else rest
+
+
 # ── The three per-call meta-parameters ────────────────────────────────────────
 #
 # **Every function tool takes three arguments it does not declare.**  `_timeout`

@@ -80,7 +80,7 @@
 - **`as_tool_pairs`**（当前选中的策略）：所有渠道的输入都通过 harness 工具 `_check_new_input` 的结果进入上下文，模型一次运行的最终 assistant 消息（以及失败/中断的 `[RUN-FAILED:…]`/`[RUN-INTERRUPTED:…]` 记号）通过 `_check_new_answer` 的结果进入上下文，其余工具调用与结果作为普通消息对记录；固定开头用户消息 `user.j2` 是整段对话中唯一的 `user` 消息。`input_messages`、`answer_messages`、`note_messages` 由策略库各自实现。`_check_new_input`/`_check_new_answer` 属于该策略：它们从 `tool_schema.tool_load.autoload` 与目录的模型可见集合中随策略切换而增减。
 - **`basic`**（完全不折叠）：所有渠道进入的消息都直接作为 `user` 消息（运行自己的输入与运行中的插话一样，携带 `[RUN-PROMPT:{…}]` 前缀和 `channel`），运行的最终回答就是普通的 assistant 消息，失败/中断的记号也是普通 assistant 消息；不插入固定的 `user.j2` 开头消息，也不注册、不列出 `_check_new_input`/`_check_new_answer` 两个工具。
 
-两个策略都保持同一条连续消息流：输入（无论写成工具对还是 `user` 消息）送达后都会触发 `messages.live_context` 策略的选择与重建，回答（无论写成 `_check_new_answer` 对还是普通 assistant 消息）都逐条落盘、跨重启恢复。TUI 按消息的 `role` 自动适配两种形态：`user` 行画成用户气泡（保留 channel），普通 assistant 行画成回答（携带失败/中断记号时画成 harness 提示行），普通工具调用画成工具面板。eval lane 可以用 `--input-policy as_tool_pairs --input-policy basic`（或 `eval.input_policies`）在同一批 case 上把两个策略作为条件对比较，history 也按策略各自的形状写入。
+两个策略都保持同一条连续消息流：输入（无论写成工具对还是 `user` 消息）送达后都会触发 `messages.live_context` 策略的选择与重建，回答（无论写成 `_check_new_answer` 对还是普通 assistant 消息）都逐条落盘、跨重启恢复。`messages.db` 存的是原生 LLM 消息，与策略无关：切换 `input.policy` 并重启后，已保存的消息在投影给模型时按当前策略重写（`basic` 把 `as_tool_pairs` 的输入/回答工具对拆成普通 `user`/assistant 消息；`as_tool_pairs` 把 `basic` 的普通消息折回工具对，`user.j2` 仍是唯一的 `user` 消息），原始行不被改写，因此两种策略可以交替启动同一个 `messages.db`。TUI 按消息的 `role` 自动适配两种形态：`user` 行画成用户气泡（保留 channel），普通 assistant 行画成回答（携带失败/中断记号时画成 harness 提示行），普通工具调用画成工具面板。eval lane 可以用 `--input-policy as_tool_pairs --input-policy basic`（或 `eval.input_policies`）在同一批 case 上把两个策略作为条件对比较，history 也按策略各自的形状写入。
 
 本节其余部分说明 `message_granularity` 的状态、重建、压缩与可观测性；两者可同时使用，`basic` 只改变消息形态，不改变下列规则。
 

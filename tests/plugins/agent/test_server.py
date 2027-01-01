@@ -972,6 +972,138 @@ async def test_a_basic_input_run_writes_plain_user_and_assistant_messages(
 
 
 @pytest.mark.asyncio
+async def test_a_messages_db_written_as_tool_pairs_restores_under_basic(
+    context, hub
+) -> None:
+    """**The store is strategy-agnostic; a restart under `basic` adapts it.**
+
+    A conversation run under `as_tool_pairs` stores each input and answer as a
+    harness pair.  Restarted with `basic` selected over the same
+    `messages.db`, the restored saved rows are rendered for the model as plain
+    user/assistant messages — no `_check_new_input` / `_check_new_answer` call
+    reaches the wire, and neither tool is declared — while the stored rows
+    themselves stay exactly as they were written.
+    """
+    first = build_server(
+        default_config(),
+        context_client=context,
+        hub_client=hub,
+        backend=FakeBackend(text_turn("first")),
+    )
+    await send(first, "one", channel="tui")
+
+    config = with_input(default_config(), BASIC)
+    hub.config = config
+    backend = FakeBackend(text_turn("second"))
+    sent: list[tuple[list[Any], list[str], list[Any]]] = []
+    inner = backend.stream
+
+    def stream(messages, tools):
+        sent.append(
+            (
+                list(messages),
+                [tool.name for tool in tools],
+                [message.content for message in messages],
+            )
+        )
+        return inner(messages, tools)
+
+    backend.stream = stream  # type: ignore[method-assign]
+    second = build_server(
+        config, context_client=context, hub_client=hub, backend=backend
+    )
+    await send(second, "two", channel="tui")
+
+    messages, tools, contents = sent[0]
+    called = [call.name for message in messages for call in message.tool_calls or ()]
+    assert CHECK_NEW_INPUT not in called and CHECK_NEW_ANSWER not in called
+    assert CHECK_NEW_INPUT not in tools and CHECK_NEW_ANSWER not in tools
+    assert messages[0].role == "system"
+    shown = list(zip(messages, contents, strict=True))
+    assert "one" in [str(c) for m, c in shown if m.role == "user"]
+    assert any(m.role == "assistant" and c == "first" for m, c in shown)
+    assert any(
+        m.role == "user"
+        and str(c).startswith(RUN_PROMPT_PREFIX)
+        and str(c).endswith("two")
+        for m, c in shown
+    )
+    assert not any(
+        m.role == "user" and isinstance(c, str) and c.startswith(OPENING)
+        for m, c in shown
+    ), "basic has no fixed user.j2 opening"
+
+    # The stored rows are still the pairs as_tool_pairs wrote.
+    async with Client(second) as client:
+        answer = await client.call_tool("transcript", {"agent": DEFAULT_AGENT})
+    rows = answer.data["messages"]
+    assert any(
+        row["message"].get("role") == "tool"
+        and str(row["message"].get("tool_call_id") or "").startswith(
+            "_harness_check_new_input_"
+        )
+        and row["message"].get("content") == "one"
+        for row in rows
+    ), "the store keeps the rows as written; the adaptation is a projection"
+
+
+@pytest.mark.asyncio
+async def test_a_messages_db_written_as_basic_restores_under_as_tool_pairs(
+    context, hub
+) -> None:
+    """**The other direction too**: `basic` rows are folded into pairs.
+
+    A `basic` conversation stores plain `user`/`assistant` rows.  Restarted
+    under `as_tool_pairs`, those rows are projected as harness pairs, leaving
+    `user.j2` as the only `user` message and keeping both input/answer tools
+    declared.
+    """
+    basic_config = with_input(default_config(), BASIC)
+    hub.config = basic_config
+    first = build_server(
+        basic_config,
+        context_client=context,
+        hub_client=hub,
+        backend=FakeBackend(text_turn("first")),
+    )
+    await send(first, "one", channel="tui")
+
+    hub.config = None  # the second server runs the default as_tool_pairs config
+    backend = FakeBackend(text_turn("second"))
+    sent: list[tuple[list[Any], list[str], list[Any]]] = []
+    inner = backend.stream
+
+    def stream(messages, tools):
+        sent.append(
+            (
+                list(messages),
+                [tool.name for tool in tools],
+                [message.content for message in messages],
+            )
+        )
+        return inner(messages, tools)
+
+    backend.stream = stream  # type: ignore[method-assign]
+    second = build_server(
+        default_config(), context_client=context, hub_client=hub, backend=backend
+    )
+    await send(second, "two", channel="tui")
+
+    messages, tools, contents = sent[0]
+    called = [call.name for message in messages for call in message.tool_calls or ()]
+    assert CHECK_NEW_INPUT in tools and CHECK_NEW_ANSWER in tools
+    assert CHECK_NEW_INPUT in called and CHECK_NEW_ANSWER in called
+    users = [c for m, c in zip(messages, contents, strict=True) if m.role == "user"]
+    assert users and all(isinstance(c, str) and c.startswith(OPENING) for c in users), (
+        "user.j2 is the only user message after the fold"
+    )
+    tool_texts = [
+        str(c) for m, c in zip(messages, contents, strict=True) if m.role == "tool"
+    ]
+    assert "one" in tool_texts and "first" in tool_texts
+
+
+@pytest.mark.asyncio
 async def test_each_run_opens_with_its_own_clock_and_plan(context, hub) -> None:
     """**The prompt lead is for the run running, and the row never sees it.**
 

@@ -882,6 +882,18 @@ written into it** (§5.5):
   opening is added and `_check_new_input` / `_check_new_answer` are neither
   served nor required.
 
+**`messages.db` is strategy-agnostic.** Rows hold native LLM messages whichever
+`input` policy wrote them, and a policy switch is a restart only: the saved
+rows are never rewritten. The loop's model projection puts each saved
+(`mid`-carrying) block through the selected policy's `restored_messages` —
+`basic` unwraps `as_tool_pairs` harness pairs into plain `user`/assistant
+messages, `as_tool_pairs` folds `basic` plain messages into input/answer pairs
+(deterministic call ids derived from the row id, so the request prefix stays
+stable) — while the fixed head and the running run's own messages pass
+through. A conversation therefore restores and continues under either
+strategy, in either direction, and can switch back and forth on the same
+`messages.db`.
+
 **Every delivered input calls the `messages.live_context` policy's selection**
 (as the harness pair or the `user` message lands), so a mid-run cut-in also
 re-runs the durable context decision. Under both strategies the context is one

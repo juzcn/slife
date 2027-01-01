@@ -23,6 +23,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   message shapes.  The TUI draws both shapes (plain user/assistant rows, an
   unfolded cut-in as its user bubble, an assistant failure note as the harness
   line).
+- `messages.db` rows are strategy-agnostic and compatible across the two
+  `input` strategies at startup: saved rows are adapted in the model
+  projection (`InputPolicy.restored_messages` / `adapt_saved`) — `basic`
+  unwraps `as_tool_pairs` harness pairs into plain `user`/assistant messages,
+  `as_tool_pairs` folds `basic` plain rows into input/answer pairs with
+  deterministic call ids — without rewriting the stored rows, so a
+  conversation restores and continues under either strategy and can switch
+  back and forth.
 - `tool_schema.tool_load.disable_tools` (a surface-level setting, not a policy
   parameter): the named tools are hidden from the model's list,
   `tool_search`/`tool_list` and the catalogue counts, seeded unloaded, and

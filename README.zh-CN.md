@@ -530,7 +530,7 @@ cases:
 
 ### 对话与记忆
 
-对话是一条连续的消息流，没有 session，也没有 turn 边界，也不会无界地累积上下文。**`input` surface 决定输入与回答如何进入这条流**（`context.yaml`）：默认的 `as_tool_pairs` 策略下，用户输入以 harness 工具 `_check_new_input` 的结果进入流中，模型一次运行的最后一条 assistant 消息以 `_check_new_answer` 的结果进入（这两组 pair 由 harness 自己写入），`user.j2` 是唯一的 user 消息；`basic` 策略完全不折叠：每个 channel 输入都是 `user` 消息，运行的回答是普通的 assistant 消息，并且不提供这两个工具。每有一条输入送达（包括本次运行的第一个输入），harness 都会询问决策模型：保留哪些已保存的消息、从日志召回哪些更早的消息（`keep`/`recall`），有召回时再对召回的消息做一次筛选，然后以这些选择加上本次运行自己的消息运行。模型也可以自己调用 `_context_select`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；选中 `messages.live_context` policy 的 `ceiling`（在 `context.yaml` 中）把重建后的保留消息上限设为「ceiling × prompt 预算 − 固定头部与当前运行尾部」，超过预算时按时间从最早的整个工具交换开始裁剪，报告会注明 `budget trimmed N message(s)`。
+对话是一条连续的消息流，没有 session，也没有 turn 边界，也不会无界地累积上下文。**`input` surface 决定输入与回答如何进入这条流**（`context.yaml`）：默认的 `as_tool_pairs` 策略下，用户输入以 harness 工具 `_check_new_input` 的结果进入流中，模型一次运行的最后一条 assistant 消息以 `_check_new_answer` 的结果进入（这两组 pair 由 harness 自己写入），`user.j2` 是唯一的 user 消息；`basic` 策略完全不折叠：每个 channel 输入都是 `user` 消息，运行的回答是普通的 assistant 消息，并且不提供这两个工具。对话的 `messages.db` 与策略无关：切换 `input.policy` 并重启后历史保留，已保存的行在投影给模型时按所选策略的形状渲染。每有一条输入送达（包括本次运行的第一个输入），harness 都会询问决策模型：保留哪些已保存的消息、从日志召回哪些更早的消息（`keep`/`recall`），有召回时再对召回的消息做一次筛选，然后以这些选择加上本次运行自己的消息运行。模型也可以自己调用 `_context_select`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；选中 `messages.live_context` policy 的 `ceiling`（在 `context.yaml` 中）把重建后的保留消息上限设为「ceiling × prompt 预算 − 固定头部与当前运行尾部」，超过预算时按时间从最早的整个工具交换开始裁剪，报告会注明 `budget trimmed N message(s)`。
 
 一次运行超过该预算的 `messages.live_context` surface 共享 `compact_at`（默认 0.9）时，会用 `_context_trim` 把自己不再需要的内容从视图中隐藏；回答会报告隐藏后视图的 `estimated message tokens ~N (P%)`，日志保留一切，下一次运行从完整对话开始。模型可以随时用 `context_usage` 查询上一次模型调用的实测 token 用量和自动压缩阈值，而不必让每次请求都携带一个数字。
 

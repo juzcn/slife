@@ -157,7 +157,7 @@ from slife.libs.host.config import (
 from slife.libs.host.paths import home_key, subagent_file
 from slife.libs.host.runtime import post_of
 from slife.libs.host.subagents import subagent_spec
-from slife.libs.input.contract import InputPolicy
+from slife.libs.input.contract import InputPolicy, adapt_saved
 from slife.libs.live_context.contract import (
     AgentContext,
     MessagesPolicy,
@@ -1123,7 +1123,9 @@ def build_server(
             # from `run.hidden`; the list `run` advances is the task's
             # whole exchange, and the answer the task hands back is its own.
             # The task's policy snapshot renders the view.
-            present=lambda messages: kind.present(messages, run.state),
+            present=lambda messages: adapt_saved(
+                run.input_policy, kind.present(messages, run.state)
+            ),
             live_id=lambda messages, index: kind.live_id(messages, index, run.state),
             background=False,
             input_policy=run.input_policy,

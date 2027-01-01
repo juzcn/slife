@@ -24,6 +24,7 @@ from slife.libs.input import (
     input_policy_kinds,
     shipped_input_policy,
 )
+from slife.libs.input.contract import adapt_saved
 from slife.libs.input.kinds.as_tool_pairs import AS_TOOL_PAIRS, AsToolPairsPolicy
 from slife.libs.input.kinds.basic import BASIC, BasicPolicy, BasicSettings
 from slife.libs.model.base import Chunk, ToolCallDelta
@@ -298,3 +299,253 @@ def live_id(messages: list[Message], index: int) -> str:
     )
 
     return MESSAGE_GRANULARITY.live_id(messages, index, 0)
+
+
+# --- messages.db compatibility across the two strategies ---------------------
+
+
+def _saved(message: Message, mid: str) -> Message:
+    message.mid = mid
+    return message
+
+
+def test_basic_unwraps_harness_pairs_saved_by_as_tool_pairs() -> None:
+    """Saved `as_tool_pairs` rows render as plain messages under `basic`."""
+    input_pair = [
+        _saved(
+            Message(
+                role="assistant",
+                content=None,
+                tool_calls=[
+                    ToolCall(id="_harness_check_new_input_1", name=CHECK_NEW_INPUT)
+                ],
+            ),
+            "2",
+        ),
+        _saved(
+            Message(
+                role="tool",
+                content="hello",
+                tool_call_id="_harness_check_new_input_1",
+                channel="wechat",
+                at="t2",
+            ),
+            "3",
+        ),
+    ]
+    (user,) = BASIC.restored_messages(input_pair)
+    assert user.role == "user"
+    assert user.content == "hello"
+    assert (user.channel, user.at, user.mid) == ("wechat", "t2", "3")
+
+    answer_pair = [
+        _saved(
+            Message(
+                role="assistant",
+                content=None,
+                thinking="why",
+                reasoning={"blocks": []},
+                tool_calls=[
+                    ToolCall(id="_harness_check_new_answer_2", name=CHECK_NEW_ANSWER)
+                ],
+            ),
+            "4",
+        ),
+        _saved(
+            Message(
+                role="tool", content="done", tool_call_id="_harness_check_new_answer_2"
+            ),
+            "5",
+        ),
+    ]
+    (answer,) = BASIC.restored_messages(answer_pair)
+    assert answer.role == "assistant"
+    assert answer.content == "done"
+    assert answer.thinking == "why"
+    assert answer.reasoning == {"blocks": []}
+    assert answer.mid == "5"
+
+    # A lone result row (only its half survived in the kept list) unwraps too.
+    (lone,) = BASIC.restored_messages(
+        [
+            _saved(
+                Message(
+                    role="tool",
+                    content="hi",
+                    tool_call_id="_harness_check_new_input_1",
+                    channel="tui",
+                ),
+                "3",
+            )
+        ]
+    )
+    assert (lone.role, lone.content, lone.channel) == ("user", "hi", "tui")
+
+    # Ordinary tool exchanges and the live_context policy's pairs pass through.
+    ordinary = [
+        _saved(
+            Message(
+                role="assistant",
+                content=None,
+                tool_calls=[ToolCall(id="c1", name="calc", arguments={"e": "1"})],
+            ),
+            "6",
+        ),
+        _saved(Message(role="tool", content="1", tool_call_id="c1"), "7"),
+        _saved(
+            Message(
+                role="assistant",
+                content=None,
+                tool_calls=[
+                    ToolCall(id="_harness_context_select_1", name="_context_select")
+                ],
+            ),
+            "8",
+        ),
+        _saved(
+            Message(
+                role="tool",
+                content="kept",
+                tool_call_id="_harness_context_select_1",
+            ),
+            "9",
+        ),
+    ]
+    assert BASIC.restored_messages(ordinary) == ordinary
+    assert BASIC.restored_messages(input_pair[:0]) == []
+
+
+def test_as_tool_pairs_folds_basic_rows_into_pairs_deterministically() -> None:
+    """Saved `basic` rows render as harness pairs under `as_tool_pairs`."""
+    saved = [
+        _saved(Message(role="user", content="hello", channel="wechat", at="t1"), "1"),
+        _saved(
+            Message(role="assistant", content="done", thinking="why", at="t2"),
+            "2",
+        ),
+        # An ordinary tool exchange and an answer-less assistant turn stay.
+        _saved(
+            Message(
+                role="assistant",
+                content=None,
+                tool_calls=[ToolCall(id="c1", name="calc", arguments={})],
+            ),
+            "3",
+        ),
+        _saved(Message(role="tool", content="1", tool_call_id="c1"), "4"),
+        _saved(
+            Message(
+                role="assistant",
+                content=None,
+                tool_calls=[
+                    ToolCall(id="_harness_check_new_input_9", name=CHECK_NEW_INPUT)
+                ],
+            ),
+            "5",
+        ),
+        _saved(
+            Message(
+                role="tool",
+                content="already a pair",
+                tool_call_id="_harness_check_new_input_9",
+            ),
+            "6",
+        ),
+    ]
+    first = AS_TOOL_PAIRS.restored_messages(saved)
+    second = AS_TOOL_PAIRS.restored_messages(saved)
+    assert first == second, "the projection is stable across model calls"
+
+    assert [m.role for m in first[:4]] == ["assistant", "tool", "assistant", "tool"]
+    call = first[0].tool_calls[0]
+    assert call.name == CHECK_NEW_INPUT
+    assert call.id == "_harness_check_new_input_r1"
+    assert first[1].tool_call_id == call.id
+    assert first[1].content == "hello"
+    assert first[1].channel == "wechat"
+    answer_call = first[2].tool_calls[0]
+    assert answer_call.name == CHECK_NEW_ANSWER
+    assert answer_call.id == "_harness_check_new_answer_r2"
+    assert first[2].thinking == "why"
+    assert first[3].content == "done"
+    assert first[3].tool_call_id == answer_call.id
+    # The ordinary exchange and the already-paired rows are untouched.
+    assert first[4:] == saved[2:]
+
+    # A saved user message with content parts flattens them into the input.
+    built = AS_TOOL_PAIRS.restored_messages(
+        [
+            _saved(
+                Message(
+                    role="user",
+                    content=[
+                        {"type": "text", "text": "look"},
+                        {"type": "text", "text": "[Image:k]"},
+                    ],
+                ),
+                "7",
+            )
+        ]
+    )
+    assert [m.role for m in built] == ["assistant", "tool"]
+    assert built[1].content == "look\n[Image:k]"
+
+    # A media carrier user message (this strategy's own imaging shape) stays
+    # a user message; it is not folded into another input pair.
+    carrier = _saved(
+        Message(
+            role="user",
+            content=[{"type": "text", "text": "[Image:abc]"}],
+        ),
+        "8",
+    )
+    assert AS_TOOL_PAIRS.restored_messages([carrier]) == [carrier]
+    # A refused image leaves its not-kept note; it is still a carrier row.
+    refused = _saved(
+        Message(
+            role="user",
+            content=[
+                {
+                    "type": "text",
+                    "text": "[image not stored: image/png, ~0 KB — the source is in "
+                    "this run, and attaching it again sends it]",
+                }
+            ],
+        ),
+        "9",
+    )
+    assert AS_TOOL_PAIRS.restored_messages([refused]) == [refused]
+
+
+def test_adapt_saved_adapts_only_id_carrying_blocks() -> None:
+    """The fixed head and the running run's tail pass through untouched."""
+    head = Message(role="system", content="system prompt")
+    pair = [
+        _saved(
+            Message(
+                role="assistant",
+                content=None,
+                tool_calls=[
+                    ToolCall(id="_harness_check_new_input_5", name=CHECK_NEW_INPUT)
+                ],
+            ),
+            "5",
+        ),
+        _saved(
+            Message(
+                role="tool", content="old", tool_call_id="_harness_check_new_input_5"
+            ),
+            "6",
+        ),
+    ]
+    tail = Message(role="user", content="now")
+    adapted = adapt_saved(BASIC, [head, *pair, tail])
+    assert adapted[0] is head
+    assert adapted[-1] is tail
+    assert [m.role for m in adapted[1:-1]] == ["user"]
+    assert adapted[1].content == "old"
+    # Same through as_tool_pairs: a saved user row and an answer row fold.
+    saved_user = _saved(Message(role="user", content="hi"), "7")
+    adapted_ap = adapt_saved(AS_TOOL_PAIRS, [head, saved_user, tail])
+    assert adapted_ap[0] is head and adapted_ap[-1] is tail
+    assert [m.role for m in adapted_ap[1:-1]] == ["assistant", "tool"]
