@@ -2063,7 +2063,7 @@ wheels = [
 
 [[package]]
 name = "slife"
-version = "0.11.0"
+version = "2027.1.1"
 source = { editable = "." }
 dependencies = [
     { name = "a2a-over-mqtt" },

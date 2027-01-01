@@ -4,9 +4,10 @@ All notable changes to slife are recorded here. Earlier history is in the git
 log and release tags.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/).
+and this project versions releases by date (`YYYY.M.D`; earlier entries used
+[Semantic Versioning](https://semver.org/)).
 
-## [Unreleased]
+## [2027.1.1] - 2027-01-01
 
 ### Added
 
@@ -276,6 +277,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - CI: ruff formatting and timeout checks pass; e2e row counts and slow Windows
   approval waits were corrected.
 
-[Unreleased]: https://github.com/juzcn/slife/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/juzcn/slife/compare/v2027.1.1...HEAD
+[2027.1.1]: https://github.com/juzcn/slife/releases/tag/v2027.1.1
 [0.11.0]: https://github.com/juzcn/slife/releases/tag/v0.11.0
 [0.10.2]: https://github.com/juzcn/slife/releases/tag/v0.10.2
