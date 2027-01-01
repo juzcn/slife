@@ -1,42 +1,36 @@
 # context.yaml — this home's context engineering: what the model is sent on
-# every request, one surface at a time.
+# every request.
 #
-# There is no overall context policy.  Context engineering is a tree of
-# surfaces: each surface (and a sub-surface, where one exists) defines its own
-# named policies and selects the one it runs.  Today `input` holds the
-# input-folding strategy (how channel inputs and run answers enter the message
-# stream), `tool_schema` holds `tool_load` (which tool definitions the model
-# holds), and `messages` holds `tool_result` (how an oversized tool result
-# enters the conversation) and `live_context` (which conversation the model is
-# sent).  A leaf surface node
-# has `policy:` (the selected name) and `policies:` (named definitions, each a
-# `kind` plus that definition's parameters); where a surface has its own
-# settings, they sit beside those and apply to whichever policy is selected
-# (`messages.live_context` has `compact_at` and `decision_thinking`).  **Editing
-# `context.yaml` takes a restart, not a hot reload**: the file is read when
-# slife starts, and the
-# selected policy owns the harness tools, endpoints and live state a running
-# stack fixes at start; edit it and restart slife.  The installer seeds this
-# file, and on upgrade the shipped copy replaces a changed one (the previous
-# file is kept as context-deprecated.yaml).
+# Context engineering is a tree of surfaces.  Each leaf surface has:
+#   policy:    the definition it runs (by name)
+#   policies:  named definitions, each a `kind` plus that kind's parameters
+# A surface's own settings sit beside `policy:` / `policies:` and apply to
+# whichever definition is selected.
+#
+# Surfaces:
+#   input                  how channel inputs and a run's answer enter the stream
+#   tool_schema.tool_load  which tool definitions the model holds, and the cap
+#   messages.tool_result   how an oversized tool result enters the conversation
+#   messages.live_context  which conversation the model is sent
+#
+# Editing this file takes a restart, not a hot reload: it is read at startup,
+# and the selected policies own the harness tools, endpoints and live state a
+# running stack fixes at start.  The installer seeds this file; on upgrade the
+# shipped copy replaces a changed one (the previous file is kept as
+# context-deprecated.yaml).
 version: 2
 
+# ── input — how channel inputs and a run's answer enter the message stream ────
+# Two strategies over the same continuous stream; switch under `policy:` (then
+# restart).  Their harness tools are added to `tool_schema.tool_load.autoload`
+# by the loader from the selected policy's `required_tools()`.
+#   as_tool_pairs  every delivered input is a `_check_new_input` tool pair and
+#                  every answer (or failed-run note) a `_check_new_answer` pair;
+#                  `user.j2` is the conversation's only `user` message.
+#   basic          nothing is folded: every input is a `user` message, an
+#                  answer is the plain final `assistant` message, and there is
+#                  no `user.j2` opening and no `_check_new_*` tool pair.
 input:
-  # How channel inputs and a run's answer enter the message list — the
-  # input-folding strategy.  Select a policy under `policy:` (then restart
-  # slife); define more under `policies:` (each is a `kind` plus its settings).
-  #
-  # `basic` folds nothing: every message from any channel enters as a `user`
-  # message (the run's own input and any mid-run arrival alike), a run closes
-  # with the plain final `assistant` message, and the conversation opens on
-  # the system prompt alone (no `user.j2`, no `_check_new_input` /
-  # `_check_new_answer` tools).
-  #
-  # `as_tool_pairs` is the current strategy: every delivered input enters as
-  # the `_check_new_input` tool pair and every run's answer (or a failed run's
-  # note) as the `_check_new_answer` pair, with `user.j2` as the conversation's
-  # only `user` message.  Its two harness tools are added to
-  # `tool_schema.tool_load.autoload` by the loader from the selected policy.
   policy: as_tool_pairs
   policies:
     basic:
@@ -44,18 +38,17 @@ input:
     as_tool_pairs:
       kind: as_tool_pairs
 
+# ── tool_schema.tool_load — which tool definitions the model holds, and the cap
+# `autoload` names the tools that start loaded and are never evicted or
+# unloadable (the names the system itself refers to are fixed).  Past
+# `threshold`, a load evicts the least recently used tools; `func_tool_unload`
+# is the model's own unload.  The selected `input` and `messages.live_context`
+# policies' harness tools are added to `autoload` by the loader, so this list
+# names no policy's tools and switching a policy needs no edit here:
+# `_check_new_input`/`_check_new_answer` for `as_tool_pairs` (none for `basic`),
+# `_context_select`/`_context_trim` for `message_granularity` (none for
+# `static_window`); `context_usage` is shared by every policy.
 tool_schema:
-  # Which tool schemas the model holds, and the cap.  `autoload` names the
-  # tools that start loaded and are never evicted or unloadable (the names the
-  # system itself refers to are required); past `threshold`, a load evicts the
-  # least recently used tools, and `func_tool_unload` is the model's own unload.
-  #
-  # The selected `input` and `messages.live_context` policies' harness tools
-  # are added to `autoload` by the config loader from the policies' own
-  # `required_tools()` (`_check_new_input`/`_check_new_answer` for the shipped
-  # `as_tool_pairs` input; none for `basic`), so this list names no policy's
-  # tools and switching `input.policy` or `live_context.policy` alone needs no
-  # edit here (then restart slife); `context_usage` is shared.
   tool_load:
     policy: default
     # General test switch (not a policy parameter): the named tools are hidden
@@ -92,13 +85,12 @@ tool_schema:
           - baidu-search__chatCompletions
 
 messages:
-  # How an oversized tool result enters the conversation.  Every kind dumps the
-  # whole output to a file the model reads with `dump_read` / `dump_grep`, and
-  # fits the conversation's copy within `bytes`: `keep_head_dump` keeps the
-  # head; `keep_head_tail_dump` keeps the head and the tail and omits the middle.
-  # Each definition's `bytes` is its own value — the two are independent.
-  # Define the kind under `policies:` and select it under `policy:` to switch
-  # (then restart slife).
+  # ── messages.tool_result — how an oversized tool result enters the conversation ──
+  # Every kind dumps the whole output to a file the model reads with `dump_read`
+  # / `dump_grep`, and fits the conversation's copy within `bytes`:
+  #   keep_head_dump       keep the head only
+  #   keep_head_tail_dump  keep the head and the tail, omit the middle
+  # Each definition carries its own `bytes`.
   tool_result:
     policy: keep_head_tail_dump
     policies:
@@ -109,98 +101,69 @@ messages:
         kind: keep_head_tail_dump
         bytes: 32768
 
-  # What conversation the model is sent: a message-granularity keep-list
-  # (`message_granularity`).  Defining the same kind twice under different
-  # names gives two selectable policies to compare.
+  # ── messages.live_context — which conversation the model is sent ───────────
+  # The live context is a message keep-list (`{"kept": [message ids]}`) under
+  # the selected kind.  Defining the same kind twice under different names gives
+  # two selectable policies to compare (e.g. in the eval / replay lane).
   #
-  # `compact_at`, `decision_thinking` and `keyword_weight` are the surface's
-  # own shared parameters, not a policy's: they apply to whichever policy is
-  # selected.  Policy definitions share no parameters — a field another kind
-  # also names is that kind's own.
+  # The three settings below are the surface's own and apply to whichever
+  # policy is selected; a policy definition carries only its kind's fields.
   live_context:
-    compact_at: 0.9
-    # Weighted RRF's weight on the keyword leg of hybrid retrieval (the
-    # meaning leg is always 1.0): `message_search` and the rebuild's recall
-    # both read this one value.  `0` removes the keyword leg.
-    keyword_weight: 1.0
-    # How a decision call (select, screen, trim) asks for model thinking:
-    # `enabled` asks for the model's configured thinking, `omit` leaves the
-    # model's default, and `disabled` sends the wire's explicit off (the
-    # shipped value; `enabled` is the default when the key is omitted).  The
-    # decision is one-shot and outputs one JSON object only: its thinking is
-    # neither read nor replayed, and the harness executes the tool logic in
-    # code.
-    decision_thinking: disabled
+    compact_at: 0.9              # last measured call ≥ compact_at × prompt budget → auto `_context_trim`; 0 disables
+    keyword_weight: 1.0          # RRF weight on the keyword leg of hybrid retrieval (meaning leg = 1.0); 0 drops it
+    decision_thinking: disabled  # select/screen/trim decision call thinking: enabled | omit | disabled
     policy: message_granularity
     policies:
-      # The message-unit kind: keep -> recall -> screen with the message as the
-      # selection unit.  The selected policy's harness tools are added to
-      # `autoload` above automatically.  A policy switch takes effect on the
-      # next slife start, not in a running stack.
+      # keep → recall → screen with the message as the selection unit.
+      # Harness tools `_context_select` (after each delivered input) and
+      # `_context_trim` (at compact_at) are parameterless: a decision model
+      # call reads a bounded in-memory document and answers a keep-list (plus
+      # an optional recall condition on the first keep).
       message_granularity:
         kind: message_granularity
-        ceiling: 0.8
-        recall_page_limit: 80
-        min_similarity: 0.52
-        rerank_min_score: 0.3
-        decision_output: 1024
-        # Channels whose delivery is a background result (a one-shot result),
-        # not new input: a result folded into a running run on one of these
-        # channels does not re-trigger the boundary selection.  Each entry
-        # matches the channel exactly or as its `name:` prefix — `async-tool`
-        # covers `async-tool:<tool>`, `agent-task` covers `agent-task:<name>`.
+        ceiling: 0.8              # kept saved messages ≤ ceiling × prompt budget − fixed head − running tail
+        recall_page_limit: 80     # candidates each recall leg retrieves
+        min_similarity: 0.52      # measured-similarity floor for recall candidates (keyword-only hits exempt)
+        rerank_min_score: 0.3     # cross-encoder floor for recalled candidates
+        decision_output: 1024     # tokens reserved for the decision model's answer per page
+        # A folded delivery on one of these channels is a one-shot result, not
+        # new input, and does not re-trigger the boundary selection.  Each entry
+        # matches the channel exactly or as its `name:` prefix.
         exclude_channels: [async-tool, agent-task]
-        # Marker `type` values (the `type` field of an A2A message's leading
-        # `[PeerAgent:{…}]` / `[Agent:{…}]` / `[Subagent:{…}]` marker) that
-        # are results or notices rather than new input: folded into a running
-        # run they do not re-trigger the boundary selection.  `task_response`
-        # is a task's result, `cancel_task` a task withdrawn, `broadcast` a
-        # fire-and-forget event.  A task request/input, an approval request,
-        # an ordinary or group message and a peer's message all still
-        # re-decide.
+        # A2A message markers (`[PeerAgent:{…}]`, `[Agent:{…}]`,
+        # `[Subagent:{…}]`) whose `type` is a result or notice rather than new
+        # input: no re-selection when folded.  `task_request`, `task_input`,
+        # `approval`, ordinary and group messages still re-decide.
         exclude_types: [task_response, cancel_task, broadcast]
-      # Same kind, different parameters: select it under `live_context.policy`
-      # to see what the tighter ceiling changes.
-      # message_granularity_tight:
-      #   kind: message_granularity
-      #   ceiling: 0.6
-      #   recall_page_limit: 80
-      #   min_similarity: 0.52
-      #   rerank_min_score: 0.3
-      #   exclude_channels: [async-tool, agent-task]
-      #   exclude_types: [task_response, cancel_task, broadcast]
-      # The model-managed kind: the agent owns its view with `_context_view`
-      # and looks the log up with message_list/message_read/message_search;
-      # no decision model, no recall, no screen, no fixed rows.  The harness
-      # keeps only wire legality and the hard window bound (`fit_at` of the
-      # prompt window, enforced by `_context_fit` before every model call).
-      # Select it under `live_context.policy` (a restart applies it), or
-      # compare it with `message_granularity` by listing both under
-      # `eval.policies` (`static_window` is the fixed-view baseline).
+      # The agent owns its view: `_context_view` lists the view or sets it to
+      # the ids it names (saved ids from message_list/message_search may be
+      # named); the harness keeps wire legality and the hard window bound
+      # (`fit_at` × prompt window, enforced by `_context_fit` before every
+      # model call).  No decision model, no recall, no screen; `keyword_weight`
+      # above is still the weight `message_search` uses.
       model_managed:
         kind: model_managed
-        fit_at: 0.9
-      # Baseline: a fixed view (no decision model, no harness tool).  The view
-      # is the seeded keep-list (the case's `context`) and grows by each saved
-      # run: seeded with the whole history = whole-context condition; seeded
-      # with the last exchanges = recency-window condition.
+        fit_at: 0.9               # hard bound as a fraction of the prompt window
+      # Evaluation baseline: a fixed view, no decision model, no harness tool.
+      # Seeded with the whole history = whole-context condition; seeded with
+      # the last exchanges = recency-window condition.
       static_window:
         kind: static_window
 
-# Research data: one JSONL event per rebuild under the path below.  On in the
-# shipped file; turn it off in a home you are not studying.
+# ── trace — research data, one JSONL event per rebuild ───────────────────────
+# On in the shipped file; turn it off in a home you are not studying.
 trace:
   enabled: true
   path: runtime/context-trace
 
-# Defaults for `python -m slife.lab.replay` and the eval lane's `live_context`
-# policy list.
+# ── eval — defaults for `python -m slife.lab.replay` and the eval lane ───────
 eval:
+  # `live_context` policies the eval lane / replay runs by default.
   policies: [message_granularity, model_managed]
-  # `input` policy names the eval lane runs each live_context condition under;
-  # empty means the selected `input.policy`.  Name both to compare the input
-  # strategies with paired statistics, e.g. [as_tool_pairs, basic] — each
-  # condition is then labelled `<live>+<input>`.
+  # `input` policies the eval lane runs each live_context condition under;
+  # empty means the selected `input.policy`.  Name both to compare the two
+  # input strategies with paired statistics, e.g. [as_tool_pairs, basic] —
+  # each condition is then labelled `<live>+<input>`.
   input_policies: []
   ceiling_sweep: []
   out: runtime/eval-report.json
