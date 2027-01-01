@@ -70,8 +70,15 @@ def _rows_of(document: str) -> list[dict[str, Any]]:
 
 
 def _config(*, window: int = 4000, **changes: Any):
-    """The default config with message_granularity selected at *window* tokens."""
+    """The default config with message_granularity selected at *window* tokens.
+
+    The module's windows are a few thousand tokens — a stand-in for a real
+    prompt window — so `decision_output` is pinned to 1024 unless a test names
+    it: the default 4096 allowance alone would exhaust such a window and leave
+    every page a single row (`page_budget` clamps at 1).
+    """
     compact_at = changes.pop("compact_at", None)
+    changes.setdefault("decision_output", 1024)
     base = default_config()
     provider = base.providers["deepseek"]
     shipped = provider.models["deepseek-flash"]
