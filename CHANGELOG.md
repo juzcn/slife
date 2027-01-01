@@ -129,6 +129,12 @@ and this project versions releases by date (`YYYY.M.D`; earlier entries used
 
 ### Fixed
 
+- `python -m slife.lab.eval --home <data>` now makes the named home the data
+  directory the run goes through: the launcher spawns every server with
+  `--data-dir` from `paths.data_dir()`, which outside a checkout is `~/.slife`
+  — a directory a machine with no installation has no `slife.yaml` in, so the
+  eval failed on its first `describe` from any other working directory.  The
+  override is set for the length of `main` and the previous value is put back.
 - Removing a subagent mid-run no longer refuses with "still running a run; wait
   for it" when the run settles in the same event-loop turn `wait_idle`'s
   timeout fires: `Loop.wait_idle` reads the `idle` event itself after a

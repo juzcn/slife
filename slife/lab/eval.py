@@ -82,6 +82,7 @@ import asyncio
 import csv
 import hashlib
 import json
+import os
 import sys
 import time
 import uuid
@@ -1643,6 +1644,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     home_dir = Path(args.home) if args.home else paths.home()
     from slife.libs.host.launcher import register_client, unregister_client
 
+    # **A home named here is the data directory this run goes through.**  The
+    # servers this process starts are spawned with `--data-dir` taken from
+    # `paths.data_dir()` (`launcher._argv`), and a process whose working
+    # directory is not a checkout reads that from `~/.slife` — a directory a
+    # machine with no installation has no `slife.yaml` in.  Setting the
+    # documented override for the length of the call makes `--home` mean the
+    # same thing from any directory, and the previous value is put back so a
+    # caller who embedded `main` keeps its own.
+    previous_data_dir = os.environ.get(paths.DATA_ENV_VAR)
+    if args.home:
+        os.environ[paths.DATA_ENV_VAR] = str(home_dir.resolve())
     client: Any = None
     try:
         config = host_config.load(home_dir / "slife.yaml")
@@ -1691,6 +1703,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     finally:
         if client is not None:
             unregister_client(client)
+        if args.home:
+            if previous_data_dir is None:
+                os.environ.pop(paths.DATA_ENV_VAR, None)
+            else:
+                os.environ[paths.DATA_ENV_VAR] = previous_data_dir
     _print_report(report)
     return 0
 

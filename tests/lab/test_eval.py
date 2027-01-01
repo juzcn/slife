@@ -906,6 +906,55 @@ def test_main_hands_the_cases_file_and_tags_to_the_run(
     )
 
 
+def test_main_with_another_home_sets_the_data_dir_the_servers_would_get(
+    isolated_runtime: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`--home` also says which home this process runs for.
+
+    The launcher spawns every server with `--data-dir` from `paths.data_dir()`,
+    which is `~/.slife` outside a checkout — a directory a machine with no
+    installation has no config in.  A home named on the command line has to
+    mean the same thing from any working directory, and be put back after.
+    """
+    other = tmp_path / "another-home"
+    other.mkdir()
+    (other / "slife.yaml").write_text(
+        (isolated_runtime / "slife.yaml").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (other / "context.yaml").write_text(LAB_CONFIG, encoding="utf-8")
+    cases_path = tmp_path / "cases.yaml"
+    cases_path.write_text(CASES, encoding="utf-8")
+    seen: list[str | None] = []
+
+    async def fake_run(home_dir: Path, cases: Any, **kwargs: Any) -> dict[str, Any]:
+        seen.append(os.environ.get(paths.DATA_ENV_VAR))
+        return {
+            "rows": [],
+            "aggregates": [],
+            "comparisons": [],
+            "report_path": "matrix.json",
+        }
+
+    monkeypatch.setattr(lab_eval, "run", fake_run)
+    code = lab_eval.main(
+        [
+            "--home",
+            str(other),
+            "--cases",
+            str(cases_path),
+            "--no-start",
+            "--policy",
+            "message_granularity",
+        ]
+    )
+    assert code == 0
+    assert seen == [str(other.resolve())]
+    assert os.environ.get(paths.DATA_ENV_VAR) == str(isolated_runtime)
+
+
 @pytest.mark.asyncio
 async def test_the_matrix_filters_by_tag_and_refuses_bad_policy_lists(
     isolated_runtime: Path, tmp_path: Path
