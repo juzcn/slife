@@ -83,7 +83,7 @@ from slife.libs.agent.events import (
     emit,
     encode,
 )
-from slife.libs.agent.loop import AgentLoop, AutoCall, RunResult, harness_call
+from slife.libs.agent.loop import AgentLoop, AutoCall, AutoInput, RunResult
 from slife.libs.agent.messages import Message, ToolCall, Usage
 from slife.libs.agent.prompt import (
     opening_messages,
@@ -98,7 +98,6 @@ from slife.libs.agent.tools import (
     CHECK_NEW_ANSWER,
     CHECK_NEW_INPUT,
     CONTEXT_USAGE,
-    HARNESS_CALL_PREFIX,
     META_PROPERTIES,
     META_PROPERTIES_ORG,
     ApprovalRequest,
@@ -107,7 +106,6 @@ from slife.libs.agent.tools import (
     Tool,
     ToolFailed,
     ToolRegistry,
-    is_harness_call,
 )
 from slife.libs.agent.watch import (
     Closed,
@@ -134,6 +132,7 @@ from slife.libs.host.config import Config
 from slife.libs.host.paths import home, subagent_file
 from slife.libs.host.runtime import STAFFING_ATTENDED, post_of, staffing_of
 from slife.libs.host.subagents import SubagentSpec, subagent_spec
+from slife.libs.input.contract import InputPolicy
 from slife.libs.live_context.contract import (
     AgentContext,
     ToolRefusal,
@@ -760,6 +759,7 @@ class AgentCore:
             live_id=lambda messages, index: runtime.live_id(
                 messages, index, loop.live_state
             ),
+            input_policy=loop.input_policy,
         )
 
     def reap(self) -> None:
@@ -891,6 +891,10 @@ class AgentCore:
             # not a run already running under the old number.
             policy=live.messages_policy,
             compact_at=live.messages_compact_at,
+            # The input-folding strategy this conversation was opened under:
+            # the opening head was rendered with it, and every run of this
+            # conversation writes its inputs and answers the same way.
+            input_policy=live.input_policy,
             # The selected kind's live state: the saved selection and the
             # run-scoped working fields (`Loop.live_state`), owned by the kind
             # whose runtime encodes and decodes it.
@@ -1438,7 +1442,7 @@ class AgentCore:
                 #: How many submissions the last boundary decision accounted for.
                 delivered_seen = 0
 
-                async def auto_invoke() -> AutoCall | None:
+                async def auto_invoke() -> AutoCall | AutoInput | None:
                     """The next harness action at this iteration boundary, or None.
 
                     The order is the run's: a deliverable waiting message goes
@@ -1465,19 +1469,43 @@ class AgentCore:
                             self._context_ctx(loop, agent_loop)
                         ):
                             return call
+                    input_tool = loop.input_policy.input_tool()
                     if loop.inbox:
                         head = loop.inbox[0]
-                        if (
+                        deliverable = (
                             (head is item or not head.images)
                             and head.listening
                             and not head.cancelled
                             and id(head) not in offered
-                            and agent_loop.declares(CHECK_NEW_INPUT)
+                        )
+                        if deliverable and input_tool is None:
+                            # **The unfolded input**: the input policy writes it
+                            # as a message of its own, so the harness takes the
+                            # waiting submission here rather than through a tool.
+                            offered.add(id(head))
+                            taken = self.take_waiting(
+                                (loop.agent, loop.subagent), loop.run_token
+                            )
+                            if taken:
+                                entry = loop.injected[-1]
+                                owner = entry is item
+                                return AutoInput(
+                                    text=taken,
+                                    channel=entry.channel,
+                                    receipt=entry.receipt,
+                                    lead=lead if owner else "",
+                                    announce=not owner,
+                                    attach=item.media if owner else (),
+                                )
+                        elif (
+                            deliverable
+                            and input_tool is not None
+                            and agent_loop.declares(input_tool)
                         ):
                             offered.add(id(head))
                             owner = head is item
                             return AutoCall(
-                                CHECK_NEW_INPUT,
+                                input_tool,
                                 channel=head.channel,
                                 receipt=head.receipt,
                                 lead=lead if owner else "",
@@ -1542,20 +1570,30 @@ class AgentCore:
                 failure = RuntimeError("the run ended before its input was delivered")
             if failure is not None:
                 if len(loop.messages) <= opening:
-                    _append_input_pair(loop.messages, item)
+                    # The run died before its input was written; write it now
+                    # so the failure note has a question it answers.  The
+                    # selected input policy shapes both messages.
+                    loop.messages.extend(
+                        loop.input_policy.input_messages(
+                            text=item.prompt,
+                            channel=item.channel,
+                            attach=item.media,
+                            at=now(),
+                        )
+                    )
                 note = (
                     run_interrupted_note("cancelled")
                     if isinstance(failure, asyncio.CancelledError)
                     else run_failed_note(failure_text(failure))
                 )
-                _append_answer_pair(loop.messages, note)
+                loop.messages.extend(loop.input_policy.note_messages(note, at=now()))
             repaired = (
                 self.repaired_error(loop, failure) if failure is not None else failure
             )
             if repaired is not failure:
                 failure = repaired
             outcome.messages = list(loop.messages[opening:])
-            _strip_lead(outcome.messages, lead)
+            _strip_lead(outcome.messages, lead, loop.input_policy)
             outcome.completed_at = now()
             outcome.elapsed = time.monotonic() - started_mono
             if agent_loop is not None:
@@ -2450,6 +2488,21 @@ class AgentCore:
             for tool in config.messages_policy.tools()
             if tool.model_callable
         ]
+        # **The selected `input` policy owns its harness tools.**  `as_tool_pairs`
+        # serves `_check_new_input` and `_check_new_answer` because its pairs
+        # name them; `basic` folds nothing and serves neither.
+        input_tools = config.input_policy.required_tools()
+        input_handlers = {
+            CHECK_NEW_INPUT: self.check_new_input,
+            CHECK_NEW_ANSWER: self.check_new_answer,
+        }
+        served_input_tools = [
+            FunctionTool.from_function(
+                input_handlers[name], name=name, meta=FOR_THE_MODEL
+            )
+            for name in input_tools
+            if name in input_handlers
+        ]
         for tool in (
             FunctionTool.from_function(
                 self.attach_image, name=ATTACH_IMAGE, meta=FOR_THE_MODEL
@@ -2457,12 +2510,7 @@ class AgentCore:
             FunctionTool.from_function(
                 self.write_plan, name=plan.PLAN_WRITE, meta=FOR_THE_MODEL
             ),
-            FunctionTool.from_function(
-                self.check_new_input, name=CHECK_NEW_INPUT, meta=FOR_THE_MODEL
-            ),
-            FunctionTool.from_function(
-                self.check_new_answer, name=CHECK_NEW_ANSWER, meta=FOR_THE_MODEL
-            ),
+            *served_input_tools,
             FunctionTool.from_function(
                 self.context_usage,
                 name=CONTEXT_USAGE,
@@ -2486,50 +2534,14 @@ class AgentCore:
             mcp.add_tool(tool)
 
 
-def _harness_name(call_id: str) -> str:
-    """The tool name a harness call id was minted for, or `""`."""
-    if not is_harness_call(call_id):
-        return ""
-    rest = call_id[len(HARNESS_CALL_PREFIX) :]
-    name, separator, _ = rest.rpartition("_")
-    return name if separator else rest
-
-
-def _harness_pair(name: str, result: str, *, channel: str = "") -> list[Message]:
-    """A harness tool pair: the assistant call and its tool result."""
-    call = harness_call(name)
-    return [
-        Message(role="assistant", content=None, tool_calls=[call], at=now()),
-        Message(
-            role="tool",
-            content=result,
-            tool_call_id=call.id,
-            channel=channel,
-            at=now(),
-        ),
-    ]
-
-
-def _append_input_pair(messages: list[Message], item: Pending) -> None:
-    """The `_check_new_input` pair for a submission whose run died before it."""
-    messages.extend(_harness_pair(CHECK_NEW_INPUT, item.prompt, channel=item.channel))
-    if item.media:
-        messages.append(Message(role="user", content=list(item.media), at=now()))
-
-
-def _append_answer_pair(messages: list[Message], result: str) -> None:
-    """The `_check_new_answer` pair that closes a run with a harness note."""
-    messages.extend(_harness_pair(CHECK_NEW_ANSWER, result))
-
-
-def _strip_lead(messages: Sequence[Message], lead: str) -> None:
-    """Remove the run's prompt lead from the delivered input tool messages."""
+def _strip_lead(
+    messages: Sequence[Message], lead: str, input_policy: InputPolicy
+) -> None:
+    """Remove the run's prompt lead from the delivered input messages."""
     if not lead:
         return
     for message in messages:
-        if message.role != "tool" or not message.tool_call_id:
-            continue
-        if _harness_name(message.tool_call_id) == CHECK_NEW_INPUT.removeprefix("_"):
+        if input_policy.is_input_message(message):
             message.content = without_lead(message.content, lead)
 
 

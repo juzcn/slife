@@ -81,7 +81,7 @@ reviewers checking a change against the invariants.
 | **Source** | The name a plugin files rows under: an `mcp:` server, a `rest-api:` document, or the whole of a `skills`, `cli`, or `job` collection. |
 | **Catalogue** | The tool catalogue: one SQLite file per home holding every row the model may discover. |
 | **Conversation** | One agent's own history, or one of its subagents', stored by the context plugin. It is the unit every shared server addresses and keys state by. |
-| **Run** | One execution of the conversation loop: the input delivered by `_check_new_input`, the model's tool calls, and the answer recorded by `_check_new_answer`. Context has no turn boundary — it is one continuous stream of message rows. |
+| **Run** | One execution of the conversation loop: the delivered input, the model's tool calls, and the final answer (written as `_check_new_input`/`_check_new_answer` harness pairs under the `as_tool_pairs` input policy, or as plain `user`/assistant messages under `basic`). A conversation has no session and no turn boundary — it is one continuous stream of message rows. |
 | **Channel** | The origin of a message: `tui`, `wechat`, `peer_agent:<peer>`, `peer_agent_group:<group>:<sender>`, `agent:<name>`, `subagent:<name>`, `subagent_group:<group>:<sender>`, `agent-task:<name>`, or `async-tool:<name>`. |
 | **Marker** | A machine-readable prefix on a delivered message, of the form `[Name:{…}]`; content stored with the message. |
 | **Dump** | A tool output stored whole in the cabinet because it was too large for the conversation. |
@@ -134,6 +134,15 @@ a language model, exposes tools to that model, and reaches the outside world
 through local processes. The terminal window is a client; the agent loop, tool
 hub, model backends, memory, and every capability are MCP servers.
 
+**The project's goal is a long-horizon agent with no session and no turn.**
+A conversation is one continuous stream of messages that survives restarts,
+interruptions and cut-ins: there is no turn boundary to close a run's input, and
+no session to discard a conversation's history. This is the core constraint on
+every strategy design in the system: a context policy — input folding, live
+context selection, tool-result fitting, tool loading, prompt assembly — may
+choose how the stream is represented, kept or recalled, but it must preserve
+the single stream and must never reinstate a session or turn boundary.
+
 The same agent is a context-engineering research and experimentation platform:
 its context pipeline is driven by per-surface policies (`context.yaml`), and it
 exposes rebuild traces, offline counterfactual replay, relevance-labeled recall
@@ -154,6 +163,12 @@ inbox plugin and serves nothing; the agent server is both an MCP server to the
 terminal and an MCP client of the tool hub and the model backends.
 
 ### 2.3 Design goals
+
+**The core constraint: no session, no turn.** Every design goal and every context
+strategy below is judged against one requirement — a long-horizon agent that
+works on one continuous message stream. Strategies differ in how messages are
+folded, kept and recalled; none of them introduces a session, a turn boundary,
+or a reset that drops the continuity of the conversation.
 
 1. **Credential isolation.** A credential exists only in the process that uses
    it. The agent loop and terminal hold no provider credential and import no
@@ -537,8 +552,9 @@ is refused where the prompt is rendered. The system prompt is stacked from
 shipped templates and is not configurable: `system.j2` + `agent.j2` +
 `AGENTS.md` for an agent, `system.j2` + `AGENTS.md` + `subagent.j2` for a
 subagent, and `agent_task.j2` appended last for a task; the task's input is
-`agent_task_user.j2`, and with the fixed opening user message (`user.j2`) it is
-the complete loop instructions. The installer
+`agent_task_user.j2`, and under the shipped `as_tool_pairs` input policy the
+fixed opening user message (`user.j2`) makes it the complete loop instructions.
+The installer
 takes its requirements from
 the shipped `slife.yaml`, never the live one, which may lag a release until
 the install replaces it; an upgrade must not depend on the home's file.
@@ -844,29 +860,42 @@ the conversation, and optionally the harness's `auto` callback, which names a
 tool the harness wants called at an iteration boundary.
 
 **One loop, many runs; one continuous context.** A conversation is one resident
-loop task per key. Each submission is a run: the harness calls `_check_new_input`
-so the user's message enters the context as that tool's result (the mirror pair
-assistant(tool_call) + tool(result)), the model works with ordinary tool pairs,
-and the run's final assistant message enters the context as the result of
-`_check_new_answer`. **Every message that enters through `_check_new_input`
-calls the message_granularity policy's selection**, so a mid-run cut-in also
-re-runs the durable context decision. Failure and interruption close the run the same way with a
-`[RUN-FAILED:…]`/`[RUN-INTERRUPTED:…]` note as that result. The context is
-therefore always one continuous sequence of messages — there is no turn
-boundary and no session. **The system prompt and the fixed opening user message
-(`templates/user.j2`) are the complete loop instructions**. The system prompt
-is stacked by `system.j2`: the identity line; `agent.j2` for an agent's own
+loop task per key. Each submission is a run over the same continuous message
+stream; **the selected `input` policy decides how an input and an answer are
+written into it** (§5.5):
+
+* `as_tool_pairs` (the shipped strategy) writes them as harness tool pairs with
+  nothing folded: the harness calls `_check_new_input` so the user's message
+  enters the context as that tool's result (the mirror pair assistant(tool_call)
+  + tool(result)), the model works with ordinary tool pairs, and the run's final
+  assistant message enters the context as the result of `_check_new_answer`.
+  Failure and interruption close the run the same way with a
+  `[RUN-FAILED:…]`/`[RUN-INTERRUPTED:…]` note as that result. The fixed opening
+  user message (`templates/user.j2`) is the conversation's only `user` message
+  and states the loop protocol — input via `_check_new_input`, the recorded
+  final reply via `_check_new_answer`, the `[RUN-PROMPT:{…}]` lead carrying the
+  current time (`now`) and `plan`, and the failure notes.
+* `basic` folds nothing: every channel input (the run's own input and a
+  mid-run cut-in alike) is a `user` message carrying the `[RUN-PROMPT:{…}]`
+  lead and its channel, a run's final answer is the plain assistant message,
+  and a failed or interrupted run closes as a plain assistant note. No `user.j2`
+  opening is added and `_check_new_input` / `_check_new_answer` are neither
+  served nor required.
+
+**Every delivered input calls the `messages.live_context` policy's selection**
+(as the harness pair or the `user` message lands), so a mid-run cut-in also
+re-runs the durable context decision. Under both strategies the context is one
+continuous sequence of messages — there is no turn boundary and no session; the
+input policy only chooses the message shape. **The system prompt is stacked by
+`system.j2`**: the identity line; `agent.j2` for an agent's own
 conversation (post, principal, approval levels, staffing, the unattended reply
 routing); the home's `AGENTS.md`; `subagent.j2` for a subagent's conversation
 (whose subagent, role, unattended reply tools); and `agent_task.j2` last for a
 task run (one background task as the conversation it stands in for, final reply
-is the task result, one run, no `_async` or nested task). `user.j2` is the same
-fixed user message for every mode and states the loop protocol — input via
-`_check_new_input`, the recorded final reply via `_check_new_answer`, the
-`[RUN-PROMPT:{…}]` lead carrying the current time (`now`) and `plan`, and the
-failure notes. A task run's input is `agent_task_user.j2` — the task's name and
-description — delivered as the task's `_check_new_input` result. Messages are
-persisted one row per message in
+is the task result, one run, no `_async` or nested task). A task run's input is
+`agent_task_user.j2` — the task's name and description — delivered as the task's
+`_check_new_input` result under `as_tool_pairs`, or as its `user` message under
+`basic`. Messages are persisted one row per message in
 `messages.db`; a run is saved as its rows in one transaction, and an interrupted
 run keeps every message it had already produced.
 The agent server's observer (and an agent task's watcher publisher) coalesces
@@ -1039,17 +1068,20 @@ claim. The window's strip is §10.2's; a watcher receives the plan in its
 ### 5.3 Harness tool pairs
 
 Some things the harness must say as the model, because a provider accepts them
-only as tool calls: `_check_new_input` when a user message is delivered,
-`_check_new_answer` when a run's final answer is recorded (or the run ends with
-a `[RUN-FAILED:…]`/`[RUN-INTERRUPTED:…]` note), and the selected
-`messages.live_context` policy's `_context_select` and `_context_trim`. All four
-are ordinary declared tools whose calls the harness writes into the
-conversation. Every message that enters through `_check_new_input` calls the
-policy's selection; `_context_trim` fires when the last call's `total_tokens`
-crosses the surface's `compact_at` of the prompt budget. `_context_select` and
-`_context_trim` are also **the two decision tools**: the harness calls them at
-their own moments, the model may call either itself, and both edit what the run
-runs on without touching the record.
+only as tool calls: the selected `input` policy's `_check_new_input` when a user
+message is delivered and `_check_new_answer` when a run's final answer is
+recorded (or the run ends with a `[RUN-FAILED:…]`/`[RUN-INTERRUPTED:…]` note)
+under `as_tool_pairs`, and the selected `messages.live_context` policy's
+`_context_select` and `_context_trim` under either input policy. Each is an
+ordinary declared tool whose calls the harness writes into the conversation.
+`_check_new_input` and `_check_new_answer` belong to the `as_tool_pairs`
+definition and are absent under `basic`: there the same moments are plain `user`
+and assistant messages and the pair is neither registered nor listed. Every
+delivered input calls the policy's selection; `_context_trim` fires when the
+last call's `total_tokens` crosses the surface's `compact_at` of the prompt
+budget. `_context_select` and `_context_trim` are also **the two decision
+tools**: the harness calls them at their own moments, the model may call either
+itself, and both edit what the run runs on without touching the record.
 
 **The shipped decision tools are parameterless.** `message_granularity`'s
 `_context_select` and `_context_trim` take no arguments: the agent never sees a
@@ -1142,7 +1174,8 @@ prompt. A channel that cannot reach a conversation says so and stops; it does no
 try a second route. An injected message can jump the queue: what the person
 types, what another channel hands to that window, and what a headless window's
 input carries are all submitted to the conversation the moment the words arrive.
-The window draws the message inside the running run as a harness note, without
+The window draws the message inside the running run — as a harness note under
+`as_tool_pairs`, as the `user` bubble its row will show under `basic` — without
 closing the run the answer is still being streamed in. There is one queue: the
 agent server's inbox.
 
@@ -1377,9 +1410,14 @@ plus that definition's parameters), and any other key is a sub-surface. **Policy
 definitions share no parameters**: a field name two kinds happen to write is
 each kind's own. Where a surface has its own settings, they sit beside
 `policy:` and `policies:` and apply to whichever policy is selected — today
-`messages.live_context` has `compact_at` and `decision_thinking`. Today
-`tool_schema` holds `tool_load`, and `messages` holds `tool_result` and
-`live_context`.
+`messages.live_context` has `compact_at` and `decision_thinking`, and
+`tool_schema.tool_load` has `disable_tools` (the test switch: the named tools
+are hidden from the model's list, `tool_search`/`tool_list` and the counts, and
+refused when loaded or called, whatever their `autoload` or load state says;
+the harness tools the selected input and live_context policies write as pairs
+cannot be disabled and the loader refuses such a list). Today `input`
+holds the input-folding strategies, `tool_schema` holds `tool_load`, and
+`messages` holds `tool_result` and `live_context`.
 `context.yaml` is delivered like `slife.yaml`: the installer seeds it (a
 changed shipped copy follows the release, the replaced one is kept as
 `context-deprecated.yaml`), the sdist ships it, and `load` refuses a home
@@ -1394,7 +1432,8 @@ dotted path.
 
 | Surface | Policy | Keys |
 |---|---|---|
-| `tool_schema.tool_load` | One kind per library package under `slife.libs.tool_load.kinds/<kind>/`; shipped kind `autoload_unload` (no new kinds planned). | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the fixed names in `REQUIRED_AUTOLOAD` must be present; the selected `messages.live_context` policy's own tools are added by the loader from `required_tools()`, and a `_`-prefixed name that policy does not provide is refused). |
+| `input` | One kind per library package under `slife.libs.input.kinds/<kind>/`; shipped kinds `as_tool_pairs` (the shipped file's selection: inputs and answers are the `_check_new_input` / `_check_new_answer` harness tool pairs, `user.j2` is the only `user` message) and `basic` (no folding: every channel input is a `user` message, answers and failed-run notes are plain assistant messages, no `user.j2` opening, no input/answer harness tools). | No parameters. Both strategies keep the one continuous message stream; they differ only in its message shape, the opening head and the harness tools they own. |
+| `tool_schema.tool_load` | One kind per library package under `slife.libs.tool_load.kinds/<kind>/`; shipped kind `autoload_unload` (no new kinds planned). | `threshold` — how many function tools the list may hold before a load evicts the least recently used; `autoload` — names that start loaded and are never evicted or unloadable (the fixed names in `REQUIRED_AUTOLOAD` must be present; the selected `input` policy's and `messages.live_context` policy's own tools are added by the loader from `required_tools()`, and a `_`-prefixed name those policies do not provide is refused). |
 | `messages.tool_result` | One kind per library package under `slife.libs.tool_result.kinds/<kind>/`; shipped kinds `keep_head_tail_dump` (the shipped file's selection: keeps the head and the tail within `bytes`, omits the middle, dumps the whole output) and `keep_head_dump` (keeps the head only). | `bytes` — that definition's UTF-8 byte window (default 32768, minimum 2048); each definition holds its own value, and the harness's fitting and the cabinet readers' cap read the selected policy's. |
 | `messages.live_context` | One kind per library package under `slife.libs.live_context.kinds/<kind>/`; shipped kind `message_granularity` — a message keep-list over the conversation's messages. | The kind's own settings class and fields (below; `message_granularity` has the five shared fields plus `decision_output`), plus the surface-level `compact_at` and `decision_thinking` shared by its policies. |
 
@@ -1415,7 +1454,13 @@ The surface-level key beside `policy:` / `policies:`:
 | `compact_at` | Fraction of the prompt budget at which a run compacts its live view; `0` is manual-only. It belongs to the surface, not a policy definition, so it applies to whichever policy is selected and the conversation snapshots it when it starts. |
 | `decision_thinking` | How every decision call (`select`, `screen`, `trim`) asks for model thinking: `enabled` (the shipped default) asks for the model's configured thinking, `omit` sends no thinking field (the model's default), `disabled` sends the wire's explicit off. The decision is one-shot and returns only structured data (no prose output), so its thinking is neither read nor replayed. |
 
-**Each surface owns the mechanical half of its policy.** The `messages` kind is
+**Each surface owns the mechanical half of its policy.** The `input` policy
+(`InputPolicy`) owns the conversation's ingress shape: whether a fixed opening
+user message exists (`opening_user_message`), which harness tools it owns
+(`required_tools`, `model_visible_tools`), whether a delivered input is a tool
+call (`input_tool`) or a message of its own, how an input, answer and closing
+note are written (`input_messages`, `answer_messages`, `note_messages`), and how
+a seeded history exchange is shaped (`history_rows`). The `messages` kind is
 the message-granularity keep-list: the policy (`MessagesPolicy`) is the
 definition's name, kind and settings, the parameterless harness tool
 descriptors it owns, the price of a message (`message_cost`) and the live id
@@ -1433,27 +1478,32 @@ experiment is a definition and a one-line selection, not a code change.
 behaviour the rules above describe.
 
 **Every surface's kind is one library package**, under
-`slife.libs.tool_load.kinds/<kind>/`, `slife.libs.tool_result.kinds/<kind>/`
-or `slife.libs.live_context.kinds/<kind>/`, registered lazily by name in its
+`slife.libs.input.kinds/<kind>/`, `slife.libs.tool_load.kinds/<kind>/`,
+`slife.libs.tool_result.kinds/<kind>/` or
+`slife.libs.live_context.kinds/<kind>/`, registered lazily by name in its
 surface's `registry` (`kind_spec`: its settings class, its definition fields
 and its policy builder; the live_context registry adds its runtime factory
 `kind_runtime(policy)`). Shared code imports the surface's contract and
 registry, never a kind package, and one kind imports only itself — a home
 running one kind never imports another kind's package. **A kind owns the tools
-it involves**: a `messages.live_context` kind owns its harness tools
-(`MessagesPolicy.tools()` names the select and trim tools, their descriptions
-and schemas; the agent server registers them by role, and
-`required_autoload(policy)` is the base list plus the policy's required names);
-a `tool_schema.tool_load` kind owns its load/unload tool descriptors
+it involves**: an `input` kind owns the opening user message and the harness
+tools its pairs name (`as_tool_pairs` owns `_check_new_input` and
+`_check_new_answer`; `basic` owns none); a `messages.live_context` kind owns
+its harness tools (`MessagesPolicy.tools()` names the select and trim tools,
+their descriptions and schemas; the agent server registers them by role, and
+`required_autoload(policy, input_policy)` is the base list plus both policies'
+required names); a `tool_schema.tool_load` kind owns its load/unload tool
+descriptors
 (`ToolLoadPolicy.tools()`; the hub serves them by role, while `tool_search`
 and `tool_list` are its fixed tools); a `messages.tool_result` kind owns its
 fitting rule (`window` or `head_tail` in the kind's package; the shared address
 and byte measure stay in `slife.libs.harness.dumps`). `context_usage` is not a
 kind's tool: it is the fixed usage read in the base `REQUIRED_AUTOLOAD`, served
 by the agent servers themselves. The catalogue's model-visible harness set is
-the fixed base plus the selected policy's `model_visible_tools()`. The live
-agent, its subagents, agent tasks and the eval lane all read the
-`messages.live_context` surface's shared `compact_at`.
+the selected `input` policy's `model_visible_tools()` plus the selected
+`messages.live_context` policy's (`basic` hides the input pair; it has no
+input-pair names to show). The live agent, its subagents, agent tasks and the
+eval lane all read the `messages.live_context` surface's shared `compact_at`.
 Offline replay (`slife.lab.replay`) asks the policy's kind runtime
 (`MessagesRuntime.replay_event`): `message_granularity` re-gates the recorded
 recall funnel by `min_similarity` and `rerank_min_score`, takes the recorded
@@ -1813,11 +1863,14 @@ The list is re-read from the hub before every model call.
 Initial state: the tools named in `tool_schema.tool_load`'s `autoload` are loaded, by the name
 the model calls them — a plugin's bare name or an external server's
 `{server}__{tool}`. The fixed names the system itself refers to (the four
-set-level tools, `_check_new_input`, `skill_use`, and the two background-call
-tools) are required in that list; a configuration that omits one fails the
-start. The selected `messages.live_context` policy's own harness tools are
-added from that policy (`required_tools()`) — the file names no kind's tools,
-and a `_`-prefixed name the selected policy does not provide is refused.
+set-level tools, `skill_use`, and the two background-call tools) are required in
+that list; a configuration that omits one fails the start. The selected `input`
+policy's and `messages.live_context` policy's own harness tools are added from
+those policies (`required_tools()`) — the file names no kind's tools, and a
+`_`-prefixed name the selected policies do not provide is refused. The
+surface-level `disable_tools` list takes names away from the model entirely
+(gate, search, browse, load and call) for tests; it is not a policy parameter,
+and it cannot name a harness tool the selected policies write as pairs.
 Everything else, a plugin's tools included, starts unloaded when first seen. One
 tool the model never calls is a prompt spent on every request.
 
@@ -1994,8 +2047,10 @@ written. The store holds the message log, the live-context state, and the indexe
 the messages.
 
 **One row is one context message** (`message` table): an assistant tool call, a
-tool result, an input delivered as `_check_new_input`'s result, or a run's
-answer delivered as `_check_new_answer`'s result. The row holds the native LLM
+tool result, an input delivered as `_check_new_input`'s result under
+`as_tool_pairs` (or as a `user` message under `basic`), or a run's answer
+delivered as `_check_new_answer`'s result under `as_tool_pairs` (or as a plain
+assistant message under `basic`). The row holds the native LLM
 message (`message`) and its metadata (`created_at`, `channel`, …); the derived
 class (input / answer / tool_call / assistant / thinking / result) is not a
 column — `message_kind` computes it from the body on demand. `summary` and
@@ -2640,9 +2695,10 @@ and publishes nothing, so a task cannot move the conversation's live-context
 state; the state a restart replays is the principal's. Its head is the maker's
 system prompt — `system.j2` + `agent.j2` + `AGENTS.md` for an agent's task, or
 `system.j2` + `AGENTS.md` + `subagent.j2` for a subagent's task — with
-`agent_task.j2` appended last, plus the fixed `user.j2` message; the task input
-arrives as the `_check_new_input` result, rendered from `agent_task_user.j2`
-(its name and description). Being last,
+`agent_task.j2` appended last, plus the fixed `user.j2` message when the
+selected input policy has one; the task input arrives, rendered from
+`agent_task_user.j2` (its name and description), as the `_check_new_input`
+result under `as_tool_pairs` or as a `user` message under `basic`. Being last,
 `agent_task.j2` overrides the maker prompt's reply routing: a task's answer is
 its final reply, not a reply-tool call. It does not have the run that started
 it, because `restore` reads the stored live context and a run's messages are
@@ -3060,8 +3116,8 @@ user message rather than an answer call.
 One `slife.yaml` and its sibling `context.yaml` inside a home, and one
 `machine.yaml` per machine. `slife.yaml`'s sections are the system's per-home
 vocabulary; context engineering is `context.yaml`'s tree of surfaces
-(`tool_schema.tool_load`, `messages.tool_result`, `messages.live_context`),
-each defining and selecting its own policy (§5.5):
+(`input`, `tool_schema.tool_load`, `messages.tool_result`,
+`messages.live_context`), each defining and selecting its own policy (§5.5):
 
 | Section | Reader |
 |---|---|
@@ -3643,7 +3699,8 @@ and two optional research sections, inert unless written:
   scores, the head, carried-tail and base token costs, the budget arithmetic,
   the selection, the rendered estimate.
 - `eval:` — defaults for `python -m slife.lab.replay` and the eval lane's
-  default policy list: `policies`, `ceiling_sweep`, `out`. Replay loads the
+  default policy lists: `policies` (live_context), `input_policies`
+  (`input`; empty means the selected `input.policy`), `ceiling_sweep`, `out`. Replay loads the
   home's `context.yaml`, reads its trace, replays each event's recorded
   selection and candidate funnel through the named definitions, score floors
   and ceiling settings, and writes the metrics report — decision counts, the
@@ -3653,10 +3710,17 @@ and two optional research sections, inert unless written:
 
 **The eval lane** (`slife.lab.cases`, `slife.lab.eval`) runs a case suite
 through the real run pipeline — agent server, context plugin, tool hub — under
-each named `messages.live_context` policy definition, with an isolated conversation per case
-and repeat. Each condition runs that definition's rebuild arithmetic with the
-`messages.live_context` surface's shared `compact_at` compaction threshold, so
-two policies may differ in their parameters. The
+each named `messages.live_context` policy definition and each named `input`
+policy (`--input-policy`, or `eval.input_policies`), with an isolated
+conversation per case and repeat. A condition is one `(live_context, input)`
+pair; when more than one input policy is named (or the named one is not the
+selected `input.policy`) conditions are labelled `<live>+<input>`, so the input
+strategies — for example `as_tool_pairs` against `basic` — compare with the
+same paired statistics as any two policies, and history exchanges are seeded in
+each strategy's own shape (`as_tool_pairs`: harness pairs; `basic`: plain user
+and assistant messages). Each condition runs that definition's rebuild
+arithmetic with the `messages.live_context` surface's shared `compact_at`
+compaction threshold, so two policies may differ in their parameters. The
 report's provenance records the cases file and digest, the `context.yaml` path,
 the configured model and embedding/reranker facts, each definition's kind and
 settings, the surface settings and the selected policies of every surface. A

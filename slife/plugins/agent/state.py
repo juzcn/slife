@@ -17,6 +17,7 @@ from typing import Any
 
 from slife.libs.agent.loop import AgentLoop, RunResult
 from slife.libs.agent.messages import Message, Usage
+from slife.libs.input.contract import InputPolicy
 from slife.libs.live_context.contract import MessagesPolicy
 
 
@@ -128,6 +129,10 @@ class Loop:
     #: The `messages.live_context` surface's shared `compact_at`, snapshotted
     #: with the policy when the conversation starts.
     compact_at: float
+    #: The input-folding strategy the conversation opened under (`input`
+    #: surface): the opening head was rendered with it and every run of this
+    #: conversation writes its inputs and answers the same way.
+    input_policy: InputPolicy
     messages: list[Message]
     last_used: float
     inbox: deque[Pending] = field(default_factory=deque)

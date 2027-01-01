@@ -44,6 +44,7 @@ import slife.helpers.timeouts as _T
 from slife.libs.host import launcher, statefile
 from slife.libs.host.config import LOCAL_SERVERS, load
 from slife.libs.host.paths import DATA_ENV_VAR, MACHINE_ENV_VAR
+from slife.libs.input import shipped_input_policy
 from slife.libs.live_context.kinds.message_granularity.policy import (
     MESSAGE_GRANULARITY,
 )
@@ -163,7 +164,8 @@ def _config_text(
     # fast run that would have said so — its first sign is every scenario
     # failing to load this file.
     required = "\n".join(
-        f"          - {name}" for name in required_autoload(MESSAGE_GRANULARITY)
+        f"          - {name}"
+        for name in required_autoload(MESSAGE_GRANULARITY, shipped_input_policy())
     )
     home = f"""\
 # Written by the e2e test: no sections a run does not need; the addresses are
@@ -218,6 +220,13 @@ servers:
     # unattended channels' own send tools.
     context = f"""\
 version: 2
+input:
+  policy: as_tool_pairs
+  policies:
+    basic:
+      kind: basic
+    as_tool_pairs:
+      kind: as_tool_pairs
 tool_schema:
   tool_load:
     policy: default

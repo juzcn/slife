@@ -564,6 +564,7 @@ class Catalogue:
                         threshold=settings.threshold,
                         autoload=settings.autoload,
                         known=configured_sources(theirs),
+                        disable_tools=theirs.disabled_tools,
                     )
                     self._configs[key] = theirs
                 return found
@@ -898,22 +899,36 @@ class Catalogue:
             for name in await off_loop((await self.store()).forget_source, source)
         ]
 
-    def _visible_harness_tools(self) -> tuple[str, ...]:
-        """The selected live_context policy's model-visible harness tools.
+    def _disabled_tools(self) -> tuple[str, ...]:
+        """The tools `tool_schema.tool_load.disable_tools` hides for this home.
 
-        **Read from the home's config**, because the kind owns its tool names:
-        the two `_`-prefixed pairs a kind writes are names only that kind's
-        policy can pass the catalogue's gate.  A catalogue built without a
-        config callable (a test's fixed store) answers for the shipped policy.
+        Read from the config the call in front of us is served from; a fixed
+        test store with no config callable disables nothing.
         """
+        if self._config is None:
+            return ()
+        return self._config().disabled_tools
+
+    def _visible_harness_tools(self) -> tuple[str, ...]:
+        """The selected input and live_context policies' model-visible harness tools.
+
+        **Read from the home's config**, because the policies own their tool
+        names: the `_`-prefixed pairs a policy writes are names only its own
+        `model_visible_tools()` can pass the catalogue's gate.  A catalogue
+        built without a config callable (a test's fixed store) answers for the
+        shipped policies.
+        """
+        from slife.libs.input import shipped_input_policy
         from slife.libs.live_context import shipped_messages_policy
 
-        policy = (
-            self._config().messages_policy
-            if self._config is not None
-            else shipped_messages_policy()
-        )
-        return policy.model_visible_tools()
+        if self._config is None:
+            messages = shipped_messages_policy()
+            inputs = shipped_input_policy()
+        else:
+            config = self._config()
+            messages = config.messages_policy
+            inputs = config.input_policy
+        return (*inputs.model_visible_tools(), *messages.model_visible_tools())
 
     async def injectable(self, sources: Sequence[str]) -> dict[str, Any]:
         """The tools the model may be given now.
@@ -2630,6 +2645,15 @@ def document_is_not_callable(name: str, row: Mapping[str, Any]) -> str:
     )
 
 
+def disabled_tool_text(name: str) -> str:
+    """Why a tool the home disabled cannot be loaded or called."""
+    return (
+        f"{name!r} is disabled in this home's tool_load.disable_tools, so it "
+        f"cannot be loaded or called — the operator's decision for this home, "
+        f"not a fault"
+    )
+
+
 def _load_refusal(
     name: str, answer: Mapping[str, Any], close: Sequence[str] = ()
 ) -> str:
@@ -2679,6 +2703,8 @@ def _load_refusal(
             f"its server has `enabled: false`, which is the operator's decision "
             f"and not a fault"
         )
+    if outcome == "disabled_tool":
+        return disabled_tool_text(name)
     if outcome == "error" and name.startswith(f"{JOB}__"):
         return (
             f"{name!r} cannot be loaded: its job file did not load. It is in "
@@ -2975,6 +3001,7 @@ def build_server(
             threshold=settings.threshold,
             autoload=settings.autoload,
             known=configured_sources(theirs),
+            disable_tools=theirs.disabled_tools,
         )
         # **Everything the machine already holds goes in before this home is
         # asked anything**, or the home opens with its own `mcp:` entries and
@@ -3651,6 +3678,11 @@ def build_server(
         # bind and comparison below takes text SQLite can carry, so the repair
         # happens once, here.
         name = storable(name)
+        if name in current().disabled_tools:
+            # **The test switch, enforced before anything is routed**: a tool
+            # the home's `tool_schema.tool_load.disable_tools` names is not
+            # callable even by a name the model learned elsewhere.
+            return {"text": disabled_tool_text(name), "ok": False}
         # Local first: a tool with no server behind it is answered here, and
         # this is the only branch in the hub that does not end in a connection.
         one = local_route(name)

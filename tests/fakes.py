@@ -687,6 +687,13 @@ A_HOME_AGENTS = "# Using your tools\n\nThe stub guide to this home's tools.\n"
 #: that refusal removes the file.
 A_HOME_CONTEXT = """\
 version: 2
+input:
+  policy: as_tool_pairs
+  policies:
+    basic:
+      kind: basic
+    as_tool_pairs:
+      kind: as_tool_pairs
 tool_schema:
   tool_load:
     policy: default
@@ -771,6 +778,41 @@ def with_tool_result(config: Config, *, bytes: int, kind: str | None = None) -> 
     chosen = policy.kind if kind is None else kind
     updated = build_tool_result_policy(policy.name, chosen, settings)
     return _select_surface(config, "messages.tool_result", updated)
+
+
+def with_disabled_tools(config: Config, *names: str) -> Config:
+    """*config* with the `tool_schema.tool_load` surface's `disable_tools` set."""
+    surface = config.context_config.surfaces["tool_schema.tool_load"]
+    settings = replace(surface.settings, disable_tools=tuple(names))
+    return replace(
+        config,
+        context_config=replace(
+            config.context_config,
+            surfaces={
+                **config.context_config.surfaces,
+                "tool_schema.tool_load": replace(surface, settings=settings),
+            },
+        ),
+    )
+
+
+def with_input(config: Config, policy: Any) -> Config:
+    """*config* with the `input` surface selecting *policy*.
+
+    The selected policy's harness tools replace the previous policy's in
+    `tool_schema.tool_load.autoload`, the same invariant the config loader
+    keeps when `input.policy` is edited.
+    """
+    updated = _select_surface(config, "input", policy)
+    old_tools = config.input_policy.required_tools()
+    new_tools = policy.required_tools()
+    load = updated.tool_load_policy
+    autoload = tuple(name for name in load.settings.autoload if name not in old_tools)
+    autoload = (*autoload, *(name for name in new_tools if name not in autoload))
+    updated_load = AutoloadUnloadPolicy(
+        name=load.name, settings=replace(load.settings, autoload=autoload)
+    )
+    return _select_surface(updated, "tool_schema.tool_load", updated_load)
 
 
 def with_compact_at(config: Config, compact_at: float) -> Config:

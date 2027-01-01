@@ -157,6 +157,7 @@ logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from slife.libs.host.context_config import ContextConfig
+    from slife.libs.input.contract import InputPolicy
     from slife.libs.live_context.contract import MessagesPolicy
     from slife.libs.tool_load.contract import ToolLoadPolicy
     from slife.libs.tool_result.contract import ToolResultPolicy
@@ -2163,6 +2164,11 @@ class Config:
     context_config: ContextConfig = field(default_factory=_default_context_config)
 
     @property
+    def input_policy(self) -> InputPolicy:
+        """The policy `input` selects from `context.yaml`."""
+        return self.context_config.input_policy()
+
+    @property
     def messages_policy(self) -> MessagesPolicy:
         """The policy `messages.live_context` selects from `context.yaml`."""
         return self.context_config.messages_policy()
@@ -2181,6 +2187,11 @@ class Config:
     def tool_load_policy(self) -> ToolLoadPolicy:
         """The policy `tool_schema.tool_load` selects: autoload names and the cap."""
         return self.context_config.tool_load_policy()
+
+    @property
+    def disabled_tools(self) -> tuple[str, ...]:
+        """The tools `tool_schema.tool_load.disable_tools` hides for this home."""
+        return self.context_config.tool_load_settings().disable_tools
 
     @property
     def tool_result_policy(self) -> ToolResultPolicy:

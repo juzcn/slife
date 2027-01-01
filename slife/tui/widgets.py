@@ -740,6 +740,8 @@ class ChatView(VerticalScroll):
         footnote: str = "",
         channel: str = WINDOW_CHANNEL,
         mids: Sequence[str] = (),
+        *,
+        mid_run: bool = False,
     ) -> None:
         """`[HH:MM] <channel>> text`, the timestamp dim and the prefix bold amber.
 
@@ -766,17 +768,24 @@ class ChatView(VerticalScroll):
         which is also why their own text is never unwrapped.  Which channels are
         the person's own is `is_own_channel`, asked here and by `channel_prefix`
         so the two cannot answer differently.
+
+        `mid_run` is a cut-in drawn as a user line (`basic` `input` policy): it
+        lands *inside* the run still streaming — like `add_note(new_call=True)`
+        — so the run stays open and the next deltas open a new block; the
+        drawn-prefix account starts over at the message boundary.
         """
-        self._run_open = False
+        if not mid_run:
+            self._run_open = False
+            self._pending_text = []
+            # **A new run, so the previous run's panels are no longer
+            # addressable.**  This is the one place a run begins on this view —
+            # live and rebuilt go through here — and it is where the tool map is
+            # bounded: a call id is scoped to the run that used it, so an id
+            # reused later cannot reach the earlier panel and the map cannot
+            # outlive the run it belongs to.
+            self._tools.clear()
         self._run_drawn = ""
-        self._pending_text = []
         self._close_block()
-        # **A new run, so the previous run's panels are no longer addressable.**
-        # This is the one place a run begins on this view — live and rebuilt go
-        # through here — and it is where the tool map is bounded: a call id is
-        # scoped to the run that used it, so an id reused later cannot reach the
-        # earlier panel and the map cannot outlive the run it belongs to.
-        self._tools.clear()
         self._user_line(text, moment, footnote, channel, mids)
 
     def _user_line(
@@ -789,8 +798,10 @@ class ChatView(VerticalScroll):
     ) -> None:
         """The one rendering of a message somebody sent.
 
-        `add_user` is the only writer of this shape; a mid-run message is a
-        harness note (`add_note`, `new_call=True`) rather than a user line.
+        `add_user` is the only writer of this shape.  Under `as_tool_pairs` a
+        mid-run message is a harness note (`add_note`, `new_call=True`) rather
+        than a user line; under `basic` it is a real user message and draws
+        here, the same line the rebuilt transcript draws from its row.
         """
         if not is_own_channel(channel):
             text = strip_marker(text, *MARKERS)

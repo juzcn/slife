@@ -120,7 +120,7 @@ from slife.libs.agent.events import (
     RunObserver,
     coalesce_run_events,
 )
-from slife.libs.agent.loop import AgentLoop, AutoCall, RunResult
+from slife.libs.agent.loop import AgentLoop, AutoCall, AutoInput, RunResult
 from slife.libs.agent.messages import Message, ToolCall
 from slife.libs.agent.prompt import opening_messages, render_task_user
 from slife.libs.agent.runtime import (
@@ -157,6 +157,7 @@ from slife.libs.host.config import (
 from slife.libs.host.paths import home_key, subagent_file
 from slife.libs.host.runtime import post_of
 from slife.libs.host.subagents import subagent_spec
+from slife.libs.input.contract import InputPolicy
 from slife.libs.live_context.contract import (
     AgentContext,
     MessagesPolicy,
@@ -442,6 +443,9 @@ class TaskRun:
     #: The `messages.live_context` surface's shared `compact_at`, snapshotted
     #: when the task starts — the threshold the automatic pass compares.
     compact_at: float
+    #: The input-folding strategy the task opened under (`input` surface): its
+    #: opening head, input delivery and answer shape all follow the snapshot.
+    input_policy: InputPolicy
     #: The rest of what it declares it reads, beside images.  A tool-result
     #: media part is gated on these the same way `attach_image` is.
     accepts_documents: bool = False
@@ -673,7 +677,8 @@ def build_server(
         async def catalogue_acquire(name: str) -> Tool | None:
             """The same name, made runnable when the catalogue holds it."""
             if name in live_conversation_tools(
-                tool.name for tool in run.policy.tools()
+                (tool.name for tool in run.policy.tools()),
+                run.input_policy.required_tools(),
             ):
                 # **A by-name call is this run's, not the hub's.**  The
                 # registry would otherwise fetch the agent server's version,
@@ -894,14 +899,21 @@ def build_server(
                 {"keep": arguments.get("keep"), "recall": arguments.get("recall")},
             )
 
-        return {
-            CHECK_NEW_INPUT: deliver_description,
-            CHECK_NEW_ANSWER: check_new_answer,
+        bodies: dict[str, ToolFunc] = {
             ATTACH_IMAGE: attach_image,
             tool_for(run.policy, "trim").name: context_compact,
             tool_for(run.policy, "select").name: context_rebuild,
             CONTEXT_USAGE: context_usage,
         }
+        # The input pair is served only by an input policy that folds through
+        # those tools (`as_tool_pairs`); `basic` delivers the description as a
+        # user message and serves neither.
+        input_tools = run.input_policy.required_tools()
+        if CHECK_NEW_INPUT in input_tools:
+            bodies[CHECK_NEW_INPUT] = deliver_description
+        if CHECK_NEW_ANSWER in input_tools:
+            bodies[CHECK_NEW_ANSWER] = check_new_answer
+        return bodies
 
     # ── the loop ─────────────────────────────────────────────────────────
 
@@ -1011,6 +1023,7 @@ def build_server(
             prompt_window=settings.prompt_window,
             policy=current.messages_policy,
             compact_at=current.messages_compact_at,
+            input_policy=current.input_policy,
             state=restored.state,
             context_tokens=restored.context_tokens,
             opening=len(restored.messages),
@@ -1113,6 +1126,7 @@ def build_server(
             present=lambda messages: kind.present(messages, run.state),
             live_id=lambda messages, index: kind.live_id(messages, index, run.state),
             background=False,
+            input_policy=run.input_policy,
         )
         # **The loop, for the one tool that reads its bill.**  The registry was
         # built above and closes over `run`, so the body sees this the moment a
@@ -1123,7 +1137,7 @@ def build_server(
 
         input_offered = False
 
-        async def auto_invoke() -> AutoCall | None:
+        async def auto_invoke() -> AutoCall | AutoInput | None:
             """The harness's own move at an iteration boundary.
 
             **The description first**, once, as `_check_new_input`; then the
@@ -1135,7 +1149,14 @@ def build_server(
             nonlocal input_offered
             if not run.delivered and not input_offered:
                 input_offered = True
-                return AutoCall(CHECK_NEW_INPUT, lead=lead)
+                input_tool = run.input_policy.input_tool()
+                if input_tool is None:
+                    # **The unfolded task input**: the `basic` input policy
+                    # writes the description as a `user` message rather than a
+                    # `_check_new_input` pair.
+                    run.delivered = True
+                    return AutoInput(text=run.description, lead=lead)
+                return AutoCall(input_tool, lead=lead)
             if call := await kind.boundary_call(task_context(task, run)):
                 return call
             return await kind.trim_call(task_context(task, run))

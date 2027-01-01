@@ -45,6 +45,7 @@ from fakes import (
     plugin_transports,
     text_turn,
     wait_until_settled,
+    with_input,
     with_tool_load,
 )
 from fastmcp import Client, FastMCP
@@ -99,6 +100,7 @@ from slife.libs.host.config import (
     default_config,
 )
 from slife.libs.host.paths import agents_dir, subagent_dirs, subagent_file
+from slife.libs.input.kinds.basic import BASIC
 from slife.libs.live_context.kinds.message_granularity.tools import (
     CONTEXT_SELECT,
     CONTEXT_TRIM,
@@ -237,7 +239,7 @@ class _Binding:
         from slife.plugins.toolhub.server import build_server as build_hub
 
         await self._attached.wait()
-        config = default_config()
+        config = self._hub.config if self._hub.config is not None else default_config()
         transports = plugin_transports(config)
         transports["agent"] = lambda _settings: self._server
         self._client = Client(
@@ -290,6 +292,9 @@ class _Hub:
 
     def __init__(self) -> None:
         self._bindings: list[_Binding] = []
+        #: The config the hub runs on; a test selecting another input strategy
+        #: sets it before it builds the agent server against this hub.
+        self.config: Any = None
 
     def bind(self) -> _Binding:
         binding = _Binding(self)
@@ -878,6 +883,92 @@ async def test_a_run_enters_as_two_harness_pairs(context, hub) -> None:
         "second",
     ]
     assert [r["channel"] for r in rows if r["kind"] == "input"] == ["tui", "tui"]
+
+
+@pytest.mark.asyncio
+async def test_a_basic_input_run_writes_plain_user_and_assistant_messages(
+    context, hub
+) -> None:
+    """**Under `basic` nothing is folded**: inputs are `user`, answers assistant.
+
+    The conversation opens on the system prompt alone (no `user.j2` fixed
+    message), each `send_message` lands as a `user` message with the per-run
+    prompt lead and its channel, a run closes with the plain final `assistant`
+    message, and neither `_check_new_input` nor `_check_new_answer` is served
+    to the model or appears in the saved rows.  The live-context policy's own
+    selection pair is still a harness pair — that is the policy's, not the
+    input's.
+    """
+    config = with_input(default_config(), BASIC)
+    hub.config = config
+    backend = FakeBackend(
+        ScriptedTurn(result=StreamChatResult(text="first")),
+        ScriptedTurn(result=StreamChatResult(text="second")),
+    )
+    as_sent: list[tuple[list[Any], list[str], list[Any]]] = []
+    inner = backend.stream
+
+    def stream(messages, tools):
+        as_sent.append(
+            (
+                list(messages),
+                [tool.name for tool in tools],
+                [message.content for message in messages],
+            )
+        )
+        return inner(messages, tools)
+
+    backend.stream = stream  # type: ignore[method-assign]
+    server = build_server(
+        config, context_client=context, hub_client=hub, backend=backend
+    )
+
+    await send(server, "one", channel="tui")
+    await send(server, "two", channel="tui")
+
+    first, tools, texts = as_sent[0]
+    # The system prompt, then the first input as a user message — no fixed
+    # `user.j2` opening; the lead leads the message as sent and is stripped in
+    # place before the save.
+    assert [m.role for m in first[:2]] == ["system", "user"]
+    assert not any(is_opening(m) for m in first), "no user.j2 opening under basic"
+    assert str(texts[1]).startswith(RUN_PROMPT_PREFIX)
+    assert without_prompt(texts[1]) == "one"
+    assert first[1].channel == "tui"
+    assert CHECK_NEW_INPUT not in tools and CHECK_NEW_ANSWER not in tools
+    assert CONTEXT_SELECT in tools, "the live_context policy's own tool stays"
+    # The live-context selection pair follows the input message.
+    assert harness_call_of(first[2]).name == CONTEXT_SELECT
+
+    # The second run's first call sees the plain assistant answer and the next
+    # user message; no harness input/answer pair was ever written.
+    second, _, _ = as_sent[1]
+    assert all(
+        not (
+            harness_call_of(m)
+            and harness_call_of(m).name in (CHECK_NEW_INPUT, CHECK_NEW_ANSWER)
+        )
+        for m in second
+    )
+    roles = [m.role for m in second]
+    assert roles.count("user") == 2
+    answer = next(m for m in second if m.role == "assistant" and m.content == "first")
+    assert answer.tool_calls == []
+
+    async with Client(server) as client:
+        answer = await client.call_tool("transcript", {"agent": DEFAULT_AGENT})
+    rows = answer.data["messages"]
+    inputs = [r for r in rows if r["kind"] == "input"]
+    answers = [r for r in rows if r["kind"] == "answer"]
+    plain_answers = [r for r in rows if r["kind"] == "assistant"]
+    assert [r["message"]["content"] for r in inputs] == ["one", "two"]
+    assert [r["channel"] for r in inputs] == ["tui", "tui"]
+    assert answers == [], "no `_check_new_answer` pair under basic"
+    assert [r["message"]["content"] for r in plain_answers] == ["first", "second"]
+    assert all(
+        not str(r["message"].get("content") or "").startswith(RUN_PROMPT_PREFIX)
+        for r in rows
+    ), "the run lead is stripped before the save"
 
 
 @pytest.mark.asyncio

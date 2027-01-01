@@ -1439,6 +1439,7 @@ def stored(
     asked: str = "",
     context: int = 0,
     channel: str = "tui",
+    plain: bool = False,
 ) -> list[dict]:
     """One stored run, as message rows the server hands back.
 
@@ -1447,6 +1448,9 @@ def stored(
     protocol rows `messages.db` holds: the user message as a `_check_new_input`
     pair, the final assistant message as a `_check_new_answer` pair, and the
     middle messages as they are.  `context` rides the run's last row.
+
+    `plain` keeps the rows as written — the `basic` input policy's shape: the
+    user message and the final assistant message are stored as themselves.
     """
     rows: list[dict] = []
     next_id = message_id
@@ -1474,6 +1478,13 @@ def stored(
         next_id += 1
 
     items = list(messages)
+    if plain:
+        for message in items:
+            add(message, row_channel=channel if message.role == "user" else "")
+        if rows:
+            rows[-1]["context_tokens"] = context
+            rows[-1]["token_count"] = context
+        return rows
     first_is_user = bool(items and items[0].role == "user")
     last_is_answer = bool(
         items and items[-1].role == "assistant" and not items[-1].tool_calls
@@ -5646,3 +5657,82 @@ async def test_a_late_cut_in_callback_does_not_swallow_the_folded_message() -> N
 
     assert "You> beta" in text or "[beta]" in text, "the folded message is on screen"
     assert "answer to both" in text
+
+
+# --- the basic input policy in the window ------------------------------------
+
+
+async def test_a_restored_basic_conversation_draws_plain_rows() -> None:
+    """**The window draws `basic` rows the way it draws live ones.**
+
+    Under the `basic` input policy a stored transcript is plain `user` and
+    `assistant` rows (plus ordinary tool exchanges): the user line wears its
+    channel, the tool call is a panel, and the answer is the assistant's text —
+    nothing folded into a harness pair, nothing to special-case.
+    """
+    client = answering_with(
+        stored(
+            Message(role="user", content="start", channel="wechat"),
+            Message(
+                role="assistant",
+                content=None,
+                tool_calls=[ToolCall(id="c1", name="calc", arguments={"e": "6*7"})],
+            ),
+            Message(role="tool", content="42", tool_call_id="c1"),
+            Message(role="assistant", content="done"),
+            plain=True,
+        )
+    )
+    app = window(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await restored(pilot, app)
+        text = shown(app)
+        panels = [panel.tool_name for panel in app.query(ToolCallWidget)]
+
+    assert "Wechat> start" in text
+    assert "done" in text
+    assert panels == ["calc"]
+    assert "_check_new_input" not in text and "_check_new_answer" not in text
+    assert text.index("Wechat> start") < text.index("done")
+
+
+async def test_a_restored_basic_failed_run_is_the_harness_line() -> None:
+    """A plain assistant row carrying a failure note draws as the note."""
+    client = answering_with(
+        stored(
+            Message(role="user", content="one"),
+            Message(
+                role="assistant",
+                content=run_failed_note("RuntimeError: the provider answered 500"),
+            ),
+            plain=True,
+        )
+    )
+    app = window(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await restored(pilot, app)
+        text = shown(app)
+
+    assert "You> one" in text
+    assert "run failed: RuntimeError: the provider answered 500" in text
+    assert "jack> [RUN-FAILED" not in text
+
+
+async def test_an_unfolded_cut_in_is_drawn_as_a_user_bubble() -> None:
+    """A `basic` cut-in is a real user message: draw the bubble its row shows."""
+
+    def respond(prompt: str, on_event):
+        on_event(MessageCutIn(text="beta", channel="wechat", as_user=True))
+        on_event(TextDelta("answer to both"))
+        return "answer to both"
+
+    app = make_app(respond)
+    async with app.run_test(size=SIZE) as pilot:
+        await submit(pilot, "alpha")
+        await settle(pilot, app)
+        text = shown(app)
+
+    assert "Wechat> beta" in text
+    assert "[Wechat> beta]" not in text, "a user line, not a harness note"
+    assert text.index("You> alpha") < text.index("Wechat> beta")
+    assert text.index("Wechat> beta") < text.index("answer to both")

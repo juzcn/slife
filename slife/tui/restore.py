@@ -17,6 +17,11 @@ tool result is the user's message (a bubble, channel preserved); a
 `_check_new_answer` result is the assistant's answer (or the harness's
 `[RUN-FAILED]`/`[RUN-INTERRUPTED]` note).  Ordinary tool calls draw as panels
 whose results are looked up by `tool_call_id` across rows.
+
+**Plain rows draw as themselves** (`basic` `input` policy): a `user` row is the
+user's message and a plain `assistant` row is the answer — or the harness note
+when it carries `[RUN-FAILED]` / `[RUN-INTERRUPTED]`.  Both strategies recover
+to the same transcript because the drawing is by role, not by the pair.
 """
 
 from __future__ import annotations
@@ -170,6 +175,21 @@ def _draw_assistant(
     calls = [ToolCall.from_wire(raw) for raw in message.get("tool_calls") or []]
     answer = _text(message.get("content"))
     thinking = _text(message.get("thinking"))
+    # **A plain assistant row can be the harness's own note** (`basic` `input`
+    # policy: a failed or interrupted run closes with an assistant message
+    # carrying `[RUN-FAILED:…]` / `[RUN-INTERRUPTED:…]`).  It is drawn as the
+    # note it is, the same line the pair form draws from its tool result.
+    if not calls and answer:
+        failed = run_failed_error(answer)
+        if failed is not None:
+            chat.add_note(notes.run_failed(failed), ends_run=True, mids=(mid,))
+            return
+        interrupted = run_interrupted_reason(answer)
+        if interrupted is not None:
+            chat.add_note(
+                notes.run_interrupted(interrupted), ends_run=True, mids=(mid,)
+            )
+            return
     # A successful `_check_new_answer` result is the run's final reply: it
     # belongs in the same block as the call row's reasoning, as it does live.
     answer_call = ""

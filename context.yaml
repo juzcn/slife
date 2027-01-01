@@ -3,10 +3,12 @@
 #
 # There is no overall context policy.  Context engineering is a tree of
 # surfaces: each surface (and a sub-surface, where one exists) defines its own
-# named policies and selects the one it runs.  Today `tool_schema` holds
-# `tool_load` (which tool definitions the model holds), and `messages` holds
-# `tool_result` (how an oversized tool result enters the conversation) and
-# `live_context` (which conversation the model is sent).  A leaf surface node
+# named policies and selects the one it runs.  Today `input` holds the
+# input-folding strategy (how channel inputs and run answers enter the message
+# stream), `tool_schema` holds `tool_load` (which tool definitions the model
+# holds), and `messages` holds `tool_result` (how an oversized tool result
+# enters the conversation) and `live_context` (which conversation the model is
+# sent).  A leaf surface node
 # has `policy:` (the selected name) and `policies:` (named definitions, each a
 # `kind` plus that definition's parameters); where a surface has its own
 # settings, they sit beside those and apply to whichever policy is selected
@@ -19,18 +21,49 @@
 # file is kept as context-deprecated.yaml).
 version: 2
 
+input:
+  # How channel inputs and a run's answer enter the message list — the
+  # input-folding strategy.  Select a policy under `policy:` (then restart
+  # slife); define more under `policies:` (each is a `kind` plus its settings).
+  #
+  # `basic` folds nothing: every message from any channel enters as a `user`
+  # message (the run's own input and any mid-run arrival alike), a run closes
+  # with the plain final `assistant` message, and the conversation opens on
+  # the system prompt alone (no `user.j2`, no `_check_new_input` /
+  # `_check_new_answer` tools).
+  #
+  # `as_tool_pairs` is the current strategy: every delivered input enters as
+  # the `_check_new_input` tool pair and every run's answer (or a failed run's
+  # note) as the `_check_new_answer` pair, with `user.j2` as the conversation's
+  # only `user` message.  Its two harness tools are added to
+  # `tool_schema.tool_load.autoload` by the loader from the selected policy.
+  policy: basic
+  policies:
+    basic:
+      kind: basic
+    as_tool_pairs:
+      kind: as_tool_pairs
+
 tool_schema:
   # Which tool schemas the model holds, and the cap.  `autoload` names the
   # tools that start loaded and are never evicted or unloadable (the names the
   # system itself refers to are required); past `threshold`, a load evicts the
   # least recently used tools, and `func_tool_unload` is the model's own unload.
   #
-  # The selected `messages.live_context` policy's harness tools are added to
-  # `autoload` by the config loader from the policy's own `required_tools()`,
-  # so this list names no policy's tools and switching `live_context.policy`
-  # alone needs no edit here (then restart slife); `context_usage` is shared.
+  # The selected `input` and `messages.live_context` policies' harness tools
+  # are added to `autoload` by the config loader from the policies' own
+  # `required_tools()` (`_check_new_input`/`_check_new_answer` for the shipped
+  # `as_tool_pairs` input; none for `basic`), so this list names no policy's
+  # tools and switching `input.policy` or `live_context.policy` alone needs no
+  # edit here (then restart slife); `context_usage` is shared.
   tool_load:
     policy: default
+    # General test switch (not a policy parameter): the named tools are hidden
+    # from the model's list and refused when loaded or called, whatever their
+    # `autoload` or load state says.  Empty in normal operation; the harness
+    # tools the selected input / live_context policies write as pairs cannot be
+    # disabled.
+    disable_tools: []
     policies:
       default:
         kind: autoload_unload
@@ -40,8 +73,6 @@ tool_schema:
           - tool_list
           - func_tool_load
           - func_tool_unload
-          - _check_new_input
-          - _check_new_answer
           - context_usage
           - skill_use
           - check_async
@@ -148,5 +179,10 @@ trace:
 # policy list.
 eval:
   policies: [message_granularity, model_managed]
+  # `input` policy names the eval lane runs each live_context condition under;
+  # empty means the selected `input.policy`.  Name both to compare the input
+  # strategies with paired statistics, e.g. [as_tool_pairs, basic] — each
+  # condition is then labelled `<live>+<input>`.
+  input_policies: []
   ceiling_sweep: []
   out: runtime/eval-report.json

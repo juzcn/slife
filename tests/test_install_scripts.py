@@ -1311,6 +1311,13 @@ def test_both_installers_name_a_terminal_that_predates_them() -> None:
 #: `require` loads the shipped slife.yaml, which refuses a home without one.
 CONTEXT_YAML = """\
 version: 2
+input:
+  policy: as_tool_pairs
+  policies:
+    basic:
+      kind: basic
+    as_tool_pairs:
+      kind: as_tool_pairs
 tool_schema:
   tool_load:
     policy: default

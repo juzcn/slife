@@ -39,8 +39,6 @@ from slife.libs.agent.events import (
 from slife.libs.agent.messages import Message, ToolCall, Usage
 from slife.libs.agent.tokens import estimate_tools_tokens
 from slife.libs.agent.tools import (
-    CHECK_NEW_ANSWER,
-    CHECK_NEW_INPUT,
     HARNESS_CALL_PREFIX,
     HARNESS_PREFIX,
     INTERRUPTED,
@@ -55,6 +53,8 @@ from slife.libs.agent.tools import (
 )
 from slife.libs.harness.async_tasks import Deliver, schedule, started
 from slife.libs.harness.dumps import Compress
+from slife.libs.input.contract import InputPolicy
+from slife.libs.input.registry import shipped_input_policy
 from slife.libs.model.base import Chunk, LLMBackend
 from slife.libs.plugin.audience import ConversationKey
 
@@ -177,6 +177,25 @@ class AutoCall:
 
 
 @dataclass(frozen=True)
+class AutoInput:
+    """An input the harness writes as a message of its own, not a tool pair.
+
+    The `auto` callback returns this when the selected `input` policy delivers
+    inputs as messages (`InputPolicy.input_tool()` is None).  The harness takes
+    the message from the inbox itself before returning it, so `text`, `channel`,
+    `receipt` and `attach` are the taken message's own; the loop shapes the
+    written message with the policy's `input_messages`.
+    """
+
+    text: str
+    channel: str = ""
+    receipt: str = ""
+    lead: str = ""
+    announce: bool = True
+    attach: tuple[dict[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
 class RunResult:
     """What a run produced."""
 
@@ -226,9 +245,15 @@ class AgentLoop:
         live_id: Callable[[Sequence[Message], int], str] | None = None,
         background_scope: ConversationKey | None = None,
         background: bool = True,
+        input: InputPolicy | None = None,
     ) -> None:
         self._backend = backend
         self._tools = tools
+        #: How inputs and answers are folded into the message list — the
+        #: selected `input` policy (`slife.libs.input`).  The loop asks it for
+        #: the shape of a delivered input and of a run's answer; None uses the
+        #: shipped `as_tool_pairs` definition, the loop's own default.
+        self._input = input if input is not None else shipped_input_policy()
         #: Where the tool list comes from, asked again before every model call.
         #:
         #: Asked per call rather than once per run, and the difference shows
@@ -391,7 +416,7 @@ class AgentLoop:
         messages: list[Message],
         observer: RunObserver = NULL_OBSERVER,
         *,
-        auto: Callable[[], Awaitable[AutoCall | None]] | None = None,
+        auto: Callable[[], Awaitable[AutoCall | AutoInput | None]] | None = None,
         folded: Callable[[], tuple[str, str] | None] | None = None,
         folded_commit: Callable[[int], None] | None = None,
         injected: Callable[[], int] | None = None,
@@ -401,17 +426,20 @@ class AgentLoop:
         `messages` is mutated in place: the loop appends the auto-call pairs,
         every assistant message and every tool result.  Whoever owns the list
         owns the conversation's lifetime and bounds — the agent server's
-        resident loop.  The loop does not append a user message: the run's input
-        arrives through the `_check_new_input` auto call, which the resident
-        loop asks for at the first boundary, and the run's close is the
-        `_check_new_answer` pair whose result is the answer.
+        resident loop.  How the run's input and answer are written is the
+        selected `input` policy's: under `as_tool_pairs` the input arrives
+        through the `_check_new_input` auto call and the run closes with the
+        `_check_new_answer` pair; under `basic` the input is a `user` message
+        the harness writes from an `AutoInput`, and the run closes with the
+        plain assistant answer.
 
         **The auto-invoke drains.**  `auto` is awaited at the top of every
         iteration until it answers `None`; each `AutoCall` becomes a harness
         tool pair (the call made the way the model's own calls are made, through
-        `self._tools`).  The first boundary is therefore `_check_new_input` →
-        `_context_select` → `_context_trim`, in that order: the input enters the
-        list before the rebuild decision reads it.
+        `self._tools`), and each `AutoInput` becomes the messages the selected
+        `input` policy writes for it.  The first boundary is therefore the
+        input delivery → `_context_select` → `_context_trim`, in that order:
+        the input enters the list before the rebuild decision reads it.
         """
         # **A new bill, before anything can be spent on it.**  Left over from
         # the previous run, these would bill this one for a cancellation that
@@ -444,6 +472,40 @@ class AgentLoop:
             # *recorded* with the call it was written for: everything that can
             # come back is an answer.
             while auto is not None and (wanted := await auto()) is not None:
+                if isinstance(wanted, AutoInput):
+                    # **An input the policy writes as a message of its own**, not
+                    # a tool pair: the harness has already taken it from the
+                    # inbox, so it is delivered once the policy's messages are in
+                    # the list.
+                    first = len(messages)
+                    messages.extend(
+                        self._input.input_messages(
+                            text=wanted.text,
+                            channel=wanted.channel,
+                            lead=wanted.lead,
+                            attach=wanted.attach,
+                            at=now(),
+                        )
+                    )
+                    mids = tuple(
+                        self._mid(messages, index)
+                        for index in range(first, len(messages))
+                    )
+                    if folded_commit is not None:
+                        folded_commit(injected() if injected is not None else 0)
+                    if wanted.announce:
+                        built = messages[first:]
+                        await emit(
+                            observer,
+                            MessageCutIn(
+                                text=wanted.text,
+                                channel=wanted.channel,
+                                receipt=wanted.receipt,
+                                mids=mids,
+                                as_user=bool(built) and built[0].role == "user",
+                            ),
+                        )
+                    continue
                 call = harness_call(wanted.name, wanted.arguments)
                 before = injected() if injected is not None else 0
                 text, _ok = await self._tools.execute(call)
@@ -451,43 +513,61 @@ class AgentLoop:
                 # A live-context edit the auto call made is announced first,
                 # in the caller's own task.
                 await self._emit_view_changes(observer)
+                input_tool = self._input.input_tool()
+                delivers_input = input_tool is not None and wanted.name == input_tool
                 # **A person's message is not tool output.**  Every other auto
                 # result (the `_context_select` / `_context_trim` reports) is
-                # fitted like a tool result; a `_check_new_input` result is the
-                # message itself and is written verbatim, never compressed or
-                # dumped by the `messages.tool_result` policy.  The run's prompt
-                # lead, when asked for, prefixes the written content and is
-                # stripped before the message is saved.
-                fitted = (
-                    text
-                    if wanted.name == CHECK_NEW_INPUT
-                    else await self._fit(call, text)
-                )
-                written = with_lead(fitted, wanted.lead) if wanted.lead else fitted
+                # fitted like a tool result; an input delivery is the message
+                # itself and is written verbatim, never compressed or dumped by
+                # the `messages.tool_result` policy.  The run's prompt lead,
+                # when asked for, prefixes the written content and is stripped
+                # before the message is saved.
+                fitted = text if delivers_input else await self._fit(call, text)
                 found = folded() if took and folded is not None else None
                 channel, receipt = (
                     found if found is not None else (wanted.channel, wanted.receipt)
                 )
-                messages.append(
-                    Message(role="assistant", content=None, tool_calls=[call], at=now())
-                )
-                messages.append(
-                    Message(
-                        role="tool",
-                        content=written,
-                        tool_call_id=call.id,
-                        channel=channel if took else "",
-                        at=now(),
+                if delivers_input:
+                    # The selected input policy owns the pair's shape.
+                    first = len(messages)
+                    messages.extend(
+                        self._input.input_messages(
+                            text=fitted,
+                            channel=channel if took else "",
+                            lead=wanted.lead,
+                            attach=wanted.attach,
+                            at=now(),
+                            call=call,
+                        )
                     )
-                )
-                if wanted.attach:
+                    pair_mids = (
+                        self._mid(messages, first),
+                        self._mid(messages, first + 1),
+                    )
+                else:
+                    written = with_lead(fitted, wanted.lead) if wanted.lead else fitted
                     messages.append(
-                        Message(role="user", content=list(wanted.attach), at=now())
+                        Message(
+                            role="assistant", content=None, tool_calls=[call], at=now()
+                        )
                     )
-                pair_mids = (
-                    self._mid(messages, len(messages) - 2),
-                    self._mid(messages, len(messages) - 1),
-                )
+                    messages.append(
+                        Message(
+                            role="tool",
+                            content=written,
+                            tool_call_id=call.id,
+                            channel=channel if took else "",
+                            at=now(),
+                        )
+                    )
+                    if wanted.attach:
+                        messages.append(
+                            Message(role="user", content=list(wanted.attach), at=now())
+                        )
+                    pair_mids = (
+                        self._mid(messages, len(messages) - 2),
+                        self._mid(messages, len(messages) - 1),
+                    )
                 if took and folded_commit is not None:
                     folded_commit(injected() if injected is not None else 0)
                 if took:
@@ -501,7 +581,7 @@ class AgentLoop:
                                 mids=pair_mids,
                             ),
                         )
-                elif wanted.name != CHECK_NEW_INPUT:
+                elif not delivers_input:
                     # A harness auto call that delivers no message still has an
                     # answer the person should see.
                     await emit(observer, MessageCutIn(text=text, mids=pair_mids))
@@ -542,23 +622,6 @@ class AgentLoop:
             self.usage = total_usage
             self.last_usage = result.usage
             last_usage = result.usage
-            answer = Message(
-                role="assistant",
-                content=result.text or None,
-                # Kept on the message rather than only streamed at the
-                # reader: it is part of what the model said, and the run
-                # log is where a conversation is read back from.  Whether it
-                # goes to the model again is the provider adapter's decision
-                # and not this one: `Message.to_wire` carries it, the openai
-                # server re-sends it as DeepSeek's `reasoning_content`, the
-                # anthropic server as a `thinking` block, and the responses
-                # server drops it because that shape has nowhere to put it
-                # (`Message.thinking`).
-                thinking=result.thinking,
-                reasoning=result.reasoning or None,
-                tool_calls=list(result.tool_calls),
-                at=now(),
-            )
 
             if not result.tool_calls:
                 # **An answer with nothing in it is a failed run, not a
@@ -575,27 +638,15 @@ class AgentLoop:
                         f"tool call (stop reason {result.stop_reason or 'none'!r}), "
                         "so the run has no answer to show or record"
                     )
-                # **The answer enters the context as the `_check_new_answer`
-                # pair's tool result**, the mirror of `_check_new_input`: the
-                # assistant call carries the model's reasoning, the tool result
-                # is the answer text.  The list therefore always ends on a tool
-                # result, and the next `_check_new_input` pair is a legal follow.
-                answer_call = harness_call(CHECK_NEW_ANSWER)
-                messages.append(
-                    Message(
-                        role="assistant",
-                        content=None,
+                # **The selected `input` policy closes the run.**  Under
+                # `as_tool_pairs` the answer enters as the `_check_new_answer`
+                # pair's tool result, the mirror of `_check_new_input`; under
+                # `basic` it is the plain final assistant message.
+                messages.extend(
+                    self._input.answer_messages(
+                        text=result.text,
                         thinking=result.thinking,
                         reasoning=result.reasoning or None,
-                        tool_calls=[answer_call],
-                        at=now(),
-                    )
-                )
-                messages.append(
-                    Message(
-                        role="tool",
-                        content=result.text,
-                        tool_call_id=answer_call.id,
                         at=now(),
                     )
                 )
@@ -631,6 +682,24 @@ class AgentLoop:
                     ),
                 )
                 return final
+
+            answer = Message(
+                role="assistant",
+                content=result.text or None,
+                # Kept on the message rather than only streamed at the
+                # reader: it is part of what the model said, and the run
+                # log is where a conversation is read back from.  Whether it
+                # goes to the model again is the provider adapter's decision
+                # and not this one: `Message.to_wire` carries it, the openai
+                # server re-sends it as DeepSeek's `reasoning_content`, the
+                # anthropic server as a `thinking` block, and the responses
+                # server drops it because that shape has nowhere to put it
+                # (`Message.thinking`).
+                thinking=result.thinking,
+                reasoning=result.reasoning or None,
+                tool_calls=list(result.tool_calls),
+                at=now(),
+            )
 
             # **The report goes out before the batch runs**, so the bar moves
             # when the call ended rather than when its tools have finished — a

@@ -9,6 +9,12 @@ The terminal window is only a client: the agent loop, the tool hub, the model
 backends, memory, and every capability are MCP servers that slife starts and
 shares.
 
+**The core constraint is no session, no turn.** A conversation is one
+continuous stream of messages that survives restarts, interruptions and
+cut-ins. Every context strategy in `context.yaml` may change how the stream is
+represented, kept or recalled, but none introduces a session, a turn boundary
+or a reset that drops the conversation's continuity.
+
 It doubles as a **context-engineering research and experimentation platform**.
 Context engineering is a tree of surfaces in `context.yaml` — each surface
 defining and selecting its own policy, with no overall context policy — and
@@ -557,7 +563,11 @@ cannot be loaded stops it naming the file and the mistake.
 
 **`context.yaml` sits beside it** and holds the home's context engineering: a
 tree of surfaces, each surface defining its own named policies and selecting
-one. There is no overall context policy. Today `tool_schema` holds `tool_load`
+one. There is no overall context policy. Today `input` holds the input-folding
+strategy (how channel inputs and run answers enter the message stream:
+`as_tool_pairs` folds them into harness tool pairs with `user.j2` as the only
+user message; `basic` writes every channel input as a `user` message and a
+run's answer as a plain assistant message), `tool_schema` holds `tool_load`
 (the autoload list and cap), and `messages` holds `tool_result` (how an
 oversized tool result keeps its window — head, or head and tail — and is
 dumped to a file) and `live_context`
@@ -675,6 +685,13 @@ surface's parameters). The shipped file:
 
 ```yaml
 version: 2
+input:
+  policy: as_tool_pairs     # or basic: every channel input is a `user` message
+  policies:
+    basic:
+      kind: basic
+    as_tool_pairs:
+      kind: as_tool_pairs
 tool_schema:
   tool_load:
     policy: default
@@ -683,6 +700,7 @@ tool_schema:
         kind: autoload_unload
         threshold: 100       # loaded-tool cap; past it the LRU are evicted
         autoload: [tool_search, tool_list, ...]  # start loaded, never evicted
+      disable_tools: []      # surface-level test switch: hide these names from the model
 messages:
   tool_result:
     policy: keep_head_tail_dump
@@ -746,7 +764,8 @@ adds relevance-labeled recall metrics, `--csv` and `--outcomes` export summary
 and per-event tables.
 
 `python -m slife.lab.eval --home <data> --cases <file> [--policy NAME ...]
-[--repeat N] [--tag TAG ...] [--tools memory|all]` runs the eval lane: every case goes through the
+[--input-policy NAME ...] [--repeat N] [--tag TAG ...] [--tools memory|all]`
+runs the eval lane: every case goes through the
 real run pipeline under each named `messages.live_context` policy, with
 recorded model calls, recorded decision calls (each `select`/`screen`/`trim`
 call's kind, model, usage and elapsed time — the cost the run's own bill leaves
@@ -764,7 +783,12 @@ configured model and embeddings, the definition's settings, the surface settings
 and the selected policies of every surface. A case may carry `tags`; each row records them and `--tag`
 keeps the cases carrying any named tag. A history exchange may carry `at`, the
 write time its messages are stored with (omitted, each exchange is stamped
-when it is seeded). **The eval lane keeps its own tool catalogue** beside its
+when it is seeded) and is seeded in the selected `input` strategy's own shape
+(`as_tool_pairs`: harness pairs; `basic`: plain user and assistant messages).
+`--input-policy NAME ...` (or `eval.input_policies`) runs every condition under
+those `input` policies, so the input strategies compare as pairs of conditions
+labelled `<live>+<input>`; omitted, only the selected `input.policy` runs.
+**The eval lane keeps its own tool catalogue** beside its
 recordings (`runtime/eval-runs/<tag>/tools.db`), so its per-condition
 in-process hubs never rewrite the home's `agents/tools.db` — the `agent`
 source's harness tools follow the condition's policy (`model_managed`,
@@ -826,16 +850,20 @@ There is no approval gate before a write.
 
 ### Conversation and memory
 
-A conversation is one continuous stream of messages with no turn boundary,
-and a conversation does not accumulate an unbounded context. User input enters
-the stream as the result of the harness tool `_check_new_input`, and the final
-assistant message of a run enters as the result of `_check_new_answer` (the
-harness writes both pairs itself). After every message delivered by
-`_check_new_input` (including the run's first input) the harness asks the
-decision model which saved messages to keep and which earlier messages to
-recall from the log (`keep`/`recall`), screens the recalled messages when any
-came back, then runs on those selections plus the run's own messages. The model
-can call `_context_select` itself. The budget is the prompt budget (the window
+A conversation is one continuous stream of messages with no session and no
+turn boundary, and a conversation does not accumulate an unbounded context.
+**The `input` surface decides how inputs and answers enter the stream**
+(`context.yaml`): with the shipped `as_tool_pairs` policy, user input enters
+as the result of the harness tool `_check_new_input` and the final assistant
+message of a run enters as the result of `_check_new_answer` (the harness
+writes both pairs itself), and `user.j2` is the only user message; with
+`basic` nothing is folded — every channel input is a `user` message, a run's
+answer is the plain assistant message, and neither tool is served. After every
+delivered input (including the run's first) the harness asks the decision
+model which saved messages to keep and which earlier messages to recall from
+the log (`keep`/`recall`), screens the recalled messages when any came back,
+then runs on those selections plus the run's own messages. The model can call
+`_context_select` itself. The budget is the prompt budget (the window
 minus `max_tokens`); the selected `messages.live_context` policy's `ceiling`
 (in `context.yaml`) caps the rebuilt kept messages at `ceiling × prompt budget`
 minus the fixed head and the running run's messages, and kept messages over
@@ -856,9 +884,11 @@ shape: `keywords` and `sentences` in, `results`, `best`, `confidence`, `browsed`
 and `limit` out.
 
 A delivered message opens with `[RUN-PROMPT:{…}]` (`now`, and `plan` when
-there is one) on the `_check_new_input` result. A run that did not end on its
-answer closes with the harness's `[RUN-FAILED:{…}]` or `[RUN-INTERRUPTED:{…}]`
-as the `_check_new_answer` result.
+there is one) on its input message — the `_check_new_input` result under
+`as_tool_pairs`, the `user` message under `basic`. A run that did not end on
+its answer closes with the harness's `[RUN-FAILED:{…}]` or
+`[RUN-INTERRUPTED:{…}]` as the `_check_new_answer` result under
+`as_tool_pairs`, or as a plain assistant message under `basic`.
 Capitalized markers are harness annotations; a word-shaped marker such as
 `[Wechat:{…}]` was written by the sender and is stored with the message.
 

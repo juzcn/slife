@@ -19,6 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from slife.libs.input.contract import InputPolicy
 from slife.libs.live_context.contract import MessagesPolicy
 
 #: How many function tools the model's list may hold before the least recently
@@ -34,8 +35,9 @@ MAX_LOAD_NAMES = 50
 
 #: The tools every configuration starts with in the model's list, **and the one
 #: part of `tool_schema.tool_load.autoload` that is not the operator's choice**.
-#: The selected `messages.live_context` policy adds its own required tools on
-#: top (`required_autoload`, `MessagesPolicy.required_tools()`).
+#: The selected `input` and `messages.live_context` policies add their own
+#: required tools on top (`required_autoload`, `InputPolicy.required_tools()`,
+#: `MessagesPolicy.required_tools()`).
 #:
 #: Each is here because something *else* refers to it by name, or because a model
 #: without it cannot reach what it can see — so a list without one would not be
@@ -47,9 +49,6 @@ MAX_LOAD_NAMES = 50
 #: * `tool_list` is the other way to reach the rest: what is installed, in
 #:   pages, with no words needed.
 #: * `func_tool_unload` is the model's own way to take tools out of its list.
-#: * `_check_new_input` and `_check_new_answer` are written into conversations
-#:   as tool pairs — a request that omitted them is a 400 the model could not
-#:   have avoided.
 #: * `skill_use` reads the playbooks every run is meant to reach for.
 #: * `check_async` and `cancel_async` are the only tools that can use the task id
 #:   an `_async` call returns.
@@ -66,8 +65,6 @@ REQUIRED_AUTOLOAD: tuple[str, ...] = (
     "tool_list",
     "func_tool_load",
     "func_tool_unload",
-    "_check_new_input",
-    "_check_new_answer",
     "context_usage",
     "skill_use",
     "check_async",
@@ -75,16 +72,24 @@ REQUIRED_AUTOLOAD: tuple[str, ...] = (
 )
 
 
-def required_autoload(policy: MessagesPolicy) -> tuple[str, ...]:
-    """The names `tool_schema.tool_load.autoload` holds for this policy.
+def required_autoload(
+    policy: MessagesPolicy, input_policy: InputPolicy
+) -> tuple[str, ...]:
+    """The names `tool_schema.tool_load.autoload` holds for these policies.
 
-    The base set every configuration needs, followed by the selected
+    The base set every configuration needs, followed by the selected `input`
+    policy's own required tools (`_check_new_input` and `_check_new_answer`
+    for `as_tool_pairs`; none for `basic`) and the selected
     `messages.live_context` policy's own required tools.  The base set is the
     operator's to write (an omitted `autoload` defaults to all of this); the
-    policy's own tools are added by the config loader from the selected
-    policy, so `context.yaml` never names a kind's harness tools.
+    policies' own tools are added by the config loader from the selected
+    policies, so `context.yaml` never names a kind's harness tools.
     """
-    return (*REQUIRED_AUTOLOAD, *policy.required_tools())
+    return (
+        *REQUIRED_AUTOLOAD,
+        *input_policy.required_tools(),
+        *policy.required_tools(),
+    )
 
 
 class ToolLoadSettings(Protocol):

@@ -316,7 +316,8 @@ def opening_messages(
     kind: str = "",
 ) -> list[Message]:
     """What a conversation starts with: its system prompt, then the fixed
-    opening user message (`user.j2`) — together the complete loop instructions.
+    opening user message (`user.j2`) when the selected `input` policy has one
+    — together the complete loop instructions.
 
     The system prompt is stacked by `system.j2`: an agent's own conversation is
     `system.j2` + `agent.j2` + `AGENTS.md`; a subagent's is `system.j2` +
@@ -420,7 +421,13 @@ def opening_messages(
             waiting=waiting,
         )
     messages = [Message(role="system", content=system)] if system else []
-    messages.append(Message(role="user", content=render_user_prompt()))
+    # **The opening user message belongs to the selected `input` policy.**
+    # `as_tool_pairs` opens with the fixed `user.j2` protocol text — its only
+    # `user` message — while `basic` folds nothing and opens on the system
+    # prompt alone, so its first `user` message is the first channel input.
+    opening = live.input_policy.opening_user_message()
+    if opening:
+        messages.append(Message(role="user", content=opening))
     return messages
 
 

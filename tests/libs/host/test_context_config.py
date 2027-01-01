@@ -20,6 +20,13 @@ pytestmark = pytest.mark.unit
 
 MINIMAL = """\
 version: 2
+input:
+  policy: as_tool_pairs
+  policies:
+    basic:
+      kind: basic
+    as_tool_pairs:
+      kind: as_tool_pairs
 tool_schema:
   tool_load:
     policy: default
@@ -41,6 +48,13 @@ messages:
 
 VALID = """\
 version: 2
+input:
+  policy: as_tool_pairs
+  policies:
+    basic:
+      kind: basic
+    as_tool_pairs:
+      kind: as_tool_pairs
 tool_schema:
   tool_load:
     policy: default
@@ -90,15 +104,19 @@ def test_a_context_file_loads_its_surfaces_and_defaults(tmp_path: Path) -> None:
     loaded = load_context_config(path)
     assert loaded.path == path
     assert sorted(loaded.surfaces) == [
+        "input",
         "messages.live_context",
         "messages.tool_result",
         "tool_schema.tool_load",
     ]
+    assert loaded.input_policy().name == "as_tool_pairs"
+    assert loaded.input_policy().kind == "as_tool_pairs"
+    assert loaded.input_names() == ("as_tool_pairs", "basic")
     assert loaded.tool_load_policy().name == "default"
     assert loaded.tool_load_policy().kind == "autoload_unload"
     assert loaded.tool_load_policy().settings.threshold == 50
     assert loaded.tool_load_policy().settings.autoload == required_autoload(
-        loaded.messages_policy()
+        loaded.messages_policy(), loaded.input_policy()
     )
     assert loaded.tool_result_policy().name == "head"
     assert loaded.tool_result_policy().kind == "keep_head_dump"
@@ -132,7 +150,7 @@ def test_the_defaults_are_one_policy_per_surface(tmp_path: Path) -> None:
     loaded = load_context_config(path)
     assert loaded.tool_load_policy().settings.threshold == DEFAULT_TOOL_LOAD
     assert loaded.tool_load_policy().settings.autoload == required_autoload(
-        loaded.messages_policy()
+        loaded.messages_policy(), loaded.input_policy()
     )
     assert loaded.tool_result_policy().settings.bytes == DEFAULT_TOOL_RESULT_BYTES
     assert loaded.messages_policy().name == "message_granularity"
@@ -140,6 +158,7 @@ def test_the_defaults_are_one_policy_per_surface(tmp_path: Path) -> None:
     assert loaded.messages_decision_thinking() == "enabled"
     assert loaded.trace.enabled is False
     assert loaded.eval.policies == ("message_granularity",)
+    assert loaded.eval.input_policies == ()
     assert loaded.eval.ceiling_sweep == ()
 
 
@@ -250,6 +269,19 @@ def test_an_unknown_message_policy_is_refused_naming_the_defined_ones(
         ),
         MINIMAL + "trace:\n  enabled: 'yes'\n",
         MINIMAL + "eval:\n  policies: [nope]\n",
+        MINIMAL.replace(
+            "  tool_load:\n    policy: default\n",
+            "  tool_load:\n    policy: default\n    disable_tools: ['']\n",
+        ),
+        MINIMAL.replace(
+            "  tool_load:\n    policy: default\n",
+            "  tool_load:\n    policy: default\n    disable_tools: [_check_new_input]\n",
+        ),
+        MINIMAL.replace(
+            "  tool_load:\n    policy: default\n",
+            "  tool_load:\n    policy: default\n    disable_tools: [_context_select]\n",
+        ),
+        MINIMAL + "eval:\n  input_policies: [nope]\n",
         MINIMAL + "eval:\n  ceiling_sweep: [0]\n",
     ],
 )
@@ -270,7 +302,7 @@ def test_the_load_policy_defaults_to_the_required_names(tmp_path: Path) -> None:
     does not declare.
     """
     loaded = load_context_config(_write(tmp_path, MINIMAL))
-    required = required_autoload(loaded.messages_policy())
+    required = required_autoload(loaded.messages_policy(), loaded.input_policy())
     assert loaded.tool_load_policy().settings.autoload == required
 
     mine = (*required, "message_read", "serper__search")
@@ -305,6 +337,49 @@ def test_the_load_policy_defaults_to_the_required_names(tmp_path: Path) -> None:
     )
     with pytest.raises(ContextConfigError, match="cannot be blank"):
         load_context_config(path)
+
+
+def test_tool_load_disable_tools_is_a_surface_setting(tmp_path: Path) -> None:
+    """`disable_tools` sits beside `policy:`/`policies:`, not inside a definition.
+
+    It is a general test switch that applies to whichever `tool_load` policy is
+    selected; a policy definition is refused the key as unknown, and the
+    harness tools the selected input / live_context policies write as pairs
+    cannot be disabled.
+    """
+    text = MINIMAL.replace(
+        "  tool_load:\n    policy: default\n",
+        """  tool_load:
+    policy: default
+    disable_tools: [message_read, serper__search]
+""",
+    )
+    loaded = load_context_config(_write(tmp_path, text))
+    assert loaded.tool_load_settings().disable_tools == (
+        "message_read",
+        "serper__search",
+    )
+    assert not hasattr(loaded.tool_load_policy().settings, "disable_tools")
+    chosen = loaded.selecting("messages.live_context", "message_granularity")
+    assert chosen.tool_load_settings().disable_tools == (
+        "message_read",
+        "serper__search",
+    )
+
+    inside = load_context_config(
+        _write(tmp_path, MINIMAL).with_name(CONTEXT_CONFIG_NAME)
+    )
+    assert inside.tool_load_settings().disable_tools == ()
+    # A definition writing the surface key is refused as an unknown field.
+    bad = _write(
+        tmp_path,
+        MINIMAL.replace(
+            "        kind: autoload_unload\n",
+            "        kind: autoload_unload\n        disable_tools: [x]\n",
+        ),
+    )
+    with pytest.raises(ContextConfigError, match="unknown"):
+        load_context_config(bad)
 
 
 def test_the_result_policy_rounds_its_bytes_and_refuses_old_spellings(
@@ -454,6 +529,13 @@ def test_the_selected_policys_harness_tools_are_added_to_autoload(
     """
     mg = """\
 version: 2
+input:
+  policy: as_tool_pairs
+  policies:
+    basic:
+      kind: basic
+    as_tool_pairs:
+      kind: as_tool_pairs
 tool_schema:
   tool_load:
     policy: default
@@ -480,13 +562,13 @@ messages:
     assert policy.settings.ceiling == 0.7
     assert policy.settings.decision_output == 512
     autoload = loaded.tool_load_policy().settings.autoload
-    assert autoload == required_autoload(policy)
+    assert autoload == required_autoload(policy, loaded.input_policy())
     assert "_context_select" in autoload and "_context_trim" in autoload
     assert "_context_compact" not in autoload
 
     fixed = [
         name
-        for name in required_autoload(policy)
+        for name in required_autoload(policy, loaded.input_policy())
         if name not in ("_context_select", "_context_trim")
     ]
     listed_names = [*fixed, "message_read"]
@@ -523,11 +605,10 @@ def test_the_shipped_context_file_autoloads_only_its_selected_policys_tools() ->
     loaded = load_context_config(shipped)
     policy = loaded.messages_policy()
     autoload = loaded.tool_load_policy().settings.autoload
-    assert set(required_autoload(policy)) <= set(autoload)
+    required = required_autoload(policy, loaded.input_policy())
+    assert set(required) <= set(autoload)
     foreign = [
-        name
-        for name in autoload
-        if name.startswith("_") and name not in required_autoload(policy)
+        name for name in autoload if name.startswith("_") and name not in required
     ]
     assert foreign == []
 
@@ -548,7 +629,7 @@ def test_the_e2e_lanes_context_file_loads_with_the_selected_policy(
     policy = loaded.messages_policy()
     assert policy.kind == "message_granularity"
     autoload = loaded.tool_load_policy().settings.autoload
-    assert set(required_autoload(policy)) <= set(autoload)
+    assert set(required_autoload(policy, loaded.input_policy())) <= set(autoload)
 
 
 def test_selecting_another_definition_keeps_the_harness_tools_in_autoload(
@@ -577,6 +658,8 @@ def test_selecting_another_definition_keeps_the_harness_tools_in_autoload(
     swapped = chosen.tool_load_policy().settings.autoload
     assert chosen.messages_policy().name == "tight"
     assert chosen.messages_policy().settings.ceiling == 0.6
-    assert set(required_autoload(chosen.messages_policy())) <= set(swapped)
+    assert set(
+        required_autoload(chosen.messages_policy(), chosen.input_policy())
+    ) <= set(swapped)
     assert swapped.count("_context_select") == 1
     assert swapped.count("_context_trim") == 1

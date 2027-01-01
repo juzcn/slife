@@ -115,11 +115,17 @@ def test_the_kind_owns_its_settings_class_and_definition_fields() -> None:
 
 
 def test_the_required_autoload_set_is_the_base_plus_the_policy_tools() -> None:
+    from slife.libs.input import shipped_input_policy
     from slife.libs.live_context import shipped_messages_policy
 
     policy = shipped_messages_policy()
-    required = required_autoload(policy)
-    assert required == (*REQUIRED_AUTOLOAD, *policy.required_tools())
+    inputs = shipped_input_policy()
+    required = required_autoload(policy, inputs)
+    assert required == (
+        *REQUIRED_AUTOLOAD,
+        *inputs.required_tools(),
+        *policy.required_tools(),
+    )
     assert "skill_use" in REQUIRED_AUTOLOAD
     assert "context_usage" in REQUIRED_AUTOLOAD
     assert "_context_rebuild" not in REQUIRED_AUTOLOAD

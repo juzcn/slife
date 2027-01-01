@@ -32,6 +32,13 @@ EMBEDDER = StubEmbedder()
 
 LAB_CONFIG = """\
 version: 2
+input:
+  policy: as_tool_pairs
+  policies:
+    basic:
+      kind: basic
+    as_tool_pairs:
+      kind: as_tool_pairs
 tool_schema:
   tool_load:
     policy: default
@@ -367,6 +374,148 @@ async def test_the_matrix_measures_success_recall_and_cost(
     for file in trace_dir.glob("*.jsonl"):
         events.extend(read_events(file))
     assert {event["id"] for event in events} >= set(labels)
+
+
+@pytest.mark.asyncio
+async def test_the_eval_matrix_compares_the_two_input_strategies(
+    isolated_runtime: Path, tmp_path: Path
+) -> None:
+    """**Both input strategies in one matrix**: conditions compare as pairs.
+
+    The same recalled-history case and plain case run under `as_tool_pairs` and
+    `basic` with one `messages.live_context` policy, labelled
+    `<live>+<input>`.  Both must succeed, recover the recalled exchange, and
+    record the strategy that ran — and the report's paired comparison measures
+    the difference between the two strategies the way it measures any two
+    policies (success, recall, tokens, context size).  The recorded model
+    requests prove each strategy really ran its own message shape.
+    """
+    home = _home(isolated_runtime)
+    cases_path = tmp_path / "cases.yaml"
+    cases_path.write_text(CASES, encoding="utf-8")
+    loaded = load_context_config(home / "context.yaml")
+    config = replace(_config_with_window(8000), context_config=loaded)
+    report = await lab_eval.run(
+        home,
+        cases_path,
+        policies=["message_granularity"],
+        input_policies=["as_tool_pairs", "basic"],
+        config=config,
+        embedder=EMBEDDER,
+        ask=_decide,
+        screen=Screen(),
+        backend=AlwaysAnswer(),
+        hub_transports=plugin_transports(config),
+        out=tmp_path / "matrix.json",
+    )
+
+    labels = ["message_granularity+as_tool_pairs", "message_granularity+basic"]
+    assert sorted(report["provenance"]["input_policies"]) == [
+        "as_tool_pairs",
+        "basic",
+    ]
+    assert [row["policy"] for row in report["aggregates"]] == labels
+    for aggregate, input_name in zip(
+        report["aggregates"], ["as_tool_pairs", "basic"], strict=True
+    ):
+        assert aggregate["kind"] == "message_granularity"
+        assert aggregate["input_policy"] == input_name
+        assert aggregate["input_kind"] == input_name
+        assert aggregate["runs"] == 2
+        assert aggregate["errors"] == 0
+        assert aggregate["success_rate"] == 1.0
+        assert aggregate["context_recall"] == 1.0
+        assert aggregate["context_precision"] == 1.0
+        assert aggregate["hit_rate"] == 1.0
+
+    by_case = {(row["case"], row["policy"]): row for row in report["rows"]}
+    assert len(by_case) == 4
+    for input_name, label in zip(["as_tool_pairs", "basic"], labels, strict=True):
+        recall = by_case[("recall-trump", label)]
+        assert recall["status"] == "ok" and recall["success"] is True
+        assert recall["input_policy"] == input_name
+        assert recall["context_recall"] == 1.0 and recall["context_hit"] is True
+        assert [call["kind"] for call in recall["decision_calls"]] == [
+            "select",
+            "screen",
+        ]
+        plain = by_case[("plain", label)]
+        assert plain["status"] == "ok" and plain["success"] is True
+        assert plain["input_policy"] == input_name
+        assert plain["context_recall"] is None and plain["context_hit"] is None
+        assert [call["kind"] for call in plain["decision_calls"]] == ["select"]
+
+    assert len(report["comparisons"]) == 1
+    comparison = report["comparisons"][0]
+    assert (comparison["a"], comparison["b"]) == (labels[0], labels[1])
+    assert comparison["runs"] == 2
+    assert comparison["success"]["events"] == 2
+    assert comparison["context_recall"]["mean_diff"] == 0.0
+    assert comparison["estimated_context_tokens"]["events"] == 2
+    assert comparison["total_tokens"]["events"] == 2
+
+    # **The recorded model requests prove the strategy ran**, not only that
+    # the metrics did: `basic` sends the prompt as a user message with no
+    # input/answer pair in the tools or the history, while `as_tool_pairs`
+    # opens on `user.j2` and folds the prompt into a `_check_new_input` pair.
+    for input_name, label in zip(["as_tool_pairs", "basic"], labels, strict=True):
+        recording = Path(report["provenance"]["recordings"][label])
+        calls = [
+            json.loads(line)
+            for line in recording.read_text(encoding="utf-8").splitlines()
+        ]
+        assert len(calls) == 2
+        prompts = [("what about trump?", "trump one"), ("say yes", None)]
+        for call, (prompt_text, history_text) in zip(calls, prompts, strict=True):
+            messages, tools = call["messages"], call["tools"]
+            called = [
+                entry["function"]["name"]
+                for message in messages
+                for entry in (message.get("tool_calls") or ())
+            ]
+            assert messages[0]["role"] == "system"
+            if input_name == "basic":
+                assert (
+                    "_check_new_input" not in tools and "_check_new_answer" not in tools
+                )
+                assert "_check_new_input" not in called
+                assert "_check_new_answer" not in called
+                assert not any(
+                    message["role"] == "user"
+                    and str(message.get("content") or "").startswith(
+                        "This is a continuous conversation"
+                    )
+                    for message in messages
+                ), "basic has no fixed user.j2 opening"
+                shown = [
+                    str(message["content"])
+                    for message in messages
+                    if message["role"] == "user"
+                ]
+                assert any(
+                    text.startswith("[RUN-PROMPT:") and text.endswith(prompt_text)
+                    for text in shown
+                )
+                if history_text is not None:
+                    assert history_text in shown, "recalled history as plain user rows"
+            else:
+                assert "_check_new_input" in tools and "_check_new_answer" in tools
+                assert "_check_new_input" in called
+                assert messages[1]["role"] == "user"
+                assert messages[1]["content"].startswith(
+                    "This is a continuous conversation"
+                )
+                assert messages[2]["role"] == "assistant"
+                assert (
+                    messages[2]["tool_calls"][0]["function"]["name"]
+                    == "_check_new_input"
+                )
+                if history_text is not None:
+                    assert any(
+                        message["role"] == "tool"
+                        and message.get("content") == history_text
+                        for message in messages
+                    ), "recalled history as harness pairs"
 
 
 def test_cases_load_history_context_and_checks(tmp_path: Path) -> None:

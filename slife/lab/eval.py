@@ -105,6 +105,7 @@ from slife.libs.host.context_config import (
     TraceSettings,
     load_context_config,
 )
+from slife.libs.input.contract import InputPolicy
 from slife.libs.live_context.contract import MessagesPolicy
 from slife.libs.live_context.registry import kind_runtime
 from slife.libs.model.base import LLMBackend, Stream
@@ -386,6 +387,7 @@ async def _run_case(
     agent: str,
     trace_dir: Path,
     policy: MessagesPolicy,
+    input_policy: InputPolicy,
     decisions: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Run one case in a fresh conversation named *agent*.
@@ -398,7 +400,7 @@ async def _run_case(
     for index, exchange in enumerate(case.history, start=1):
         arguments: dict[str, Any] = {
             "agent": agent,
-            "messages": exchange.rows(index),
+            "messages": exchange.rows(index, input_policy),
         }
         if exchange.at:
             arguments["created_at"] = exchange.at
@@ -610,6 +612,8 @@ def _aggregate(
     return {
         "policy": policy["name"],
         "kind": policy["kind"],
+        "input_policy": policy.get("input_policy", ""),
+        "input_kind": policy.get("input_kind", ""),
         "runs": runs,
         "errors": errors,
         "successes": successes,
@@ -772,6 +776,8 @@ def _write_summary_csv(aggregates: Sequence[Mapping[str, Any]], path: Path) -> N
     columns = (
         "policy",
         "kind",
+        "input_policy",
+        "input_kind",
         "runs",
         "errors",
         "successes",
@@ -955,6 +961,7 @@ def _write_rows_csv(rows: Sequence[Mapping[str, Any]], path: Path) -> None:
         "case",
         "tags",
         "policy",
+        "input_policy",
         "repeat",
         "agent",
         "status",
@@ -1141,6 +1148,7 @@ async def _run_condition(
                                 agent=agent,
                                 trace_dir=trace_dir,
                                 policy=cond_config.messages_policy,
+                                input_policy=cond_config.input_policy,
                                 decisions=decisions,
                             )
                         except Exception as exc:  # noqa: BLE001 — one failed run is a row
@@ -1210,6 +1218,7 @@ async def run(
     *,
     cases_path: Path | None = None,
     policies: Sequence[str] | None = None,
+    input_policies: Sequence[str] | None = None,
     repeat: int = 1,
     agent_prefix: str = "eval",
     tags: Sequence[str] | None = None,
@@ -1228,6 +1237,13 @@ async def run(
     seed: int = 0,
 ) -> dict[str, Any]:
     """Run *cases* through the real run pipeline under each named policy.
+
+    *policies* names `messages.live_context` definitions and *input_policies*
+    names `input` definitions; the matrix runs every pair of them (the
+    selected `input.policy` alone when *input_policies* is omitted).  When more
+    than one input policy is given — or the named one is not the selected one —
+    each condition is labelled `<live>+<input>` so the two strategies compare
+    as paired conditions with the same `comparisons` statistics.
 
     Writes the JSON matrix report to *out* (default `runtime/eval-matrix.json`),
     and optional summary/row CSV files.  The run directory
@@ -1282,6 +1298,32 @@ async def run(
     if repeated:
         raise ValueError(f"policy name(s) repeated: {', '.join(repeated)}")
     resolved = {name: loaded.messages_named(name) for name in names}
+    selected_input = loaded.input_policy().name
+    if input_policies is None:
+        input_names = list(loaded.eval.input_policies) or [selected_input]
+    else:
+        input_names = list(input_policies)
+    if not input_names:
+        input_names = [selected_input]
+    repeated_inputs = sorted(
+        {name for name in input_names if input_names.count(name) > 1}
+    )
+    if repeated_inputs:
+        raise ValueError(f"input policy name(s) repeated: {', '.join(repeated_inputs)}")
+    resolved_inputs = {name: loaded.input_named(name) for name in input_names}
+    # **A condition is one (live_context, input) pair.**  A single input policy
+    # — the selected one when none was named — keeps the old plain label; more
+    # than one (or one that is not the selection) labels the condition
+    # `<live>+<input>` so the input strategies compare as paired conditions.
+    conditions: list[tuple[str, str, str]] = []
+    for live_name in names:
+        for input_name in input_names:
+            label = (
+                live_name
+                if input_names == [selected_input]
+                else f"{live_name}+{input_name}"
+            )
+            conditions.append((label, live_name, input_name))
     run_tag = uuid.uuid4().hex[:8]
     trace_root = home_dir / "runtime" / "eval-trace" / run_tag
     run_dir = home_dir / "runtime" / "eval-runs" / run_tag
@@ -1292,79 +1334,90 @@ async def run(
     decision_paths: dict[str, str] = {}
     labels_by_policy: dict[str, list[dict[str, Any]]] = {}
     with paths.in_home(home_dir):
-        for policy_index, name in enumerate(names, start=1):
+        for policy_index, (label, live_name, input_name) in enumerate(
+            conditions, start=1
+        ):
             recording_path = run_dir / f"recording-{policy_index}.jsonl"
-            recordings[name] = str(recording_path)
+            recordings[label] = str(recording_path)
             decisions_path = run_dir / f"decisions-{policy_index}.jsonl"
-            policy_trace = trace_root / f"{policy_index}-{_slug(name) or 'policy'}"
-            traces[name] = str(policy_trace)
+            policy_trace = trace_root / f"{policy_index}-{_slug(label) or 'policy'}"
+            traces[label] = str(policy_trace)
             policy_labels: list[dict[str, Any]] = []
-            labels_by_policy[name] = policy_labels
+            labels_by_policy[label] = policy_labels
+            chosen = loaded.selecting("messages.live_context", live_name).selecting(
+                "input", input_name
+            )
             cond_config = replace(
                 config,
                 context_config=replace(
-                    loaded.selecting("messages.live_context", name),
+                    chosen,
                     trace=TraceSettings(enabled=True, path=str(policy_trace)),
                 ),
             )
-            rows.extend(
-                await _run_condition(
-                    cond_config,
-                    name,
-                    suite,
-                    trace_dir=policy_trace,
-                    recording_path=recording_path,
-                    decisions_path=decisions_path,
-                    agent_prefix=prefix,
-                    run_tag=run_tag,
-                    repeat=repeat,
-                    embedder=embedder,
-                    ask=ask,
-                    screen=screen,
-                    backend=backend,
-                    hub_transports=hub_transports,
-                    policy_index=policy_index,
-                    labels=policy_labels,
-                    allowed_tools=(
-                        frozenset(allowed_tools) if allowed_tools is not None else None
-                    ),
-                )
+            condition_rows = await _run_condition(
+                cond_config,
+                label,
+                suite,
+                trace_dir=policy_trace,
+                recording_path=recording_path,
+                decisions_path=decisions_path,
+                agent_prefix=prefix,
+                run_tag=run_tag,
+                repeat=repeat,
+                embedder=embedder,
+                ask=ask,
+                screen=screen,
+                backend=backend,
+                hub_transports=hub_transports,
+                policy_index=policy_index,
+                labels=policy_labels,
+                allowed_tools=(
+                    frozenset(allowed_tools) if allowed_tools is not None else None
+                ),
             )
+            for row in condition_rows:
+                row["input_policy"] = input_name
+            rows.extend(condition_rows)
             if decisions_path.is_file():
-                decision_paths[name] = str(decisions_path)
+                decision_paths[label] = str(decisions_path)
     label_paths: dict[str, str] = {}
-    for policy_index, name in enumerate(names, start=1):
-        if not labels_by_policy[name]:
+    for policy_index, (label, _live_name, _input_name) in enumerate(
+        conditions, start=1
+    ):
+        if not labels_by_policy[label]:
             continue
         path = run_dir / f"labels-{policy_index}.jsonl"
         path.write_text(
             "".join(
                 json.dumps(item, ensure_ascii=False, separators=(",", ":")) + "\n"
-                for item in labels_by_policy[name]
+                for item in labels_by_policy[label]
             ),
             encoding="utf-8",
         )
-        label_paths[name] = str(path)
+        label_paths[label] = str(path)
     by_policy: dict[str, list[dict[str, Any]]] = {
-        name: [row for row in rows if row["policy"] == name] for name in names
+        label: [row for row in rows if row["policy"] == label]
+        for label, _live_name, _input_name in conditions
     }
     policy_meta = {
-        name: {
-            "name": name,
-            "kind": policy.kind,
-            "settings": asdict(cast(Any, policy.settings)),
+        label: {
+            "name": label,
+            "kind": resolved[live_name].kind,
+            "settings": asdict(cast(Any, resolved[live_name].settings)),
+            "input_policy": input_name,
+            "input_kind": resolved_inputs[input_name].kind,
         }
-        for name, policy in resolved.items()
+        for label, live_name, input_name in conditions
     }
     aggregates = [
         _aggregate(
-            by_policy[name],
-            policy_meta[name],
+            by_policy[label],
+            policy_meta[label],
             confidence=confidence,
             resamples=resamples,
             seed=seed,
         )
-        for name in names
+        for label, _live_name, _input_name in conditions
     ]
     provider_name, _, model_settings = config.resolve()
     embedding = config.embeddings.active_provider()
@@ -1406,6 +1459,13 @@ async def run(
                     "settings": asdict(cast(Any, policy.settings)),
                 }
                 for name, policy in resolved.items()
+            },
+            "input_policies": {
+                name: {
+                    "kind": policy.kind,
+                    "settings": asdict(cast(Any, policy.settings)),
+                }
+                for name, policy in resolved_inputs.items()
             },
             "surfaces": {
                 path: {
@@ -1522,6 +1582,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         "(default: context.yaml's eval.policies)",
     )
     parser.add_argument(
+        "--input-policy",
+        action="append",
+        dest="input_policies",
+        default=None,
+        help="an input-folding policy name; repeat to compare "
+        "(default: the selected input.policy, or context.yaml's eval.input_policies)",
+    )
+    parser.add_argument(
         "--repeat", type=int, default=1, help="runs per case per policy (default: 1)"
     )
     parser.add_argument(
@@ -1581,6 +1649,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 suite,
                 cases_path=Path(args.cases),
                 policies=args.policies,
+                input_policies=args.input_policies,
                 repeat=args.repeat,
                 agent_prefix=args.agent_prefix,
                 tags=args.tags,

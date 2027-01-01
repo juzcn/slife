@@ -149,28 +149,17 @@ UNLOADED = "unloaded"
 #: is the empty string, which every reader already treats as "nothing here".
 NOT_APPLICABLE = "n/a"
 
-#: The `_`-prefixed names that are still injected: the harness tools, which are
-#: in the model's list *because* their pairs are written into its history.  A
-#: name in this set is injected, callable, and evictable only in the sense that
-#: nothing of ours ever is — see `_injectable_sql` for the argument, and
-#: `slife.plugins.agent.core.CHECK_NEW_INPUT` for the mid-run delivery.
+#: The `_`-prefixed names that are injected regardless of the selected policies.
 #:
-#: **This set is the intersection of two different questions**, which is why it
-#: is spelled out rather than derived: `slife.libs.agent.tools` has the vocabulary, and its
-#: point is that the `_` mark answers *who calls it* — the model's list and the
-#: unload rule are asked separately.  Here the two answers happen to line up,
-#: because what makes a tool a harness tool is a pair, and a pair has to name a
-#: tool the request declares.  Both are here for that one reason.
-#:
-#: Spelled rather than imported for the reason `PLUGIN` is spelled in two
-#: modules: the hub must not be importable from the catalogue's half, and the db
-#: must not import a server.
-#:
-#: The fixed part of the model-visible harness tools.  The selected
-#: `messages.live_context` policy adds its own (`MessagesPolicy.model_visible_tools()`),
-#: passed in by the hub as `visible` — the two harness pairs it writes are
-#: names that policy owns, so a different kind brings different names.
-MODEL_VISIBLE_HARNESS_TOOLS = frozenset({"_check_new_input", "_check_new_answer"})
+#: **Empty today, and the seam that keeps the gate policy-free.**  Every
+#: model-visible harness tool is a pair some selected policy writes into the
+#: conversation's history: the `input` policy owns `_check_new_input` and
+#: `_check_new_answer` (`InputPolicy.model_visible_tools()`), and the selected
+#: `messages.live_context` policy owns its own pair
+#: (`MessagesPolicy.model_visible_tools()`).  The hub passes both in as
+#: `visible`; a home that selects the `basic` input policy gets no input pair
+#: and those names stay behind the underscore gate.
+MODEL_VISIBLE_HARNESS_TOOLS: frozenset[str] = frozenset()
 
 #: The columns the code reads or writes on `tool`, checked at open in both
 #: directions: a missing column cannot answer a query, and an unknown one is a
@@ -577,6 +566,7 @@ class ToolStore:
         threshold: int,
         autoload: Iterable[str] = (),
         known: Iterable[str] | None = None,
+        disable_tools: Iterable[str] = (),
     ) -> None:
         #: The most function tools the model may hold — see
         #: `slife.libs.tool_load.contract.ToolLoadSettings`.  Held here rather than passed per
@@ -596,6 +586,13 @@ class ToolStore:
         #: per home, where the store is opened (`slife.plugins.toolhub.server.open_catalogue`) —
         #: the same place `threshold` is read.
         self.autoload: frozenset[str] = frozenset(str(name) for name in autoload)
+        #: Tool names the `tool_schema.tool_load` surface's own `disable_tools`
+        #: hides.  Not a policy parameter: it is a general test switch, so it
+        #: sits on the surface and applies to whichever tool_load policy is
+        #: selected.  A disabled name is never injected, never searched or
+        #: listed, never seeded loaded, and refused by `set_load` — whatever
+        #: its `autoload` or stored load state says.
+        self.disabled: frozenset[str] = frozenset(str(name) for name in disable_tools)
         #: Every source name the *config* carries, which is what the boot pass
         #: needs to tell a stale row from a slow one: see `reset`.  It is not the
         #: peers alone — a `mcp:` entry, a `rest-api:` one and the two document
@@ -1168,7 +1165,9 @@ class ToolStore:
             # keeps them out of the model's list: the gate is the function
             # categories, so a row can be findable without being callable.
             return NOT_APPLICABLE
-        return LOADED if name in self.autoload else UNLOADED
+        return (
+            LOADED if name in self.autoload and name not in self.disabled else UNLOADED
+        )
 
     def _index(
         self, connection: sqlite3.Connection, rowid: int, fields: Mapping[str, Any]
@@ -1376,7 +1375,7 @@ class ToolStore:
         loaded = 0
         stamp = now()
         with self._connect(write=True) as connection:
-            for chunk in chunks(sorted(self.autoload)):
+            for chunk in chunks(sorted(self.autoload - self.disabled)):
                 cursor = connection.execute(
                     f"UPDATE tool SET load_status = ?, last_loaded = ?"
                     f" WHERE name IN ({_marks(chunk)}) AND load_status = ?"
@@ -1398,6 +1397,7 @@ class ToolStore:
         threshold: int,
         autoload: Iterable[str],
         known: Iterable[str] | None,
+        disable_tools: Iterable[str] = (),
     ) -> None:
         """Apply an edited `tool_load` or source list to a store already open.
 
@@ -1415,6 +1415,7 @@ class ToolStore:
         """
         self.threshold = max(1, int(threshold))
         self.autoload = frozenset(str(name) for name in autoload)
+        self.disabled = frozenset(str(name) for name in disable_tools)
         self.known = None if known is None else frozenset(str(name) for name in known)
         if self.known is not None:
             self.reset()
@@ -1454,6 +1455,8 @@ class ToolStore:
             if row is None:
                 return {"outcome": "unknown", "tool": None}
             found = _tool_dict(row)
+            if load_status == LOADED and name in self.disabled:
+                return {"outcome": "disabled_tool", "tool": found}
             outcome = _load_outcome(found, load_status)
             if outcome == "already" and load_status == LOADED:
                 connection.execute(
@@ -1533,10 +1536,12 @@ class ToolStore:
         live = [str(name) for name in dict.fromkeys(sources)]
         if not live:
             return {"tools": []}
+        disabled = sorted(self.disabled)
         with self._connect() as connection:
             rows = connection.execute(
-                f"SELECT * FROM tool WHERE {_injectable_sql(live, visible)} ORDER BY name",
-                live,
+                f"SELECT * FROM tool WHERE {_injectable_sql(live, visible, disabled)}"
+                " ORDER BY name",
+                [*live, *disabled],
             ).fetchall()
         return {"tools": [_tool_dict(row) for row in rows]}
 
@@ -1581,17 +1586,18 @@ class ToolStore:
         live = [str(name) for name in dict.fromkeys(sources)]
         if not live:
             return []
-        where = _injectable_sql(live, visible)
+        disabled = sorted(self.disabled)
+        where = _injectable_sql(live, visible, disabled)
         with self._connect(write=True) as connection:
             held = int(
                 connection.execute(
-                    f"SELECT COUNT(*) FROM tool WHERE {where}", live
+                    f"SELECT COUNT(*) FROM tool WHERE {where}", [*live, *disabled]
                 ).fetchone()[0]
             )
             excess = held - self.threshold
             if excess <= 0:
                 return []
-            values = list(live)
+            values = [*live, *disabled]
             protected = "0"
             if self.autoload:
                 wanted = sorted(self.autoload)
@@ -1710,7 +1716,15 @@ class ToolStore:
         one number in `servers()` that contradicts `list_tools`.
         """
         live = [str(name) for name in dict.fromkeys(sources)]
-        gate = f" AND source_id IN ({_marks(live)})" if live else " AND 0"
+        values = list(live)
+        if live:
+            gate = f" AND source_id IN ({_marks(live)})"
+            if self.disabled:
+                disabled = sorted(self.disabled)
+                gate += f" AND name NOT IN ({_marks(disabled)})"
+                values.extend(disabled)
+        else:
+            gate = " AND 0"
         where = f"category IN ({_in_list(FUNCTION_CATEGORIES)})"
         with self._connect() as connection:
             rows = connection.execute(
@@ -1718,7 +1732,7 @@ class ToolStore:
                 f" SUM(CASE WHEN {_held_sql()}{gate}"
                 f" THEN 1 ELSE 0 END) AS loaded"
                 f" FROM tool WHERE {where} GROUP BY source_id",
-                live,
+                values,
             ).fetchall()
         return {
             str(row["source_id"]): {
@@ -1806,6 +1820,10 @@ class ToolStore:
             status=status,
             load_status=load_status,
         )
+        if self.disabled:
+            disabled = sorted(self.disabled)
+            clauses.append(f"name NOT IN ({_marks(disabled)})")
+            values.extend(disabled)
         if unloaded_only:
             clauses.append(f"NOT ({_held_sql()})")
         if not keywords and not any(s.strip() for s in sentences):
@@ -1992,6 +2010,10 @@ class ToolStore:
             status=status,
             load_status=load_status,
         )
+        if self.disabled:
+            disabled = sorted(self.disabled)
+            clauses.append(f"name NOT IN ({_marks(disabled)})")
+            values.extend(disabled)
         where = filter_clause(clauses)
         with self._connect() as connection:
             # **One read snapshot for the count and the page**, because two
@@ -2492,40 +2514,48 @@ def _held_sql() -> str:
     )
 
 
-def _injectable_sql(sources: Sequence[str], visible: Iterable[str] = ()) -> str:
+def _injectable_sql(
+    sources: Sequence[str],
+    visible: Iterable[str] = (),
+    disabled: Iterable[str] = (),
+) -> str:
     """The gate, in SQL: a loaded function tool whose owner is live.
 
     Built from the constants rather than spelled out, so the SQL cannot drift
     from `FUNCTION_CATEGORIES` — the same reason `_CATEGORY_CHECK` is.
 
     **A name beginning with `_` is not injected** — with the exceptions in
-    `MODEL_VISIBLE_HARNESS_TOOLS` plus *visible*, the selected
-    `messages.live_context` policy's own harness tools
-    (`MessagesPolicy.model_visible_tools()`).  It is a convention expressed as a
-    name and not as a column: what makes a tool the machinery's is that the
-    *machinery* calls it, and a fact about who calls a thing belongs on the
-    thing, where both sides can read it without a second register to keep in
-    step.  (`slife.libs.agent.tools` is where the word is defined; the mark is
-    about who calls it, and this filter is a *policy about the list* that mostly
-    coincides with it.)
+    `MODEL_VISIBLE_HARNESS_TOOLS` plus *visible*, the harness tools the selected
+    `input` and `messages.live_context` policies write pairs with
+    (`InputPolicy.model_visible_tools()`, `MessagesPolicy.model_visible_tools()`).
+    It is a convention expressed as a name and not as a column: what makes a
+    tool the machinery's is that the *machinery* calls it, and a fact about who
+    calls a thing belongs on the thing, where both sides can read it without a
+    second register to keep in step.  (`slife.libs.agent.tools` is where the
+    word is defined; the mark is about who calls it, and this filter is a
+    *policy about the list* that mostly coincides with it.)
 
-    **The exceptions are the harness pairs** — `_check_new_input`,
-    `_check_new_answer` and the selected policy's two harness tools, each
-    written into the conversation as a tool pair.  A pair names a tool, and a
-    request whose history calls a tool its `tools` array does not declare is a
-    400 from the Responses and Messages backends.  A tool the model reads in its
-    own history but cannot call would
+    **The exceptions are the harness pairs** — `_check_new_input` and
+    `_check_new_answer` under `as_tool_pairs`, and the selected live_context
+    policy's own harness tools — each written into the conversation as a tool
+    pair.  A pair names a tool, and a request whose history calls a tool its
+    `tools` array does not declare is a 400 from the Responses and Messages
+    backends.  A tool the model reads in its own history but cannot call would
     be inconsistent with itself, so each is injected, callable, and named the
     same way it is named here — and what qualifies one for this exception is
-    being a pair.
+    being a pair.  A `basic` input conversation has no input pairs, so its
+    input policy passes no such names.
     """
     names = sorted(MODEL_VISIBLE_HARNESS_TOOLS | set(visible))
-    allowed = _in_list(names)
+    allowed = _in_list(names) or "NULL"
+    hidden = sorted(str(name) for name in disabled)
+    excluded = f" AND name NOT IN ({_marks(hidden)})" if hidden else ""
     return (
         f"category IN ({_in_list(FUNCTION_CATEGORIES)})"
         f" AND {_held_sql()}"
         f" AND source_id IN ({_marks(sources)})"
         f" AND (name NOT LIKE '\\_%' ESCAPE '\\' OR name IN ({allowed}))"
+        f"{excluded}"
     )
 
 

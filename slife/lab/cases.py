@@ -37,6 +37,8 @@ from typing import Any
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
+from slife.libs.input.contract import InputPolicy
+
 #: The case-file format version this build reads.
 CASES_VERSION = 1
 
@@ -49,28 +51,6 @@ class CaseError(ValueError):
     """A case file is missing, unreadable, or says something refused."""
 
 
-def _harness_pair(name: str, result: str, call_id: str) -> list[dict[str, Any]]:
-    """One harness pair as wire messages: an assistant call and its tool result."""
-    return [
-        {
-            "role": "assistant",
-            "content": None,
-            "tool_calls": [
-                {
-                    "id": f"_harness_{name.removeprefix('_')}_{call_id}",
-                    "type": "function",
-                    "function": {"name": name, "arguments": "{}"},
-                }
-            ],
-        },
-        {
-            "role": "tool",
-            "content": result,
-            "tool_call_id": f"_harness_{name.removeprefix('_')}_{call_id}",
-        },
-    ]
-
-
 @dataclass(frozen=True)
 class Exchange:
     """One historical user/assistant pair, with the time it was written (`at`)."""
@@ -79,12 +59,14 @@ class Exchange:
     assistant: str
     at: str = ""
 
-    def rows(self, index: int) -> list[dict[str, Any]]:
-        """The exchange in the message protocol: an input pair and an answer pair."""
-        return [
-            *_harness_pair("_check_new_input", self.user, f"{index}i"),
-            *_harness_pair("_check_new_answer", self.assistant, f"{index}a"),
-        ]
+    def rows(self, index: int, input_policy: InputPolicy) -> list[dict[str, Any]]:
+        """The exchange written the way the selected `input` policy folds it.
+
+        `as_tool_pairs` seeds an input pair and an answer pair; `basic` seeds a
+        plain user message and a plain assistant message — whatever shape the
+        conversation running under that policy would have stored itself.
+        """
+        return input_policy.history_rows(self.user, self.assistant, str(index))
 
 
 @dataclass(frozen=True)

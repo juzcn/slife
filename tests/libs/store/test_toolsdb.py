@@ -60,6 +60,7 @@ def store_at(tmp_path, **kwargs) -> ToolStore:
         threshold=kwargs.pop("threshold", 100),
         autoload=kwargs.pop("autoload", ()),
         known=kwargs.pop("known", None),
+        disable_tools=kwargs.pop("disable_tools", ()),
     )
 
 
@@ -908,18 +909,24 @@ def test_a_harness_tool_is_injected_only_by_name(tmp_path) -> None:
         ],
     )
 
-    injected = [row["name"] for row in store.injectable(["toolhub"])["tools"]]
+    injected = [
+        row["name"]
+        for row in store.injectable(
+            ["toolhub"], ("_check_new_input", "_check_new_answer")
+        )["tools"]
+    ]
     assert injected == ["_check_new_input", "func_tool_unload", "tool_search"]
 
 
 def test_a_policy_tool_is_injected_only_for_the_kind_that_names_it(tmp_path) -> None:
-    """**The kind owns its harness pair, so only its policy opens the gate.**
+    """**The policies own their harness pairs, so only they open the gate.**
 
     `_context_select` and `_context_trim` are written as tool pairs by the
-    `message_granularity` kind; a different kind names its own tools.  The fixed
-    base (`_check_new_input`, `_check_new_answer`) stays visible to every kind,
-    and the selected policy's `model_visible_tools()` is passed in as `visible` —
-    without it the kind's own pair stays out of the model's list.
+    `message_granularity` kind, and `_check_new_input` / `_check_new_answer` by
+    the `as_tool_pairs` input policy: each selected policy passes its own
+    `model_visible_tools()` in as `visible` — without them the pairs stay out
+    of the model's list, which is how the `basic` input policy (no input pair)
+    hides them.
     """
     store = store_at(tmp_path, autoload=("_check_new_input", "_check_new_answer"))
     merge(
@@ -937,15 +944,92 @@ def test_a_policy_tool_is_injected_only_for_the_kind_that_names_it(tmp_path) -> 
     store.set_load("_context_select", LOADED)
     store.set_load("_other_kind", LOADED)
 
-    plain = [row["name"] for row in store.injectable(["agent"])["tools"]]
+    assert store.injectable(["agent"])["tools"] == [], "no policy names them"
+
+    input_visible = ("_check_new_input", "_check_new_answer")
+    plain = [row["name"] for row in store.injectable(["agent"], input_visible)["tools"]]
     assert plain == ["_check_new_answer", "_check_new_input"]
 
-    visible = ("_context_select", "_context_trim")
+    visible = (*input_visible, "_context_select", "_context_trim")
     injected = [row["name"] for row in store.injectable(["agent"], visible)["tools"]]
     assert injected == [
         "_check_new_answer",
         "_check_new_input",
         "_context_select",
+    ]
+
+
+def test_a_disabled_tool_is_hidden_and_cannot_be_loaded(tmp_path) -> None:
+    """`tool_schema.tool_load.disable_tools` is the general test switch.
+
+    A disabled name is out of the gate even when it is in `autoload` and its
+    row says loaded, out of `tool_search` and `page`, seeded unloaded for a new
+    row, and refused by `set_load`; the rest of the catalogue is untouched.
+    """
+    store = store_at(
+        tmp_path,
+        autoload=("message_read", "message_search"),
+        disable_tools=("message_read",),
+    )
+    merge(
+        store,
+        "agent",
+        "plugin",
+        [tool("message_read"), tool("message_search"), tool("note_write")],
+    )
+    store.set_load("message_search", LOADED)
+    store.set_load("note_write", LOADED)
+
+    injected = [row["name"] for row in store.injectable(["agent"])["tools"]]
+    assert injected == ["message_search", "note_write"]
+    assert store.route("message_read")["load_status"] == UNLOADED, (
+        "a disabled name is not seeded loaded by autoload"
+    )
+
+    found = asyncio.run(store.search(keywords=["Does"], embedder=EMBEDDER))
+    found_names = {row["name"] for row in found["results"]}
+    assert "message_read" not in found_names
+    assert "message_search" in found_names
+
+    page = store.page(limit=20)
+    assert [row["name"] for row in page["tools"]] == ["message_search", "note_write"]
+    assert page["total"] == 2
+
+    refused = store.set_load("message_read", LOADED)
+    assert refused["outcome"] == "disabled_tool"
+    # Unloading a disabled name is an ordinary no-op/state move.
+    assert store.set_load("message_read", UNLOADED)["outcome"] in (
+        "unloaded",
+        "already",
+    )
+
+    assert store.source_counts(["agent"]) == {"agent": {"tools": 3, "loaded": 2}}
+
+
+def test_reconfiguring_the_disabled_set_takes_effect_in_place(tmp_path) -> None:
+    store = store_at(tmp_path, autoload=("message_read",))
+    merge(store, "agent", "plugin", [tool("message_read"), tool("note_write")])
+    assert [row["name"] for row in store.injectable(["agent"])["tools"]] == [
+        "message_read"
+    ]
+
+    store.reconfigure(
+        threshold=100,
+        autoload=("message_read",),
+        known=None,
+        disable_tools=("message_read",),
+    )
+    assert store.injectable(["agent"])["tools"] == []
+    assert store.set_load("message_read", LOADED)["outcome"] == "disabled_tool"
+
+    store.reconfigure(
+        threshold=100,
+        autoload=("message_read",),
+        known=None,
+        disable_tools=(),
+    )
+    assert [row["name"] for row in store.injectable(["agent"])["tools"]] == [
+        "message_read"
     ]
 
 

@@ -86,7 +86,13 @@ def draw(chat: ChatView, event: RunEvent) -> None:
                     mids=(mid,),
                 )
             return
-        case MessageCutIn(text=text, channel=channel, mids=mids):
+        case MessageCutIn(text=text, channel=channel, mids=mids, as_user=as_user):
+            if as_user:
+                # **An unfolded input is a real user message** (`basic`): draw
+                # the bubble the rebuilt transcript draws from its row; it lands
+                # mid-run, so the run stays open for the next deltas.
+                chat.add_user(text, channel=channel, mids=mids, mid_run=True)
+                return
             # **A cut-in is a harness note like every other pair's answer.**  The
             # delivered words are the `_check_new_input` tool's own answer — from
             # any channel: a person, a peer, a subagent — so the line is the note

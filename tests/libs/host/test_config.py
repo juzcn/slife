@@ -92,6 +92,13 @@ embeddings:
 #: The context surfaces every test home gets beside its `slife.yaml`.
 A_MINIMAL_CONTEXT = """\
 version: 2
+input:
+  policy: as_tool_pairs
+  policies:
+    basic:
+      kind: basic
+    as_tool_pairs:
+      kind: as_tool_pairs
 tool_schema:
   tool_load:
     policy: default
@@ -312,8 +319,8 @@ def test_the_cut_in_name_is_spelled_on_all_four_sides() -> None:
     is read back by the model:
 
     * `slife.plugins.agent.server` declares it and writes the call,
-    * `slife.libs.tool_load.REQUIRED_AUTOLOAD` keeps it on the list the model
-      cannot unload,
+    * the selected `input` policy (`as_tool_pairs`) owns it, so the loader
+      keeps it on the list the model cannot unload,
     * `slife.libs.store.db` is the gate that lets a `_`-prefixed name through at all, and
     * the request's `tools` array has to carry it, or the Responses and Messages
       backends reject every run that follows the delivery.
@@ -321,32 +328,48 @@ def test_the_cut_in_name_is_spelled_on_all_four_sides() -> None:
     Each of those is a silent failure in a different direction — a pair naming a
     tool that is not declared is a 400, and a name the model can unload is a 400
     one run later — so the spellings are held together here rather than left to
-    a comment.
+    a comment.  The `basic` input policy folds nothing and names neither tool.
     """
+    from slife.libs.input import shipped_input_policy
+    from slife.libs.input.kinds.basic import BASIC
+    from slife.libs.live_context.kinds.message_granularity import MESSAGE_GRANULARITY
     from slife.libs.store.catalogue import MODEL_VISIBLE_HARNESS_TOOLS
-    from slife.libs.tool_load import REQUIRED_AUTOLOAD
+    from slife.libs.tool_load import REQUIRED_AUTOLOAD, required_autoload
     from slife.plugins.agent.server import CHECK_NEW_INPUT
 
     assert CHECK_NEW_INPUT == "_check_new_input"
-    assert CHECK_NEW_INPUT in REQUIRED_AUTOLOAD
-    assert CHECK_NEW_INPUT in MODEL_VISIBLE_HARNESS_TOOLS
+    policy = shipped_input_policy()
+    assert CHECK_NEW_INPUT in policy.required_tools()
+    assert CHECK_NEW_INPUT in policy.model_visible_tools()
+    assert CHECK_NEW_INPUT not in REQUIRED_AUTOLOAD, "the input policy owns it"
+    assert CHECK_NEW_INPUT not in MODEL_VISIBLE_HARNESS_TOOLS
+    assert CHECK_NEW_INPUT in required_autoload(MESSAGE_GRANULARITY, policy)
+    assert CHECK_NEW_INPUT not in BASIC.required_tools()
+    assert CHECK_NEW_INPUT not in required_autoload(MESSAGE_GRANULARITY, BASIC)
 
 
 def test_the_answer_pair_is_held_together_across_the_same_boundaries() -> None:
     """`_check_new_answer` is written into a conversation, so the same sides agree.
 
     The mirror of `_check_new_input`: the server declares it and the loop
-    writes the call that ends every run, the autoload keeps it in the model's
-    list, and the store's gate lets the `_`-prefixed name through.  A rename or
-    a missing gate is a 400 one run later, with nothing naming the tool.
+    writes the call that ends every run, the selected `input` policy owns it
+    and the autoload keeps it in the model's list, and the store's gate lets
+    the `_`-prefixed name through.  A rename or a missing gate is a 400 one run
+    later, with nothing naming the tool.
     """
-    from slife.libs.store.catalogue import MODEL_VISIBLE_HARNESS_TOOLS
-    from slife.libs.tool_load import REQUIRED_AUTOLOAD
+    from slife.libs.input import shipped_input_policy
+    from slife.libs.input.kinds.basic import BASIC
+    from slife.libs.live_context.kinds.message_granularity import MESSAGE_GRANULARITY
+    from slife.libs.tool_load import REQUIRED_AUTOLOAD, required_autoload
     from slife.plugins.agent.server import CHECK_NEW_ANSWER
 
     assert CHECK_NEW_ANSWER == "_check_new_answer"
-    assert CHECK_NEW_ANSWER in REQUIRED_AUTOLOAD
-    assert CHECK_NEW_ANSWER in MODEL_VISIBLE_HARNESS_TOOLS
+    policy = shipped_input_policy()
+    assert CHECK_NEW_ANSWER in policy.required_tools()
+    assert CHECK_NEW_ANSWER in policy.model_visible_tools()
+    assert CHECK_NEW_ANSWER not in REQUIRED_AUTOLOAD, "the input policy owns it"
+    assert CHECK_NEW_ANSWER in required_autoload(MESSAGE_GRANULARITY, policy)
+    assert CHECK_NEW_ANSWER not in required_autoload(MESSAGE_GRANULARITY, BASIC)
 
 
 def test_context_usage_is_loaded_because_the_compaction_reads_it() -> None:
@@ -354,6 +377,7 @@ def test_context_usage_is_loaded_because_the_compaction_reads_it() -> None:
     automatic pass.  A load step between the question and the answer is the run
     model not asking, so the reader starts in the list — and it is the same
     fixed tool for every policy, not a kind's own."""
+    from slife.libs.input import shipped_input_policy
     from slife.libs.live_context.kinds.message_granularity import MESSAGE_GRANULARITY
     from slife.libs.tool_load import REQUIRED_AUTOLOAD, required_autoload
     from slife.plugins.agent.server import CONTEXT_USAGE
@@ -361,18 +385,22 @@ def test_context_usage_is_loaded_because_the_compaction_reads_it() -> None:
     assert CONTEXT_USAGE == "context_usage"
     assert CONTEXT_USAGE in REQUIRED_AUTOLOAD
     assert CONTEXT_USAGE not in MESSAGE_GRANULARITY.required_tools()
-    assert CONTEXT_USAGE in required_autoload(MESSAGE_GRANULARITY)
+    assert CONTEXT_USAGE in required_autoload(
+        MESSAGE_GRANULARITY, shipped_input_policy()
+    )
 
 
 def test_the_message_granularity_tools_are_held_together_too() -> None:
     """The message-unit kind's two parameterless tools follow the same rule."""
+    from slife.libs.input import shipped_input_policy
     from slife.libs.live_context.kinds.message_granularity import MESSAGE_GRANULARITY
     from slife.libs.tool_load import required_autoload
 
+    input_policy = shipped_input_policy()
     for name in ("_context_select", "_context_trim"):
-        assert name in required_autoload(MESSAGE_GRANULARITY)
+        assert name in required_autoload(MESSAGE_GRANULARITY, input_policy)
         assert name in MESSAGE_GRANULARITY.model_visible_tools()
-    assert "context_usage" in required_autoload(MESSAGE_GRANULARITY)
+    assert "context_usage" in required_autoload(MESSAGE_GRANULARITY, input_policy)
 
 
 # --- providers and models ----------------------------------------------------

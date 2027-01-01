@@ -52,6 +52,8 @@
 
 目标是建立一个能够长程工作的智能体：它能够根据当前工作的需要，从历史轨迹中重建上下文，并且能够压缩当前上下文，使智能体在长程工作中始终拥有相关的上下文——既不撑爆大模型的上下文限制，又不让不相关的内容污染上下文。这一设计需要开展研究性工作，测试各种方案，并形成能够发表的论文。
 
+**核心约束：No session, No turn。** 这是所有策略设计的出发点与硬约束。整个系统只有一条连续的消息流：没有 session，重启后对话延续离开时的上下文；没有 turn 边界，任何渠道的消息都可以在任何时刻进入这条流，一次运行只是这条流上的一段执行。任何上下文策略——无论是输入如何折叠、保留哪些消息、如何召回、工具结果如何裁剪、工具如何加载——都只改变这条流被表示、被保留或被召回的方式，不能引入 session 或 turn 边界，也不能用一次重置丢掉对话的连续性。下文的每一种输入折叠策略与 live_context 策略都在这一约束下设计，并在 eval lane 中比较。
+
 ### 4.2 基础设计
 
 1. **完整轨迹落盘，以消息为记忆单元。** 智能体的完整轨迹逐条消息落盘；会话是一条连续的消息流，没有 turn 边界，也没有 session——模型需要时可以长程工作，不必开新 session 或新 turn。
@@ -67,9 +69,20 @@
 
 与已有工作相比，我们的重点不在于再增加一种记忆检索算法，而在于把“模型实际看到的消息序列”本身当作一个可重建、可持久化、可重放、可评测的一等对象：它从完整轨迹中派生，受合法性与预算约束，并由可配置的策略生成[2,26]。评测上，除了基于真实任务的端到端成功率，还需要覆盖跨轮、跨会话的记忆召回能力，可参考长程对话记忆基准 LoCoMo 的设计[27]以及 slife 的 context-eval 用例。
 
-## 5. 当前实现：消息粒度策略 message_granularity
+## 5. 当前实现：输入折叠策略与消息粒度策略
 
-`context.yaml` 的 `messages.live_context` 只有一个策略 kind：`message_granularity`。会话是一条连续的消息流：没有 turn 边界，也没有 session。用户消息（无论来自哪个 channel）通过 harness 工具 `_check_new_input` 的结果进入上下文，模型一次运行的最终 assistant 消息通过 `_check_new_answer` 的结果进入上下文，其余工具调用与结果作为普通消息对记录；上下文因此永远只有一段连续的序列。**每一条经 `_check_new_input` 进入的消息都会触发一次消息粒度策略的选择**。`message_granularity` 的持久重建与运行内压缩都以单条消息为选择单位。本节说明它的状态、重建、压缩与可观测性。
+会话是一条连续的消息流：没有 turn 边界，也没有 session（§4.1 的核心约束）。`context.yaml` 用两棵独立的策略树来表达这条流的两个层面：顶层 `input` 决定消息「如何进入」这条流，`messages.live_context` 决定模型「看到」这条流中的哪些消息。
+
+### 5.0 输入折叠策略：input
+
+`context.yaml` 的 `input` 下，每一种策略是一个独立的库（`slife.libs.input.kinds/<kind>/`），策略之间只改变消息的形状，不改变「一条连续消息流」这一前提。当前定义两个策略：
+
+- **`as_tool_pairs`**（当前选中的策略）：所有渠道的输入都通过 harness 工具 `_check_new_input` 的结果进入上下文，模型一次运行的最终 assistant 消息（以及失败/中断的 `[RUN-FAILED:…]`/`[RUN-INTERRUPTED:…]` 记号）通过 `_check_new_answer` 的结果进入上下文，其余工具调用与结果作为普通消息对记录；固定开头用户消息 `user.j2` 是整段对话中唯一的 `user` 消息。`input_messages`、`answer_messages`、`note_messages` 由策略库各自实现。`_check_new_input`/`_check_new_answer` 属于该策略：它们从 `tool_schema.tool_load.autoload` 与目录的模型可见集合中随策略切换而增减。
+- **`basic`**（完全不折叠）：所有渠道进入的消息都直接作为 `user` 消息（运行自己的输入与运行中的插话一样，携带 `[RUN-PROMPT:{…}]` 前缀和 `channel`），运行的最终回答就是普通的 assistant 消息，失败/中断的记号也是普通 assistant 消息；不插入固定的 `user.j2` 开头消息，也不注册、不列出 `_check_new_input`/`_check_new_answer` 两个工具。
+
+两个策略都保持同一条连续消息流：输入（无论写成工具对还是 `user` 消息）送达后都会触发 `messages.live_context` 策略的选择与重建，回答（无论写成 `_check_new_answer` 对还是普通 assistant 消息）都逐条落盘、跨重启恢复。TUI 按消息的 `role` 自动适配两种形态：`user` 行画成用户气泡（保留 channel），普通 assistant 行画成回答（携带失败/中断记号时画成 harness 提示行），普通工具调用画成工具面板。eval lane 可以用 `--input-policy as_tool_pairs --input-policy basic`（或 `eval.input_policies`）在同一批 case 上把两个策略作为条件对比较，history 也按策略各自的形状写入。
+
+本节其余部分说明 `message_granularity` 的状态、重建、压缩与可观测性；两者可同时使用，`basic` 只改变消息形态，不改变下列规则。
 
 ### 5.1 策略定义与参数
 
@@ -117,7 +130,7 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存消�
 
 ### 5.3 每条输入后的重建：select → recall → screen → closure → budget
 
-每一条经 `_check_new_input` 进入的消息（运行的首条输入，以及运行中折入的消息）送达之后，harness 都会自动调用一次 `_context_select`；智能体在运行中也可以自己再次调用它。重建在上下文插件（store 侧）的管线中完成：先由决策模型给出「保留清单」和可选的召回条件，必要时召回历史消息，再让决策模型在「保留的 + 召回的」完整行上做最终筛选，最后由 harness 做合法性闭合与消息预算裁剪。重建成功后，本次运行的临时隐藏被清空，视图回到持久状态。
+每一条送达的输入消息（运行的首条输入，以及运行中折入的消息——在 `as_tool_pairs` 下经 `_check_new_input` 进入，在 `basic` 下作为 `user` 消息进入）送达之后，harness 都会自动调用一次 `_context_select`；智能体在运行中也可以自己再次调用它。重建在上下文插件（store 侧）的管线中完成：先由决策模型给出「保留清单」和可选的召回条件，必要时召回历史消息，再让决策模型在「保留的 + 召回的」完整行上做最终筛选，最后由 harness 做合法性闭合与消息预算裁剪。重建成功后，本次运行的临时隐藏被清空，视图回到持久状态。
 
 #### （1）消息文档
 
@@ -190,7 +203,7 @@ Live state `MGState` 有两类字段。持久化的只有 `kept`：已保存消�
 
 离线重放（`slife.lab.replay`）对 `message_granularity` 事件重算策略负责的那部分算术：召回顺序由记录的漏斗按新策略的 `min_similarity`、`rerank_min_score` 重新门控；第一次选择与筛选的 keep 结果取自记录；闭合、消息预算（可由 `--ceiling` 覆盖）与预算裁剪根据消息库中的原始行重新计算。改变 `keyword_weight` 或 `recall_page_limit` 会影响线上检索本身，无法离线重算，报告把它们标为「继承」。`matches_recorded` 给出重放结果是否与记录的 `final` 一致。
 
-在真实流水线的评测（`slife.lab.eval`）中，case 的 `history` 以 `_check_new_input` / `_check_new_answer` 工具对写入消息库，`context` 与 `relevant` 按 history exchange 编号指定初始上下文与标注；exchange 可带 `at`，写入消息库时使用该真实写入时间，因此基于真实对话构建的 case 保留原来的时间线；任务提示写在 `messages` 字段中。每个条件产出成功率、context recall、token 成本、模型调用次数、上下文大小与重建次数等指标，并可做条件间的配对比较。运行自身的 usage 不含决策与筛选调用（§5.3），因此 context 插件把每次决策调用（`select`/`screen`/`trim`）的 kind、agent、模型、usage、耗时与错误报告给 observer，eval lane 将其记录为 `decisions-<n>.jsonl` 并在每行与汇总中单独计为 `decision_usage`/`all_tokens`，使需要额外决策调用的策略与不调用决策模型的策略按完整成本比较。基于真实对话的 `context-eval/real-turns-cases.yaml` 用真实写时间戳，探针允许模型查阅历史消息工具但禁止联网搜索，使 `message_granularity` 与 `model_managed` 都能各自通过自身机制作答。
+在真实流水线的评测（`slife.lab.eval`）中，case 的 `history` 按所选 `input` 策略的形状写入消息库（`as_tool_pairs` 下为 `_check_new_input` / `_check_new_answer` 工具对，`basic` 下为普通 `user` / assistant 消息），`context` 与 `relevant` 按 history exchange 编号指定初始上下文与标注；`--input-policy`（或 `eval.input_policies`）可把两个输入策略作为 `<live>+<input>` 条件对参与同一矩阵与配对比较；exchange 可带 `at`，写入消息库时使用该真实写入时间，因此基于真实对话构建的 case 保留原来的时间线；任务提示写在 `messages` 字段中。每个条件产出成功率、context recall、token 成本、模型调用次数、上下文大小与重建次数等指标，并可做条件间的配对比较。运行自身的 usage 不含决策与筛选调用（§5.3），因此 context 插件把每次决策调用（`select`/`screen`/`trim`）的 kind、agent、模型、usage、耗时与错误报告给 observer，eval lane 将其记录为 `decisions-<n>.jsonl` 并在每行与汇总中单独计为 `decision_usage`/`all_tokens`，使需要额外决策调用的策略与不调用决策模型的策略按完整成本比较。基于真实对话的 `context-eval/real-turns-cases.yaml` 用真实写时间戳，探针允许模型查阅历史消息工具但禁止联网搜索，使 `message_granularity` 与 `model_managed` 都能各自通过自身机制作答。
 
 ### 5.7 小结：与设计方向的对应
 

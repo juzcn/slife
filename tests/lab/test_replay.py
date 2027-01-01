@@ -14,6 +14,7 @@ from slife.lab import replay
 from slife.lab.cases import Exchange
 from slife.lab.trace import read_events, write_event
 from slife.libs.host.context_config import load_context_config
+from slife.libs.input import shipped_input_policy
 from slife.libs.store.db import MessageStore
 from tests.fakes import StubEmbedder
 
@@ -33,6 +34,13 @@ RECORDED_SETTINGS: dict[str, Any] = {
 
 LAB_CONFIG = """\
 version: 2
+input:
+  policy: as_tool_pairs
+  policies:
+    basic:
+      kind: basic
+    as_tool_pairs:
+      kind: as_tool_pairs
 tool_schema:
   tool_load:
     policy: default
@@ -93,7 +101,9 @@ async def _seed(
     for index, (question, answer) in enumerate(exchanges, start=1):
         ids = await store.save_messages(
             embedder=EMBEDDER,
-            messages=Exchange(user=question, assistant=answer).rows(index),
+            messages=Exchange(user=question, assistant=answer).rows(
+                index, shipped_input_policy()
+            ),
         )
         groups.append([int(message_id) for message_id in ids])
     return path, groups
@@ -533,6 +543,13 @@ async def test_the_cli_writes_the_report(
 
 FLOOR_CONFIG = """\
 version: 2
+input:
+  policy: as_tool_pairs
+  policies:
+    basic:
+      kind: basic
+    as_tool_pairs:
+      kind: as_tool_pairs
 tool_schema:
   tool_load:
     policy: default

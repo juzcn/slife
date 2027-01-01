@@ -3,8 +3,12 @@
 **No global context policy: context engineering is a tree of surfaces.**  Each
 surface — and, in time, each sub-surface — owns its own named policies and its
 own selection; `slife.yaml` carries no context section.  Today the tree has
-two top-level surfaces, each a container of two leaf sub-surfaces:
+three top-level surfaces:
 
+* `input` holds the input-folding strategies (`basic`: every channel input is
+  a `user` message and answers close as plain assistant messages; `as_tool_pairs`:
+  inputs and answers are the `_check_new_input` / `_check_new_answer` harness
+  tool pairs with `user.j2` as the only user message).
 * `tool_schema` holds `tool_load` (autoload + unload/threshold, kind
   `autoload_unload`), the tool definitions the model holds.
 * `messages` holds `tool_result` (an oversized result's fitted window + its
@@ -18,9 +22,12 @@ Every leaf surface node has `policy:` (the selected definition name) and
 `policies:` (named definitions, each a `kind` and that surface's parameters);
 other mapping keys are sub-surfaces.  **Policy definitions share no
 parameters**: a field name two kinds happen to write is each kind's own.
-`messages.live_context` also has surface-level settings beside `policy:` and
-`policies:` — today `compact_at`, which applies to whichever policy the surface
-selects (the fixed `context_usage` tool reads that one surface parameter).  The
+Two surfaces also have surface-level settings beside `policy:` and `policies:`
+that apply to whichever policy the surface selects: `messages.live_context` has
+`compact_at` (the fixed `context_usage` tool reads that one surface parameter)
+and `decision_thinking`, and `tool_schema.tool_load` has `disable_tools` — the
+test switch that hides the named tools from the model's list and refuses them
+whatever the policy's `autoload` or load state says.  The
 same kind may be defined more than once under different names, so two
 parameterizations are two selectable policies the replay can compare — an
 experiment is a definition and a one-line selection, not a code change.
@@ -64,6 +71,12 @@ from slife.libs.host.section import (
     read_text,
     refuse_unknown,
 )
+from slife.libs.input import (
+    InputPolicy,
+    input_policy_kinds,
+    shipped_input_policy,
+)
+from slife.libs.input.registry import kind_spec as input_kind_spec
 from slife.libs.live_context import (
     MessagesPolicy,
     messages_policy_kinds,
@@ -120,6 +133,11 @@ class EvalSettings:
     #: of the file, load uses the shipped policy when defined, otherwise every
     #: defined name; an explicit list is validated against the definitions.
     policies: tuple[str, ...] = ("message_granularity",)
+    #: `input` policy names the eval lane runs each live_context condition
+    #: under.  Empty means only the selected `input.policy`; two or more names
+    #: compare the input strategies over the same cases (see
+    #: `slife.lab.eval.run`'s `input_policies`).
+    input_policies: tuple[str, ...] = ()
     #: Ceiling fractions to sweep in addition to the recorded one; empty means
     #: only the recorded settings are replayed.
     ceiling_sweep: tuple[float, ...] = ()
@@ -149,6 +167,22 @@ class LiveContextSettings:
     #: only structured data (one JSON object, no prose): thinking is neither
     #: read nor replayed, and the harness executes the tool logic in code.
     decision_thinking: str = "enabled"
+
+
+@dataclass(frozen=True)
+class ToolLoadSurfaceSettings:
+    """The `tool_schema.tool_load` surface's own settings, shared by its policies.
+
+    `disable_tools` is a general switch, not a policy parameter: the named
+    tools are hidden from the model's tool list, `tool_search`/`tool_list` and
+    the catalogue's counts, and are refused when loaded or called — whatever
+    their `autoload` or load state says.  It exists so a test or experiment can
+    take tools away from the model without editing the policy definition; the
+    harness tools the selected `input` and `messages.live_context` policies
+    write as pairs cannot be disabled (the loader refuses it).
+    """
+
+    disable_tools: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -211,9 +245,31 @@ class ContextConfig:
             raise ContextConfigError(f"{where}: surface {path!r} is not defined")
         return surface.policy()
 
+    def input_policy(self) -> InputPolicy:
+        """The selected `input` policy."""
+        return self.selected("input")
+
+    def input_names(self) -> tuple[str, ...]:
+        """The defined `input` policy names, sorted."""
+        return tuple(sorted(self.surfaces["input"].policies))
+
+    def input_named(self, name: str) -> InputPolicy:
+        """The `input` definition *name* names, or a refusal."""
+        return self.named("input", name)
+
     def tool_load_policy(self) -> ToolLoadPolicy:
         """The selected `tool_schema.tool_load` policy."""
         return self.selected("tool_schema.tool_load")
+
+    def tool_load_settings(self) -> ToolLoadSurfaceSettings:
+        """The `tool_schema.tool_load` surface's own settings."""
+        surface = self.surfaces.get("tool_schema.tool_load")
+        settings = surface.settings if surface is not None else None
+        if not isinstance(settings, ToolLoadSurfaceSettings):
+            raise ContextConfigError(
+                "tool_schema.tool_load has no surface settings (expected disable_tools)"
+            )
+        return settings
 
     def tool_result_policy(self) -> ToolResultPolicy:
         """The selected `messages.tool_result` policy."""
@@ -259,15 +315,16 @@ class ContextConfig:
     def selecting(self, path: str, name: str) -> ContextConfig:
         """A copy with surface *path* selecting definition *name*.
 
-        Selecting a `messages.live_context` definition also updates the
-        selected `tool_schema.tool_load` definition's `autoload`: the previous
-        policy's own tools leave and the selected policy's enter, keeping the
-        invariant the loader enforces for the selected policy's harness tools.
+        Selecting a `messages.live_context` or `input` definition also updates
+        the selected `tool_schema.tool_load` definition's `autoload`: the
+        previous policy's own tools leave and the selected policy's enter,
+        keeping the invariant the loader enforces for the selected policy's
+        harness tools.
         """
         self.named(path, name)
         surface = self.surfaces[path]
         surfaces = {**self.surfaces, path: replace(surface, selected=name)}
-        if path == "messages.live_context":
+        if path in ("messages.live_context", "input"):
             load_surface = surfaces.get("tool_schema.tool_load")
             if load_surface is not None:
                 old_tools = surface.policy().required_tools()
@@ -330,6 +387,7 @@ def _read_sweep(value: Any, where: str) -> tuple[float, ...] | None:
 
 _EVAL_FIELDS: tuple[Field, ...] = (
     Field("policies", read_list),
+    Field("input_policies", read_list),
     Field("ceiling_sweep", _read_sweep),
     Field("out", read_text),
 )
@@ -359,7 +417,8 @@ def _autoload_for_selected_policy(
         provided = ", ".join(policy_tools) or "no harness tools"
         raise SectionError(
             f"{where}: {', '.join(foreign)} — autoload may only name the harness "
-            f"tools the selected messages.live_context policy provides ({provided})"
+            f"tools the selected input and messages.live_context policies "
+            f"provide ({provided})"
         )
     fixed = tuple(name for name in required if name not in policy_tools)
     missing = [name for name in fixed if name not in names]
@@ -392,13 +451,29 @@ _LIVE_CONTEXT_SURFACE_FIELDS: tuple[Field, ...] = (
         ),
     ),
 )
+
+
+def _nonblank_tool_names(names: tuple[str, ...], where: str) -> None:
+    """A tool name in a surface-level tool list cannot be blank."""
+    if any(not name.strip() for name in names):
+        raise SectionError(f"{where}: a tool name cannot be blank")
+
+
+_TOOL_LOAD_SURFACE_FIELDS: tuple[Field, ...] = (
+    Field("disable_tools", read_list, check=_nonblank_tool_names),
+)
 _SURFACE_SETTINGS: dict[str, tuple[Any, tuple[Field, ...]]] = {
     "messages.live_context": (LiveContextSettings(), _LIVE_CONTEXT_SURFACE_FIELDS),
+    "tool_schema.tool_load": (
+        ToolLoadSurfaceSettings(),
+        _TOOL_LOAD_SURFACE_FIELDS,
+    ),
 }
 
 
 #: The sub-surfaces each container surface accepts.
 _SURFACE_CHILDREN: dict[str, tuple[str, ...]] = {
+    "input": (),
     "tool_schema": ("tool_load",),
     "messages": ("tool_result", "live_context"),
     "tool_schema.tool_load": (),
@@ -413,6 +488,7 @@ _LEAF_SURFACES: dict[
     str,
     tuple[Callable[[], tuple[str, ...]], Callable[[str], Any]],
 ] = {
+    "input": (input_policy_kinds, input_kind_spec),
     "tool_schema.tool_load": (tool_load_policy_kinds, tool_load_kind_spec),
     "messages.tool_result": (tool_result_policy_kinds, tool_result_kind_spec),
     "messages.live_context": (messages_policy_kinds, live_context_kind_spec),
@@ -539,12 +615,25 @@ def _parse_surface(
         if shared_fields
         else None
     )
+    # **A harness pair needs its tool declared.**  The tools the selected
+    # `input` and `messages.live_context` policies write into conversations are
+    # added to `autoload`; disabling one would hide a tool a recorded pair
+    # names, which the provider rejects as an undeclared tool.  The refusal is
+    # here because both policies' tool sets are in hand at this point.
+    if path == "tool_schema.tool_load" and shared is not None and policy_tools:
+        clash = sorted(set(shared.disable_tools) & set(policy_tools))
+        if clash:
+            raise SectionError(
+                f"{path}.disable_tools: {', '.join(clash)} — these harness tools "
+                "are written into conversations as pairs by the selected input / "
+                "messages.live_context policies and cannot be disabled"
+            )
     out[path] = Surface(
         path=path, selected=selected, policies=policies, settings=shared
     )
 
 
-_TOP_SURFACES = ("tool_schema", "messages")
+_TOP_SURFACES = ("input", "tool_schema", "messages")
 
 
 def _layout(
@@ -553,7 +642,7 @@ def _layout(
     refuse_unknown(
         raw,
         CONTEXT_CONFIG_NAME,
-        ("version", "tool_schema", "messages", "trace", "eval"),
+        ("version", "input", "tool_schema", "messages", "trace", "eval"),
     )
     version = raw.get("version", CONTEXT_CONFIG_VERSION)
     if isinstance(version, bool) or version != CONTEXT_CONFIG_VERSION:
@@ -565,18 +654,20 @@ def _layout(
     for name in _TOP_SURFACES:
         if name not in raw:
             raise SectionError(f"{name}: is required — context.yaml defines it")
-    # `messages` is read before `tool_schema` so the selected live_context
-    # policy's tool names are known when `autoload` is read: an omitted list
-    # defaults to the required set, and a written one receives the policy's
-    # own tools from the selected policy.
+    # `input` and `messages` are read before `tool_schema` so the selected
+    # policies' tool names are known when `autoload` is read: an omitted list
+    # defaults to the required set, and a written one receives the policies'
+    # own tools from the selected policies.
+    _parse_surface("input", raw.get("input"), surfaces)
     _parse_surface("messages", raw.get("messages"), surfaces)
     live = surfaces["messages.live_context"].policy()
+    inputs = surfaces["input"].policy()
     _parse_surface(
         "tool_schema",
         raw.get("tool_schema"),
         surfaces,
-        required=required_autoload(live),
-        policy_tools=live.required_tools(),
+        required=required_autoload(live, inputs),
+        policy_tools=(*inputs.required_tools(), *live.required_tools()),
     )
     trace = parse_section(raw.get("trace"), "trace", TraceSettings(), _TRACE_FIELDS)
     raw_eval = raw.get("eval")
@@ -597,6 +688,14 @@ def _layout(
             raise SectionError(
                 f"eval.policies: {name!r} is not a defined live_context policy "
                 f"(defined: {defined})"
+            )
+    inputs = surfaces["input"].policies
+    defined_inputs = ", ".join(sorted(inputs))
+    for name in settings.input_policies:
+        if name not in inputs:
+            raise SectionError(
+                f"eval.input_policies: {name!r} is not a defined input policy "
+                f"(defined: {defined_inputs})"
             )
     return surfaces, trace, settings
 
@@ -632,15 +731,22 @@ def builtin_context_config() -> ContextConfig:
     loaded from disk; no real home falls back to this.
     """
     shipped = shipped_messages_policy()
-    load = shipped_tool_load_policy(required_autoload(shipped))
+    inputs = shipped_input_policy()
+    load = shipped_tool_load_policy(required_autoload(shipped, inputs))
     results = shipped_tool_result_policies()
     return ContextConfig(
         path=None,
         surfaces={
+            "input": Surface(
+                path="input",
+                selected=inputs.name,
+                policies={inputs.name: inputs},
+            ),
             "tool_schema.tool_load": Surface(
                 path="tool_schema.tool_load",
                 selected=load.name,
                 policies={load.name: load},
+                settings=ToolLoadSurfaceSettings(),
             ),
             "messages.tool_result": Surface(
                 path="messages.tool_result",

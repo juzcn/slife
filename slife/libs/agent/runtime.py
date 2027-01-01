@@ -61,6 +61,7 @@ from slife.libs.host.config import (
     Config,
     for_the_call,
 )
+from slife.libs.input.contract import InputPolicy
 from slife.libs.live_context.contract import (
     MessagesPolicy,
     Restored,
@@ -471,6 +472,7 @@ class RunRuntime:
         present: Callable[[list[Message]], list[Message]] | None = None,
         live_id: Callable[[Sequence[Message], int], str] | None = None,
         background: bool = True,
+        input_policy: InputPolicy | None = None,
     ) -> AgentLoop:
         """Build the loop a run executes in.
 
@@ -510,6 +512,9 @@ class RunRuntime:
             # A task passes False: it is one run, and its background results
             # would land in a registry no later run of it can read.
             background=background,
+            # The input-folding strategy the conversation or task was opened
+            # under: how this loop writes delivered inputs and closing answers.
+            input=input_policy,
         )
 
     async def close(self) -> None:

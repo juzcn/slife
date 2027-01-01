@@ -76,6 +76,7 @@ from tests.fakes import (
     plugin_transports,
     upstream_server,
     wait_until_settled,
+    with_disabled_tools,
     with_tool_load,
 )
 
@@ -129,6 +130,7 @@ def hub_for(
     threshold: int | None = None,
     load_fake_tools: bool = True,
     autoload: tuple[str, ...] = (),
+    disable_tools: tuple[str, ...] = (),
     required_autoload: bool = True,
     **kwargs: Any,
 ) -> FastMCP:
@@ -198,6 +200,8 @@ def hub_for(
         threshold=threshold,
         autoload=base_settings.autoload if required_autoload else (),
     )
+    if disable_tools:
+        config = with_disabled_tools(config, *disable_tools)
     wired = plugin_transports(config, connected, kwargs.get("client_factory"))
     # The embedder is the hub's own: the catalogue is a file this process
     # opens, and its vectors come from the *same* embedding plugin the context
@@ -1436,6 +1440,44 @@ async def test_a_servers_tools_are_on_demand_until_they_are_loaded() -> None:
         # And the call works either way — loading is about *seeing* a tool, and
         # the route is what makes one callable.
         assert (await call(hub, "fake__echo", {"text": "hi"}))["ok"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_disabled_tool_is_hidden_from_the_list_and_refused() -> None:
+    """`tool_load.disable_tools` takes a tool away from the model completely.
+
+    It is not in the model's list even though its source — and `autoload` —
+    would offer it, `tool_search` does not find it, `tool_list` does not page
+    it, loading it is refused with the reason, and a direct call is refused
+    too.  The other tools of the same server are untouched.
+    """
+    entry = ToolServerSettings(name="fake", command="in-memory")
+    async with Client(
+        hub_for(
+            connected={"fake": lambda settings: upstream_server()},
+            entries={"fake": entry},
+            disable_tools=("fake__echo",),
+        )
+    ) as hub:
+        await hub.call_tool("list_tools", {})
+        listed = await hub.call_tool("list_tools", {})
+        assert "fake__echo" not in names(listed.data)
+        assert {"fake__boom", "fake__read_file"} <= names(listed.data)
+
+        found = await call(hub, "tool_search", {"keywords": ["echo"], "sentences": []})
+        assert "fake__echo" not in found["text"]
+
+        page = await call(hub, "tool_list", {})
+        assert "fake__echo" not in page["text"]
+
+        refused = await call(hub, "fake__echo", {"text": "hi"})
+        assert refused["ok"] is False
+        assert "disable_tools" in refused["text"]
+
+        load = await call(hub, "func_tool_load", {"names": ["fake__echo"]})
+        assert "disable_tools" in _load_reason(load)
+
+        assert (await call(hub, "fake__read_file", {}))["ok"] is True
 
 
 @pytest.mark.asyncio

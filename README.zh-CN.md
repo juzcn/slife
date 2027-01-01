@@ -4,6 +4,8 @@
 
 **slife 是一个终端里的通用 AI agent。** 它与语言模型进行对话，通过模型上下文协议（MCP）向模型提供工具，并通过本地插件进程连接外部世界。终端窗口只是一个客户端：agent 主循环、工具 hub、模型后端、记忆以及每一项能力，都是 slife 启动并共享的 MCP server。
 
+**核心约束是 No session, No turn。** 对话是一条连续的消息流，能跨重启、中断与插话延续下去；`context.yaml` 中的每一种上下文策略只可以改变这条流被表示、被保留或被召回的方式，不能引入 session、turn 边界，也不能用一次重置丢掉对话的连续性。
+
 它同时是一个 **context engineering 的科研与实验平台**。上下文工程是 `context.yaml` 里的一棵 surface 树——每个 surface 独立定义并选择自己的策略，不存在总的 context policy——`slife.lab.*` 让它可观测、可度量：rebuild trace、离线反事实 replay、带相关性标注的 recall 指标、配对统计，以及在真实运行流水线上跨具名策略运行的 live eval 矩阵。实验平台就是同一个通用 agent，而不是独立模式：实验使用同一套配置界面和线上运行的同一套运行流水线。
 
 本文件是用户手册。设计见 [SDD.md](SDD.md)。这里每一条都是读者可以照着做的事；不改变读者做法的解释属于设计文档。
@@ -365,7 +367,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 
 `slife.yaml` 是必需的，并且必须在 `providers:` 下点名至少一个 provider，在 `embeddings:` 下点名至少一个 embedding provider。文件缺失时，启动会停止，并用一行错误指出搜索过的目录或文件；文件无法加载时，启动会停止，并指出文件与错误。
 
-**与它并列的 `context.yaml`** 保存该 home 的上下文工程：一棵 surface 树，每个 surface 定义自己的具名策略并选中其中一个，不存在总的 context policy。今天 `tool_schema` 下有 `tool_load`（autoload 列表与上限），`messages` 下有 `tool_result`（超长工具结果保留窗口——头部，或头尾——并 dump 到文件）和 `live_context`（消息粒度的 keep-list 策略）。每个定义由一个 `kind`（该 surface 的 `slife.libs.<surface>.kinds/` 下按需加载的独立实现库）和该 surface 的参数组成；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife.yaml` 一起加载；无法读取的 surface、选择或参数会在加载时被拒绝。**修改 `context.yaml` 需要重启**：该文件在 slife 启动时读取，切换或修改策略都要重启 slife 才生效；运行中的进程沿用启动时的策略（选中的策略拥有 server 启动时注册的 harness 工具与 endpoint，每个对话在启动时快照其策略）。`slife.yaml` 中残留的 `agent:`、`agent-task:`、`context:`、`tool_load:` 或 `tool_result:` 会作为未知键被拒绝。它可选的 `trace:`（默认关闭）和 `eval:` 节用于配置下文所述的上下文实验室。
+**与它并列的 `context.yaml`** 保存该 home 的上下文工程：一棵 surface 树，每个 surface 定义自己的具名策略并选中其中一个，不存在总的 context policy。今天 `input` 下是输入折叠策略（channel 输入与运行答复如何进入消息流：`as_tool_pairs` 折叠为 harness 工具对，`user.j2` 是唯一的 user 消息；`basic` 把所有 channel 输入写成 `user` 消息、运行答复写成普通 assistant 消息），`tool_schema` 下有 `tool_load`（autoload 列表与上限），`messages` 下有 `tool_result`（超长工具结果保留窗口——头部，或头尾——并 dump 到文件）和 `live_context`（消息粒度的 keep-list 策略）。每个定义由一个 `kind`（该 surface 的 `slife.libs.<surface>.kinds/` 下按需加载的独立实现库）和该 surface 的参数组成；同一个 kind 可以在不同名字下定义两次，用来比较两组设置。`context.yaml` 同样必需、由安装器播种，并与 `slife.yaml` 一起加载；无法读取的 surface、选择或参数会在加载时被拒绝。**修改 `context.yaml` 需要重启**：该文件在 slife 启动时读取，切换或修改策略都要重启 slife 才生效；运行中的进程沿用启动时的策略（选中的策略拥有 server 启动时注册的 harness 工具与 endpoint，每个对话在启动时快照其策略）。`slife.yaml` 中残留的 `agent:`、`agent-task:`、`context:`、`tool_load:` 或 `tool_result:` 会作为未知键被拒绝。它可选的 `trace:`（默认关闭）和 `eval:` 节用于配置下文所述的上下文实验室。
 
 **一台机器还有一个配置文件**：`~/.slife/machine.yaml`（或 `SLIFE_MACHINE_CONFIG` 点名的文件）；开发环境（工作目录即本检出）读取检出根目录的 `machine.yaml`。它只持有机器级单例配置——`servers:`、`file-tunnel:` 和 `wsl_port_offset:`——一台机器一套插件 endpoint、一条隧道、一个端口偏移，供该机器的每个 home 共享，因为插件按设计就是共享的。home 的 `slife.yaml` 写这些键会被按名拒绝。该文件可选；缺失的节使用内置默认值。
 
@@ -433,6 +435,13 @@ cli:
 
 ```yaml
 version: 2
+input:
+  policy: as_tool_pairs     # 或 basic：每个 channel 输入都是 `user` 消息
+  policies:
+    basic:
+      kind: basic
+    as_tool_pairs:
+      kind: as_tool_pairs
 tool_schema:
   tool_load:
     policy: default
@@ -441,6 +450,7 @@ tool_schema:
         kind: autoload_unload
         threshold: 100       # 已加载工具上限；超过后逐出最久未用
         autoload: [tool_search, tool_list, ...]  # 启动即加载、永不被逐出
+      disable_tools: []      # surface 级测试开关：对模型隐藏这些工具
 messages:
   tool_result:
     policy: keep_head_tail_dump
@@ -480,7 +490,7 @@ eval:
 
 `python -m slife.lab.replay --home <data> [--policy NAME ...] [--ceiling F ...] [--labels FILE]` 会离线把这些事件按具名定义（ceiling、`min_similarity`、`rerank_min_score`、成本、fit 与 render；对 `message_granularity` 则是召回漏斗重新过阈值、closure、消息预算与预算裁剪）重放，并写出 `eval.out` 指定的指标报告：决策计数、消息语料画像与组成、每个 policy 的溢出、token、消息、超预算、headroom 与匹配计数，附带 bootstrap 区间与 policy 间配对检验（token、消息数、利用率、超预算消息、溢出与带标注的 recall）。trace 目录会递归查找，因此 eval lane 按 policy 分目录写出的 trace 可以直接重放。`keyword_weight` 与 `recall_page_limit` 来自记录的检索结果，定义改了它们会被标记；事件只能由记录它的同一 kind 的 policy 重放。`--labels` 增加带相关性标注的 recall 指标，`--csv`、`--outcomes` 导出汇总表与逐事件表。
 
-`python -m slife.lab.eval --home <data> --cases <file> [--policy NAME ...] [--repeat N] [--tag TAG ...] [--tools memory|all]` 运行 eval lane：每个 case 在真实运行流水线上按每个具名 `messages.live_context` policy 执行，记录模型调用、决策调用（每次 `select`/`screen`/`trim` 的 kind、模型、usage 与耗时——运行自身的账单里不含这部分成本）、每个 policy 各自的 rebuild trace 与标签文件，并给出每个 policy 的成功率、上下文 recall、上下文 precision、命中率与成本指标（成功、recall、precision 与各项成本指标都带 bootstrap 区间和配对比较：运行自身 usage、决策调用 usage，以及两者合并的 `all_tokens`）。每个带 `relevant` 的 case 都会为每条 trace 事件写标签，包括多消息 case；每行保留所有任务消息的回答与决策调用（`decision_calls`、`decision_usage`）。每个条件运行该定义的重建算术，并共用 `messages.live_context` surface 的 `compact_at` 压缩阈值——报告 provenance 会记录 cases 文件与摘要、context 配置及其摘要、配置的模型与嵌入、该定义的设置、surface 设置、选中的 case 以及每个 surface 选中的策略。case 可以带 `tags`；每行结果会记录它，`--tag` 保留带有任一给定 tag 的 case。history exchange 可以带 `at`，即写入消息库时使用的时间戳（省略则在写入时打上当时的时间）。**eval lane 在录制文件旁维护自己的工具目录**（`runtime/eval-runs/<tag>/tools.db`），各 policy 条件在进程内构建的 hub 不会改写该 home 的 `agents/tools.db`——`agent` 源的 harness 工具随条件所选 policy 变化（`model_managed`、`static_window`、`message_granularity`），合并进实时目录会把实时 hub 正在提供的行删掉。评估 agent 的 `messages.db` 仍在 home 的 `agents/` 目录树下，其工具调用仍走 home 的服务。**agent 的工具清单是白名单**：`--tools memory`（默认）只给 `EVAL_TOOLS`——消息记录工具、harness 工具与 dump 读取器——所以关于过去的问题不能靠读机器文件或联网来回答；`--tools all` 不过滤，provenance 会记下这份清单。case 文件是 YAML：
+`python -m slife.lab.eval --home <data> --cases <file> [--policy NAME ...] [--input-policy NAME ...] [--repeat N] [--tag TAG ...] [--tools memory|all]` 运行 eval lane：每个 case 在真实运行流水线上按每个具名 `messages.live_context` policy 执行，记录模型调用、决策调用（每次 `select`/`screen`/`trim` 的 kind、模型、usage 与耗时——运行自身的账单里不含这部分成本）、每个 policy 各自的 rebuild trace 与标签文件，并给出每个 policy 的成功率、上下文 recall、上下文 precision、命中率与成本指标（成功、recall、precision 与各项成本指标都带 bootstrap 区间和配对比较：运行自身 usage、决策调用 usage，以及两者合并的 `all_tokens`）。每个带 `relevant` 的 case 都会为每条 trace 事件写标签，包括多消息 case；每行保留所有任务消息的回答与决策调用（`decision_calls`、`decision_usage`）。每个条件运行该定义的重建算术，并共用 `messages.live_context` surface 的 `compact_at` 压缩阈值——报告 provenance 会记录 cases 文件与摘要、context 配置及其摘要、配置的模型与嵌入、该定义的设置、surface 设置、选中的 case 以及每个 surface 选中的策略。case 可以带 `tags`；每行结果会记录它，`--tag` 保留带有任一给定 tag 的 case。history exchange 可以带 `at`，即写入消息库时使用的时间戳（省略则在写入时打上当时的时间），并且按所选 `input` 策略的形状写入（`as_tool_pairs`：harness 对；`basic`：普通 user 与 assistant 消息）。`--input-policy NAME ...`（或 `eval.input_policies`）让每个条件在指定的 `input` 策略下运行，于是两种输入策略作为标记为 `<live>+<input>` 的条件对参与配对比较；省略时只运行选中的 `input.policy`。**eval lane 在录制文件旁维护自己的工具目录**（`runtime/eval-runs/<tag>/tools.db`），各 policy 条件在进程内构建的 hub 不会改写该 home 的 `agents/tools.db`——`agent` 源的 harness 工具随条件所选 policy 变化（`model_managed`、`static_window`、`message_granularity`），合并进实时目录会把实时 hub 正在提供的行删掉。评估 agent 的 `messages.db` 仍在 home 的 `agents/` 目录树下，其工具调用仍走 home 的服务。**agent 的工具清单是白名单**：`--tools memory`（默认）只给 `EVAL_TOOLS`——消息记录工具、harness 工具与 dump 读取器——所以关于过去的问题不能靠读机器文件或联网来回答；`--tools all` 不过滤，provenance 会记下这份清单。case 文件是 YAML：
 
 ```yaml
 version: 1
@@ -520,13 +530,13 @@ cases:
 
 ### 对话与记忆
 
-对话是一条连续的消息流，没有 turn 边界，也不会无界地累积上下文。用户输入以 harness 工具 `_check_new_input` 的结果进入流中，模型一次运行的最后一条 assistant 消息以 `_check_new_answer` 的结果进入（这两组 pair 由 harness 自己写入）。每有一条消息通过 `_check_new_input` 送达（包括本次运行的第一个输入），harness 都会询问决策模型：保留哪些已保存的消息、从日志召回哪些更早的消息（`keep`/`recall`），有召回时再对召回的消息做一次筛选，然后以这些选择加上本次运行自己的消息运行。模型也可以自己调用 `_context_select`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；选中 `messages.live_context` policy 的 `ceiling`（在 `context.yaml` 中）把重建后的保留消息上限设为「ceiling × prompt 预算 − 固定头部与当前运行尾部」，超过预算时按时间从最早的整个工具交换开始裁剪，报告会注明 `budget trimmed N message(s)`。
+对话是一条连续的消息流，没有 session，也没有 turn 边界，也不会无界地累积上下文。**`input` surface 决定输入与回答如何进入这条流**（`context.yaml`）：默认的 `as_tool_pairs` 策略下，用户输入以 harness 工具 `_check_new_input` 的结果进入流中，模型一次运行的最后一条 assistant 消息以 `_check_new_answer` 的结果进入（这两组 pair 由 harness 自己写入），`user.j2` 是唯一的 user 消息；`basic` 策略完全不折叠：每个 channel 输入都是 `user` 消息，运行的回答是普通的 assistant 消息，并且不提供这两个工具。每有一条输入送达（包括本次运行的第一个输入），harness 都会询问决策模型：保留哪些已保存的消息、从日志召回哪些更早的消息（`keep`/`recall`），有召回时再对召回的消息做一次筛选，然后以这些选择加上本次运行自己的消息运行。模型也可以自己调用 `_context_select`。预算按 prompt 预算（窗口减去 `max_tokens`）计算；选中 `messages.live_context` policy 的 `ceiling`（在 `context.yaml` 中）把重建后的保留消息上限设为「ceiling × prompt 预算 − 固定头部与当前运行尾部」，超过预算时按时间从最早的整个工具交换开始裁剪，报告会注明 `budget trimmed N message(s)`。
 
 一次运行超过该预算的 `messages.live_context` surface 共享 `compact_at`（默认 0.9）时，会用 `_context_trim` 把自己不再需要的内容从视图中隐藏；回答会报告隐藏后视图的 `estimated message tokens ~N (P%)`，日志保留一切，下一次运行从完整对话开始。模型可以随时用 `context_usage` 查询上一次模型调用的实测 token 用量和自动压缩阈值，而不必让每次请求都携带一个数字。
 
 `message_list`、`message_search`、`message_read` 和 `message_summarize` 用于浏览模型自己的历史。`message_search`、`cabinet_search` 和 `tool_search` 共用一种回答形式：输入 `keywords` 和 `sentences`，输出 `results`、`best`、`confidence`、`browsed` 和 `limit`。
 
-送达的消息在 `_check_new_input` 结果里以 `[RUN-PROMPT:{…}]` 开头（包含 `now`，存在计划时还有 `plan`）。未以回答结束的运行以 harness 的 `[RUN-FAILED:{…}]` 或 `[RUN-INTERRUPTED:{…}]` 作为 `_check_new_answer` 的结果收尾。大写开头的 marker 是 harness 的注解；像 `[Wechat:{…}]` 这样词形的 marker 是发送者写的，会随消息一起存储。
+送达的消息在输入消息上以 `[RUN-PROMPT:{…}]` 开头（包含 `now`，存在计划时还有 `plan`）——`as_tool_pairs` 下是 `_check_new_input` 的结果，`basic` 下是 `user` 消息。未以回答结束的运行以 harness 的 `[RUN-FAILED:{…}]` 或 `[RUN-INTERRUPTED:{…}]` 收尾——`as_tool_pairs` 下作为 `_check_new_answer` 的结果，`basic` 下作为普通 assistant 消息。大写开头的 marker 是 harness 的注解；像 `[Wechat:{…}]` 这样词形的 marker 是发送者写的，会随消息一起存储。
 
 ### 工具
 

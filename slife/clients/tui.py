@@ -45,7 +45,7 @@ def _answer_after(rows: list[dict[str, Any]], since: int) -> tuple[str, int] | N
         message_id = row.get("message_id")
         if not isinstance(message_id, int) or message_id <= since:
             continue
-        if row.get("kind") != "answer":
+        if row.get("kind") not in ("answer", "assistant"):
             continue
         message = row.get("message")
         content = message.get("content") if isinstance(message, dict) else None

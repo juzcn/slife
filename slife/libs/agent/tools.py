@@ -273,21 +273,24 @@ CONTEXT_USAGE = "context_usage"
 
 
 #: **The tools that act on a live run's own message list.**  They are the ones
-#: the agent server serves against its loop: the cut-in takes a queued message,
-#: the attachment injects a part into the run's last user message, the usage
-#: read reports the view's estimate against the run's own budget, and the
-#: selected live_context policy adds its own tools (`MessagesPolicy.tools()`).
-#: A server that runs a run of its own on the same conversation id — an agent
-#: task — must serve them against *its* list instead, because the id alone
-#: cannot tell the two loops apart (`slife.plugins.agent_task.server`).
-def live_conversation_tools(policy_tools: Iterable[str] = ()) -> frozenset[str]:
-    """The names served against a live run: the fixed four plus the policy's."""
+#: the agent server serves against its loop: the attachment injects a part into
+#: the run's last user message, the usage read reports the view's estimate
+#: against the run's own budget, the selected `input` policy adds the harness
+#: pair it writes inputs and answers with (`InputPolicy.required_tools()` —
+#: none for `basic`), and the selected live_context policy adds its own tools
+#: (`MessagesPolicy.tools()`).  A server that runs a run of its own on the same
+#: conversation id — an agent task — must serve them against *its* list
+#: instead, because the id alone cannot tell the two loops apart
+#: (`slife.plugins.agent_task.server`).
+def live_conversation_tools(
+    policy_tools: Iterable[str] = (), input_tools: Iterable[str] = ()
+) -> frozenset[str]:
+    """The names served against a live run: the fixed two plus the policies'."""
     return frozenset(
         {
-            CHECK_NEW_INPUT,
-            CHECK_NEW_ANSWER,
             ATTACH_IMAGE,
             CONTEXT_USAGE,
+            *input_tools,
             *policy_tools,
         }
     )

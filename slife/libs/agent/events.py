@@ -270,6 +270,10 @@ class MessageCutIn:
     the one reader that has to match a delivery to the request it answered: the
     window that submitted it.  Empty for a message from another caller — that
     caller has its own stream and this event is not for it.
+
+    `as_user` is for the `basic` `input` policy, where a delivered input is a
+    real `user` message rather than a harness pair's tool result: the display
+    draws it as the user line the rebuilt transcript will draw from the row.
     """
 
     text: str
@@ -279,6 +283,9 @@ class MessageCutIn:
     #: tool result), so a display can hide the note with the exchange when a
     #: compaction drops it.  Empty for a line with no pair to address.
     mids: tuple[str, ...] = ()
+    #: Whether the delivered input was written as a `user` message (`basic`)
+    #: rather than as a harness tool pair.
+    as_user: bool = False
 
 
 @dataclass(frozen=True)
@@ -507,6 +514,7 @@ def encode(event: RunEvent) -> str:
                 # has none.
                 **({"r": receipt} if receipt else {}),
                 **({"m": list(event.mids)} if event.mids else {}),
+                **({"u": True} if event.as_user else {}),
             }
         case RunFinished(text, usage, last_usage, iterations, stop_reason):
             payload = {
@@ -692,11 +700,15 @@ def decode(message: str) -> RunEvent | None:
             raw_mids = payload.get("m", [])
             if not _str_list_ok(raw_mids):
                 return None
+            as_user = payload.get("u", False)
+            if not isinstance(as_user, bool):
+                return None
             return MessageCutIn(
                 text=payload["d"],
                 channel=payload["c"],
                 receipt=receipt,
                 mids=tuple(raw_mids),
+                as_user=as_user,
             )
         case "done" if (
             _strings_ok(payload, "d", "stop")

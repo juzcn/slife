@@ -10,6 +10,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The `input` surface in `context.yaml`: the input-folding strategy is a
+  per-kind library package under `slife.libs.input.kinds/<kind>/`.  The shipped
+  `as_tool_pairs` folds every channel input into the `_check_new_input` tool
+  pair and every run's answer into the `_check_new_answer` pair, with `user.j2`
+  as the only `user` message.  The new `basic` strategy folds nothing: every
+  channel input is a `user` message carrying the `[RUN-PROMPT:{…}]` lead and
+  its channel, a run's answer is the plain assistant message, and neither
+  `user.j2` nor the two input/answer harness tools are used.  Both keep the
+  single continuous no-session/no-turn stream; the input policy owns the
+  opening head, its harness tools, its autoload/visibility entries, and the
+  message shapes.  The TUI draws both shapes (plain user/assistant rows, an
+  unfolded cut-in as its user bubble, an assistant failure note as the harness
+  line).
+- `tool_schema.tool_load.disable_tools` (a surface-level setting, not a policy
+  parameter): the named tools are hidden from the model's list,
+  `tool_search`/`tool_list` and the catalogue counts, seeded unloaded, and
+  refused when loaded or called — the test switch for taking tools away from
+  the model.  Harness tools the selected policies write as pairs cannot be
+  disabled (refused at config load).
+- The eval lane compares `input` strategies: `run(..., input_policies=...)`,
+  `eval.input_policies` (empty = the selected `input.policy`) and
+  `--input-policy NAME ...` run every `(live_context, input)` condition
+  (labelled `<live>+<input>` when comparing), seed case history in each
+  strategy's own shape, and report the input policy per row and aggregate;
+  paired comparisons cover the two input strategies like any other policies.
 - The eval lane offers its agents an allowlist of hub tools (`EVAL_TOOLS`):
   the conversation's message record (`message_list`, `message_read`,
   `message_search`, `message_summarize`), the harness tools (`_context_select`,
