@@ -546,7 +546,25 @@ async def _stream_chat(
             # allowance: the answer keeps its whole `decision_output`.
             cap *= 2
         arguments["max_tokens"] = cap
-    result = await _watched_stream_call(clients[url], arguments)
+    try:
+        result = await _watched_stream_call(clients[url], arguments)
+    except Exception as exc:  # noqa: BLE001 — a model server from another build
+        # **A model server that predates the `max_tokens` parameter refuses the
+        # keyword before calling the provider** ("1 validation error for
+        # call[stream_chat]: max_tokens — Unexpected keyword argument").  The
+        # decision still works without the cap, so retry once without it rather
+        # than fail every decision until the fleet is restarted together.
+        if (
+            "max_tokens" in arguments
+            and "max_tokens" in str(exc)
+            and "Unexpected keyword argument" in str(exc)
+        ):
+            arguments = {
+                key: value for key, value in arguments.items() if key != "max_tokens"
+            }
+            result = await _watched_stream_call(clients[url], arguments)
+        else:
+            raise
     if not isinstance(result.data, dict):
         raise unreadable("the model server", "return a stream_chat result", result.data)
     try:
