@@ -31,7 +31,7 @@ version: 2
 #                  answer is the plain final `assistant` message, and there is
 #                  no `user.j2` opening and no `_check_new_*` tool pair.
 input:
-  policy: as_tool_pairs
+  policy: basic
   policies:
     basic:
       kind: basic
