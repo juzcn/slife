@@ -99,6 +99,10 @@ from slife.libs.plugin.protocol import (
 from slife.libs.plugin.vocabulary import (
     AGENT_TASK_LIST,
     AGENT_TASK_START,
+    SCHEDULE_LIST,
+    SCHEDULE_RUN_NOW,
+    SCHEDULE_RUN_SKIP,
+    SCHEDULE_RUNS,
 )
 from slife.libs.plugin.vocabulary import (
     FINISHED as TASK_FINISHED,
@@ -142,12 +146,11 @@ CONFIG_KEY = "schedule"
 #: The six tools.  There is deliberately no `schedule_run_settle` — its
 #: absence is the design: a run is closed by the harness when the background
 #: task doing it ends, so no run waits on a model to remember it.
+#: The list/runs reads and the two run actions are imported from the shared
+#: vocabulary because the window's dashboard calls them directly; set/remove
+#: are the schedule server's alone.
 SCHEDULE_SET = "schedule_set"
 SCHEDULE_REMOVE = "schedule_remove"
-SCHEDULE_LIST = "schedule_list"
-SCHEDULE_RUNS = "schedule_runs"
-SCHEDULE_RUN_NOW = "schedule_run_now"
-SCHEDULE_RUN_SKIP = "schedule_run_skip"
 
 #: What a task name may be.  Safe as a filename is not the requirement — nothing
 #: is named after it — but safe as *a word a model says back* is, and the two

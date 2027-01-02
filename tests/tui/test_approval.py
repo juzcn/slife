@@ -11,13 +11,13 @@ ignored.
 
 **The fourth rule is the opposite.** Denying on losing focus would follow the
 argument that the loop is waiting and a row nobody answers holds the run open —
-and that argument is wrong here, because three things take focus away on
-purpose: every printable key other than `y`/`n` focuses the row
-(`redirect_printable`), `Ctrl+S` opens the model picker, and a click anywhere
-does it.  So a person starting their
-next thought would refuse the call the model was parked on, silently,
-indistinguishable from a deliberate `n`.  What is pinned is the opposite: a blur
-leaves the row up and the answer owed, and only a decision resolves the future.
+and that argument is wrong here, because things take focus away on purpose:
+every printable key other than `y`/`n` focuses the row (`redirect_printable`),
+a surface panel opening takes the keys, and a click anywhere does it.  So a
+person starting their next thought would refuse the call the model was parked
+on, silently, indistinguishable from a deliberate `n`.  What is pinned is the
+opposite: a blur leaves the row up and the answer owed, and only a decision
+resolves the future.
 """
 
 from __future__ import annotations
@@ -42,7 +42,6 @@ from slife.tui.watch import WatchScreen
 from slife.tui.widgets import (
     WINDOW_CHANNEL,
     ApprovalPrompt,
-    ConversationPicker,
     HistoryInput,
 )
 
@@ -54,9 +53,9 @@ class Harness(App):
 
     **The row is built in `compose`, not handed in**, and that is not style: a
     `Static` measures itself against the app's console when it is given content,
-    so constructing one outside a running app raises `NoActiveAppError`.
-    `ModelPicker` never meets that because its caller is a key action, which runs
-    inside the app; a test is the one caller that would build one first.
+    so constructing one outside a running app raises `NoActiveAppError`.  The
+    window's own rows are built inside an action; a test is the one caller that
+    would build one first.
     """
 
     def __init__(
@@ -109,13 +108,21 @@ async def wait_for(pilot, predicate, what: str) -> None:
 
 
 async def open_a_watch(pilot, app, client: FakeAgentClient) -> None:
-    """Push the watch screen the way `Ctrl+O` does: the list, then the choice."""
+    """Push the watch screen the way the dashboard does: Ctrl+D, Subagents, Enter."""
     client.subagents_answer = [{"name": "scout"}]
-    await pilot.press("ctrl+o")
+    await pilot.press("ctrl+d")
     await wait_for(
         pilot,
-        lambda: len(app.query(ConversationPicker)) == 1,
-        "the subagent picker never opened",
+        lambda: app.dashboard.is_open,
+        "the dashboard never opened",
+    )
+    for _ in range(5):  # Overview → Models → MCP → REST → Tools → Subagents
+        await pilot.press("right")
+    await wait_for(
+        pilot,
+        lambda: app.dashboard.section == "subagents"
+        and "scout" in app.dashboard.plain_text(),
+        "the subagent never appeared",
     )
     await pilot.press("enter")
     await wait_for(
@@ -251,7 +258,8 @@ async def test_losing_focus_without_a_decision_leaves_the_row_waiting() -> None:
     The row exists because the loop is waiting on this future — which is the
     argument for treating a blur as "no" — but "nobody is looking at it right
     now" and "no" are not close, and the paths that blur it are the ordinary ones
-    (any printable keystroke, `Ctrl+S`, a click).  So the answer stays owed.
+    (any printable keystroke, a surface opening, a click).  So the answer stays
+    owed.
     """
     harness, future = make_row()
     async with harness.run_test() as pilot:
@@ -527,11 +535,10 @@ async def test_a_pending_approval_comes_back_when_the_watch_closes() -> None:
     assert client.answers == [("req-1", True)]
 
 
-async def test_ctrl_o_does_not_open_a_watch_over_a_pending_approval() -> None:
-    """**A watch opened over the row would hide it**, the same failure again.
+async def test_ctrl_d_does_not_open_the_dashboard_over_a_pending_approval() -> None:
+    """**A dashboard opened over the row would hide it**, the same failure again.
 
-    The key is one key away after the answer, so the answer comes first; the
-    guard is the one `Ctrl+O` already applies to a watch in front.
+    The key is one key away after the answer, so the answer comes first.
     """
     app, client = make_app(asking())
     client.subagents_answer = [{"name": "scout"}]
@@ -540,10 +547,10 @@ async def test_ctrl_o_does_not_open_a_watch_over_a_pending_approval() -> None:
         await pilot.pause()
         assert app._approval is not None
 
-        await pilot.press("ctrl+o")
+        await pilot.press("ctrl+d")
         await pilot.pause()
-        assert not app.query(ConversationPicker)
-        assert len(app.screen_stack) == 1, "a watch was pushed over the question"
+        assert not app.dashboard.is_open
+        assert len(app.screen_stack) == 1, "a screen was pushed over the question"
         assert app._approval is not None and app._approval.pending, (
             "the question was answered by the key"
         )

@@ -126,6 +126,7 @@ from slife.libs.harness.async_tasks import (
     cancel_async,
     check_async,
 )
+from slife.libs.harness.async_tasks import listing as async_task_listing
 from slife.libs.harness.dumps import Compress
 from slife.libs.harness.handover import DeliveryFailed, hand_over
 from slife.libs.host import organization_doc
@@ -158,6 +159,8 @@ from slife.libs.plugin.protocol import (
     unreadable,
 )
 from slife.libs.plugin.vocabulary import (
+    ASYNC_TASKS,
+    CANCEL_ASYNC_TASK,
     NOTHING_WAITING,
     RESET,
     TRANSCRIPT,
@@ -1913,6 +1916,63 @@ class AgentCore:
         stored = await self.stored_conversation(agent, subagent)
         return {"messages": stored.messages, "plan": stored.plan}
 
+    async def async_tasks(self, agent: str) -> dict[str, Any]:
+        """The background tool calls this process holds for one agent.
+
+        **The dashboard's read, not the model's.**  The model polls and cancels
+        one id at a time inside one conversation (`check_async`/`cancel_async`);
+        a person looking at the window wants the table — the calls still
+        running and the ones that ended a moment ago, across the agent's own
+        conversation and its subagents'.  The table is this process's memory
+        (`slife.libs.harness.async_tasks`), so the answer lists only what is
+        held now and nothing survives a restart.
+
+        Args:
+            agent: Whose background calls.
+
+        Returns:
+            `tasks`: one row per call — `task_id`, `tool`, `call_id`, `status`,
+                `subagent` (empty for the agent's own conversation) and
+                `delivered` — running first, then in the order they were
+                started.
+        """
+        return {"tasks": async_task_listing(agent)}
+
+    async def cancel_async_task(self, agent: str, task_id: str) -> dict[str, Any]:
+        """Stop one background call this agent holds, and answer where it stands.
+
+        **The dashboard's cancel, over the model's own implementation.**  The
+        row is looked up in the agent's table first — the same listing
+        `async_tasks` answers — so the scope handed to `cancel_async` is the
+        one the task was really scheduled under, including a subagent's
+        conversation.  Everything after that is `cancel_async` itself: a
+        running call is cancelled and its cancellation handed back to its
+        conversation; a call that already ended is answered with its state and
+        its undelivered result is kept.
+
+        Args:
+            agent: Whose background call.
+            task_id: The id the backgrounded call answered with.
+
+        Returns:
+            The same answer `cancel_async` gives the model: `task_id`,
+                `status`, `tool`, `call_id`, and `result` only when a finished
+                call's result has not been handed to its conversation yet.
+        """
+        rows = async_task_listing(agent)
+        found = next((row for row in rows if row["task_id"] == task_id), None)
+        if found is None:
+            raise ToolError(
+                f"no async task {task_id!r} is held for {agent!r}: it was never "
+                "started, it finished and has been forgotten, or it belongs to "
+                "another agent."
+            )
+        scope = conversation_key(agent, str(found.get("subagent") or ""))
+        try:
+            return await cancel_async({"task_id": task_id}, scope=scope)
+        except ToolFailed as exc:
+            raise ToolError(str(exc)) from exc
+
     async def watch(self, agent: str, subagent: str, ctx: Context) -> dict[str, Any]:
         """Watch a conversation's runs as they happen — read-only, until closed.
 
@@ -2552,6 +2612,10 @@ class AgentCore:
             FunctionTool.from_function(self.send_message),
             FunctionTool.from_function(self.transcript, name=TRANSCRIPT),
             FunctionTool.from_function(self.reset, name=RESET),
+            FunctionTool.from_function(self.async_tasks, name=ASYNC_TASKS),
+            FunctionTool.from_function(
+                self.cancel_async_task, name=CANCEL_ASYNC_TASK
+            ),
             FunctionTool.from_function(self.watch),
         ):
             mcp.add_tool(tool)

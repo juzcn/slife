@@ -44,7 +44,7 @@ from collections.abc import Collection, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal, TypeVar
+from typing import Any, TypeVar
 
 from rich.text import Text
 from textual import events
@@ -1766,21 +1766,6 @@ def keep_line_visible(widget: Widget, line: int) -> None:
         widget.scroll_to(y=line - visible + 1, animate=False)
 
 
-def keep_cursor_visible(picker: Widget, line: int) -> None:
-    """Scroll a picker's strip so the cursor's content line is in view.
-
-    The scroller is the strip (`QuestionStrip`), not the picker: a `Static`
-    capped in height does not count its hidden rows in its virtual size, so the
-    strip is what measures the picker's full body.  The picker's line is offset
-    by the margin and border above it, which is what the strip's content
-    coordinates need.
-    """
-    strip = picker.parent
-    if not isinstance(strip, Widget):
-        return
-    keep_line_visible(strip, line + picker.styles.margin.top + picker.styles.gutter.top)
-
-
 class _Question[AnswerT](Static):
     """A row that asks one question and resolves one future once.
 
@@ -1826,257 +1811,6 @@ class _Question[AnswerT](Static):
         return content_text(self.content)
 
 
-class _Picker[ChoiceT](_Question[ChoiceT | None]):
-    """A question with rows: a cursor, four keys, and one future.
-
-    `↑`/`↓` move a cursor, `Enter` picks the row under it, `Esc` chooses
-    nothing, and the caller mounts the picker in the question strip, focuses it
-    and awaits the future it was handed.
-
-    **The bindings are `priority`, and that is what makes the keys the
-    picker's.**  The priority pass runs before the focused widget, and the
-    widget that would otherwise take them is the prompt — a `TextArea` whose
-    `↑`/`↓` reach back through the draft's history, which is the wrong list to
-    move while a question is being chosen.
-
-    **Losing focus without a decision cancels.**  A picker is dismissed by a
-    click on the transcript as easily as by `Esc`, and one left undecided is
-    worse than a wasted keystroke: its future would never resolve, so the key
-    that opened it would stay latched and every later press would do nothing.
-    A decided picker ignores the blur, which is what makes the refocus after a
-    pick harmless.
-
-    **A choice writes no line of its own and re-renders nothing.**  The app
-    removes the widget; what the choice changed is the server's fact and the
-    window's note, and a cancelled question reports on nothing.
-
-    Subclasses supply `_body` — a title line, then one line per row — and,
-    when the question has an answer already in force, `_opening_cursor`.
-    """
-
-    can_focus = True
-
-    BINDINGS = [
-        Binding("up", "cursor_up", "Up", priority=True, show=False),
-        Binding("down", "cursor_down", "Down", priority=True, show=False),
-        Binding("enter", "pick", "Pick", priority=True, show=False),
-        Binding("escape", "cancel", "Cancel", priority=True, show=False),
-    ]
-
-    def __init__(
-        self,
-        choices: Sequence[ChoiceT],
-        future: asyncio.Future[ChoiceT | None],
-    ) -> None:
-        super().__init__(future)
-        self._choices = list(choices)
-        self._cursor = self._opening_cursor()
-        self.update(self._body())
-
-    def _opening_cursor(self) -> int:
-        """The row the cursor opens on, or `-1` when no row should have it.
-
-        A question with no answer in force opens on its first row, because a
-        person who pressed the key came to choose one of them.  A subclass
-        whose subject already has an answer overrides this (`ModelPicker`).
-        """
-        return 0 if self._choices else -1
-
-    # --- the keys ------------------------------------------------------------
-
-    def on_mount(self) -> None:
-        """Bring the opening cursor into view.
-
-        A long list puts the opening row below the strip's cap; a question that
-        opened scrolled to the top would hide the very row a bare `Enter`
-        takes.  The first call can arrive before the first layout has given the
-        strip a height, and `keep_line_visible` asks again once it has.
-        """
-        self.call_after_refresh(keep_cursor_visible, self, self._cursor_line)
-
-    @property
-    def _cursor_line(self) -> int:
-        """The content line the cursor is on, for `keep_cursor_visible`.
-
-        `_body` draws the title first and then one line per row, so row *n* is
-        content line *n + 1*; a cursor under no row sits on the line below the
-        title.
-        """
-        return 1 + max(self._cursor, 0)
-
-    def action_cursor_up(self) -> None:
-        """Move the cursor up, clamped at the top."""
-        if not self._decided and self._cursor > 0:
-            self._cursor -= 1
-            self._redraw()
-
-    def action_cursor_down(self) -> None:
-        """Move the cursor down, clamped at the bottom."""
-        if not self._decided and self._cursor < len(self._choices) - 1:
-            self._cursor += 1
-            self._redraw()
-
-    def action_pick(self) -> None:
-        """Choose the row under the cursor, or nothing when no row is under it."""
-        if not self._decided and 0 <= self._cursor < len(self._choices):
-            self._settle(self._choices[self._cursor])
-
-    def action_cancel(self) -> None:
-        """Choose nothing."""
-        self._settle(None)
-
-    def on_blur(self) -> None:
-        """Focus went elsewhere: nothing was chosen.  See the class docstring."""
-        self._settle(None)
-
-    def _redraw(self) -> None:
-        """Draw a cursor move and bring the row under it into view."""
-        self.update(self._body())
-        self.call_after_refresh(keep_cursor_visible, self, self._cursor_line)
-
-
-class ModelPicker(_Picker[ModelChoice]):
-    """The models this config defines, asked in the fixed strip above the prompt.
-
-    **The cursor opens on the model the conversation is already on**, so a bare
-    `Enter` is a no-op rather than a surprise.  **A conversation on a model this
-    list does not offer has no such row**, so the cursor starts under nothing,
-    the row says which model is missing, and `Enter` picks nothing — rather than
-    defaulting to the first model and switching the conversation onto it.
-    """
-
-    def __init__(
-        self,
-        choices: Sequence[ModelChoice],
-        active: str,
-        future: asyncio.Future[ModelChoice | None],
-    ) -> None:
-        # Before the base's `__init__`, which renders: the body marks the model
-        # this conversation is on.
-        self._active = active
-        super().__init__(choices, future)
-
-    def _opening_cursor(self) -> int:
-        """The row of the model in use, or `-1` when this list has no such row.
-
-        `-1` is ordinary after a config edit.  A cursor defaulting to row 0
-        would make a bare `Enter`, documented as a no-op, switch the
-        conversation onto whichever model happened to be first — so nothing is
-        under the cursor, the row says why (`_body`), and `Enter` picks nothing.
-        """
-        return next(
-            (i for i, one in enumerate(self._choices) if one.ref == self._active),
-            -1,
-        )
-
-    # --- the row -------------------------------------------------------------
-
-    def _body(self) -> Text:
-        """The list, as it stands."""
-        line = Text()
-        line.append(t("picker_title"), f"bold {PALETTE['text']}")
-        if self._cursor < 0:
-            # A conversation running a model this config no longer lists: said,
-            # so the missing cursor is not read as a broken picker, and so that
-            # `Enter` doing nothing is explained rather than felt.  A record with
-            # no name at all is named by a word of its own, so the sentence
-            # reads as one either way.
-            line.append("\n")
-            line.append(f"{GLYPHS['failed']} ", f"bold {PALETTE['red']}")
-            line.append(
-                t(
-                    "picker_missing",
-                    name=self._active or t("picker_model_in_use"),
-                ),
-                PALETTE["red"],
-            )
-        for index, choice in enumerate(self._choices):
-            current = choice.ref == self._active
-            line.append("\n")
-            line.append(
-                f"{GLYPHS['cursor']} " if index == self._cursor else "  ",
-                PALETTE["amber"],
-            )
-            line.append(f"{index + 1}. ", PALETTE["dim"])
-            line.append(
-                f"{GLYPHS['current']} " if current else "  ",
-                PALETTE["amber"] if current else PALETTE["dim"],
-            )
-            # The reference, because that is what the switch names; the label
-            # follows it, because that is what the config calls the thing.
-            line.append(choice.ref, f"bold {PALETTE['text']}")
-            if choice.label and choice.label != choice.ref:
-                line.append(f"  {choice.label}", PALETTE["muted"])
-            meta = _model_meta(choice)
-            if meta:
-                line.append(f"  {meta}", PALETTE["dim"])
-        # The hint row: the keys as they are, and the action each one performs in
-        # the interface's language.  `↑`/`↓`, `Enter` and `Esc` are what is
-        # printed on the keyboard, so they are not words and do not move.
-        line.append("\n")
-        line.append(f"{GLYPHS['up']}/{GLYPHS['down']} ", PALETTE["dim"])
-        line.append(t("picker_select"), f"bold {PALETTE['green']}")
-        line.append("  Enter ", PALETTE["dim"])
-        line.append(t("picker_pick"), f"bold {PALETTE['green']}")
-        line.append("  Esc ", PALETTE["dim"])
-        line.append(t("picker_cancel"), f"bold {PALETTE['red']}")
-        return line
-
-
-#: The two kinds of thing the conversation picker can watch.  The kind is also
-#: the server the choice belongs to: a subagent is read from the agent server,
-#: a task from the agent-task server.
-WatchKind = Literal["subagent", "task"]
-
-
-@dataclass(frozen=True)
-class WatchChoice:
-    """One row of the conversation picker: a subagent or a running task.
-
-    **The pair is the choice, not the name.**  A subagent and a task may share a
-    name, and they are two different readers on two different servers; a picker
-    that carried only the name would have to guess which list it came from.
-    """
-
-    kind: WatchKind
-    name: str
-
-
-class ConversationPicker(_Picker[WatchChoice]):
-    """The conversations this window can watch, asked in the fixed strip.
-
-    Its rows are the agent's subagents and its running agent tasks — two
-    servers, one question, so one key.  **No active row and no missing-row
-    case**, unlike the model picker: there is no setting this changes, so there
-    is nothing the list could already be on.  The cursor opens on the first
-    name, the base's default, because a person who pressed the key came to
-    watch one of them.
-    """
-
-    # --- the row -------------------------------------------------------------
-
-    def _body(self) -> Text:
-        line = Text()
-        line.append(t("conversation_picker_title"), f"bold {PALETTE['text']}")
-        for index, choice in enumerate(self._choices):
-            line.append("\n")
-            line.append(
-                f"{GLYPHS['cursor']} " if index == self._cursor else "  ",
-                PALETTE["amber"],
-            )
-            line.append(f"{index + 1}. ", PALETTE["dim"])
-            line.append(t(f"picker_kind_{choice.kind}") + "  ", PALETTE["dim"])
-            line.append(choice.name, f"bold {PALETTE['text']}")
-        line.append("\n")
-        line.append(f"{GLYPHS['up']}/{GLYPHS['down']} ", PALETTE["dim"])
-        line.append(t("picker_select"), f"bold {PALETTE['green']}")
-        line.append("  Enter ", PALETTE["dim"])
-        line.append(t("picker_pick"), f"bold {PALETTE['green']}")
-        line.append("  Esc ", PALETTE["dim"])
-        line.append(t("picker_cancel"), f"bold {PALETTE['red']}")
-        return line
-
-
 class ApprovalPrompt(_Question[bool]):
     """One tool call, waiting for the person to allow it.
 
@@ -2099,16 +1833,13 @@ class ApprovalPrompt(_Question[bool]):
     only place a refused call is ever seen — which is why the denial is drawn
     here rather than as a tool result.
 
-    **Losing focus does not answer, and that is where this parts from the
-    picker.**  A picker that loses focus is a question abandoned and resolves
-    itself (see `_Picker`), but this row is blurred by the two things that
-    take focus on purpose: every printable key, which `redirect_printable` lands
-    in the prompt, and `Ctrl+S`, which opens the picker over it.  Reading that
-    blur as "no" means a person who merely began their next thought — an `a`,
-    a paste, the `s` of `Ctrl+S` — silently refuses the call the model was
-    parked on, and then watches the picker `Ctrl+S` had opened cancel itself
-    off the refocus that answer set off.  So there is deliberately **no
-    `on_blur` override here**: the row stays up and `pending`, and the answers
+    **Losing focus does not answer.**  This row is blurred by two things that
+    take focus on purpose: every printable key, which `redirect_printable`
+    lands in the prompt, and a surface that opens over it.  Reading that blur
+    as "no" means a person who merely began their next thought — an `a`, a
+    paste — silently refuses the call the model was parked on.  So there is
+    deliberately **no `on_blur` override here**: the row stays up and
+    `pending`, and the answers
     are the keys (`y`, `n`, `Esc`) or a cancel of the run, which denies the
     call it holds (`slife.tui.app._cancel_run`) rather than leaving a future
     nobody will set.
@@ -2184,7 +1915,7 @@ class ApprovalPrompt(_Question[bool]):
                 PALETTE["dim"],
             )
         # `y` and `n`/`Esc` are the keys; the words after them are the actions,
-        # and they are the interface's (`ModelPicker._body`'s rule).
+        # and they are the interface's — key caps stay English.
         line.append("\n")
         line.append("y ", PALETTE["dim"])
         line.append(t("approval_approve"), f"bold {PALETTE['green']}")
@@ -2205,12 +1936,13 @@ class ApprovalPrompt(_Question[bool]):
         return line
 
 
-def _model_meta(choice: ModelChoice) -> str:
+def model_meta(choice: ModelChoice) -> str:
     """One model's facts, as the row's trailing note: what it costs and does.
 
     Two of the three words are the status bar's (`StatusBar.update_status`
     reads the same keys), which is the point: a model that reasons is the same
-    fact in both places, and one word for it cannot drift into two.
+    fact in both places, and one word for it cannot drift into two.  The
+    dashboard's Models section reads the same formatter as the old picker did.
     """
     parts = []
     if choice.context_window:
@@ -2359,14 +2091,15 @@ class StatusBar(Static):
         #
         # **What is named here is what reaches the app in every terminal, and
         # that is the whole test.**  ctrl+c is the one control key nothing
-        # intercepts, and it is what a person reaches for to leave; ctrl+s is
-        # for the switch, "s" for switch, and it is not ctrl+g because VS Code
-        # keeps that one; ctrl+o is the picker, "o" for open, and no
-        # terminal claims it.  Ctrl+Q would quit too — Textual binds it — and
-        # it is deliberately not named: a terminal with flow control eats it as
-        # XON, so the bar would be promising a key that arrives nowhere.  A bar
-        # read by somebody whose key does nothing is worse than a bar that says
-        # less.
+        # intercepts, and it is what a person reaches for to leave; Ctrl+N
+        # clears the conversation and Ctrl+L toggles the display mode, and no
+        # terminal claims either.  Ctrl+Q would quit too — Textual binds it —
+        # and it is deliberately not named: a terminal with flow control eats
+        # it as XON, so the bar would be promising a key that arrives nowhere.
+        # A bar read by somebody whose key does nothing is worse than a bar
+        # that says less.  The bar keeps only the few keys a person presses
+        # without looking: interrupt, new, dashboard, mode, quit.  The
+        # dashboard's own keys live on its footer and in the README.
         parts.append(
             f"[{PALETTE['dimmest']}]{GLYPHS['separator']} {t('status_keybinds')}[/]"
         )
@@ -2408,10 +2141,10 @@ class PlanView(VerticalScroll):
     **The strip scrolls, because its cap is a window rather than a clip.**  A
     plan may hold 24 items and the stylesheet shows eight rows; a `Static`
     capped in height measures only the cap, so the rows below it are outside
-    its virtual size and nothing can bring them into view — the state
-    `QuestionStrip` states for its own container.  The body is therefore a
-    child inside this `VerticalScroll`, the `ToolCallWidget` arrangement, and
-    the model's active step is reachable however far down the list it is.
+    its virtual size and nothing can bring them into view.  The body is
+    therefore a child inside this `VerticalScroll`, the `ToolCallWidget`
+    arrangement, and the model's active step is reachable however far down the
+    list it is.
     """
 
     def __init__(self) -> None:
@@ -2425,7 +2158,7 @@ class PlanView(VerticalScroll):
         self._started: dict[str, Any] = {}
         #: The drawn plan.  A child rather than this widget's own content,
         #: because a scroll container measures its children and has no content
-        #: of its own (`QuestionStrip` says the same in as many words).
+        #: of its own.
         self._body = Static(classes="plan-body")
         self.display = False
 
@@ -2500,36 +2233,3 @@ class PlanView(VerticalScroll):
     def plain_text(self) -> str:
         """What the strip shows, for a test that reads the screen."""
         return content_text(self._body.content)
-
-
-class QuestionStrip(VerticalScroll):
-    """The fixed slot an undecided question waits in.
-
-    **A question is current state, not history.**  A picker mounted in the
-    transcript scrolls away under the run loop that keeps writing — the keys
-    still reach it, but the list stops being readable, which is the one thing a
-    question must not do.  So the picker waits here, out of the transcript's
-    scroll; the loop's output lands above it and moves nothing.
-
-    **Stacked above the plan strip, not in its place.**  The plan is the strip
-    directly above the prompt; a question that pops up later stacks above it,
-    and both stay visible.  The strip is hidden while no question is open, and
-    only one question can be open at a time (the app's latches; a second
-    `Ctrl+S`/`Ctrl+O` is ignored until the first is decided or cancelled).
-
-    **The choice leaves no line of its own.**  `Ctrl+O` opens the watch screen,
-    whose header names what is being watched; `Ctrl+S` ends in the server's
-    own note; `Esc` closes the question silently.  This strip only ever holds
-    the asking.
-
-    **This is the scroller, not the picker.**  A `Static` capped in height
-    cannot scroll its own text: the cap is what Textual measures, so the rows
-    below it are not in its virtual size.  A `VerticalScroll` measures its
-    children — the picker's full body — so the cap is a window and every row is
-    reachable.  The picker keeps the cursor row in view through
-    `keep_cursor_visible`.
-    """
-
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self.display = False

@@ -654,8 +654,10 @@ async def test_the_server_exposes_its_own_tools(context, hub) -> None:
         "_context_trim",
         "answer_approval",
         "answer_surface",
+        "async_tasks",
         "attach_image",
         "cancel_async",
+        "cancel_async_task",
         "check_async",
         "context_usage",
         "model_get",
@@ -735,6 +737,76 @@ async def test_the_background_tools_are_ordinary_model_tools(context, hub) -> No
 
     assert result.is_error
     assert "no async task 'nosuch'" in str(result.content)
+
+
+@pytest.mark.asyncio
+async def test_the_dashboard_manages_background_calls_through_the_agent_server(
+    context, hub
+) -> None:
+    """The management pair the dashboard reads and cancels with.
+
+    `async_tasks` lists one agent's calls across its conversations; the cancel
+    goes through `cancel_async`'s own scope rule after looking the task up in
+    that listing, so a running call is stopped and an unknown id is refused.
+    """
+    import slife.libs.harness.async_tasks as background
+    from slife.libs.plugin.audience import conversation_key
+
+    async def wait_forever() -> str:
+        await asyncio.sleep(60)
+        return ""
+
+    async def quick() -> str:
+        return ""
+
+    handle = asyncio.create_task(wait_forever())
+    finished = asyncio.create_task(quick())
+    await finished
+    background._tasks.clear()  # noqa: SLF001 - the registry is the thing under test
+    background._tasks["t1"] = background.Task(  # noqa: SLF001
+        handle=handle, call_id="c1", tool="slow", scope=conversation_key("jack")
+    )
+    background._tasks["t2"] = background.Task(  # noqa: SLF001
+        handle=finished,
+        call_id="c2",
+        tool="fast",
+        scope=conversation_key("jack", "scout"),
+        status=background.FINISHED,
+        delivered=True,
+    )
+    background._tasks["other"] = background.Task(  # noqa: SLF001
+        handle=finished, call_id="c3", tool="elsewhere", scope=conversation_key("jill")
+    )
+    try:
+        async with Client(
+            build_server(
+                default_config(),
+                context_client=context,
+                hub_client=hub,
+                backend=FakeBackend(),
+            )
+        ) as client:
+            listed = await client.call_tool("async_tasks", {"agent": "jack"})
+            assert [row["task_id"] for row in listed.data["tasks"]] == ["t1", "t2"]
+            assert listed.data["tasks"][0]["subagent"] == ""
+            assert listed.data["tasks"][1]["subagent"] == "scout"
+
+            cancelled = await client.call_tool(
+                "cancel_async_task", {"agent": "jack", "task_id": "t1"}
+            )
+            assert cancelled.data["status"] == "cancelled"
+
+            unknown = await client.call_tool(
+                "cancel_async_task",
+                {"agent": "jack", "task_id": "nosuch"},
+                raise_on_error=False,
+            )
+            assert unknown.is_error
+            assert "no async task 'nosuch'" in str(unknown.content)
+    finally:
+        handle.cancel()
+        await asyncio.gather(handle, return_exceptions=True)
+        background._tasks.clear()  # noqa: SLF001
 
 
 @pytest.mark.asyncio

@@ -1154,7 +1154,7 @@ def prompt_budget(context_window: int, max_tokens: int | None) -> int:
 
     **One arithmetic, because a second caller reads the two components off a
     wire.**  `ModelSettings.prompt_window` is the server side and the TUI's
-    model picker computes the same figure from the row it is handed; a change
+    dashboard computes the same figure from the row it is handed; a change
     here (a reserve, a different clamp) has to reach both, and a second
     subtraction would not.
 
@@ -1279,7 +1279,7 @@ class ModelSettings:
         completion request is wider than its window has none (`0`), which is a
         config mistake the budgets answer as "nothing fits" rather than by
         inventing a fraction.  The arithmetic is `prompt_budget`'s, because the
-        TUI's picker reads the same two fields off its wire row.
+        TUI's dashboard reads the same two fields off its wire row.
         """
         return prompt_budget(self.context_window, self.max_tokens)
 

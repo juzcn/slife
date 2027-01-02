@@ -293,6 +293,52 @@ TRANSCRIPT = "transcript"
 #: state with the selected kind's fresh state.  The runs stay in the log.
 RESET = "reset"
 
+#: The dashboard's read of the background tool calls the agent server holds
+#: for an agent.  **Not the model's**: the model polls and cancels one id
+#: through `check_async`/`cancel_async` inside one conversation, and the window
+#: needs the table — so these two are management tools served beside
+#: `transcript`/`reset` and never offered to the model.
+ASYNC_TASKS = "async_tasks"
+CANCEL_ASYNC_TASK = "cancel_async_task"
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# The tool hub (`toolhub`)
+# ═══════════════════════════════════════════════════════════════════════
+
+#: The management calls the dashboard makes on the hub.  Each has a
+#: model-facing twin with one implementation underneath: `tool_catalogue`
+#: serves the same page as `tool_list`, and `tool_unload` the same verdict as
+#: `func_tool_unload` (the way `tool_load` already mirrors `func_tool_load`).
+TOOL_LOAD = "tool_load"
+TOOL_UNLOAD = "tool_unload"
+TOOL_CATALOGUE = "tool_catalogue"
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# The tool families (`mcp-tools`, `restapi-tools`)
+# ═══════════════════════════════════════════════════════════════════════
+
+#: The enable/disable tools of the two connection families, named once
+#: because the window's dashboard toggles a server through the same tools a
+#: model does.  Each family's `FamilyWords.enable_tool` is the same constant.
+MCP_SET_ENABLED = "mcp_set_enabled"
+REST_API_SET_ENABLED = "rest_api_set_enabled"
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Scheduled tasks (`schedule`)
+# ═══════════════════════════════════════════════════════════════════════
+
+#: The schedule calls the dashboard makes, beside the schedule server's own
+#: model tools.  They live here because the window reads the same answers and
+#: runs the same two quick actions directly, and a terminal must not import a
+#: server module for a name.  The set/remove pair stays the server's alone.
+SCHEDULE_LIST = "schedule_list"
+SCHEDULE_RUNS = "schedule_runs"
+SCHEDULE_RUN_NOW = "schedule_run_now"
+SCHEDULE_RUN_SKIP = "schedule_run_skip"
+
 
 # ═══════════════════════════════════════════════════════════════════════
 # The model servers (`llm`)

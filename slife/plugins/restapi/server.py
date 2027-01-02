@@ -64,6 +64,7 @@ from slife.libs.plugin.family import (
     switch_entry,
 )
 from slife.libs.plugin.protocol import serve_plugin
+from slife.libs.plugin.vocabulary import REST_API_SET_ENABLED
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +103,7 @@ WORDS = FamilyWords(
     unit="operation",
     list_tool="rest_api_list",
     set_tool="rest_api_set",
-    enable_tool="rest_api_set_enabled",
+    enable_tool=REST_API_SET_ENABLED,
     remove_log="rest_api_removed",
 )
 
@@ -368,7 +369,7 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
         """
         return await remove_entry(homes.current(), name, words=WORDS, logger=logger)
 
-    @mcp.tool(name="rest_api_set_enabled", meta=FOR_THE_MODEL)
+    @mcp.tool(name=REST_API_SET_ENABLED, meta=FOR_THE_MODEL)
     async def rest_api_set_enabled(name: str, enabled: bool) -> dict[str, Any]:
         """Switch a REST API on or off, keeping its entry in `rest-api:`.
 

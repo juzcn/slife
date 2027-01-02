@@ -59,10 +59,10 @@ import json
 import logging
 import sys
 from collections import deque
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 from fastmcp.exceptions import ToolError
 from textual.app import App, ComposeResult
@@ -89,22 +89,49 @@ from slife.libs.agent.events import (
 from slife.libs.harness import notes
 from slife.libs.harness.i18n import t
 from slife.libs.harness.signature import SignatureRequest
-from slife.libs.host.config import DEFAULT_AGENT, prompt_budget
+from slife.libs.host.config import (
+    DEFAULT_AGENT,
+    MCP_TOOLS_SERVER_NAME,
+    RESTAPI_TOOLS_SERVER_NAME,
+    prompt_budget,
+)
 from slife.libs.host.runtime import DamagedRecord, read_claim
-from slife.libs.plugin.vocabulary import NOTE, RUNNING, SIGN, Handover
+from slife.libs.plugin.vocabulary import (
+    MCP_SET_ENABLED,
+    NOTE,
+    REST_API_SET_ENABLED,
+    SIGN,
+    Handover,
+)
 from slife.tui.client import (
     AgentClient,
     AgentTaskClient,
+    FamilyClient,
     MCPAgentClient,
     MCPAgentTaskClient,
+    MCPFamilyClient,
     MCPMeshClient,
+    MCPPeerClient,
+    MCPScheduleClient,
     MCPServersClient,
     MCPWindowClient,
     MeshClient,
+    PeerClient,
     RunReply,
+    ScheduleClient,
     ServersClient,
     WatchClient,
     WindowClient,
+)
+from slife.tui.dashboard import (
+    CatalogueData,
+    DashboardPanel,
+    HubData,
+    ListData,
+    ModelsData,
+    OverviewData,
+    PeersData,
+    ScheduleData,
 )
 from slife.tui.draw import draw
 from slife.tui.restore import redraw, restore
@@ -117,14 +144,10 @@ from slife.tui.widgets import (
     WINDOW_CHANNEL,
     ApprovalPrompt,
     ChatView,
-    ConversationPicker,
     HistoryInput,
     ModelChoice,
-    ModelPicker,
     PlanView,
-    QuestionStrip,
     StatusBar,
-    WatchChoice,
 )
 
 logger = logging.getLogger(__name__)
@@ -237,7 +260,7 @@ def context_of(messages: Sequence[Mapping[str, Any]]) -> int:
 
 
 def model_choices(rows: Sequence[Mapping[str, Any]]) -> list[ModelChoice]:
-    """The picker's rows, from the `model_list` answer the server just gave.
+    """The dashboard's Models rows, from the `model_list` answer the server just gave.
 
     **Read at the key, not at start-up**, because the config moves under a
     running window: the model itself can `model_set` or `model_remove` one in
@@ -247,7 +270,7 @@ def model_choices(rows: Sequence[Mapping[str, Any]]) -> list[ModelChoice]:
     which is what makes the rows and the switch one answer rather than two.
 
     `model_list` answers a model's own id as `name` when the config wrote no
-    `name:`.  The picker draws a label only where somebody wrote one, and the
+    `name:`.  The list draws a label only where somebody wrote one, and the
     reference beside it already ends in that id, so the fallback is dropped
     here rather than drawn twice.
     """
@@ -270,11 +293,6 @@ def model_choices(rows: Sequence[Mapping[str, Any]]) -> list[ModelChoice]:
             )
         )
     return choices
-
-
-#: What a picker's future resolves to — `ModelChoice` or `WatchChoice`.  The
-#: question strip's helper is the one shape both keys share.
-_Choice = TypeVar("_Choice")
 
 
 def _windows_driver_class() -> type[Driver] | None:
@@ -350,25 +368,17 @@ class SlifeApp(App[None]):
         # run resends the same overflowing list.  The runs stay in the log;
         # the stored live context and the window's display do not.
         Binding("ctrl+n", "new_conversation", "New conversation", show=False),
-        # The switch, and the key is `s` for switch.  Not ctrl+m, which
-        # Textual aliases to enter, and not ctrl+g, which VS Code keeps for its
-        # own goto-line.  What it opens is the picker; what applies the choice
-        # is the *tool* the model calls (`model_switch`), so a person and a
-        # model switching a model are one behaviour with one implementation
-        # rather than two that can drift apart.
-        Binding("ctrl+s", "switch_model", "Switch model", show=False),
+        # The dashboard: `Ctrl+D` pushes the one screen that gathers every
+        # configuration and inspection view — models, MCP/REST servers, the
+        # tool catalogue, subagents, agent tasks, async calls, the schedule
+        # ledger, peers.  `priority` because the prompt's `TextArea` binds
+        # ctrl+d to delete-right; `Delete` still deletes right.
+        Binding("ctrl+d", "dashboard", "Dashboard", show=False, priority=True),
         # The display mode: `classic` is the event transcript this window has
         # always drawn; `live` follows the model's view, redrawing the history
         # after a rebuild and hiding what a compaction hides.  The toggle is
         # also written back to `tui.display:` so the next start restores it.
         Binding("ctrl+l", "toggle_display_mode", "Toggle display mode", show=False),
-        # The conversation switcher: `Ctrl+O` opens the list of this agent's
-        # subagents and its running agent tasks, and choosing one pushes a
-        # read-only screen that watches it (`slife.tui.watch`).  `o` for open;
-        # not a tab bar, because a subagent or a task is a place to look rather
-        # than a second prompt to type into, and a screen leaves the window's
-        # own conversation running underneath it.
-        Binding("ctrl+o", "watch", "Watch a subagent or task", show=False),
         # Home/End go to the transcript rather than to the draft, and
         # `priority` is what makes that true: the priority pass runs *before*
         # the focused widget, and the focused widget is the prompt, whose
@@ -406,6 +416,9 @@ class SlifeApp(App[None]):
         mesh_url: str = "",
         task_url: str = "",
         servers_url: str = "",
+        schedule_url: str = "",
+        mcp_tools_url: str = "",
+        restapi_tools_url: str = "",
         client_factory: Callable[[], AgentClient] | None = None,
         window_factory: Callable[[], WindowClient] | None = None,
         mesh_factory: Callable[[], MeshClient] | None = None,
@@ -413,6 +426,10 @@ class SlifeApp(App[None]):
         task_client_factory: Callable[[], AgentTaskClient] | None = None,
         task_watch_client_factory: Callable[[str], WatchClient] | None = None,
         servers_client_factory: Callable[[], ServersClient] | None = None,
+        schedule_client_factory: Callable[[], ScheduleClient] | None = None,
+        mcp_tools_client_factory: Callable[[], FamilyClient] | None = None,
+        restapi_tools_client_factory: Callable[[], FamilyClient] | None = None,
+        peer_client_factory: Callable[[], PeerClient] | None = None,
         display_mode: str = "classic",
         config_path: str | Path | None = None,
         watched: bool = True,
@@ -492,15 +509,6 @@ class SlifeApp(App[None]):
         #: worker parked on a question from the conversation that ended must not
         #: answer or draw for the one that replaced it.
         self._conversation_epoch = 0
-        #: Whether a picker is on screen.  A second ctrl+s would stack a second
-        #: one and leave the first's future unresolved, so the second press is
-        #: the one that does nothing — a guard, and a reason for it.
-        self._switching = False
-        #: Whether the subagent picker is being opened, or is on screen.  The
-        #: same guard as `_switching` and for the same reason: a second press
-        #: while the first is still reading the list would stack a second
-        #: picker, and the first's future would never resolve.
-        self._choosing = False
         #: The approval row on screen, if one is.  Held so a cancelled run can
         #: refuse the call it was holding: the loop is parked on that future, and
         #: a prompt nothing ever answers would keep the run from ending.
@@ -574,12 +582,12 @@ class SlifeApp(App[None]):
         self._watch_client_factory = watch_client_factory or (
             lambda name: MCPAgentClient(url, agent=agent, subagent=name)
         )
-        #: The task half of the same key, and **the fifth and sixth connections**
-        #: for the same reason as the fourth: the list is read on one short-lived
-        #: client and the screen gets another, so a watch that drops cannot take
-        #: the list with it.  Empty `task_url` is a machine whose config has no
-        #: agent-task server: the picker then offers subagents only, and there is
-        #: no key that looks broken because a plugin is not there.
+        #: The task half, and **the fifth and sixth connections** for the same
+        #: reason as the fourth: the list is read on one short-lived client and
+        #: the screen gets another, so a watch that drops cannot take the list
+        #: with it.  Empty `task_url` is a machine whose config has no
+        #: agent-task server: the dashboard then says so instead of offering a
+        #: section that looks broken because a plugin is not there.
         self._task_client_factory = task_client_factory
         self._task_watch_client_factory = task_watch_client_factory
         if task_url:
@@ -600,6 +608,33 @@ class SlifeApp(App[None]):
         if servers_url and self._servers_factory is None:
             self._servers_factory = lambda: MCPServersClient(servers_url)
         self._servers: ServersClient | None = None
+        #: The dashboard's other owners, each a short-lived client opened per
+        #: read or action and closed by it: the schedule ledger, the two tool
+        #: families' enable switches, and the mesh roster.  Empty URLs leave the
+        #: factory `None` and the section says its source is not configured —
+        #: `task_url`'s convention, not an error.
+        self._schedule_factory = schedule_client_factory
+        if schedule_url and self._schedule_factory is None:
+            self._schedule_factory = lambda: MCPScheduleClient(
+                schedule_url, agent=agent
+            )
+        self._mcp_tools_factory = mcp_tools_client_factory
+        if mcp_tools_url and self._mcp_tools_factory is None:
+            self._mcp_tools_factory = lambda: MCPFamilyClient(
+                mcp_tools_url,
+                server_name=MCP_TOOLS_SERVER_NAME,
+                enable_tool=MCP_SET_ENABLED,
+            )
+        self._restapi_tools_factory = restapi_tools_client_factory
+        if restapi_tools_url and self._restapi_tools_factory is None:
+            self._restapi_tools_factory = lambda: MCPFamilyClient(
+                restapi_tools_url,
+                server_name=RESTAPI_TOOLS_SERVER_NAME,
+                enable_tool=REST_API_SET_ENABLED,
+            )
+        self._peer_factory = peer_client_factory
+        if mesh_url and self._peer_factory is None:
+            self._peer_factory = lambda: MCPPeerClient(mesh_url, agent=agent)
         #: The last answer the hub gave, or `None` before the first read and
         #: after one that failed.  **`None` draws nothing**: a bar showing
         #: `0/0` would be a count this window does not have, and the hub always
@@ -696,16 +731,14 @@ class SlifeApp(App[None]):
         # The transcript signs its messages with the agent name, so a
         # conversation reads `You> ...` / `jack> ...` on both sides.
         yield ChatView(self._agent)
-        # A question is current state while it asks, so it waits here, out of
-        # the transcript's scroll — and stacked above the plan strip, which
-        # stays the strip directly above the prompt.  Hidden until a question
-        # opens (`QuestionStrip`).
-        yield QuestionStrip(id="question-strip")
         # A blocking surface is a question with a body, so it waits here too:
         # the fixed strip directly above the plan, never over the window.  The
         # transcript and the prompt stay readable while it asks.  Hidden until
         # one arrives (`SurfacePanel`).
         yield SurfacePanel()
+        # The dashboard is a strip too, right above the plan: capped at half
+        # the window and scrollable inside, hidden until `Ctrl+D` shows it.
+        yield DashboardPanel(self)
         # The plan sits between the question and the prompt: it is current
         # state rather than history, so it stays put while the transcript
         # scrolls.  Hidden until there is a plan (`PlanView`).
@@ -1272,7 +1305,8 @@ class SlifeApp(App[None]):
                     # `RunFinished` and the cancel path: a transport that
                     # drops while the run is parked arrives here and never as
                     # a finish, and a row left `pending` keeps y/n writing to a
-                    # run that is gone and keeps Ctrl+O refused.  `_run_over`
+                    # run that is gone and keeps the dashboard refused.
+                    # `_run_over`
                     # is set before the deny so a request still in the flush
                     # below cannot mount a replacement.
                     self._run_over = True
@@ -1564,8 +1598,9 @@ class SlifeApp(App[None]):
             # **A run's end settles its pending approval.**  The server refuses
             # an unanswered request after its own bound and continues without a
             # tool event, so the window could keep a row "requests approval"
-            # after the run was over — leaving y/n live and Ctrl+O refused for
-            # a question nobody was waiting on.  Denying it is the same answer
+            # after the run was over — leaving y/n live and the dashboard
+            # refused for a question nobody was waiting on.  Denying it is the
+            # same answer
             # the cancel path gives, and the worker's `answer_approval` reports
             # that the run had already moved on.
             if self._approval is not None and self._approval.pending:
@@ -1680,9 +1715,9 @@ class SlifeApp(App[None]):
         the context, not the log: the runs stay in the store and `message_list`
         still reads them.
 
-        Sync, and the work in a worker, for the pickers' reason: a reset may
-        wait out the run the server is unwinding, and the pump has to stay
-        free to deliver the cancellation and repaint.  Everything that stops
+        Sync, and the work in a worker: a reset may wait out the run the server
+        is unwinding, and the pump has to stay free to deliver the cancellation
+        and repaint.  Everything that stops
         the old conversation happens here, before the first await, so nothing
         already in flight can land in the conversation that follows; the
         server's answer and emptying the window are the worker's.
@@ -1694,12 +1729,7 @@ class SlifeApp(App[None]):
         run's — and the window is emptied anyway, because that conversation
         was being ended.
         """
-        if (
-            self._resetting
-            or self._switching
-            or self._choosing
-            or self.screen is not self.screen_stack[0]
-        ):
+        if self._resetting or self.screen is not self.screen_stack[0]:
             return
         self._resetting = True
         self._reset_done.clear()
@@ -1833,7 +1863,14 @@ class SlifeApp(App[None]):
                 (self._approval is not None and self._approval.pending)
                 or (self._signature is not None and self._signature.pending)
             )
-        if action in ("scroll_home", "scroll_end") and self._surface_has_focus():
+        # `Ctrl+D` is deliberately NOT yielded to a surface's text field: on an
+        # A2UI surface it abandons the interaction (`action_dashboard`), the
+        # same resolution `Esc` gives; the field keeps `Delete` for delete-right.
+        # The dashboard binds Home/End to its own rows; the transcript's
+        # priority bindings must not run while the dashboard has the keys.
+        if action in ("scroll_home", "scroll_end") and (
+            self._surface_has_focus() or self._dashboard_has_focus()
+        ):
             return False
         return super().check_action(action, parameters)
 
@@ -1842,6 +1879,14 @@ class SlifeApp(App[None]):
         panel = self._surface
         focused = self.focused
         if panel is None or not panel.active or focused is None:
+            return False
+        return focused is panel or panel in list(focused.ancestors)
+
+    def _dashboard_has_focus(self) -> bool:
+        """Whether the keys are in the open dashboard panel."""
+        panel = self.query_one_optional(DashboardPanel)
+        focused = self.focused
+        if panel is None or not panel.is_open or focused is None:
             return False
         return focused is panel or panel in list(focused.ancestors)
 
@@ -1908,6 +1953,9 @@ class SlifeApp(App[None]):
             self._transcript.show_classic()
         self._refresh_status()
         self._persist_display_mode(mode)
+        panel = self.query_one_optional(DashboardPanel)
+        if panel is not None and panel.is_open:
+            panel.overview_changed()
 
     def _persist_display_mode(self, mode: str) -> None:
         """Write the chosen mode to `tui.display:` when a config path is known."""
@@ -1965,301 +2013,331 @@ class SlifeApp(App[None]):
             return
         await redraw(self._transcript, message.messages, self._live_hidden)
 
-    def action_switch_model(self) -> None:
-        """Open the model picker: the list, a cursor, and a future for the choice.
+    # --- the dashboard -------------------------------------------------------
 
-        **Sync, and that is not a style choice.**  A binding action runs inside
-        the key handler, so awaiting the list and then the choice here would
-        block the message pump — and the message pump is what would deliver the
-        very `Enter` that resolves the picker.  A worker does both, which leaves
-        the pump free to deliver it.
+    def action_dashboard(self) -> None:
+        """Toggle the dashboard panel above the plan.
 
-        **The list is read now, from the agent server, not once at start-up.**
-        The config moves under a running window — the model itself can add or
-        remove one a moment before the key — so a picker offering what start-up
-        saw would list a model that no longer exists.  What it decides with is
-        `model_switch`, the tool the model itself calls, so there is one
-        implementation of "switch the model" and one answer as to whether it
-        worked.
+        The panel sits inside the window (hidden until now), so opening it
+        leaves the conversation visible above and the prompt below; a second
+        press, or `Esc` while it has the keys, closes it and returns the keys
+        to the prompt.
+
+        **On an A2UI surface, `Ctrl+D` means abandoning the interaction**: the
+        surface is cancelled exactly as `Esc` cancels it (`answer_surface`
+        with `cancelled`), and then the dashboard opens — the surface and the
+        panel share the slot above the plan, so the abandon is what makes room.
+        Opening is refused while an approval or signature row is pending (a
+        run parked on a yes/no, which the question owns) and while a watch
+        screen is in front (the panel would show on the hidden window).
         """
-        if (
-            self._switching
-            or self._choosing
-            or (self._surface is not None and self._surface.active)
-        ):
-            # **One question at a time, and it is the user's to finish.**  A
-            # second key would steal the focus from the open picker, whose blur
-            # cancels it: the first question gone without an answer.  The next
-            # key works once the first is picked or `Esc`ed.
+        panel = self.dashboard
+        if panel.is_open:
+            panel.close()
+            self.query_one(HistoryInput).focus()
             return
-        # **Only the window's own screen offers this**, for `action_watch`'s
-        # reason: with a watch up, the picker would mount in the window's own
-        # question strip underneath it — invisible — and the latch would make
-        # the key look dead until the watch closed.
+        if self._surface is not None and self._surface.active:
+            # Abandon the A2UI interaction (the same resolution `Esc` gives)
+            # and let the panel take the slot it frees.
+            self._finish_surface(None)
+        if (
+            self._resetting
+            or (self._approval is not None and self._approval.pending)
+            or (self._signature is not None and self._signature.pending)
+        ):
+            return
         if self.screen is not self.screen_stack[0]:
             return
-        self._switching = True
-        self.run_worker(self._switch_model(), group="model", exit_on_error=False)
+        panel.open()
 
-    async def _ask_picker(
-        self,
-        picker: ModelPicker | ConversationPicker,
-        future: asyncio.Future[_Choice | None],
-        css_class: str,
-    ) -> _Choice | None:
-        """Put a picker in the question strip and wait for its decision.
+    @property
+    def dashboard(self) -> DashboardPanel:
+        """The window's dashboard panel, open or hidden."""
+        return self.query_one(DashboardPanel)
 
-        **One question at a time.**  The caller's latch is what ignores the
-        other key while this one waits; two pickers would fight over the focus,
-        and the second would cancel the first on the blur it caused.
+    def _hide_dashboard(self) -> bool:
+        """Close an open dashboard so a question is in front; True when one was open."""
+        panel = self.query_one_optional(DashboardPanel)
+        if panel is None or not panel.is_open:
+            return False
+        panel.close()
+        # The question takes the keys next (an approval row or the surface's
+        # first control); focus goes to the prompt so a surface's "previous
+        # focus" is the prompt it returns to when it closes.
+        if self.screen is self.screen_stack[0]:
+            self.query_one(HistoryInput).focus()
+        return True
 
-        **The strip, not the transcript.**  A picker mounted at the tail of the
-        transcript scrolls away under the loop that is still writing: the keys
-        keep reaching it while the list stops being readable.  The strip is
-        fixed, and the plan strip above the prompt stays visible underneath it.
+    def _refresh_dashboard(self) -> None:
+        """Let an open dashboard re-read after something outside it changed."""
+        panel = self.query_one_optional(DashboardPanel)
+        if panel is not None and panel.is_open:
+            panel.reload()
 
-        **The choice writes no line of its own.**  `Ctrl+O` opens the watch
-        screen, whose header names what is being watched; `Ctrl+S` ends in the
-        server's own note after the switch; `Esc` closes the question, and
-        nothing happened worth recording.  Adding a "Selected" line would be a
-        second spelling of a fact the interface already says.
+    @property
+    def agent_name(self) -> str:
+        """The agent this window serves; see `DashboardSource`."""
+        return self._agent
 
-        **The prompt takes the focus back whether or not anything was chosen**:
-        the picker had it while it asked, and what the person did before the key
-        was type.  The one exception is a surface that opened while the picker
-        asked: mounting it focuses its first control, which is also what
-        cancels the picker (its blur), so the newer question keeps the keys.
-        A cancelled worker (the window closing) leaves no record — nothing was
-        decided.
-        """
-        strip = self.query_one(QuestionStrip)
-        strip.display = True
-        # The class is the question's clothes (`app.tcss`): the strip's cap and
-        # the drawn edge both hang off it.
-        picker.add_class(css_class)
-        strip.mount(picker)
-        picker.focus()
-        try:
-            choice = await future
-        finally:
-            await picker.remove()
-            strip.display = False
-            # **A surface that opened while this question was up owns the
-            # keys.**  Mounting the surface focuses its first control, and that
-            # blur is what cancels this picker; pulling the focus back to the
-            # prompt here would take the surface's first field away the moment
-            # it arrived.
-            if self._surface is None or not self._surface.active:
-                self.query_one(HistoryInput).focus()
-        return choice
+    def overview(self) -> OverviewData:
+        """The window's own state, for the dashboard's Overview section."""
+        return OverviewData(
+            agent=self._agent_label(),
+            model=self._model_label,
+            mode=self._display_mode,
+            connection=self._connection_text,
+            connected=self._connected,
+            connecting=self._connecting,
+            context_tokens=self._context_tokens,
+            context_window=self._context_window,
+            tools=self._tool_counts,
+            servers=self._server_counts,
+        )
 
-    async def _switch_model(self) -> None:
-        """Read the models, ask which one, and switch the conversation onto it.
-
-        One worker for the whole key, so the latch has one owner: every way out
-        — no connection, no models, a cancelled picker, a refused switch — puts
-        it back in the `finally`, and a key that came back is a key that works
-        again.
-
-        A worker rather than a plain task so the window unmounting cancels it:
-        the thing it is waiting on is a key, and nothing is going to press one
-        in a window that is closing.
-        """
+    async def read_models(self) -> ModelsData:
+        """Read the model list for the dashboard; a failure is the section's text."""
         try:
             await self._require_connected()
             assert self._client is not None
-            try:
-                rows = await self._client.models()
-            except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
-                self._transcript.add_error(
-                    t("model_list_failed", err=exc), ends_run=False
-                )
-                return
-            choices = model_choices(rows)
-            if not choices:
-                # Said rather than shown as an empty picker: a list with no
-                # rows is a key that looks broken, and the tool that would fix
-                # it is the thing to name.
-                self._transcript.add_error(t("no_models"), ends_run=False)
-                return
-            future: asyncio.Future[ModelChoice | None] = asyncio.Future()
-            choice = await self._ask_picker(
-                ModelPicker(choices, self._model, future), future, "model-picker"
-            )
-            if choice is None:
-                return  # cancelled — nothing to switch, nothing to say
+            rows = await self._client.models()
+        except Exception as exc:  # noqa: BLE001 - a section shows the reason
+            return ModelsData(error=t("model_list_failed", err=exc))
+        return ModelsData(choices=model_choices(rows))
 
-            try:
-                answer = await self._client.switch_model(choice.ref)
-            except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
-                self._transcript.add_error(
-                    t("model_switch_failed", err=exc), ends_run=False
-                )
-                return
-            # **A note, and it is this window's sentence.**  What the server said
-            # is the *facts* — which model it is now, which it was, how many
-            # conversations moved — and the line a person reads is the window's,
-            # like every other one it draws (`slife.libs.harness.i18n`); what it draws
-            # from them is the half only the server knows, which is why `moved`
-            # is in the sentence at all.
-            self._transcript.add_note(
-                t(
-                    "model_switched",
-                    default=str(answer["default"]),
-                    previous=str(answer.get("previous") or "(none)"),
-                    moved=(
-                        t("model_switched_moved", n=answer.get("moved"))
-                        if answer.get("moved")
-                        else ""
-                    ),
-                )
-            )
-            self._apply_model(choice)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
-            self._transcript.add_error(t("model_list_failed", err=exc), ends_run=False)
+    async def read_hub(self, *, fresh: bool = False) -> HubData:
+        """Read the hub's server rows and catalogue health, on a client of its own."""
+        if self._servers_factory is None:
+            return HubData(error=t("dashboard_hub_unconfigured"))
+        client = self._servers_factory()
+        try:
+            await client.connect()
+            states = await client.states(fresh=fresh)
+        except Exception as exc:  # noqa: BLE001
+            return HubData(error=t("dashboard_servers_failed", err=exc))
         finally:
-            self._switching = False
+            await client.close()
+        return HubData(catalogue=states.catalogue, servers=states.servers)
 
-    # --- watching a subagent or a task ---------------------------------------
+    async def read_catalogue(self) -> CatalogueData:
+        """Read the whole tool catalogue, on a client of its own."""
+        if self._servers_factory is None:
+            return CatalogueData(error=t("dashboard_hub_unconfigured"))
+        client = self._servers_factory()
+        try:
+            await client.connect()
+            page = await client.catalogue()
+        except Exception as exc:  # noqa: BLE001
+            return CatalogueData(error=t("dashboard_catalogue_failed", err=exc))
+        finally:
+            await client.close()
+        return CatalogueData(tools=page.tools, total=page.total)
 
-    def action_watch(self) -> None:
-        """Open the watch picker; the choice pushes a read-only screen.
-
-        **Sync, for the model picker's reason** (`action_switch_model`): an
-        action runs inside the key handler, so awaiting the lists and then the
-        choice there would block the pump that has to deliver the `Enter` that
-        resolves the picker.  A worker does both.
-        """
-        if (
-            self._choosing
-            or self._switching
-            or (self._surface is not None and self._surface.active)
-        ):
-            # See `action_switch_model`: one question at a time, until the
-            # person picks or presses `Esc`.
-            return
-        # **Only the window's own screen offers this.**  With a watch screen
-        # up, the picker would mount in the window's own question strip
-        # underneath it — invisible — and the choice would push a second screen
-        # over the first.  `Esc` is how you leave a watch; the next `Ctrl+O`
-        # then opens the picker again.
-        if self.screen is not self.screen_stack[0]:
-            return
-        # **And not over a question the person has to answer.**  The approval row
-        # would be covered by the watch screen, which is the hidden-prompt state
-        # `_ask_approval` exists to prevent; the call is one key away after the
-        # answer, so the answer comes first.
-        if self._approval is not None and self._approval.pending:
-            return
-        self._choosing = True
-        self.run_worker(self._choose_watch(), group="watch", exit_on_error=False)
-
-    async def _choose_watch(self) -> None:
-        """Read both lists, ask which one, and push the screen that watches it.
-
-        **Each list comes from the server that owns it.**  Subagents are the
-        agent server's (`subagents`) and not the mesh's: a subagent is a
-        directory, and the roster that connects the network and wakes members is
-        a different question (`slife.tui.client.AgentClient`).  Tasks are the
-        agent-task server's, because that process holds the running runs; a
-        window asking the agent server about them would be reading a table that
-        does not hold them.  Only running tasks are offered — a stopped task has
-        no events left to watch.
-
-        The two reads are independent: a task server that cannot answer must not
-        take the subagents away, so its failure is said and the picker still
-        opens with what is there.
-        """
+    async def read_subagents(self) -> ListData:
+        """Read this agent's subagents for the dashboard."""
         try:
             await self._require_connected()
             assert self._client is not None
-            found = await self._client.subagents()
+            rows = await self._client.subagents()
+        except Exception as exc:  # noqa: BLE001
+            return ListData(error=t("subagents_failed", err=exc))
+        return ListData(rows=rows)
 
-            running: list[dict[str, Any]] = []
-            if self._task_client_factory is not None:
-                tasks = self._task_client_factory()
-                try:
-                    await tasks.connect()
-                    running = [
-                        row
-                        for row in await tasks.tasks()
-                        if row.get("status") == RUNNING
-                    ]
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:  # noqa: BLE001 - the other half of the picker still works
-                    self._transcript.add_error(
-                        t("tasks_failed", err=exc), ends_run=False
-                    )
-                finally:
-                    await tasks.close()
+    async def read_tasks(self) -> ListData:
+        """Read this agent's agent tasks, on the task server's short-lived client."""
+        if self._task_client_factory is None:
+            return ListData(configured=False)
+        client = self._task_client_factory()
+        try:
+            await client.connect()
+            rows = await client.tasks()
+        except Exception as exc:  # noqa: BLE001
+            return ListData(error=t("tasks_failed", err=exc))
+        finally:
+            await client.close()
+        return ListData(rows=rows)
 
-            if not found and not running:
-                # Said rather than shown as an empty picker: a list with no
-                # rows is a key that looks broken, and the tools that would fix
-                # it are the things to name.
-                self._transcript.add_note(t("nothing_to_watch", agent=self._agent))
-                return
-            choices = [WatchChoice("subagent", str(one["name"])) for one in found] + [
-                WatchChoice("task", str(row["name"])) for row in running
-            ]
-            future: asyncio.Future[WatchChoice | None] = asyncio.Future()
-            choice = await self._ask_picker(
-                ConversationPicker(choices, future), future, "conversation-picker"
-            )
-            if choice is None:
-                return  # cancelled — nothing to watch, nothing to say
+    async def read_async_tasks(self) -> ListData:
+        """Read the background tool calls the agent server holds."""
+        try:
+            await self._require_connected()
+            assert self._client is not None
+            rows = await self._client.async_tasks()
+        except Exception as exc:  # noqa: BLE001
+            return ListData(error=t("dashboard_async_failed", err=exc))
+        return ListData(rows=rows)
 
-            def show_window(_result: None) -> None:
-                """The watch is gone; put a pending question back in front."""
-                # The refresh is what makes this run after the screen has
-                # actually gone: during the dismissal it is still the app's
-                # current one.
-                self.call_after_refresh(self._rehome_approval)
+    async def read_schedule(self) -> ScheduleData:
+        """Read the scheduled tasks and the most recent runs, on one client."""
+        if self._schedule_factory is None:
+            return ScheduleData(configured=False)
+        client = self._schedule_factory()
+        tasks: list[dict[str, Any]] = []
+        runs: list[dict[str, Any]] = []
+        tasks_error = runs_error = ""
+        try:
+            try:
+                await client.connect()
+                tasks = await client.tasks()
+            except Exception as exc:  # noqa: BLE001
+                tasks_error = t("dashboard_schedule_failed", err=exc)
+            try:
+                await client.connect()
+                runs = await client.runs(limit=10)
+            except Exception as exc:  # noqa: BLE001
+                runs_error = t("dashboard_schedule_runs_failed", err=exc)
+        finally:
+            await client.close()
+        return ScheduleData(
+            tasks=tasks,
+            runs=runs,
+            tasks_error=tasks_error,
+            runs_error=runs_error,
+        )
 
-            if choice.kind == "task":
-                task_watch = self._task_watch_client_factory
-                if task_watch is None:
-                    self._transcript.add_error(
-                        t("tasks_failed", err="no task watch client is configured"),
-                        ends_run=False,
-                    )
-                    return
-                screen = WatchScreen(
-                    choice.name, lambda: task_watch(choice.name), task=True
-                )
-            else:
-                screen = WatchScreen(
-                    choice.name, lambda: self._watch_client_factory(choice.name)
-                )
-            self.push_screen(
-                screen,
-                # **A question the watch was covering comes back with the
-                # window.**  The row was mounted on the watch screen (it is the
-                # one in front), so dismissing that screen takes it; the run is
-                # still parked on the same future and the row is mounted again
-                # on the window's transcript (`_rehome_approval`).
-                show_window,
-            )
-            # **And a question that arrived while the picker was open follows
-            # the screen** — the one race the guard above cannot cover, since
-            # the request landed after the key did.
+    async def read_peers(self) -> PeersData:
+        """Read the A2A mesh roster, on a client that never joins the mesh."""
+        if self._peer_factory is None:
+            return PeersData(configured=False)
+        client = self._peer_factory()
+        try:
+            await client.connect()
+            roster = await client.roster()
+        except Exception as exc:  # noqa: BLE001
+            return PeersData(error=t("dashboard_peers_failed", err=exc))
+        finally:
+            await client.close()
+        return PeersData(roster=roster)
+
+    async def switch_model(self, choice: ModelChoice) -> str:
+        """Switch the conversation's model from the dashboard.
+
+        The same tool the model calls, the same window note and the same bar
+        update the old `Ctrl+S` performed; the note is returned so the dashboard
+        shows it too.  A refusal or transport failure raises for the screen's
+        notice.
+        """
+        await self._require_connected()
+        assert self._client is not None
+        answer = await self._client.switch_model(choice.ref)
+        note = t(
+            "model_switched",
+            default=str(answer["default"]),
+            previous=str(answer.get("previous") or "(none)"),
+            moved=(
+                t("model_switched_moved", n=answer.get("moved"))
+                if answer.get("moved")
+                else ""
+            ),
+        )
+        self._transcript.add_note(note)
+        self._apply_model(choice)
+        return note
+
+    async def set_server_enabled(
+        self, kind: str, name: str, enabled: bool
+    ) -> dict[str, Any]:
+        """Switch one MCP or REST entry on or off through the family that holds it."""
+        factory = (
+            self._mcp_tools_factory
+            if kind == "mcp"
+            else self._restapi_tools_factory
+            if kind == "rest"
+            else None
+        )
+        if factory is None:
+            raise ConnectionError(t("dashboard_family_unconfigured", kind=kind))
+        client = factory()
+        try:
+            await client.connect()
+            return await client.set_enabled(name, enabled)
+        finally:
+            await client.close()
+
+    async def set_tool_loaded(self, name: str, loaded: bool) -> dict[str, Any]:
+        """Load or unload one tool in the hub's catalogue."""
+        if self._servers_factory is None:
+            raise ConnectionError(t("dashboard_hub_unconfigured"))
+        client = self._servers_factory()
+        try:
+            await client.connect()
+            if loaded:
+                return await client.load_tool(name)
+            return await client.unload_tool(name)
+        finally:
+            await client.close()
+
+    async def cancel_task(self, name: str) -> dict[str, Any]:
+        """Cancel one of the agent's tasks through the agent-task server."""
+        if self._task_client_factory is None:
+            raise ConnectionError(t("dashboard_tasks_unconfigured"))
+        client = self._task_client_factory()
+        try:
+            await client.connect()
+            return await client.cancel(name)
+        finally:
+            await client.close()
+
+    async def cancel_async_task(self, task_id: str) -> dict[str, Any]:
+        """Cancel one background call through the agent server."""
+        await self._require_connected()
+        assert self._client is not None
+        return await self._client.cancel_async_task(task_id)
+
+    async def schedule_run_now(self, name: str, due_at: str = "") -> dict[str, Any]:
+        """Start a scheduled run now, or backfill one due at `due_at`."""
+        return await self._schedule_action(
+            lambda client: client.run_now(name, due_at)
+        )
+
+    async def schedule_skip(self, name: str, due_at: str) -> dict[str, Any]:
+        """Skip one open scheduled run."""
+        return await self._schedule_action(
+            lambda client: client.skip(name, due_at, note="skipped from the dashboard")
+        )
+
+    async def _schedule_action(
+        self, action: Callable[[ScheduleClient], Awaitable[dict[str, Any]]]
+    ) -> dict[str, Any]:
+        if self._schedule_factory is None:
+            raise ConnectionError(t("dashboard_schedule_unconfigured"))
+        client = self._schedule_factory()
+        try:
+            await client.connect()
+            return await action(client)
+        finally:
+            await client.close()
+
+    def open_watch(self, kind: str, name: str) -> None:
+        """Push the existing read-only watch screen for a subagent or task.
+
+        The dashboard stays underneath; closing the watch screen re-homes a
+        pending question and re-reads the dashboard's sections.
+        """
+
+        def show_window(_result: None) -> None:
             self.call_after_refresh(self._rehome_approval)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
-            self._transcript.add_error(t("subagents_failed", err=exc), ends_run=False)
-        finally:
-            self._choosing = False
+            self.call_after_refresh(self._refresh_dashboard)
+
+        if kind == "task":
+            task_watch = self._task_watch_client_factory
+            if task_watch is None:
+                return
+            screen = WatchScreen(name, lambda: task_watch(name), task=True)
+        else:
+            screen = WatchScreen(name, lambda: self._watch_client_factory(name))
+        self.push_screen(screen, show_window)
+        self.call_after_refresh(self._rehome_approval)
+
+    def toggle_display_mode(self) -> None:
+        """Toggle `classic`/`live` from the dashboard's Overview."""
+        self.action_toggle_display_mode()
 
     def _ask_approval(
         self, request_id: str, name: str, arguments: dict[str, Any]
     ) -> None:
         """Put one tool call to the person, and answer it off the message pump.
 
-        **Sync, for the picker's reason** (`action_switch_model`): this runs
+        **Sync, for the key-action reason** (`action_dashboard`): this runs
         inside the message pump, and awaiting the answer here would block the
         very pump that has to deliver the `y` or the `Esc` that gives it.  The
         answer is awaited by a worker instead.
@@ -2294,6 +2372,9 @@ class SlifeApp(App[None]):
         to end.  The old widget cannot answer anything on its own: the verdict
         is the future, and the new row is handed the same one.
         """
+        # A question always wins: the dashboard panel closes so the row lands
+        # where the keys and the eye are (the transcript of the screen in front).
+        self._hide_dashboard()
         assert self._approval_question is not None
         name, arguments, future = self._approval_question
         previous = self._approval
@@ -2407,6 +2488,7 @@ class SlifeApp(App[None]):
 
     def _mount_signature(self) -> None:
         """Mount the pending signature on the transcript in front, and focus it."""
+        self._hide_dashboard()
         assert self._signature_question is not None
         _ticket, request, future = self._signature_question
         previous = self._signature
@@ -2500,6 +2582,9 @@ class SlifeApp(App[None]):
         submit and the cancellation are the app's, so the answer is sent off
         the message pump exactly like an approval's.
         """
+        # The panel and the surface strip share the slot above the plan; the
+        # question comes first, so an open dashboard closes.
+        self._hide_dashboard()
         # Register the A2UI renderer on first use: importing it loads
         # `a2ui-core`, and a window that never sees a surface should not pay for
         # a protocol it is not drawing.

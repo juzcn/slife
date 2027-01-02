@@ -250,9 +250,9 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "not connected to the agent server ({state})",
         "zh": "未连接到 agent server（{state}）",
     },
-    # `Ctrl+S` with nothing to offer: said rather than shown as an empty picker,
-    # because a list with no rows is a key that looks broken.  The tool that
-    # would fix it is the thing worth naming.
+    # The Models section with nothing to offer: said rather than shown as an
+    # empty list, because a section with no rows reads as broken.  The tool
+    # that would fix it is the thing worth naming.
     "no_models": {
         "en": "no models are configured; `model_set` adds one",
         "zh": "未配置任何模型；可用 `model_set` 添加",
@@ -275,7 +275,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     # The switch that happened.  **Two keys and not one**, because the second
     # clause is conditional and a template that always carried it would have to
     # translate an empty string: `moved` is empty when nothing was running, and
-    # the app passes the clause in (`slife.tui.app.action_switch_model`).  The
+    # the app passes the clause in (`slife.tui.app.switch_model`).  The
     # wording is the window's, and the facts in it are the agent server's.
     "model_switched": {
         "en": "`default:` is now `{default}`; it was `{previous}`.{moved}",
@@ -367,36 +367,238 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "{n:,} tokens",
         "zh": "{n:,} tokens",
     },
-    # ── the model picker (`slife.tui.widgets.ModelPicker`) ───────────────
-    "picker_title": {
-        "en": "Switch model",
-        "zh": "切换模型",
+    # ── the dashboard (`slife.tui.dashboard`) ─────────────────────────────
+    # The `Ctrl+D` screen.  Key caps (`Esc`, `Enter`, `x`, `y`, `n`, `←/→`)
+    # stay English; the words after them are the interface's.  Headings,
+    # notices and empty-list sentences are the window's; every row's data is
+    # the owning server's.
+    "dashboard_header": {"en": "dashboard — {agent}", "zh": "面板 — {agent}"},
+    "dashboard_loading": {"en": "loading…", "zh": "加载中…"},
+    "dashboard_load_failed": {
+        "en": "the dashboard could not be read: {err}",
+        "zh": "面板读取失败：{err}",
     },
-    # A conversation on a model this list does not offer.  Said, so the missing
-    # cursor is not read as a broken picker and `Enter` doing nothing is
-    # explained rather than felt.
-    "picker_missing": {
+    # Section names: short tabs, and the heading each section opens with.
+    "dashboard_tab_overview": {"en": "Overview", "zh": "总览"},
+    "dashboard_tab_models": {"en": "Models", "zh": "模型"},
+    "dashboard_tab_mcp": {"en": "MCP", "zh": "MCP"},
+    "dashboard_tab_rest": {"en": "REST", "zh": "REST"},
+    "dashboard_tab_tools": {"en": "Tools", "zh": "工具"},
+    "dashboard_tab_subagents": {"en": "Subagents", "zh": "Subagents"},
+    "dashboard_tab_tasks": {"en": "Agent tasks", "zh": "Agent 任务"},
+    "dashboard_tab_async": {"en": "Async", "zh": "异步"},
+    "dashboard_tab_schedule": {"en": "Schedule", "zh": "定时"},
+    "dashboard_tab_peers": {"en": "Peers", "zh": "Peer agent"},
+    "dashboard_title_models": {"en": "Models", "zh": "模型"},
+    "dashboard_title_mcp": {"en": "MCP servers", "zh": "MCP 服务器"},
+    "dashboard_title_rest": {"en": "REST servers", "zh": "REST 服务器"},
+    "dashboard_title_tools": {"en": "Tools", "zh": "工具"},
+    "dashboard_title_subagents": {"en": "Subagents", "zh": "Subagents"},
+    "dashboard_title_tasks": {"en": "Agent tasks", "zh": "Agent 任务"},
+    "dashboard_title_async": {"en": "Async tools", "zh": "异步工具"},
+    "dashboard_title_schedule": {"en": "Schedule", "zh": "定时任务"},
+    "dashboard_title_peers": {"en": "Peer agents", "zh": "Peer agent"},
+    # The footer's key hints (the action beside Enter/x is the row's own).
+    "dashboard_key_sections": {"en": "←/→ sections", "zh": "←/→ 分区"},
+    "dashboard_key_rows": {"en": "↑/↓ rows", "zh": "↑/↓ 行"},
+    "dashboard_key_refresh": {"en": "r refresh", "zh": "r 刷新"},
+    "dashboard_key_close": {"en": "Esc close", "zh": "Esc 关闭"},
+    # The action words the footer prints after Enter / x.
+    "dashboard_act_switch": {"en": "switch", "zh": "切换"},
+    "dashboard_act_models": {"en": "models", "zh": "模型列表"},
+    "dashboard_act_toggle": {"en": "toggle", "zh": "切换"},
+    "dashboard_act_enable": {"en": "enable", "zh": "启用"},
+    "dashboard_act_disable": {"en": "disable", "zh": "停用"},
+    "dashboard_act_load": {"en": "load", "zh": "加载"},
+    "dashboard_act_unload": {"en": "unload", "zh": "卸载"},
+    "dashboard_act_watch": {"en": "watch", "zh": "观看"},
+    "dashboard_act_cancel": {"en": "cancel", "zh": "取消"},
+    "dashboard_act_run_now": {"en": "run now", "zh": "立即运行"},
+    "dashboard_act_run_again": {"en": "run again", "zh": "重跑"},
+    "dashboard_act_skip": {"en": "skip", "zh": "跳过"},
+    # The overview's row labels.  The values below them are the status bar's
+    # own words (`status_mode_*`, `status_tools_loaded`, `status_servers`).
+    "dashboard_row_model": {"en": "model", "zh": "模型"},
+    "dashboard_row_mode": {"en": "display mode", "zh": "显示模式"},
+    "dashboard_row_agent": {"en": "agent", "zh": "agent"},
+    "dashboard_row_connection": {"en": "connection", "zh": "连接"},
+    "dashboard_row_context": {"en": "context", "zh": "上下文"},
+    "dashboard_row_tools": {"en": "tools", "zh": "工具"},
+    "dashboard_row_servers": {"en": "servers", "zh": "服务器"},
+    # Confirmations: the prompt is followed by `dashboard_confirm_hint`.
+    "dashboard_confirm_hint": {
+        "en": "{prompt}  y yes  n no",
+        "zh": "{prompt}  y 是  n 否",
+    },
+    "dashboard_confirm_cancel_task": {
+        "en": "Cancel task {name}?",
+        "zh": "取消 task {name}？",
+    },
+    "dashboard_confirm_cancel_async": {
+        "en": "Cancel async call {tool} ({task_id})?",
+        "zh": "取消异步调用 {tool}（{task_id}）？",
+    },
+    "dashboard_confirm_schedule_run": {
+        "en": "Run {name} now?",
+        "zh": "立即运行 {name}？",
+    },
+    "dashboard_confirm_schedule_rerun": {
+        "en": "Run {name} again (due {due})?",
+        "zh": "重跑 {name}（到期 {due}）？",
+    },
+    "dashboard_confirm_schedule_skip": {
+        "en": "Skip {name} due {due}?",
+        "zh": "跳过 {name}（到期 {due}）？",
+    },
+    # Action notices, shown as one line in the section that ran the action.
+    "dashboard_notice_tool_loaded": {"en": "loaded {name}", "zh": "已加载 {name}"},
+    "dashboard_notice_tool_evicted": {
+        "en": "(evicted {names})",
+        "zh": "（挤出了 {names}）",
+    },
+    "dashboard_notice_tool_refused": {
+        "en": "{name} was not loaded: {reason}",
+        "zh": "{name} 未加载：{reason}",
+    },
+    "dashboard_notice_tool_unloaded": {"en": "unloaded {name}", "zh": "已卸载 {name}"},
+    "dashboard_notice_tool_unload_refused": {
+        "en": "{name} cannot be unloaded: it is held by the system",
+        "zh": "{name} 无法卸载：系统需要它",
+    },
+    "dashboard_notice_tool_no_load_state": {
+        "en": "{name} has no load state",
+        "zh": "{name} 没有加载状态",
+    },
+    "dashboard_notice_tool_unknown": {
+        "en": "{name} is not in the catalogue",
+        "zh": "目录中没有 {name}",
+    },
+    "dashboard_notice_tool_not_loaded": {
+        "en": "{name} was already unloaded",
+        "zh": "{name} 本来就没有加载",
+    },
+    "dashboard_notice_server_on": {"en": "{name} switched on", "zh": "{name} 已启用"},
+    "dashboard_notice_server_off": {"en": "{name} switched off", "zh": "{name} 已停用"},
+    "dashboard_notice_task_cancel": {
+        "en": "task {name}: {status}",
+        "zh": "task {name}：{status}",
+    },
+    "dashboard_notice_async_cancel": {
+        "en": "async call {task_id}: {status}",
+        "zh": "异步调用 {task_id}：{status}",
+    },
+    "dashboard_notice_schedule_started": {
+        "en": "started {name} now",
+        "zh": "已立即启动 {name}",
+    },
+    "dashboard_notice_schedule_rerun": {
+        "en": "re-opened {name} due {due}",
+        "zh": "已重开 {name}（到期 {due}）",
+    },
+    "dashboard_notice_schedule_skipped": {
+        "en": "skipped {name} due {due}",
+        "zh": "已跳过 {name}（到期 {due}）",
+    },
+    # Empty lists, unconfigured sources and read failures: one sentence per
+    # section, so an empty section says what would fill it.
+    "dashboard_empty_mcp": {
+        "en": "no MCP servers are configured",
+        "zh": "未配置 MCP 服务器",
+    },
+    "dashboard_empty_rest": {
+        "en": "no REST servers are configured",
+        "zh": "未配置 REST 服务器",
+    },
+    "dashboard_empty_tools": {"en": "the catalogue is empty", "zh": "工具目录为空"},
+    "dashboard_empty_subagents": {
+        "en": (
+            "{agent} has no subagents yet — the model makes one with "
+            "`subagent_create`"
+        ),
+        "zh": "{agent} 还没有 subagent — 模型可用 `subagent_create` 创建",
+    },
+    "dashboard_empty_tasks": {
+        "en": "no agent tasks — the model starts one with `agent_task_start`",
+        "zh": "还没有 agent task — 模型可用 `agent_task_start` 启动",
+    },
+    "dashboard_empty_async": {
+        "en": "no background tool calls",
+        "zh": "没有后台工具调用",
+    },
+    "dashboard_empty_schedule_tasks": {
+        "en": "no scheduled tasks — the model writes one with `schedule_set`",
+        "zh": "还没有定时任务 — 模型可用 `schedule_set` 写入",
+    },
+    "dashboard_empty_schedule_runs": {"en": "no runs yet", "zh": "还没有运行记录"},
+    "dashboard_empty_peers": {
+        "en": "no peers on the mesh",
+        "zh": "mesh 上没有其他 peer",
+    },
+    "dashboard_tasks_unconfigured": {
+        "en": "the agent-task server is not configured",
+        "zh": "未配置 agent-task server",
+    },
+    "dashboard_schedule_unconfigured": {
+        "en": "the schedule server is not configured",
+        "zh": "未配置 schedule server",
+    },
+    "dashboard_peers_unconfigured": {
+        "en": "not on the A2A mesh — `a2a_peer_agent:` is not configured",
+        "zh": "未接入 A2A mesh — 未配置 `a2a_peer_agent:`",
+    },
+    "dashboard_hub_unconfigured": {
+        "en": "the toolhub is not configured",
+        "zh": "未配置 toolhub",
+    },
+    "dashboard_family_unconfigured": {
+        "en": "the {kind} tool family is not configured",
+        "zh": "未配置 {kind} 工具族",
+    },
+    "dashboard_servers_failed": {
+        "en": "the tool servers could not be listed: {err}",
+        "zh": "无法列出工具服务器：{err}",
+    },
+    "dashboard_catalogue_failed": {
+        "en": "the catalogue could not be listed: {err}",
+        "zh": "无法列出工具目录：{err}",
+    },
+    "dashboard_catalogue_error": {"en": "catalogue: {err}", "zh": "目录：{err}"},
+    "dashboard_async_failed": {
+        "en": "the background calls could not be listed: {err}",
+        "zh": "无法列出后台调用：{err}",
+    },
+    "dashboard_schedule_failed": {
+        "en": "the scheduled tasks could not be listed: {err}",
+        "zh": "无法列出定时任务：{err}",
+    },
+    "dashboard_schedule_runs_failed": {
+        "en": "the scheduled runs could not be listed: {err}",
+        "zh": "无法列出定时运行记录：{err}",
+    },
+    "dashboard_peers_failed": {
+        "en": "the peer roster could not be read: {err}",
+        "zh": "无法读取 peer 名单：{err}",
+    },
+    "dashboard_schedule_tasks_heading": {"en": "Tasks", "zh": "任务"},
+    "dashboard_schedule_runs_heading": {"en": "Recent runs", "zh": "最近运行"},
+    "dashboard_schedule_next": {"en": "next {when}", "zh": "下次 {when}"},
+    "dashboard_schedule_off": {"en": "off", "zh": "已关闭"},
+    "dashboard_peers_you": {
+        "en": "you  {agent}  {status}",
+        "zh": "我  {agent}  {status}",
+    },
+    "dashboard_peers_assumed": {"en": "assumed", "zh": "推定"},
+    # The Models section on a model this list does not offer.  Said, so the
+    # missing cursor is not read as a broken section and `Enter` doing nothing
+    # is explained rather than felt.
+    "models_missing": {
         "en": "{name} is not one of these — Enter picks nothing",
         "zh": "{name} 不在其中 — Enter 不会选择任何模型",
     },
     # …and what to call that model when the record has no name at all.
-    "picker_model_in_use": {
+    "models_in_use": {
         "en": "the model in use",
         "zh": "当前使用的模型",
-    },
-    # The hint row.  The *keys* are the keys and stay as they are; only the
-    # action words after them are words.
-    "picker_select": {
-        "en": "select",
-        "zh": "选择",
-    },
-    "picker_pick": {
-        "en": "pick",
-        "zh": "确认",
-    },
-    "picker_cancel": {
-        "en": "cancel",
-        "zh": "取消",
     },
     # ── the surface panel (`slife.tui.surface.panel`) ───────────────────
     # The panel's footer, drawn in its border subtitle.  The key names stay as
@@ -419,34 +621,7 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "Submit",
         "zh": "提交",
     },
-    # ── the conversation picker (`slife.tui.widgets.ConversationPicker`) ─
-    "conversation_picker_title": {
-        "en": "Watch a subagent or agent task",
-        "zh": "观看 subagent 或 agent task",
-    },
-    # The two kinds of row.  A subagent and a task may share a name, so the
-    # kind is what says which server the row belongs to.
-    "picker_kind_subagent": {
-        "en": "subagent",
-        "zh": "subagent",
-    },
-    "picker_kind_task": {
-        "en": "task",
-        "zh": "task",
-    },
-    # `Ctrl+O` with nothing to offer.  Said rather than shown as an empty
-    # picker, for `no_models`'s reason: a list with no rows is a key that looks
-    # broken, and the tools that would fix it are the things worth naming.
-    "nothing_to_watch": {
-        "en": (
-            "{agent} has nothing to watch yet; the model makes a subagent with "
-            "`subagent_create` or starts a task with `agent_task_start`"
-        ),
-        "zh": (
-            "{agent} 还没有可观看的 subagent 或 agent task；模型可用 "
-            "`subagent_create` 创建，或用 `agent_task_start` 启动"
-        ),
-    },
+    # ── the agents and tools the dashboard lists (`slife.tui.app`) ──────
     "subagents_failed": {
         "en": "the subagents could not be listed: {err}",
         "zh": "无法列出 subagent：{err}",
@@ -525,7 +700,7 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "another signature is waiting; answer this one first",
         "zh": "还有一项签名在等待；请先回答当前这一项",
     },
-    # ── what a model *is* (the picker's note, and the status bar) ─────────
+    # ── what a model *is* (the Models section's note, and the status bar) ──
     "model_context": {
         "en": "ctx {n:,}",
         "zh": "上下文 {n:,}",
@@ -585,12 +760,20 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "servers {ready}/{total}",
         "zh": "服务器 {ready}/{total}",
     },
-    # The one dim row's key hint.  **The key caps stay English** — `Esc`, `Ctrl+S`
+    # The one dim row's key hint.  **The key caps stay English** — `Esc`, `Ctrl+N`
     # — because they are what is printed on the keyboard and a translated one
     # breaks the key-to-action scan; the words after them are the words.
+    # Only the few keys a person presses without looking are named here; the
+    # dashboard's own keys live on its footer and in the README.
     "status_keybinds": {
-        "en": "Esc/Ctrl+C interrupt  Ctrl+N new  Ctrl+S model  Ctrl+O watch  Ctrl+L mode  Ctrl+C quit",
-        "zh": "Esc/Ctrl+C 中断  Ctrl+N 新对话  Ctrl+S 模型  Ctrl+O 观看  Ctrl+L 模式  Ctrl+C 退出",
+        "en": (
+            "Esc/Ctrl+C interrupt  Ctrl+N new  Ctrl+D dashboard  "
+            "Ctrl+L mode  Ctrl+C quit"
+        ),
+        "zh": (
+            "Esc/Ctrl+C 中断  Ctrl+N 新对话  Ctrl+D 面板  "
+            "Ctrl+L 模式  Ctrl+C 退出"
+        ),
     },
 }
 

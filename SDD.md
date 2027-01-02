@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Document** | Software Design Description (SDD) |
-| **Version** | 2027.1.1 |
-| **Date** | 2027-01-01 |
+| **Version** | 2027.1.2 |
+| **Date** | 2027-01-02 |
 | **Status** | Normative |
 | **Audience** | Developers, operators, and reviewers of slife |
 
@@ -44,7 +44,7 @@ order, private helpers, literal values — belong in the code and its comments.
 
 ### 1.1 Purpose
 
-This document defines the design of slife version 2027.1.1 for a person who will
+This document defines the design of slife version 2027.1.2 for a person who will
 change the code or operate the system: the architecture and process model, the
 plugin contract, the run loop, model backends, the tool system and memory, the
 interfaces between terminal, plugins and configuration, and the invariants a
@@ -837,12 +837,13 @@ sentence its ending carried; a name the registry no longer holds is a refusal.
 Both servers keep their taps and watchers in `libs/agent/watchhub.py`, so the
 join-mid-run race is one implementation.
 
-`Ctrl+O` offers the agent's subagents and its **running** agent tasks in one
-picker; a stopped task has no events left to replay. A task is listed under the
-conversation that started it, so the window — the agent's own conversation —
-lists the agent's tasks; a subagent's task belongs to the subagent's
-conversation (§9.3). Watching a task starts no run and does not make it
-`finished` — the answer still reaches the conversation that asked for it.
+The dashboard's Subagents and Agent tasks sections offer the agent's subagents
+and every agent task the agent-task server still holds, and choosing one opens
+the watch screen (§10.2.1). A task is listed under the conversation that
+started it, so the window — the agent's own conversation — lists the agent's
+tasks; a subagent's task belongs to the subagent's conversation (§9.3).
+Watching a task starts no run and does not make it `finished` — the answer
+still reaches the conversation that asked for it.
 
 ## 5. Run execution
 
@@ -1009,6 +1010,14 @@ scheduled in, and `check_async`/`cancel_async` answer only inside it: an id from
 another conversation is refused exactly as an unknown one, so the refusal cannot
 confirm that the id exists. A task scheduled outside any conversation — a test,
 a worker — is readable by any caller.
+
+The dashboard reads the table and cancels through two management tools on the
+agent server, beside `transcript`/`reset`: `async_tasks(agent)` lists every
+task the current home holds for the agent across its conversations (running
+first; unscoped tasks are not listed), and `cancel_async_task(agent, task_id)`
+looks the task up in that listing and calls `cancel_async` under the task's own
+scope. The cancellation hand-back is therefore the model's own cancellation
+message.
 
 #### 5.2.4 Dumps
 
@@ -1877,6 +1886,14 @@ hub, which is its only writer. One SQLite file per home
 a CLI entry are rows with no load state, a job is a callable row with one — and
 every source, including one that is down and keeps its rows on purpose. The
 terminal's status bar shows it.
+
+Beside the model's four, the hub answers management calls that are not in the
+model's catalogue: `servers` (every source's state and the catalogue's
+health), `tool_exists` and `tool_load` (the harness's acquire path), and the
+dashboard's two — `tool_catalogue`, the same page `tool_list` serves, and
+`tool_unload`, the same verdict as `func_tool_unload`. Each runs the model
+tool's own body, so the window and the model cannot disagree about what is
+loaded or what the catalogue holds.
 
 ### 7.2 Sources and declarations
 
@@ -2915,13 +2932,20 @@ it is now, which does not follow a daylight-saving change.
 ### 10.1 Connections
 
 The terminal is a client and serves nothing. It holds no conversation state, no
-provider knowledge, and no API key. It maintains three connections:
+provider knowledge, and no API key. It maintains one connection per owning
+server — the held ones for the window's lifetime, short-lived clients for the
+dashboard's reads and actions (§10.2.1):
 
 | Connection | Client | Direction |
 |---|---|---|
-| Agent server | `AgentClient` | The window asks: `run_round`, `transcript`, `reset`, `models`, `subagents`, `answer_approval`, `switch_model`. |
+| Agent server | `AgentClient` | The window asks: `send_message`, `transcript`, `reset`, `models`, `subagents`, `async_tasks`, `cancel_async_task`, `answer_approval`, `answer_surface`, `watch`, `switch_model`. |
 | Terminal inbox plugin | `WindowClient` | The window is asked: `attach` is held open and messages are pushed down it. |
 | Mesh plugin | `MeshClient` | The window holds a place: `join` is held open while the agent is online. |
+| Tool hub | `ServersClient` | The status bar reads the server count (`servers`, `fresh=False`); the dashboard reads the rows, the catalogue (`tool_catalogue`) and the load/unload verdicts (`tool_load` / `tool_unload`). |
+| Agent-task plugin | `AgentTaskClient` | The dashboard lists and cancels the agent tasks (`agent_task_list` / `agent_task_cancel`); a watch screen opens its own client for `watch`. |
+| Schedule plugin | `ScheduleClient` | The dashboard reads and acts on this agent's ledger (`schedule_list`, `schedule_runs`, `schedule_run_now`, `schedule_run_skip`) with the agent's identity in `_meta`. |
+| Family plugins | `FamilyClient` | The dashboard switches one MCP or REST entry on or off (`mcp_set_enabled` / `rest_api_set_enabled`), identifying the family it reached. |
+| Peer network plugin | `PeerClient` | The dashboard reads the roster (`peer_agent_list`) with the agent's identity in `_meta`; it never calls `join`. |
 
 `plugins/tui/server.py` is an ordinary plugin with one session per agent. The
 window attaches to it and holds the call for as long as it is showing a
@@ -2951,12 +2975,20 @@ to an agent with no window is refused by name (`NO_WINDOW`).
   Its four statuses are the model's claims, not the harness's measurements, so
   `done` is not drawn in the colour a verified tool result wears. A plan longer
   than the strip's cap scrolls inside it.
-- **A question is a strip above the plan**, not a row in the transcript: an
-  undecided picker (`Ctrl+S`, `Ctrl+O`) is current state, so it stays fixed
-  while the loop keeps writing, and both strips stay visible. The choice writes
-  no line of its own; `Esc` is silent. A list longer than the strip's cap
-  scrolls inside it, with the cursor row kept in view. Only one question is open
-  at a time.
+- **A question is never hidden by a view.** An approval or signature row is
+  mounted on the transcript of the screen in front (the window's or a watch
+  screen's); a blocking surface waits in the fixed strip above the plan, so the
+  conversation stays readable while the run is parked. Only one question is open
+  at a time. The dashboard is not a question and never hosts one: the dashboard
+  panel and the surface strip share the slot above the plan and are mutually
+  exclusive — a question arriving while the dashboard is open closes it first;
+  `Ctrl+D` on a surface abandons the surface first (the same cancellation as
+  `Esc`), and is refused while an approval or signature row is pending
+  (§10.2.1).
+- **The status bar's key hint names the few keys a person presses without
+  looking**: `Esc`/`Ctrl+C` interrupt, `Ctrl+N` new, `Ctrl+D` dashboard,
+  `Ctrl+L` mode, `Ctrl+C` quit. The dashboard's own keys live on its footer
+  and in the README; the old `Ctrl+S`/`Ctrl+O` pickers are gone.
 - **A connection has two states on screen**: online and offline. The reasons
   live in the status tool. A run that dies at the transport puts the bar
   offline — the client's link is what it reports, not the exception — while a
@@ -3000,8 +3032,8 @@ to an agent with no window is refused by name (`NO_WINDOW`).
   the next run restores the whole view. **The classic widgets stay mounted,
   parked, while live shows its own redrawn history**, so toggling back to
   classic restores the messages live had dropped or hidden.
-  `Ctrl+L` toggles the mode, the status bar shows it, and the choice is written
-  back to `tui.display:`.
+  `Ctrl+L` toggles the mode, the status bar shows it, an open dashboard's
+  Overview re-renders, and the choice is written back to `tui.display:`.
 - **`Ctrl+N` clears the conversation.** It cancels the running run and every
   queued submission, calls the agent server's `reset`, empties the transcript,
   the plan strip and the context figure, and opens a new conversation under the
@@ -3009,6 +3041,56 @@ to an agent with no window is refused by name (`NO_WINDOW`).
   sending or drawing. A `ToolError` refusal leaves the transcript up and draws
   the reason (the link is up and the conversation is still there); a transport
   failure puts the bar offline and empties the window anyway.
+
+### 10.2.1 The dashboard
+
+`Ctrl+D` shows `DashboardPanel`, a focusable `VerticalScroll` mounted in the
+window's own screen between the surface strip and the plan strip — hidden
+until shown, capped at 50% of the window, scrolling inside, like the surface
+strip. The transcript stays readable above it and the prompt stays mounted
+below it; the panel is a view, not a pushed screen, so no screen stack is
+involved and a watch screen can still be pushed over it. `Ctrl+D` toggles it
+and `Esc` (while the panel has the keys) closes it and returns focus to the
+prompt; focus moving out of the panel (on_blur — clicking into the prompt or
+the transcript) closes it too: engaging the prompt abandons the interaction.
+Every section is a read-through to the server that owns the fact. `←`/`→` walk the
+sections (`overview`, `models`, `mcp`, `rest`, `tools`, `subagents`, `tasks`,
+`async`, `schedule`, `peers`); `↑`/`↓` move the row cursor (or scroll a
+read-only section); `Enter` runs the row's primary action and `x` its
+secondary action when one exists; `r` re-reads every section; `Esc` closes
+(cancelling a waiting confirmation first). Actions that start work, stop work
+or close a run ask first (`y`/`n`); reversible switches — the model, a
+server's `enabled`, a tool's load state — run directly. One section's failing
+server is one red line in that section; the others still draw. `Ctrl+D` is
+`priority` because the prompt's `TextArea` binds `ctrl+d` to delete-right
+(`Delete` still deletes right), and the key is deliberately not yielded to a
+surface's focused field; app `Home`/`End` are disabled while the panel has the
+keys so its own bindings run. On an active A2UI surface `Ctrl+D` abandons the
+interaction first — `answer_surface` cancelled, the same resolution `Esc`
+gives — and then opens the panel in the slot it freed; opening is refused
+while an approval or signature row is pending or while another screen is in
+front.
+
+**The panel and a blocking surface are mutually exclusive across time.** They
+share the slot above the plan: `_ask_surface` closes the dashboard first,
+`Ctrl+D` on a surface abandons the surface before opening the panel, and
+`_mount_approval`/`_mount_signature` close the panel too. Closing the panel
+drops any pending confirmation and cancels reads in flight; an action already
+sent may still apply on its server, which the next read reflects.
+
+The panel depends on a narrow source protocol implemented by the window; the
+window owns the clients and actions, the panel owns display, navigation and
+confirmation. The actions call the owning implementations rather than second
+ones: model switching is `model_switch` (the note is still written to the
+window's transcript and the bar still follows), watching pushes the existing
+watch screen, a server switch is `mcp_set_enabled` / `rest_api_set_enabled`,
+a tool load/unload is `tool_load` / `tool_unload`, task cancel is
+`agent_task_cancel`, async cancel is `cancel_async_task` (§5.2.3), and the
+schedule actions are `schedule_run_now` / `schedule_run_skip` (the skip's
+note is `skipped from the dashboard`). A watch screen opened from the panel
+leaves the panel open underneath; closing the watch re-reads the panel. When a
+watch screen closes with a question pending, the panel gives way to the
+question and stays closed.
 
 ### 10.3 Approval
 
@@ -3082,7 +3164,7 @@ the call site rather than rendering a blank slot.
 Always English, whatever the flag says: the system prompt; harness and plugin
 tool schemas; job schemas and result strings; every log line; external text; and
 tool labels, because a translated label would put the screen and the tool list in
-disagreement. Key caps (`Esc`, `Ctrl+S`) remain English. A counted noun is two
+disagreement. Key caps (`Esc`, `Ctrl+N`) remain English. A counted noun is two
 entries in the table, because `str.format` has no plural machinery.
 
 A daemon composes the lines it sends (a peer coming online) in its own process,
@@ -3152,10 +3234,14 @@ token, and the submitted action becomes the tool result. The
 callback exists only for a `watched` run, so an unattended channel refuses the
 call rather than parking on a window that is not there.
 
-The window draws it as a strip above the plan, like the pickers and for the
-pickers' reason, not as a modal: the conversation it asks about stays readable
-and the prompt stays reachable while the run is parked. The strip is the
-scroller, so a long form scrolls inside it. **The renderer lays a surface out
+The window draws it as a strip above the plan, not as a modal: the
+conversation it asks about stays readable and the prompt stays reachable while
+the run is parked. **Leaving the surface abandons the interaction**: `Esc`,
+`Ctrl+D`, or focus moving outside the panel (clicking into the prompt to type)
+all resolve it as a cancellation (`answer_surface` with `cancelled`); focus
+moving between the form's own controls is not leaving, and the check runs
+after the refresh against the generation of the surface that showed it. The
+strip is the scroller, so a long form scrolls inside it. **The renderer lays a surface out
 for a character grid rather than a page**: a field is one line with its label
 beside it, every control is one row, a Column spends no blank rows between its
 children, and a Card is a left rule rather than a box. The components map as:

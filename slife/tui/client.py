@@ -1,17 +1,23 @@
 """How the TUI talks to the servers it needs.
 
-Five protocols, because a window holds five conversations with the outside: it
-*asks* the agent server for runs (:class:`AgentClient`); it *is asked* by the
-plugin that hands it messages from other channels (:class:`WindowClient`); it
-*holds a place* for its agent on the A2A mesh (:class:`MeshClient`); it lists
-the agent tasks the picker offers (:class:`AgentTaskClient`); and a watch screen
-*reads* a conversation or task it is not running (:class:`WatchClient`).  The
-last four point the other way round from the first — a call held open rather
-than anything polled — which is why the window's own liveness is what they
-report: a window that goes away drops them, and a peer sees the agent leave the
-mesh at the same moment the inbox closes.
+One protocol per owning server, because a window holds one conversation with
+each: it *asks* the agent server for runs and the dashboard's reads
+(:class:`AgentClient`); it *is asked* by the plugin that hands it messages from
+other channels (:class:`WindowClient`); it *holds a place* for its agent on the
+A2A mesh (:class:`MeshClient`); the dashboard reads the mesh roster through
+:class:`PeerClient`; it lists, watches and cancels the agent tasks
+(:class:`AgentTaskClient`, :class:`WatchClient`); it reads the toolhub's server
+states and catalogue (:class:`ServersClient`) and switches an entry on or off
+through the family that holds it (:class:`FamilyClient`); it reads and acts on
+the scheduled-task ledger (:class:`ScheduleClient`); and a watch screen *reads*
+a conversation or task it is not running (:class:`WatchClient`).
 
-All five are Protocols, so the TUI never imports FastMCP at the point of use and
+The held-open ones (`WindowClient`, `MeshClient`, `WatchClient`) point the other
+way round from the polled and management calls — which is why the window's own
+liveness is what they report: a window that goes away drops them, and a peer
+sees the agent leave the mesh at the same moment the inbox closes.
+
+All are Protocols, so the TUI never imports FastMCP at the point of use and
 tests can inject scripted clients.  That seam is the whole reason the widgets can
 be built and verified without a server running.
 """
@@ -39,17 +45,32 @@ from slife.libs.host.config import (
     AGENT_SERVER_NAME,
     AGENT_TASK_SERVER_NAME,
     DEFAULT_AGENT,
+    REMOTE,
+    SCHEDULE_SERVER_NAME,
     TOOLHUB_SERVER_NAME,
     TUI_SERVER_NAME,
+)
+from slife.libs.host.config import (
+    LIST as A2A_LIST,
 )
 from slife.libs.plugin.audience import conversation_meta
 from slife.libs.plugin.protocol import close_server, open_server, tool_payload
 from slife.libs.plugin.vocabulary import (
+    AGENT_TASK_CANCEL,
     AGENT_TASK_LIST,
     ANSWER_SIGN,
+    ASYNC_TASKS,
     ATTACH,
+    CANCEL_ASYNC_TASK,
     JOIN,
     RESET,
+    SCHEDULE_LIST,
+    SCHEDULE_RUN_NOW,
+    SCHEDULE_RUN_SKIP,
+    SCHEDULE_RUNS,
+    TOOL_CATALOGUE,
+    TOOL_LOAD,
+    TOOL_UNLOAD,
     TRANSCRIPT,
     Handover,
 )
@@ -106,6 +127,29 @@ class Conversation:
     plan: list[dict[str, str]]
 
 
+@dataclass(frozen=True)
+class ServerStates:
+    """The hub's `servers()` answer with the rows kept, for the dashboard.
+
+    The status bar reduces the same rows to a count (`ServerCounts`); the
+    dashboard shows the rows themselves — name, kind, transport, state, tool
+    counts, description and error — so one read serves both and neither keeps
+    a copy of its own.  `catalogue` is the hub's own health line: `""`, or why
+    the catalogue last failed to record a source's tools.
+    """
+
+    catalogue: str
+    servers: list[dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class CataloguePage:
+    """The whole tool catalogue, paged to the end: its rows and its total."""
+
+    tools: list[dict[str, Any]]
+    total: int
+
+
 class AgentClient(Protocol):
     """The TUI's view of the agent."""
 
@@ -142,7 +186,7 @@ class AgentClient(Protocol):
         ...
 
     async def models(self) -> list[dict[str, Any]]:
-        """The models the config defines, for the model picker.
+        """The models the config defines, for the dashboard's Models section.
 
         **The agent server's answer, read at the key.**  It is the process that
         resolves a reference and writes `default:`, and it reads the file for
@@ -159,18 +203,38 @@ class AgentClient(Protocol):
         ...
 
     async def subagents(self) -> list[dict[str, Any]]:
-        """The subagents this agent has made, for the conversation picker.
+        """The subagents this agent has made, for the dashboard's Subagents section.
 
         **The agent server's answer, not the mesh's.**  A subagent is a
         directory carrying its record, and the server that owns the
         conversations is the one that reads those directories; the model's
         `subagent_list` is a different question — it connects the mesh and wakes
-        members to answer, neither of which a picker may do.
+        members to answer, neither of which a display listing may do.
 
         Each entry has `name`, `model` (empty for the maker's own) and `role`.
         A list this build cannot read raises rather than answering
         empty: an agent with no subagents is a real, empty list, and the two
         must not look alike (SDD Appendix C).
+        """
+        ...
+
+    async def async_tasks(self) -> list[dict[str, Any]]:
+        """The background tool calls this agent server holds, for the dashboard.
+
+        **Process memory, listed for a person** — the model's own view is
+        `check_async`/`cancel_async` by id inside one conversation.  Each row
+        is `task_id`, `tool`, `call_id`, `status`, `subagent` (empty for the
+        agent's own conversation) and `delivered`; running calls come first.
+        A list this build cannot read raises rather than answering empty.
+        """
+        ...
+
+    async def cancel_async_task(self, task_id: str) -> dict[str, Any]:
+        """Cancel one background call this agent holds, and say where it stands.
+
+        The answer is `cancel_async`'s own: `task_id`, `status`, `tool`,
+        `call_id`, and `result` only when a finished call's result has not
+        been handed back yet.  An unknown id is a refusal (`ToolError`).
         """
         ...
 
@@ -332,16 +396,27 @@ class AgentTaskClient(Protocol):
         """
         ...
 
+    async def cancel(self, name: str) -> dict[str, Any]:
+        """Stop one of this agent's tasks, as `agent_task_cancel` answers.
+
+        The answer carries the task's `status` after the call: `cancelled`
+        when this is what stopped it, its own ending when it was already over,
+        or `unknown` for a name the registry does not hold.
+        """
+        ...
+
 
 class ServersClient(Protocol):
-    """The status bar's view of the tool servers the hub knows about.
+    """The window's view of the toolhub: server states, the catalogue, load.
 
-    **A read, and one question.**  Adding, switching and retrying a server is
-    the model's surface (`mcp_*`, `rest_api_*`); the window asks only how many
-    are answering, so that "why is my tool missing" has an answer that does not
-    need a run.  A failure here is a status bar that says nothing, never a
-    window that cannot run: the capability is the agent's, and this is a fact
-    about it.
+    **One owner for the tool set.**  The same hub that answers the model
+    (`servers`, `tool_list`, `func_tool_load`, `func_tool_unload`) answers the
+    window's reads and its two quick actions through management calls: the
+    status bar reduces the server rows to a count, the dashboard shows them and
+    browses the catalogue, and a load/unload or a server switch is a management
+    call on the family plugin that owns the entry.  A failure here is a section
+    that says why, never a window that cannot run: the capability is the
+    agent's, and this is a fact about it.
     """
 
     async def connect(self) -> None: ...
@@ -356,6 +431,102 @@ class ServersClient(Protocol):
         not hold itself open for a plugin round trip while somebody is typing.
         The hub's own `servers()` stays the fresh answer for the model.
         """
+        ...
+
+    async def states(self, fresh: bool = False) -> ServerStates:
+        """The hub's `servers()` answer with its rows kept, for the dashboard.
+
+        `fresh` follows `servers()`' own argument: `False` is the display's
+        cheap read (last recorded states, refresh started behind it); `True`
+        waits for the plugins' declarations, which is what a dashboard uses
+        after switching a server so the row it shows is the settled one.
+        """
+        ...
+
+    async def catalogue(self) -> CataloguePage:
+        """Every row in the tool catalogue, paged to its end.
+
+        **The whole catalogue, not just the loaded set** — what exists, whether
+        or not the model holds it — so the dashboard can show the tools and
+        toggle one.  Each page is `tool_catalogue`'s answer and the rows are
+        the same shape `tool_list` gives.  An answer that is not a page raises.
+        """
+        ...
+
+    async def load_tool(self, name: str) -> dict[str, Any]:
+        """Load one tool into the model's list; `tool_load`'s verdict."""
+        ...
+
+    async def unload_tool(self, name: str) -> dict[str, Any]:
+        """Unload one tool from the model's list; `tool_unload`'s verdict."""
+        ...
+
+
+class FamilyClient(Protocol):
+    """One tool family's enable switch — `mcp-tools` or `restapi-tools`.
+
+    The two families serve the same pair of management calls over two
+    sections (`mcp_set_enabled` / `rest_api_set_enabled`); one protocol and
+    one implementation cover both, parameterised by the server it identifies
+    itself as and the tool it calls.
+    """
+
+    async def connect(self) -> None: ...
+
+    async def close(self) -> None: ...
+
+    async def set_enabled(self, name: str, enabled: bool) -> dict[str, Any]:
+        """Switch one entry on or off; the family's own report back.
+
+        The answer carries `name`, `enabled` and the link's `state` (and
+        `tools`/`operations` or `error` when present).
+        """
+        ...
+
+
+class ScheduleClient(Protocol):
+    """The window's view of the schedule server for one agent's ledger.
+
+    Reads and the two run actions are the schedule server's own tools, called
+    with the agent's identity in `_meta`; the ledger is the server's and this
+    client keeps no copy of it.
+    """
+
+    async def connect(self) -> None: ...
+
+    async def close(self) -> None: ...
+
+    async def tasks(self) -> list[dict[str, Any]]:
+        """Every scheduled task, with the next run the server computes now."""
+        ...
+
+    async def runs(self, limit: int = 10) -> list[dict[str, Any]]:
+        """The most recent runs of every task, newest first."""
+        ...
+
+    async def run_now(self, name: str, due_at: str = "") -> dict[str, Any]:
+        """Start a task's run now, or re-open (backfill) a run due at `due_at`."""
+        ...
+
+    async def skip(self, name: str, due_at: str, note: str = "") -> dict[str, Any]:
+        """Close an open run due at `due_at` as skipped, with `note`."""
+        ...
+
+
+class PeerClient(Protocol):
+    """The window's read of the A2A mesh roster.
+
+    A read and not a membership: the window's own `MeshClient` holds the
+    agent's place on the mesh (`join`), while this asks `peer_agent_list` who
+    is on it — which must not put anybody on the network nobody is showing.
+    """
+
+    async def connect(self) -> None: ...
+
+    async def close(self) -> None: ...
+
+    async def roster(self) -> dict[str, Any]:
+        """The mesh roster: own status, each agent's card, and any error."""
         ...
 
 
@@ -695,6 +866,42 @@ class MCPAgentClient(_MCPClient):
             raise _unreadable("return a subagent list", payload)
         return list(found)
 
+    async def async_tasks(self) -> list[dict[str, Any]]:
+        """Read the background-call table.  See `AgentClient.async_tasks`.
+
+        The transport rule is `subagents`' and the shape check is the same
+        kind: an answer without a list of rows carrying `task_id` is another
+        build's reply, not an empty table.
+        """
+        result = await self._call_tool(ASYNC_TASKS, {"agent": self._agent})
+        payload = result.data
+        found = payload.get("tasks") if isinstance(payload, dict) else None
+        if not isinstance(found, list) or not all(
+            isinstance(one, dict) and isinstance(one.get("task_id"), str)
+            for one in found
+        ):
+            raise _unreadable("return an async task list", payload)
+        return list(found)
+
+    async def cancel_async_task(self, task_id: str) -> dict[str, Any]:
+        """Cancel one background call.  See `AgentClient.cancel_async_task`.
+
+        The server refuses an unknown id with a `ToolError`, which passes
+        through untouched; an answer without the `status` every cancel answer
+        carries is another build's reply.
+        """
+        result = await self._call_tool(
+            CANCEL_ASYNC_TASK, {"agent": self._agent, "task_id": task_id}
+        )
+        payload = result.data
+        if (
+            not isinstance(payload, dict)
+            or not isinstance(payload.get("task_id"), str)
+            or not isinstance(payload.get("status"), str)
+        ):
+            raise _unreadable("answer the async task cancel", payload)
+        return payload
+
     async def answer_approval(self, request_id: str, approved: bool) -> str:
         """Answer one `_approve` request.  See `AgentClient.answer_approval`."""
         result = await self._call_tool(
@@ -888,6 +1095,28 @@ class MCPAgentTaskClient(_MCPClient):
             )
         return list(found)
 
+    async def cancel(self, name: str) -> dict[str, Any]:
+        """Stop one task.  See :class:`AgentTaskClient`.
+
+        One management call on the management patience, carrying the
+        conversation id the shared server resolves the task by.  The answer is
+        `agent_task_cancel`'s report: a `status` this build can read, or a
+        refusal (`ToolError`) raised through.  A payload without a `status` is
+        another build's answer, not a task that ended.
+        """
+        result = await self._call(
+            AGENT_TASK_CANCEL,
+            {"name": name},
+            timeout=self._timeout,
+            meta=conversation_meta(self._agent),
+        )
+        payload = result.data
+        if not isinstance(payload, dict) or not isinstance(payload.get("status"), str):
+            raise _unreadable(
+                "answer the task cancel", payload, server="the agent-task server"
+            )
+        return payload
+
     async def watch(self, on_item: Callable[[WatchItem], None]) -> None:
         """Hold one task's watch open.  See :class:`WatchClient`."""
         await self._stream_call(
@@ -898,8 +1127,12 @@ class MCPAgentTaskClient(_MCPClient):
         )
 
 
+#: The remote network's roster read: `peer_agent_list` (`Net.tool(LIST)`).
+PEER_LIST = REMOTE.tool(A2A_LIST)
+
+
 class MCPServersClient(_MCPClient):
-    """The hub's `servers` answer, reduced to what a status bar draws.
+    """The window's view of the toolhub: states, catalogue, load and unload.
 
     **One short read at a time.**  The window opens it when it wants the count
     and closes it when the window goes away; it holds no session of its own and
@@ -908,11 +1141,19 @@ class MCPServersClient(_MCPClient):
     background, where waiting for one would hold a fraction in the bar hostage
     to somebody else's `npx`.
 
-    **The rows are not kept.**  What a person acts on is a count and, when one
-    server is the problem, its name — the kind, transport, error and log belong
-    to the hub's own answer, which the model can read (`servers()`), and a
-    second copy in the window would be a second thing to keep in step.
+    **The rows are kept for the dashboard, reduced nowhere else.**  The status
+    bar reduces the same answer to a count (`counts`); the dashboard shows the
+    rows themselves (`states`) — one read, two views, and neither keeps a copy.
+    The catalogue browse and the load/unload pair are management calls on the
+    hub's own bodies (`tool_catalogue`, `tool_load`, `tool_unload`), so the
+    dashboard does not re-implement what the model can do.
     """
+
+    #: How many rows one `tool_catalogue` page asks for: the hub's own cap.
+    CATALOGUE_PAGE = 200
+    #: A ceiling on the paging walk, so a hub that keeps answering pages
+    #: without advancing cannot hold the dashboard in a loop.
+    MAX_CATALOGUE_ROWS = 5000
 
     def __init__(self, url: str, *, timeout: float | None = None) -> None:
         self._url = url
@@ -933,6 +1174,30 @@ class MCPServersClient(_MCPClient):
             timeout=None,
         )
 
+    async def states(self, fresh: bool = False) -> ServerStates:
+        """Read the hub's rows and keep them.  See :class:`ServersClient`.
+
+        The rows are validated by `ServerCounts.from_rows`, which is the one
+        reader of the state vocabulary: an unknown word is `connecting`, not a
+        failure this build invented, and a row without a name, kind or state is
+        a refused answer rather than a hole the display fills with blanks.
+        """
+        if self._client is None:
+            await self.connect()
+        result = await self._call(SERVERS, {"fresh": fresh}, timeout=self._timeout)
+        payload = tool_payload(result)
+        rows = payload.get("servers")
+        catalogue = payload.get("catalogue", "")
+        if not isinstance(catalogue, str):
+            raise _unreadable(
+                "return the catalogue's health", payload, server="the toolhub"
+            )
+        ServerCounts.from_rows(rows)
+        assert isinstance(rows, list)
+        return ServerStates(
+            catalogue=catalogue, servers=[dict(row) for row in rows]
+        )
+
     async def counts(self) -> ServerCounts:
         """Read the hub's rows and reduce them.  See :class:`ServersClient`.
 
@@ -941,10 +1206,76 @@ class MCPServersClient(_MCPClient):
         invented, and a row without a name or state is a refused answer rather
         than a hole the bar fills with zero.
         """
+        return ServerCounts.from_rows((await self.states(fresh=False)).servers)
+
+    async def catalogue(self) -> CataloguePage:
+        """Walk the catalogue pages to the end.  See :class:`ServersClient`.
+
+        The hub caps one page at 200 rows, so the whole catalogue is a few
+        calls; the walk stops when the rows read reach the `total` the first
+        page stated, and a page that is not the shape `tool_catalogue` promises
+        raises rather than ending the walk as a shorter catalogue.
+        """
+        tools: list[dict[str, Any]] = []
+        offset = 0
+        total: int | None = None
+        while True:
+            if self._client is None:
+                await self.connect()
+            result = await self._call(
+                TOOL_CATALOGUE,
+                {"limit": self.CATALOGUE_PAGE, "offset": offset},
+                timeout=self._timeout,
+            )
+            payload = tool_payload(result)
+            rows = payload.get("tools")
+            page_total = payload.get("total")
+            if (
+                not isinstance(rows, list)
+                or not isinstance(page_total, int)
+                or isinstance(page_total, bool)
+                or not all(
+                    isinstance(one, dict) and isinstance(one.get("name"), str)
+                    for one in rows
+                )
+            ):
+                raise _unreadable(
+                    "return a catalogue page", payload, server="the toolhub"
+                )
+            if total is None:
+                total = page_total
+            tools.extend(rows)
+            if len(tools) > self.MAX_CATALOGUE_ROWS:
+                raise _unreadable(
+                    "return the whole catalogue", payload, server="the toolhub"
+                )
+            offset += len(rows)
+            if not rows or offset >= page_total:
+                return CataloguePage(tools=tools, total=page_total)
+
+    async def load_tool(self, name: str) -> dict[str, Any]:
+        """Load one tool; `tool_load`'s verdict.  See :class:`ServersClient`."""
+        payload = await self._verdict(TOOL_LOAD, name)
+        if not all(
+            isinstance(payload.get(key), list)
+            for key in ("loaded", "refused", "unloaded")
+        ):
+            raise _unreadable("answer the load", payload, server="the toolhub")
+        return payload
+
+    async def unload_tool(self, name: str) -> dict[str, Any]:
+        """Unload one tool; `tool_unload`'s verdict.  See :class:`ServersClient`."""
+        payload = await self._verdict(TOOL_UNLOAD, name)
+        keys = ("unloaded", "refused", "no_load_state", "unknown", "not_loaded")
+        if not all(isinstance(payload.get(key), list) for key in keys):
+            raise _unreadable("answer the unload", payload, server="the toolhub")
+        return payload
+
+    async def _verdict(self, tool: str, name: str) -> dict[str, Any]:
         if self._client is None:
             await self.connect()
-        result = await self._call(SERVERS, {"fresh": False}, timeout=self._timeout)
-        return ServerCounts.from_rows(tool_payload(result).get("servers"))
+        result = await self._call(tool, {"name": name}, timeout=self._timeout)
+        return tool_payload(result)
 
 
 class WindowClient(Protocol):
@@ -1123,3 +1454,213 @@ class MCPMeshClient(_MCPClient):
 
     async def hold(self) -> None:
         await self._stream_call(JOIN, {"agent": self._agent}, _keepalive)
+
+
+class MCPFamilyClient(_MCPClient):
+    """One tool family's enable switch — `mcp-tools` or `restapi-tools`.
+
+    **One class for two families.**  `mcp_set_enabled` and
+    `rest_api_set_enabled` are the same call over two servers; what differs is
+    the server this client proves it reached (`server_name`) and the tool it
+    calls (`enable_tool`), both handed in by the window, which is where the
+    config's address table is read.  Every use is one short management call:
+    the window opens the client, sends one switch and closes it.
+    """
+
+    def __init__(
+        self,
+        url: str,
+        *,
+        server_name: str,
+        enable_tool: str,
+        timeout: float | None = None,
+    ) -> None:
+        self._url = url
+        self._server_name = server_name
+        self._enable_tool = enable_tool
+        self._timeout = _T.timeouts.work.management if timeout is None else timeout
+
+    async def connect(self) -> None:
+        if self._client is not None:
+            return
+        self._client = await open_server(
+            self._url,
+            name=self._server_name,
+            fallback_tool=self._enable_tool,
+            timeout=None,
+        )
+
+    async def set_enabled(self, name: str, enabled: bool) -> dict[str, Any]:
+        """Switch one entry on or off.  See :class:`FamilyClient`.
+
+        `switch_entry`'s answer is `name`, `enabled`, `state` (plus the
+        family's count or `error` when present); an answer without the first
+        two is another build's, not a switch that happened.
+        """
+        if self._client is None:
+            await self.connect()
+        result = await self._call(
+            self._enable_tool,
+            {"name": name, "enabled": enabled},
+            timeout=self._timeout,
+        )
+        payload = tool_payload(result)
+        if not isinstance(payload.get("name"), str) or not isinstance(
+            payload.get("enabled"), bool
+        ):
+            raise _unreadable(
+                "answer the switch", payload, server=self._server_name
+            )
+        return payload
+
+
+class MCPScheduleClient(_MCPClient):
+    """The schedule server's reads and run actions for one agent's ledger.
+
+    **One class, one agent's ledger.**  Every call carries
+    `conversation_meta(agent)`, which is how the schedule server resolves
+    whose ledger is being asked about (`agent_of(ctx)`) — the same identity
+    the agent-task client uses.  The calls are the schedule server's own
+    tools, so the dashboard reads the ledger and runs/skips a run through the
+    one implementation, never through a second ledger of its own.
+    """
+
+    def __init__(
+        self,
+        url: str,
+        *,
+        agent: str = DEFAULT_AGENT,
+        timeout: float | None = None,
+    ) -> None:
+        self._url = url
+        self._agent = agent
+        self._timeout = _T.timeouts.work.management if timeout is None else timeout
+
+    async def connect(self) -> None:
+        if self._client is not None:
+            return
+        self._client = await open_server(
+            self._url,
+            name=SCHEDULE_SERVER_NAME,
+            fallback_tool=SCHEDULE_LIST,
+            timeout=None,
+        )
+
+    async def _call_schedule(self, name: str, payload: dict[str, Any]) -> Any:
+        if self._client is None:
+            await self.connect()
+        return await self._call(
+            name,
+            payload,
+            timeout=self._timeout,
+            meta=conversation_meta(self._agent),
+        )
+
+    async def tasks(self) -> list[dict[str, Any]]:
+        """Every scheduled task, with its computed next run."""
+        result = await self._call_schedule(SCHEDULE_LIST, {"limit": 200})
+        payload = result.data
+        found = payload.get("tasks") if isinstance(payload, dict) else None
+        if not isinstance(found, list) or not all(
+            isinstance(one, dict) and isinstance(one.get("name"), str) for one in found
+        ):
+            raise _unreadable(
+                "return the scheduled tasks", payload, server="the schedule server"
+            )
+        return list(found)
+
+    async def runs(self, limit: int = 10) -> list[dict[str, Any]]:
+        """The most recent runs of every task, newest first."""
+        result = await self._call_schedule(SCHEDULE_RUNS, {"limit": limit})
+        payload = result.data
+        found = payload.get("runs") if isinstance(payload, dict) else None
+        if not isinstance(found, list) or not all(
+            isinstance(one, dict) and isinstance(one.get("name"), str) for one in found
+        ):
+            raise _unreadable(
+                "return the schedule runs", payload, server="the schedule server"
+            )
+        return list(found)
+
+    async def run_now(self, name: str, due_at: str = "") -> dict[str, Any]:
+        """Start a task now, or re-open a run due at `due_at`."""
+        arguments: dict[str, Any] = {"name": name}
+        if due_at:
+            arguments["due_at"] = due_at
+        result = await self._call_schedule(SCHEDULE_RUN_NOW, arguments)
+        return self._run_row(result.data, "start the scheduled run")
+
+    async def skip(self, name: str, due_at: str, note: str = "") -> dict[str, Any]:
+        """Close an open run due at `due_at` as skipped."""
+        arguments: dict[str, Any] = {"name": name, "due_at": due_at}
+        if note:
+            arguments["note"] = note
+        result = await self._call_schedule(SCHEDULE_RUN_SKIP, arguments)
+        return self._run_row(result.data, "skip the scheduled run")
+
+    @staticmethod
+    def _run_row(payload: Any, what: str) -> dict[str, Any]:
+        if (
+            not isinstance(payload, dict)
+            or not isinstance(payload.get("name"), str)
+            or not isinstance(payload.get("status"), str)
+        ):
+            raise _unreadable(what, payload, server="the schedule server")
+        return payload
+
+
+class MCPPeerClient(_MCPClient):
+    """The peer network's roster read, over the A2A plugin.
+
+    **A read, not the membership.**  The window's `MCPMeshClient` holds the
+    `join` that puts its agent on the mesh; this client asks the same server
+    the roster (`peer_agent_list`) and closes.  On the remote network a roster
+    read does not put anybody on the network, which is why opening and closing
+    this client cannot change the agent's presence.
+    """
+
+    def __init__(
+        self,
+        url: str,
+        *,
+        agent: str = DEFAULT_AGENT,
+        timeout: float | None = None,
+    ) -> None:
+        self._url = url
+        self._agent = agent
+        self._timeout = _T.timeouts.work.management if timeout is None else timeout
+
+    async def connect(self) -> None:
+        if self._client is not None:
+            return
+        self._client = await open_server(
+            self._url, name=A2A_SERVER_NAME, fallback_tool=PEER_LIST
+        )
+
+    async def roster(self) -> dict[str, Any]:
+        """Read the mesh roster.  See :class:`PeerClient`.
+
+        The identity travels in `_meta` (`speaker(ctx)` reads it there); the
+        answer is the plugin's own `{agent_name, status, agents, error}`, and
+        an answer without the first two or without a list of named cards is
+        another build's reply.
+        """
+        if self._client is None:
+            await self.connect()
+        result = await self._call(
+            PEER_LIST, {}, timeout=self._timeout, meta=conversation_meta(self._agent)
+        )
+        payload = result.data
+        agents = payload.get("agents") if isinstance(payload, dict) else None
+        if (
+            not isinstance(payload, dict)
+            or not isinstance(payload.get("agent_name"), str)
+            or not isinstance(payload.get("status"), str)
+            or not isinstance(agents, list)
+            or not all(
+                isinstance(one, dict) and isinstance(one.get("agent_name"), str)
+                for one in agents
+            )
+        ):
+            raise _unreadable("return the roster", payload, server="the peer network")
+        return payload

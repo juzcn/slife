@@ -39,9 +39,11 @@ GLYPHS: dict[str, str] = {
     "ellipsis": "…",
     "thinking": "⟐",
     "vision": "◉",
-    # The model picker's two, named apart from `collapsed` for the reason every
-    # one of these is named apart: a cursor and a folded panel look alike and
-    # mean nothing alike, so one name for both is a name that says neither.
+    # The cursor row's marker and the current/loaded row's mark (the
+    # dashboard's sections and lists), named apart from `collapsed` for the
+    # reason every one of these is named apart: a cursor and a folded panel
+    # look alike and mean nothing alike, so one name for both is a name that
+    # says neither.
     "cursor": "▸",
     "current": "★",
 }

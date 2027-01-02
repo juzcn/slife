@@ -333,7 +333,7 @@ it in. All modes exit 0 on a completed answer, 2 on a usage error, and 3 when no
 completed answer comes back. The container's one-shot mode runs the default A2A
 road.
 
-`--lang` affects the window only: labels, harness lines, panels, the model picker,
+`--lang` affects the window only: labels, harness lines, panels, the dashboard,
 the approval row, and the status bar. System prompts, tool schemas, and log lines
 remain English. External text passes through in its original language.
 
@@ -387,8 +387,7 @@ default 100, `0` disables it, and it is ignored outside mirrored mode.
 | `Esc` | Interrupt the running run. |
 | `Ctrl+C` | Copy when something is selected; otherwise interrupt; otherwise quit. |
 | `Ctrl+N` | Clear the conversation's context and start a new conversation under the same name. |
-| `Ctrl+S` | Open the model picker. `↑`/`↓` move, `Enter` selects, `Esc` closes. |
-| `Ctrl+O` | Open the picker for subagents and running agent tasks; choosing one opens a read-only view. `Esc` closes it. |
+| `Ctrl+D` | Open the dashboard (see below): models, MCP/REST servers, tools, subagents, agent tasks, async calls, schedule and peers in one panel. |
 | `Ctrl+L` | Toggle the display mode between `classic` and `live`; the status bar names the mode and the choice is written to `tui.display:`. |
 | `Ctrl+Q` | Quit (Textual's binding; not shown because terminals with flow control may consume it). |
 | `PageUp` / `PageDown` | Page the transcript. |
@@ -436,29 +435,68 @@ strip above the prompt shows it. The statuses are the model's own claims, not
 the harness's observations. The plan is stored as `plan.yaml` in the
 conversation's own directory; an empty write removes it.
 
-### Model selection
+### The dashboard (`Ctrl+D`)
 
-`Ctrl+S` lists every model under `providers:` and marks the one in use.
-Selecting one calls the same `model_switch` tool the model can call. The
-conversation keeps its history and moves to the new model on its next run; a
-run in progress finishes on the model it started with.
+`Ctrl+D` opens the dashboard: a panel between the transcript and the plan,
+capped at half the window and scrollable inside, so the conversation stays
+readable above it and the prompt stays one key away below. It gathers every
+configuration and inspection view into one panel, each section read from the
+server that owns it. `←`/`→` move between sections, `↑`/`↓` move the row cursor
+(or scroll a read-only section), `PageUp`/`PageDown` scroll, `Home`/`End` jump
+to the first or last row, `Enter` runs the selected row's primary action, `x`
+its secondary action when one exists, `r` re-reads every section, and `Esc`
+closes (cancelling a waiting confirmation first). `Ctrl+D` again closes it
+too, and so does clicking into the prompt — engaging the prompt abandons the
+interaction. The border's bottom line names the actions available on the row
+under the cursor.
+Actions that start work, stop work or close a run ask first (`y` confirms, `n`
+cancels); reversible switches run directly. A section whose server does not
+answer shows its own error line, so one failing source never blanks the panel.
+
+| Section | Shows | `Enter` | `x` |
+|---|---|---|---|
+| Overview | agent, model, display mode, connection, context, tool and server counts | open Models (model row); toggle display mode (mode row) | |
+| Models | every model under `providers:`, the active one marked | switch to the selected model (`model_switch`; the conversation keeps its history and moves on its next run, a run in progress finishes on the model it started with) | |
+| MCP | each MCP server from `mcp:` with state, transport, tool counts, description and error | switch it off / on (`mcp_set_enabled`) | |
+| REST | each REST API from `rest-api:` the same way | switch it off / on (`rest_api_set_enabled`) | |
+| Tools | every catalogue row with its loaded marker, category, source, status and description | load / unload the tool (`tool_load` / `tool_unload`) | |
+| Subagents | this agent's subagents (name, role, model; a damaged record shows its error) | open the read-only watch view | |
+| Agent tasks | every task the agent-task server still holds, running first | open the read-only watch view | cancel a running task (`agent_task_cancel`) |
+| Async | the background tool calls the agent server holds, running first | cancel a running call (`cancel_async_task`) | |
+| Schedule | this agent's scheduled tasks and the most recent runs | run a task now, or re-open a missed/failed run | skip a missed/failed run |
+| Peers | the A2A mesh roster: your own status and each peer's status, post and description | — (read-only) | — |
+
+Switching a server off keeps its entry in the config (`enabled: false`); a
+switched-off entry shows `off` and `Enter` switches it back on. The Tools
+section's load/unload is the same catalogue the model searches: a tool the
+system protects (`tool_schema.tool_load.autoload`) or one with no load state
+is refused, and the reason is shown as a notice. The Peers section reads the
+roster without joining the mesh; the window's own presence is the `join` it
+holds for as long as it is open. The panel shares the slot above the plan with
+a blocking surface, and a question — an approval row, a signature row or a
+blocking surface — always wins: one arriving while the dashboard is open
+closes the dashboard first. On a blocking surface, `Ctrl+D` abandons the
+interaction (the same cancellation as `Esc`) and opens the dashboard; it does
+nothing while an approval or signature row is pending or while another screen
+(a watch view) is in front.
 
 ### Watching a subagent or agent task
 
-`Ctrl+O` lists the subagents this agent has made and the agent tasks it is
-running, and opens a read-only view of the one you choose. The view shows the
-stored conversation and then the live run — including a run already in
-progress when you open it. A task has no stored conversation: its view opens
-with the description it was given, then its one run. `Esc` returns. The view
-is read-only: watching does not make you the subagent's window, the prompt is
-not shown, and an approval request is not put to you. In the watched
-conversation the message that woke it wears `Agent(<name>)>`; a message from a
-sibling wears `Subagent(<name>)>`; a task's words wear `AsyncTask(<name>)>`.
+Choosing a row in the dashboard's Subagents or Agent tasks section opens a
+read-only view of it. The view shows the stored conversation and then the live
+run — including a run already in progress when you open it. A task has no
+stored conversation: its view opens with the description it was given, then
+its one run. `Esc` returns to the dashboard. The view is read-only: watching
+does not make you the subagent's window, the prompt is not shown, and an
+approval request is not put to you. In the watched conversation the message
+that woke it wears `Agent(<name>)>`; a message from a sibling wears
+`Subagent(<name>)>`; a task's words wear `AsyncTask(<name>)>`.
 
-Only running tasks are offered. A task that stops between the picker and the
-choice opens on its final status and the sentence its ending carried. Watching
-never makes a task finished: its answer still reaches the conversation by
-hand-over.
+The Agent tasks section lists every task the agent-task server still holds,
+running first. A task that has stopped opens on its final status and the
+sentence its ending carried; one the registry has already forgotten is not
+listed. Watching never makes a task finished: its answer still reaches the
+conversation by hand-over.
 
 ### Restoring a conversation
 
@@ -540,9 +578,11 @@ the model as the tool result.
   (`watched` run). A WeChat, peer, scheduled, headless, or subagent run has no
   person to draw for and the call is refused.
 - **Lifetime**: the tool call waits for the user's submission and returns their
-  `action`; `Esc` returns `The user cancelled the surface.` The surface is
-  drawn above the prompt, like the model picker, and is ephemeral — a restart
-  keeps the tool call and its result, not an open screen.
+  `action`; `Esc` returns `The user cancelled the surface.` Typing in the
+  prompt, clicking outside the surface, or pressing `Ctrl+D` also abandons the
+  interaction — the same cancellation as `Esc` (typing in the prompt means
+  giving up the interaction). The surface is drawn above the prompt and is
+  ephemeral — a restart keeps the tool call and its result, not an open screen.
 - **Limits**: no images, video, audio, or icons; v1 supports `action.event`, not
   `action.functionCall`; a blocking surface must contain at least one Button
   with an `action.event`, and one without it is refused.

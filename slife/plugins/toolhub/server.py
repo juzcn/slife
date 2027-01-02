@@ -247,6 +247,7 @@ from slife.libs.plugin.protocol import (
 from slife.libs.plugin.protocol import (
     SKILLS_SOURCE as _SKILLS_SOURCE,
 )
+from slife.libs.plugin.vocabulary import TOOL_CATALOGUE, TOOL_LOAD, TOOL_UNLOAD
 from slife.libs.store.answer import search_answer
 from slife.libs.store.catalogue import (
     CATEGORIES,
@@ -3911,7 +3912,7 @@ def build_server(
             "tool": definition,
         }
 
-    @mcp.tool(name="tool_load")
+    @mcp.tool(name=TOOL_LOAD)
     async def tool_load(name: str) -> dict[str, Any]:
         """Load one tool into the model's list — the harness's call.
 
@@ -3923,6 +3924,39 @@ def build_server(
         `loaded`, `refused`, and `unloaded` if passing the cap evicted a tool.
         """
         return await load_tools(catalogue, [storable(name)], live_sources())
+
+    @mcp.tool(name=TOOL_UNLOAD)
+    async def tool_unload(name: str) -> dict[str, Any]:
+        """Unload one tool from the model's list — the harness's call.
+
+        **The unload `func_tool_unload` performs, without a model run**, the
+        pair of `tool_load` beside it.  The answer is the same verdict the
+        model's unload gives — `unloaded`, `refused` (named in
+        `tool_schema.tool_load.autoload`), `no_load_state`, `unknown`,
+        `not_loaded` — because it is `unload_tools`' answer and the dashboard
+        renders those five lists with `_unload_answer`'s shape.
+        """
+        return _unload_answer(
+            await unload_tools(catalogue, live_sources(), [storable(name)])
+        )
+
+    @mcp.tool(name=TOOL_CATALOGUE)
+    async def tool_catalogue(limit: int = 200, offset: int = 0) -> dict[str, Any]:
+        """One page of the whole catalogue — the dashboard's browse.
+
+        **The same page `tool_list` serves the model**, read without a run: the
+        body is `local_tools`' own `page` (found by its name in the local
+        routes), so the row shape, the order, the paging limits and the stale
+        sources all come from one implementation instead of a second listing
+        that could drift from the model's.
+
+        Args:
+            limit: How many rows this page may hold; 200 when left out.
+            offset: How many rows to skip — that is how to page.
+        """
+        one = local_route(TOOL_LIST)
+        assert one is not None  # the browse is always one of the hub's own
+        return await one.run({"limit": limit, "offset": offset})
 
     @mcp.tool
     async def servers(fresh: bool = True) -> dict[str, Any]:

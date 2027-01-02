@@ -242,7 +242,7 @@ Commands:
 
 `slife probe --agent NAME --prompt '…'` 向运行中的 agent——headless 或打开的窗口——询问一个任务。`--channel a2a`（默认）是一个模拟 peer：它在 peer 网络上发送 `task_request`，目标运行本次运行，模型的 `task_response` 就是回答；它需要 `a2a_peer_agent:` 节。`--channel agent-task` 通过 agent task 询问，回答是 task 投递的 `agent-task:<name>` 消息——而不是窗口的 assistant 文本，后者回答的是并入这次运行的所有内容。`--channel tui` 像人打字一样（`tui` channel）把消息提交给 agent 的窗口，提交后下一次结束的运行就是回答——它开启的那一次运行，或把消息折入的正在运行的那一次运行。三种模式在得到完整回答时退出 0，用法错误时退出 2，没有完整回答返回时退出 3。容器的一次性模式走默认的 A2A 路。
 
-`--lang` 只影响窗口：标签、harness 行、面板、模型选择器、审批行和状态栏。system prompt、工具 schema 和日志行保持英文。外部文本按原语言透传。
+`--lang` 只影响窗口：标签、harness 行、面板、审批行和状态栏。system prompt、工具 schema 和日志行保持英文。外部文本按原语言透传。
 
 ### 插件可执行文件
 
@@ -286,8 +286,7 @@ subagent 网络通过自己的入口模块 `python -m slife.plugins.a2a.local_se
 | `Esc` | 打断正在运行的运行。 |
 | `Ctrl+C` | 有选中内容时复制；否则打断；再否则退出。 |
 | `Ctrl+N` | 清空当前对话的上下文，以同一个名字开始新对话。 |
-| `Ctrl+S` | 打开模型选择器。`↑`/`↓` 移动，`Enter` 选择，`Esc` 关闭。 |
-| `Ctrl+O` | 打开 subagent 和正在运行的 agent task 的选择器；选中一个会打开只读视图。`Esc` 关闭。 |
+| `Ctrl+D` | 打开面板（见下文）：模型、MCP/REST 服务器、工具、subagent、agent task、异步调用、定时任务和 peer agent 收拢在一个面板里。 |
 | `Ctrl+L` | 在 `classic` 与 `live` 显示模式之间切换；状态栏显示当前模式，并把选择写回 `tui.display:`。 |
 | `Ctrl+Q` | 退出（Textual 的绑定；不显示，因为带流控的终端可能截获它）。 |
 | `PageUp` / `PageDown` | 翻页浏览对话记录。 |
@@ -313,15 +312,30 @@ subagent 网络通过自己的入口模块 `python -m slife.plugins.a2a.local_se
 
 模型可以为手头的工作维护一个计划。每一项是一行文本加一个状态——`pending`、`active`、`done` 或 `blocked`——模型用 `plan_write` 写入整份列表。列表随每次运行开头的 `[RUN-PROMPT:{…}]` marker 一同传递，因此上下文重建不会丢掉它；输入框上方的条带会显示它。这些状态是模型自己的声明，不是 harness 的观测。计划以 `plan.yaml` 的形式存放在对话自己的目录中；写入空列表即删除它。
 
-### 模型选择
+### 面板（`Ctrl+D`）
 
-`Ctrl+S` 列出 `providers:` 下的每一个模型，并标出正在使用的那个。选中一个会调用模型自己也能调用的同一个 `model_switch` 工具。对话保留历史，并在下一次运行切换到新模型；进行中的运行会在它启动时的模型上跑完。
+`Ctrl+D` 打开面板：夹在对话记录和计划条带之间的条带面板，高度最多占窗口一半、内容在内部滚动，上方的对话仍然可读，下方的输入框也一直可用。它把所有配置与查看入口收拢到一个面板里，每个分区都从拥有该数据的那台 server 读取。`←`/`→` 切换分区，`↑`/`↓` 移动行光标（只读分区里则是滚动），`PageUp`/`PageDown` 翻页，`Home`/`End` 跳到第一行/最后一行，`Enter` 执行当前行的主要动作，`x` 执行次要动作（如果有），`r` 重新读取所有分区，`Esc` 关闭（有等待确认时先取消确认）。再按一次 `Ctrl+D` 也会关闭；点入输入框同样会关闭——在输入框里输入即表示放弃交互。边框底线显示当前行可用的动作。会启动工作、停止工作或关闭一次运行的动作会先确认（`y` 确认，`n` 取消）；可逆的开关直接执行。某个分区背后的 server 不回答时，只在那个分区显示错误行，不影响其他分区。
+
+| 分区 | 显示 | `Enter` | `x` |
+|---|---|---|---|
+| 总览 | agent、模型、显示模式、连接、上下文、工具与服务器计数 | 模型行打开“模型”分区；显示模式行切换显示模式 | |
+| 模型 | `providers:` 下的全部模型，标出当前使用的那个 | 切换到所选模型（调用 `model_switch`；对话保留历史，下一次运行切到新模型，进行中的运行在当前模型上跑完） | |
+| MCP | `mcp:` 中每个 MCP 服务器的状态、传输方式、工具计数、说明和错误 | 停用 / 启用（`mcp_set_enabled`） | |
+| REST | `rest-api:` 中每个 REST API，同上 | 停用 / 启用（`rest_api_set_enabled`） | |
+| 工具 | 工具目录的每一行及其加载标记、类别、来源、状态和说明 | 加载 / 卸载该工具（`tool_load` / `tool_unload`） | |
+| Subagents | 本 agent 的 subagent（名字、角色、模型；损坏的记录显示错误） | 打开只读观看视图 | |
+| Agent 任务 | agent-task server 仍持有的全部 task，运行中的在前 | 打开只读观看视图 | 取消运行中的 task（`agent_task_cancel`） |
+| 异步 | agent server 持有的后台工具调用，运行中的在前 | 取消运行中的调用（`cancel_async_task`） | |
+| 定时 | 本 agent 的定时任务与最近的运行记录 | 立即运行某个任务，或重跑错过/失败的运行 | 跳过错过/失败的运行 |
+| Peer agent | A2A mesh 名单：自己的状态，以及每个 peer 的状态、岗位和说明 | ——（只读） | —— |
+
+停用服务器会把条目留在配置里（`enabled: false`），状态显示 `off`，再按 `Enter` 重新启用。工具分区的加载/卸载与模型看到的是同一份目录：系统保护的工具（`tool_schema.tool_load.autoload`）或没有加载状态的条目会被拒绝，原因以提示行显示。Peer agent 分区只读取名单、不会加入 mesh；窗口的在线状态由它一直持有的 `join` 决定。面板与阻塞式 surface 共用计划上方这一条位置，而问题始终优先：审批行、签名行或阻塞式 surface 到达时，面板先关闭。在阻塞式 surface 上按 `Ctrl+D` 表示放弃该交互（与 `Esc` 相同的取消），随后打开面板；有待回答的审批/签名行、或前台是其他屏幕（观看视图）时，`Ctrl+D` 不起作用。
 
 ### 观看 subagent 或 agent task
 
-`Ctrl+O` 列出本 agent 创建的 subagent 和它正在运行的 agent task，并打开你所选条目的只读视图。视图先显示已存储的对话，再显示正在进行的运行——包括你打开它时已经在运行的那一次运行。task 没有已存储的对话：它的视图以收到的 description 开头，然后是它唯一的一次运行。`Esc` 返回。视图是只读的：观看不会让你成为该 subagent 的窗口，prompt 不会显示，审批请求也不会交给你。在被观看的对话中，唤醒它的消息显示为 `Agent(<name>)>`；来自兄弟 subagent 的消息显示为 `Subagent(<name>)>`；task 说的话显示为 `AsyncTask(<name>)>`。
+在面板的 Subagents 或 Agent 任务分区选中一行，会打开它的只读视图。视图先显示已存储的对话，再显示正在进行的运行——包括你打开它时已经在运行的那一次运行。task 没有已存储的对话：它的视图以收到的 description 开头，然后是它唯一的一次运行。`Esc` 返回面板。视图是只读的：观看不会让你成为该 subagent 的窗口，prompt 不会显示，审批请求也不会交给你。在被观看的对话中，唤醒它的消息显示为 `Agent(<name>)>`；来自兄弟 subagent 的消息显示为 `Subagent(<name>)>`；task 说的话显示为 `AsyncTask(<name>)>`。
 
-只列出正在运行的 task。如果 task 在选择器打开之后、你做出选择之前停止，它的视图会以最终状态和结束时携带的那句话打开。观看永远不会让 task 变成 finished：它的回答仍然通过 hand-over 到达对话。
+Agent 任务分区列出 agent-task server 仍持有的全部 task，运行中的在前。已经停止的 task 会以最终状态和结束时携带的那句话打开；registry 已经遗忘的 task 不会列出。观看永远不会让 task 变成 finished：它的回答仍然通过 hand-over 到达对话。
 
 ### 恢复对话
 
@@ -356,7 +370,7 @@ What is wrong with this layout? D:\shots\screenshot.png
 - **catalog**：`a2ui.catalog` 默认 `terminal`，即随附的
   `https://slife.local/a2ui/terminal/catalog.json`；也可以指向一个自定义 JSON 文档。支持的组件是 Text、Row、Column、Card、Divider、Button、TextField、CheckBox、ChoicePicker、Slider。
 - **谁能看到**：只有正在显示该对话的终端窗口（watched run）能展示。WeChat、peer、计划任务、headless 和 subagent 的运行背后没有人可画，会拒绝这次调用。
-- **生命周期**：工具调用会等待用户提交；提交后返回用户的 `action`，按 Esc 取消后返回 `The user cancelled the surface.`。界面像模型选择器一样挂在输入框上方，并且是临时的——重启后只保留对话里的工具调用和结果。
+- **生命周期**：工具调用会等待用户提交；提交后返回用户的 `action`，按 Esc 取消后返回 `The user cancelled the surface.`。在输入框里输入、点击界面外部或按 `Ctrl+D` 也会放弃交互——与按 Esc 相同的取消（在输入框输入即表示放弃交互）。界面挂在输入框上方，并且是临时的——重启后只保留对话里的工具调用和结果。
 - **限制**：没有图片、视频、音频或图标；v1 只支持 `action.event`，不支持 `action.functionCall`；每个 blocking surface 必须至少包含一个带 `action.event` 的 Button，否则会被拒绝。
 
 ## 配置

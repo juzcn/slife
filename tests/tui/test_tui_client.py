@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 from fastmcp.exceptions import ToolError
 
+from slife.clients.toolclient import ServerCounts
 from slife.libs.agent.watch import Closed, RunStarted, Snapshot, TaskBrief
 from slife.libs.agent.watch import encode as encode_watch
 from slife.libs.plugin import protocol as protocol_module
@@ -28,6 +29,10 @@ from slife.libs.plugin.vocabulary import ANSWER_SIGN, ATTACH, Handover, encode
 from slife.tui.client import (
     MCPAgentClient,
     MCPAgentTaskClient,
+    MCPFamilyClient,
+    MCPPeerClient,
+    MCPScheduleClient,
+    MCPServersClient,
     MCPWindowClient,
 )
 
@@ -60,6 +65,39 @@ class FakeTransport:
         self.reset_data: Any = {"reset": True}
         #: Watch frames the fake's `watch` call reports, already encoded.
         self.watch_items: list[str] = []
+        #: What `async_tasks` answers with, as the server would.
+        self.async_tasks_data: Any = {"tasks": []}
+        #: What `cancel_async_task` answers with; None echoes a cancelled task.
+        self.cancel_async_data: Any = None
+        #: What `agent_task_cancel` answers with; None echoes a cancelled task.
+        self.task_cancel_data: Any = None
+        #: What `servers` answers with, as the hub would.
+        self.servers_data: Any = {"catalogue": "", "servers": []}
+        #: What `tool_catalogue` answers with.  A dict answers every page; a
+        #: list answers one page per call, in order.
+        self.catalogue_data: Any = {"tools": [], "total": 0, "limit": 0, "offset": 0}
+        #: What the hub's load/unload management calls answer with.
+        self.load_data: Any = {"loaded": [], "refused": [], "unloaded": []}
+        self.unload_data: Any = {
+            "unloaded": [],
+            "refused": [],
+            "no_load_state": [],
+            "unknown": [],
+            "not_loaded": [],
+        }
+        #: What a family's enable switch answers with; None echoes the switch.
+        self.switch_data: Any = None
+        #: What the schedule calls answer with.
+        self.schedule_tasks_data: Any = {"tasks": []}
+        self.schedule_runs_data: Any = {"runs": []}
+        self.schedule_run_data: Any = None
+        #: What the peer network's roster answers with.
+        self.roster_data: Any = {
+            "agent_name": "jack",
+            "status": "online",
+            "agents": [],
+            "error": "",
+        }
 
     async def __aenter__(self) -> FakeTransport:
         return self
@@ -91,6 +129,71 @@ class FakeTransport:
             return SimpleNamespace(data=copy.deepcopy(self.models_data))
         if name == "agent_task_list":
             return SimpleNamespace(data=copy.deepcopy(self.tasks_data))
+        if name == "agent_task_cancel":
+            if self.task_cancel_data is not None:
+                return SimpleNamespace(data=copy.deepcopy(self.task_cancel_data))
+            return SimpleNamespace(
+                data={
+                    "task_id": "t",
+                    "name": arguments["name"],
+                    "status": "cancelled",
+                    "started_at": "",
+                    "finished_at": "",
+                }
+            )
+        if name == "async_tasks":
+            return SimpleNamespace(data=copy.deepcopy(self.async_tasks_data))
+        if name == "cancel_async_task":
+            if self.cancel_async_data is not None:
+                return SimpleNamespace(data=copy.deepcopy(self.cancel_async_data))
+            return SimpleNamespace(
+                data={
+                    "task_id": arguments["task_id"],
+                    "status": "cancelled",
+                    "tool": "slow",
+                    "call_id": "c1",
+                }
+            )
+        if name == "servers":
+            return SimpleNamespace(data=copy.deepcopy(self.servers_data))
+        if name == "tool_catalogue":
+            if isinstance(self.catalogue_data, list):
+                return SimpleNamespace(data=copy.deepcopy(self.catalogue_data.pop(0)))
+            return SimpleNamespace(data=copy.deepcopy(self.catalogue_data))
+        if name == "tool_load":
+            return SimpleNamespace(data=copy.deepcopy(self.load_data))
+        if name == "tool_unload":
+            return SimpleNamespace(data=copy.deepcopy(self.unload_data))
+        if name in ("mcp_set_enabled", "rest_api_set_enabled"):
+            if self.switch_data is not None:
+                return SimpleNamespace(data=copy.deepcopy(self.switch_data))
+            return SimpleNamespace(
+                data={
+                    "name": arguments["name"],
+                    "enabled": arguments["enabled"],
+                    "state": "ready" if arguments["enabled"] else "off",
+                }
+            )
+        if name == "schedule_list":
+            return SimpleNamespace(data=copy.deepcopy(self.schedule_tasks_data))
+        if name == "schedule_runs":
+            return SimpleNamespace(data=copy.deepcopy(self.schedule_runs_data))
+        if name in ("schedule_run_now", "schedule_run_skip"):
+            if self.schedule_run_data is not None:
+                return SimpleNamespace(data=copy.deepcopy(self.schedule_run_data))
+            return SimpleNamespace(
+                data={
+                    "name": arguments["name"],
+                    "due_at": arguments.get("due_at", ""),
+                    "status": "pending",
+                    "ran_at": "",
+                    "note": "",
+                    "error": "",
+                    "agent_task_id": "task-1",
+                }
+            )
+        if name == "peer_agent_list":
+            return SimpleNamespace(data=copy.deepcopy(self.roster_data))
         if name == "reset":
             return SimpleNamespace(data=copy.deepcopy(self.reset_data))
         if name == "watch":
@@ -1088,3 +1191,250 @@ async def test_a_dead_answer_connection_is_dropped(monkeypatch) -> None:
         await client.answer_sign(7, True)
 
     assert client._answer_client is None
+
+
+@pytest.mark.asyncio
+async def test_the_async_task_table_is_read_for_the_window_s_agent(monkeypatch) -> None:
+    """The dashboard's table is the agent server's, one call with the agent's name."""
+    transport = FakeTransport()
+    install(monkeypatch, transport)
+    rows = [
+        {
+            "task_id": "a1",
+            "tool": "slow",
+            "call_id": "c1",
+            "status": "running",
+            "subagent": "",
+            "delivered": False,
+        }
+    ]
+    transport.async_tasks_data = {"tasks": rows}
+    client = MCPAgentClient("http://test/mcp", agent="jack")
+
+    await client.connect()
+    assert await client.async_tasks() == rows
+    assert sent(transport, "async_tasks") == [{"agent": "jack"}]
+
+    transport.async_tasks_data = {"tasks": [{"tool": "slow"}]}
+    with pytest.raises(ConnectionError, match="async task list"):
+        await client.async_tasks()
+    assert client.connected, "the server answered; the connection stays"
+
+
+@pytest.mark.asyncio
+async def test_cancelling_an_async_task_names_the_agent_and_the_task(monkeypatch) -> None:
+    """A cancel names the agent and the id, and refuses an answer without a status."""
+    transport = FakeTransport()
+    install(monkeypatch, transport)
+    client = MCPAgentClient("http://test/mcp", agent="jack")
+
+    await client.connect()
+    answer = await client.cancel_async_task("a1")
+
+    assert sent(transport, "cancel_async_task") == [{"agent": "jack", "task_id": "a1"}]
+    assert answer["status"] == "cancelled"
+
+    transport.cancel_async_data = {"task_id": "a1"}
+    with pytest.raises(ConnectionError, match="async task cancel"):
+        await client.cancel_async_task("a1")
+
+
+@pytest.mark.asyncio
+async def test_the_task_cancel_carries_the_conversation_identity(monkeypatch) -> None:
+    """The cancel is one management call with the agent's identity in `_meta`."""
+    transport = FakeTransport(tools=("agent_task_list", "agent_task_cancel"))
+    install(monkeypatch, transport)
+    client = MCPAgentTaskClient("http://test/mcp", agent="jack")
+
+    await client.connect()
+    answer = await client.cancel("research")
+
+    assert sent(transport, "agent_task_cancel") == [{"name": "research"}]
+    assert transport.options[-1]["meta"]["slife/client"]["agent"] == "jack"
+    assert answer["status"] == "cancelled"
+
+    transport.task_cancel_data = {"name": "research"}
+    with pytest.raises(ConnectionError, match="agent-task server did not answer"):
+        await client.cancel("research")
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_the_hub_states_keep_the_rows_and_the_catalogue_health(
+    monkeypatch,
+) -> None:
+    """The dashboard's server rows are the hub's answer, and the bar reduces them."""
+    transport = FakeTransport(tools=("list_tools",))
+    transport.servers_data = {
+        "catalogue": "",
+        "servers": [
+            {"name": "desk", "kind": "mcp", "state": "ready", "tools": 2, "loaded": 1},
+            {"name": "plug", "kind": "plugin", "state": "ready", "tools": 1, "loaded": 1},
+        ],
+    }
+    install(monkeypatch, transport)
+    client = MCPServersClient("http://test/mcp")
+
+    await client.connect()
+    states = await client.states()
+
+    assert sent(transport, "servers") == [{"fresh": False}]
+    assert states.catalogue == ""
+    assert [row["name"] for row in states.servers] == ["desk", "plug"]
+    assert await client.counts() == ServerCounts(
+        ready=1, total=1, failed=0, connecting=0, off=0
+    )
+    await client.states(fresh=True)
+    assert sent(transport, "servers")[-1] == {"fresh": True}
+
+    transport.servers_data = {"catalogue": 5, "servers": []}
+    with pytest.raises(ConnectionError, match="catalogue's health"):
+        await client.states()
+
+
+@pytest.mark.asyncio
+async def test_the_catalogue_is_walked_page_by_page(monkeypatch) -> None:
+    """The whole catalogue is pages of `tool_catalogue`, ended by its `total`."""
+    transport = FakeTransport(tools=("list_tools",))
+    transport.catalogue_data = [
+        {"tools": [{"name": "a"}], "total": 2, "limit": 200, "offset": 0},
+        {"tools": [{"name": "b"}], "total": 2, "limit": 200, "offset": 1},
+    ]
+    install(monkeypatch, transport)
+    client = MCPServersClient("http://test/mcp")
+
+    await client.connect()
+    page = await client.catalogue()
+
+    assert [row["name"] for row in page.tools] == ["a", "b"]
+    assert page.total == 2
+    assert sent(transport, "tool_catalogue") == [
+        {"limit": 200, "offset": 0},
+        {"limit": 200, "offset": 1},
+    ]
+
+    transport.catalogue_data = {"tools": "not a list", "total": 2}
+    with pytest.raises(ConnectionError, match="catalogue page"):
+        await client.catalogue()
+
+
+@pytest.mark.asyncio
+async def test_loading_and_unloading_a_tool_use_the_hub_s_verdicts(monkeypatch) -> None:
+    """Load and unload are the hub's two management calls, verdicts passed through."""
+    transport = FakeTransport(tools=("list_tools",))
+    transport.load_data = {"loaded": ["calc"], "refused": [], "unloaded": []}
+    transport.unload_data = {
+        "unloaded": ["calc"],
+        "refused": [],
+        "no_load_state": [],
+        "unknown": [],
+        "not_loaded": [],
+    }
+    install(monkeypatch, transport)
+    client = MCPServersClient("http://test/mcp")
+
+    await client.connect()
+    assert (await client.load_tool("calc"))["loaded"] == ["calc"]
+    assert (await client.unload_tool("calc"))["unloaded"] == ["calc"]
+    assert sent(transport, "tool_load") == [{"name": "calc"}]
+    assert sent(transport, "tool_unload") == [{"name": "calc"}]
+
+    transport.load_data = {"loaded": "calc"}
+    with pytest.raises(ConnectionError, match="answer the load"):
+        await client.load_tool("calc")
+    transport.unload_data = {"unloaded": []}
+    with pytest.raises(ConnectionError, match="answer the unload"):
+        await client.unload_tool("calc")
+
+
+@pytest.mark.asyncio
+async def test_a_family_switch_names_the_entry_and_its_new_state(monkeypatch) -> None:
+    """One class serves both families: the switch is one call and its own report."""
+    transport = FakeTransport(tools=("mcp_set_enabled",))
+    install(monkeypatch, transport)
+    client = MCPFamilyClient(
+        "http://test/mcp", server_name="slife-mcp-tools", enable_tool="mcp_set_enabled"
+    )
+
+    await client.connect()
+    answer = await client.set_enabled("desk", False)
+
+    assert sent(transport, "mcp_set_enabled") == [{"name": "desk", "enabled": False}]
+    assert answer == {"name": "desk", "enabled": False, "state": "off"}
+
+    transport.switch_data = {"name": "desk"}
+    with pytest.raises(ConnectionError, match="slife-mcp-tools did not answer the switch"):
+        await client.set_enabled("desk", True)
+
+
+@pytest.mark.asyncio
+async def test_the_schedule_ledger_is_read_and_run_with_the_agents_identity(
+    monkeypatch,
+) -> None:
+    """Every schedule call carries the agent's identity; reads and actions are the
+    schedule server's own tools."""
+    transport = FakeTransport(tools=("schedule_list",))
+    transport.schedule_tasks_data = {
+        "tasks": [{"name": "daily", "cron": "0 9 * * *", "next_run": "2027-01-03"}]
+    }
+    transport.schedule_runs_data = {
+        "runs": [{"name": "daily", "due_at": "2027-01-02", "status": "missed"}]
+    }
+    install(monkeypatch, transport)
+    client = MCPScheduleClient("http://test/mcp", agent="jack")
+
+    await client.connect()
+    tasks = await client.tasks()
+    runs = await client.runs(limit=5)
+    started = await client.run_now("daily")
+    backfill = await client.run_now("daily", due_at="2027-01-02")
+    skipped = await client.skip("daily", "2027-01-02", note="skipped from the dashboard")
+
+    assert tasks[0]["name"] == "daily" and runs[0]["status"] == "missed"
+    assert sent(transport, "schedule_list") == [{"limit": 200}]
+    assert sent(transport, "schedule_runs") == [{"limit": 5}]
+    assert sent(transport, "schedule_run_now") == [
+        {"name": "daily"},
+        {"name": "daily", "due_at": "2027-01-02"},
+    ]
+    assert sent(transport, "schedule_run_skip") == [
+        {"name": "daily", "due_at": "2027-01-02", "note": "skipped from the dashboard"}
+    ]
+    for options in transport.options:
+        assert options["meta"]["slife/client"]["agent"] == "jack"
+    assert started["status"] == "pending" and backfill["status"] == "pending"
+    assert skipped["status"] == "pending"
+
+    transport.schedule_tasks_data = {"tasks": [{"cron": "* * * * *"}]}
+    with pytest.raises(ConnectionError, match="schedule server did not return"):
+        await client.tasks()
+
+
+@pytest.mark.asyncio
+async def test_the_peer_roster_is_read_without_joining_the_mesh(monkeypatch) -> None:
+    """A roster read is one management call with the agent's identity in `_meta`."""
+    transport = FakeTransport(tools=("peer_agent_list",))
+    transport.roster_data = {
+        "agent_name": "jack",
+        "status": "online",
+        "agents": [
+            {"agent_name": "jack", "status": "online"},
+            {"agent_name": "jill", "status": "online", "post": "coder.dev"},
+        ],
+        "error": "",
+    }
+    install(monkeypatch, transport)
+    client = MCPPeerClient("http://test/mcp", agent="jack")
+
+    await client.connect()
+    roster = await client.roster()
+
+    assert roster["agents"][1]["agent_name"] == "jill"
+    assert sent(transport, "peer_agent_list") == [{}]
+    assert transport.options[-1]["meta"]["slife/client"]["agent"] == "jack"
+    assert transport.options[-1]["timeout"] is not None, "a roster read is on a clock"
+    assert sent(transport, "join") == [], "a read must not put the agent on the mesh"
+
+    transport.roster_data = {"agent_name": "jack", "status": "online"}
+    with pytest.raises(ConnectionError, match="peer network did not return the roster"):
+        await client.roster()

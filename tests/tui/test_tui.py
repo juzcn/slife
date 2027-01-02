@@ -13,11 +13,11 @@ import asyncio
 import json
 import logging
 import re
+from typing import Any
 
 import pytest
 from fakes import (
     FakeAgentClient,
-    FakeAgentTaskClient,
     FakeMeshClient,
     FakeWatchClient,
     FakeWindowClient,
@@ -25,7 +25,6 @@ from fakes import (
     poll_until,
 )
 from fastmcp.exceptions import ToolError
-from textual.widgets import Static
 
 import slife.helpers.timeouts as _T
 from slife.clients.toolclient import ServerCounts, ToolCounts
@@ -52,24 +51,21 @@ from slife.libs.agent.tools import (
     FUNC_TOOL_UNLOAD,
     HARNESS_CALL_PREFIX,
 )
-from slife.libs.agent.watch import Closed, RunStarted, Snapshot, TaskBrief
+from slife.libs.agent.watch import Snapshot
 from slife.libs.host import configfile
 from slife.libs.host.config import load
 from slife.libs.live_context.kinds.message_granularity.tools import CONTEXT_TRIM
 from slife.libs.plugin.vocabulary import NOTE, Handover
 from slife.libs.store.db import message_kind
 from slife.tui.app import RunEventMessage, SlifeApp
-from slife.tui.client import MCPAgentClient, RunReply
+from slife.tui.client import CataloguePage, MCPAgentClient, RunReply, ServerStates
 from slife.tui.theme import GLYPHS, PALETTE
 from slife.tui.watch import WatchScreen
 from slife.tui.widgets import (
     AssistantMessage,
     ChatView,
-    ConversationPicker,
     HistoryInput,
-    ModelPicker,
     PlanView,
-    QuestionStrip,
     StatusBar,
     ToolCallWidget,
 )
@@ -1239,29 +1235,27 @@ async def test_home_and_end_follow_the_watch_screen_not_the_hidden_one() -> None
         await pilot.pause()
 
 
-async def test_ctrl_s_on_a_watch_screen_does_not_mount_a_hidden_picker() -> None:
-    """The model picker is the window's own screen's, like the subagent picker.
+async def test_ctrl_d_on_a_watch_screen_does_not_open_the_dashboard() -> None:
+    """The dashboard is the window's own screen's key.
 
-    Without the guard, Ctrl+S mounted a `ModelPicker` in the transcript
-    underneath the watch, focused it there, and latched `_switching` — so the
-    key looked dead and the picker was only found after Esc closed the watch.
+    Without the guard, `Ctrl+D` pushed the dashboard over a watch screen (and
+    underneath it on the window); with a watch screen in front the key does
+    nothing, and `Esc` closes the watch as before.
     """
     watch = FakeWatchClient((Snapshot([]),), finish=True)
     client = FakeAgentClient(answering("ok"))
-    client.models_answer = MODEL_ROWS
     app = window(client)
     async with app.run_test(size=SIZE) as pilot:
         app.push_screen(WatchScreen("scout", lambda: watch))
         await asyncio.wait_for(watch.watching.wait(), timeout=30)
         await pilot.pause()
 
-        await pilot.press("ctrl+s")
+        await pilot.press("ctrl+d")
         await pilot.pause()
 
-        assert len(app.screen_stack) == 2, "the watch stayed in front"
-        assert not app.screen.query(ModelPicker), "nothing mounted on the watch"
-        assert not app.query(ModelPicker), "nothing mounted in the hidden window"
-        assert app._switching is False, "the key is not latched"
+        assert len(app.screen_stack) == 2, "no second screen was pushed"
+        assert isinstance(app.screen, WatchScreen)
+        assert not app.dashboard.is_open, "the panel opened on the hidden window"
 
         await pilot.press("escape")
         await pilot.pause()
@@ -2170,8 +2164,8 @@ async def test_a_long_plan_is_reachable_by_scrolling() -> None:
     A plan may hold 24 items (`plan.MAX_ITEMS`) and the stylesheet caps the
     strip at eight rows, so a longer plan is readable only if the strip
     scrolls.  A `Static` capped in height measures the cap and keeps the rows
-    below it out of its virtual size — `QuestionStrip`'s own docstring states
-    the rule — so the active step (the one the person is watching for) can be
+    below it out of its virtual size — a capped `Static` measures only its cap
+    — so the active step (the one the person is watching for) can be
     unreachable no matter what key or wheel is used.
     """
     items = [
@@ -3259,14 +3253,13 @@ async def test_a_dropped_connection_is_retried_by_the_next_prompt() -> None:
         assert "second" in shown(app), "the window never reconnected"
 
 
-async def test_ctrl_s_survives_a_server_that_has_died() -> None:
-    """A key binding that raises takes the whole app down with it.
+async def test_a_failed_switch_from_the_dashboard_is_a_notice_not_a_crash() -> None:
+    """A server that dies mid-switch keeps the window and shows the sentence.
 
-    Textual's message pump turns an exception out of an action into a fatal
-    error, so Ctrl+S against a server that is not answering would close the
-    window — the one outcome a window built to survive a dead server must not
-    have.  It is also the key somebody presses *because* something is broken,
-    which is the worst moment to lose the window they are working in.
+    The dashboard runs each action in a worker that turns any failure into a
+    notice line: a binding that raises would take the whole Textual app down,
+    and the switch is exactly what somebody presses *because* something is
+    broken.
     """
     client = FakeAgentClient(answering("ok"))
 
@@ -3294,13 +3287,21 @@ async def test_ctrl_s_survives_a_server_that_has_died() -> None:
     )
     async with app.run_test(size=SIZE) as pilot:
         await pilot.pause()
-        await pilot.press("ctrl+s")
-        assert await settled(pilot, lambda: len(app.query(ModelPicker)) == 1)
-        await pilot.press("enter")
-        await pilot.pause()
+        await pilot.press("ctrl+d")
+        assert await settled(pilot, lambda: app.dashboard.is_open)
+        await pilot.press("enter")  # Overview's model row opens the Models section
+        assert await settled(pilot, lambda: app.dashboard.section == "models")
+        assert await settled(
+            pilot, lambda: "deepseek/deepseek-flash" in app.dashboard.plain_text()
+        )
+        await pilot.press("enter")  # switch to the model the cursor opens on
+        assert await settled(
+            pilot, lambda: "was not switched" in app.dashboard.plain_text()
+        )
 
         assert app.is_running, "the window closed on a failed switch"
-        assert "was not switched" in shown(app), "and it says so"
+        await pilot.press("escape")
+        await settled(pilot, lambda: not app.dashboard.is_open)
         assert isinstance(app.focused, HistoryInput), "and the prompt is back"
 
 
@@ -3353,14 +3354,25 @@ async def test_the_status_bar_shows_loaded_and_total_from_the_start() -> None:
 
 
 class FakeServersClient:
-    """A :class:`~slife.tui.client.ServersClient` that answers a scripted count.
+    """A `ServersClient` that answers a scripted count and the dashboard reads.
 
     More than one answer scripts a cold start: the first read may find servers
-    still connecting, and the next is the settled one.
+    still connecting, and the next is the settled one.  The dashboard's rows,
+    catalogue and load/unload verdicts are scripted separately and default to
+    empty.
     """
 
-    def __init__(self, *answers: ServerCounts) -> None:
+    def __init__(
+        self,
+        *answers: ServerCounts,
+        rows: list[dict[str, Any]] | None = None,
+    ) -> None:
         self.answers = list(answers)
+        self.rows = list(rows or [])
+        self.catalogue_health = ""
+        self.tools: list[dict[str, Any]] = []
+        self.verdict: dict[str, Any] = {}
+        self.calls: list[str] = []
         self.reads = 0
         self.closed = False
 
@@ -3373,6 +3385,25 @@ class FakeServersClient:
     async def counts(self) -> ServerCounts:
         self.reads += 1
         return self.answers[min(self.reads - 1, len(self.answers) - 1)]
+
+    async def states(self, fresh: bool = False) -> ServerStates:
+        self.calls.append(f"states:{fresh}")
+        return ServerStates(
+            catalogue=self.catalogue_health,
+            servers=[dict(row) for row in self.rows],
+        )
+
+    async def catalogue(self) -> CataloguePage:
+        self.calls.append("catalogue")
+        return CataloguePage(tools=[dict(row) for row in self.tools], total=len(self.tools))
+
+    async def load_tool(self, name: str) -> dict[str, Any]:
+        self.calls.append(f"load:{name}")
+        return dict(self.verdict)
+
+    async def unload_tool(self, name: str) -> dict[str, Any]:
+        self.calls.append(f"unload:{name}")
+        return dict(self.verdict)
 
 
 async def test_the_status_bar_counts_the_servers_and_names_the_one_that_is_down() -> (
@@ -3557,7 +3588,12 @@ async def test_the_status_bar_wraps_instead_of_clipping_at_a_narrow_width() -> N
     # their layout goes with them.
     assert height > 1, "the facts did not fit on one row"
     rendered = " ".join(lines[-height:])
-    assert "Ctrl+S" in rendered and "Ctrl+O" in rendered, rendered
+    assert "Ctrl+N" in rendered and "Ctrl+D" in rendered and "Ctrl+L" in rendered, (
+        rendered
+    )
+    assert "Ctrl+S" not in rendered and "Ctrl+O" not in rendered, (
+        "the bar keeps only the few shortcuts; models and watch live in Ctrl+D"
+    )
 
 
 async def test_the_context_is_shown_as_a_percentage_of_the_window() -> None:
@@ -4215,7 +4251,8 @@ async def test_a_keystroke_while_a_call_awaits_an_answer_does_not_refuse_it() ->
 
     If `ApprovalPrompt` treats losing focus as a denial, two things take focus
     on purpose: every printable key (`redirect_printable` lands it in the
-    prompt) and `Ctrl+S`.  So an `a`, or a paste, would silently refuse the call
+    prompt) and a surface opening over it.  So an `a`, or a paste, would
+    silently refuse the call
     the model was parked on — the person's next keystroke deciding a question
     they had not been asked to answer.  A blur leaves the row up and pending;
     the keys `y`/`n`/`Esc` and a cancelled run are the answers.
@@ -4272,7 +4309,7 @@ async def test_a_turn_that_fails_under_an_approval_settles_the_question() -> Non
     The server refuses an unanswered request after its own bound, but a
     transport that drops while the run is parked reaches the window as a
     failed run and never as a `RunFinished`.  The row otherwise stays
-    `pending`: `y`/`n` answer a dead run and `Ctrl+O` refuses to open while it
+    `pending`: `y`/`n` answer a dead run and `Ctrl+D` refuses to open while it
     is up — a state `RunFinished` and the cancel path settle, and the failure
     ending must settle it too.
     """
@@ -4300,478 +4337,6 @@ async def test_a_turn_that_fails_under_an_approval_settles_the_question() -> Non
         assert await settled(pilot, lambda: bool(client.answers))
         assert client.answers == [("req-1", False)]
         assert "requests approval" not in shown(app)
-
-
-# --- the model switch ---------------------------------------------------------
-
-#: Two models, so "switch" has somewhere to switch to, and with different
-#: capabilities, so a bar that kept the old model's facts is visible.  The rows
-#: are the `model_list` answer the agent server gives, not the config itself:
-#: the picker is built from what the server says now.
-MODEL_ROWS = [
-    {
-        "ref": "local/big",
-        "provider": "local",
-        "model": "big",
-        "name": "Big",
-        "marks": ["default", "reasoning"],
-        "context_window": 100_000,
-        "max_tokens": 0,
-    },
-    {
-        "ref": "local/small",
-        "provider": "local",
-        "model": "small",
-        # Unnamed: `model_list` answers the model's own id, and the picker must
-        # not draw it as a name somebody wrote.
-        "name": "small",
-        "marks": ["image"],
-        "context_window": 8_000,
-        "max_tokens": 0,
-    },
-]
-
-
-def model_app(respond, **kwargs) -> SlifeApp:
-    """A window whose Ctrl+S has something to offer."""
-    client = FakeAgentClient(respond)
-    client.models_answer = MODEL_ROWS
-    return SlifeApp(
-        "http://test/mcp",
-        client_factory=lambda: client,
-        agent="jack",
-        model="local/big",
-        **kwargs,
-    )
-
-
-async def test_ctrl_s_lists_the_models_and_opens_on_the_one_in_use() -> None:
-    """The cursor starts on the model already answering, so Enter is a no-op.
-
-    That is the difference between a list and a menu with a default: the row
-    under the cursor is the one in front of you, and pressing Enter on it is
-    how somebody who opened the picker to *look* gets out again without
-    changing anything.
-    """
-    client = FakeAgentClient(answering("ok"))
-    client.models_answer = MODEL_ROWS
-    app = SlifeApp(
-        "http://test/mcp",
-        client_factory=lambda: client,
-        agent="jack",
-        model="local/big",
-    )
-    async with app.run_test(size=SIZE) as pilot:
-        await pilot.pause()
-        await pilot.press("ctrl+s")
-        assert await settled(pilot, lambda: len(app.query(ModelPicker)) == 1)
-
-        listing = app.query_one(ModelPicker).plain_text()
-        assert "local/big" in listing and "local/small" in listing
-        assert "ctx 100,000" in listing, "what the model is, beside its name"
-        assert "Big" in listing and "thinking" in listing
-
-        # The cursor is on that row, so a bare Enter chooses the model already
-        # in use — which is a switch the server has nothing to do about.
-        await pilot.press("enter")
-        await pilot.pause()
-        await pilot.pause()
-        assert client.switches == ["local/big"]
-        assert "local/big" in status(app)
-
-
-async def test_ctrl_s_lists_the_models_the_server_answers_with_now() -> None:
-    """**The list is read at the key**, so a model removed a moment ago is gone.
-
-    A list captured when the window opened would outlive the config it came
-    from: the model could run `model_remove` in a run, and the next Ctrl+S
-    would still offer the model it had deleted — a row that `model_switch`
-    would then refuse.  The key asks the agent server, which reads the file, so
-    the picker draws the config as it is.
-    """
-    client = FakeAgentClient(answering("ok"))
-    client.models_answer = MODEL_ROWS
-    app = SlifeApp(
-        "http://test/mcp",
-        client_factory=lambda: client,
-        agent="jack",
-        model="local/big",
-    )
-    async with app.run_test(size=SIZE) as pilot:
-        await pilot.pause()
-        await pilot.press("ctrl+s")
-        assert await settled(pilot, lambda: len(app.query(ModelPicker)) == 1)
-        await pilot.press("escape")
-        await pilot.pause()
-        await pilot.pause()
-
-        # The config moved under the window, as `model_remove` makes it move.
-        client.models_answer = MODEL_ROWS[:1]
-        await pilot.press("ctrl+s")
-        # One picker: the cancelled one was replaced by its line in the
-        # transcript, and the new question took the strip.
-        assert await settled(pilot, lambda: len(app.query(ModelPicker)) == 1)
-
-        latest = app.query(ModelPicker)[-1]
-        assert "local/big" in latest.plain_text()
-        assert "local/small" not in latest.plain_text(), "a deleted model was offered"
-
-
-async def test_a_model_the_list_does_not_offer_is_said_so_and_enter_picks_nothing() -> (
-    None
-):
-    """No row under the cursor is not row 0.
-
-    A conversation running a model the config no longer lists is ordinary after
-    an edit.  A cursor defaulting to row 0 turns the documented no-op `Enter`
-    into a switch onto whichever model happens to be first — silently changing
-    what the conversation runs on.  The row says which model is missing, and a
-    bare `Enter` picks nothing.
-    """
-    client = FakeAgentClient(answering("ok"))
-    client.models_answer = MODEL_ROWS
-    app = SlifeApp(
-        "http://test/mcp",
-        client_factory=lambda: client,
-        agent="jack",
-        model="local/gone",
-    )
-    async with app.run_test(size=SIZE) as pilot:
-        await pilot.pause()
-        await pilot.press("ctrl+s")
-        assert await settled(pilot, lambda: len(app.query(ModelPicker)) == 1)
-
-        listing = app.query_one(ModelPicker).plain_text()
-        assert "local/gone" in listing, "the model in use is named"
-        assert "not one of these" in listing
-
-        await pilot.press("enter")
-        await pilot.pause()
-        await pilot.pause()
-        assert client.switches == [], "a bare Enter switched a model"
-        assert isinstance(app.focused, ModelPicker), "and nothing was chosen"
-
-        # Escape still leaves, and the conversation keeps its model.
-        await pilot.press("escape")
-        await pilot.pause()
-        await pilot.pause()
-        assert "local/gone" in status(app)
-
-
-async def test_choosing_a_model_switches_it_and_the_bar_follows() -> None:
-    """**The whole point of the key**: pick a model, and it is the one in use.
-
-    What the bar says about a model is a fact about the *model* — its window,
-    whether it reads pictures — so a bar that kept the old window's percentage
-    and the old model's capability marks would be describing something that is
-    not answering any more.
-    """
-    client = FakeAgentClient(answering("ok"))
-    client.models_answer = MODEL_ROWS
-    app = SlifeApp(
-        "http://test/mcp",
-        client_factory=lambda: client,
-        agent="jack",
-        model="local/big",
-    )
-    async with app.run_test(size=SIZE) as pilot:
-        await pilot.pause()
-        await pilot.press("ctrl+s")
-        assert await settled(pilot, lambda: len(app.query(ModelPicker)) == 1)
-        await pilot.press("down")
-        await pilot.press("enter")
-        await pilot.pause()
-        await pilot.pause()
-
-        assert client.switches == ["local/small"]
-        # **No "Selected" line**: the note below is the window's whole record
-        # of the switch, and a second line saying the same thing is noise.
-        assert "Selected" not in shown(app), "the choice wrote its own line"
-        # And the window's note, drawn from the server's *facts* — which model it
-        # is now, which it was, and how many conversations moved, which is the
-        # half only the server knows.
-        assert "`default:` is now `local/small`; it was `local/big`." in shown(app)
-        bar = status(app)
-        assert "local/small" in bar and GLYPHS["vision"] in bar
-        assert "local/big" not in bar and GLYPHS["thinking"] not in bar
-        assert isinstance(app.focused, HistoryInput)
-
-
-async def test_escape_offers_nothing_and_changes_nothing() -> None:
-    """A picker is a question, and a question can be left unanswered.
-
-    Nothing is switched, the conversation keeps its model, and the prompt has
-    the keys back — the picker is not a mode that has to be exited from.  `Esc`
-    is silent: a question closed without a choice is not a fact the transcript
-    records.
-    """
-    client = FakeAgentClient(answering("ok"))
-    client.models_answer = MODEL_ROWS
-    app = SlifeApp(
-        "http://test/mcp",
-        client_factory=lambda: client,
-        agent="jack",
-        model="local/big",
-    )
-    async with app.run_test(size=SIZE) as pilot:
-        await pilot.pause()
-        await pilot.press("ctrl+s")
-        assert await settled(pilot, lambda: len(app.query(ModelPicker)) == 1)
-        await pilot.press("escape")
-        await pilot.pause()
-        await pilot.pause()
-
-        assert client.switches == []
-        assert shown(app) == "", "a cancelled question left a line"
-        assert not app.query_one(QuestionStrip).display, "the question is still up"
-        assert "local/big" in status(app)
-        assert isinstance(app.focused, HistoryInput)
-        assert app.is_running
-
-
-async def test_a_second_ctrl_s_does_not_stack_a_picker() -> None:
-    """The re-entry guard, and the reason for it.
-
-    A second picker would leave the first one's future unresolved, and the
-    window would then be waiting on a decision nobody can make — every later
-    Ctrl+S doing nothing, which reads as a broken key.
-    """
-    app = model_app(answering("ok"))
-    async with app.run_test(size=SIZE) as pilot:
-        await pilot.pause()
-        await pilot.press("ctrl+s")
-        assert await settled(pilot, lambda: len(app.query(ModelPicker)) == 1)
-        await pilot.press("ctrl+s")
-        await pilot.pause()
-
-        assert len(app.query(ModelPicker)) == 1
-
-        await pilot.press("escape")
-        await pilot.pause()
-        await pilot.pause()
-        await pilot.press("ctrl+s")
-        await pilot.pause()
-        assert app._switching, "and a later Ctrl+S opens one again"
-
-
-async def test_the_other_key_is_ignored_while_a_question_is_open() -> None:
-    """**One question at a time, and only the user ends it.**
-
-    `Ctrl+O` while `Ctrl+S` is asking must not open a second picker: the
-    second would take the focus, and the blur would cancel the first — two
-    questions gone and no answer.  A stray letter is not an answer either;
-    the choice or `Esc` is, and the other key works again after it.
-    """
-    client = FakeAgentClient(answering("ok"))
-    client.models_answer = MODEL_ROWS
-    client.subagents_answer = [{"name": "scout"}]
-    app = SlifeApp(
-        "http://test/mcp",
-        client_factory=lambda: client,
-        agent="jack",
-        model="local/big",
-    )
-
-    async with app.run_test(size=SIZE) as pilot:
-        await pilot.pause()
-        await pilot.press("ctrl+s")
-        assert await settled(pilot, lambda: len(app.query(ModelPicker)) == 1)
-
-        await pilot.press("ctrl+o")
-        await pilot.press("a")
-        await pilot.pause()
-        assert not app.query(ConversationPicker), "a second question opened"
-        assert len(app.query(ModelPicker)) == 1, "the open question was dismissed"
-        assert app._switching, "and its latch is still the one waiting"
-
-        # `Esc` is the way out, and the other key works again.
-        await pilot.press("escape")
-        assert await settled(pilot, lambda: not app._switching)
-        await pilot.press("ctrl+o")
-        assert await settled(pilot, lambda: len(app.query(ConversationPicker)) == 1)
-
-
-async def test_a_question_waits_in_the_fixed_strip_not_the_transcript() -> None:
-    """**A question is current state, not history, while it asks.**
-
-    A picker mounted in the transcript would scroll away under a run in flight:
-    the keys keep reaching it while the list stops being readable.  It waits in
-    the fixed strip, so what the loop draws lands above it and moves nothing.
-    """
-    client = FakeAgentClient(answering("ok"))
-    client.subagents_answer = [{"name": "scout"}]
-    app = SlifeApp("http://test/mcp", client_factory=lambda: client, agent="jack")
-
-    async with app.run_test(size=SIZE) as pilot:
-        await pilot.pause()
-        await pilot.press("ctrl+o")
-        assert await settled(pilot, lambda: len(app.query(ConversationPicker)) == 1)
-        picker = app.query_one(ConversationPicker)
-        assert app.query_one(QuestionStrip).query(ConversationPicker), "left the strip"
-        assert not app.query_one(ChatView).query(ConversationPicker), (
-            "the question is in the transcript"
-        )
-
-        # What the loop draws lands above the question; the question stays.
-        for index in range(40):
-            app.query_one(ChatView).add_note(f"line {index}")
-        await pilot.pause()
-        assert "Watch a subagent or agent task" in "\n".join(visible_lines(app))
-        assert app.query_one(ConversationPicker) is picker
-
-
-async def test_a_question_stacks_above_the_plan_and_the_plan_stays_put() -> None:
-    """**The plan is not displaced by a question.**  The plan is the strip
-    directly above the prompt; the later question stacks above it, and both
-    stay visible.
-    """
-    client = FakeAgentClient(answering("ok"))
-    client.models_answer = MODEL_ROWS
-    app = SlifeApp(
-        "http://test/mcp",
-        client_factory=lambda: client,
-        agent="jack",
-        model="local/big",
-    )
-    async with app.run_test(size=SIZE) as pilot:
-        await pilot.pause()
-        app.query_one(PlanView).set_plan(
-            [{"text": "map the module", "status": "pending"}]
-        )
-        await pilot.pause()
-        await pilot.press("ctrl+s")
-        assert await settled(pilot, lambda: len(app.query(ModelPicker)) == 1)
-
-        lines = visible_lines(app)
-        plan_top = next(i for i, line in enumerate(lines) if "map the module" in line)
-        question_top = next(i for i, line in enumerate(lines) if "local/big" in line)
-        assert question_top < plan_top, (
-            "the later question did not stack above the plan"
-        )
-        assert "Switch model" in "\n".join(lines)
-
-
-async def test_a_long_picker_scrolls_to_keep_the_cursor_in_view() -> None:
-    """The strip is capped; the cursor is not.
-
-    Every row stays reachable: the cap makes the list scroll, and the widget
-    scrolls the row under the cursor into view — otherwise a choice below the
-    cap is one the person cannot read.
-    """
-    client = FakeAgentClient(answering("ok"))
-    client.models_answer = [
-        {
-            "ref": f"local/m{index}",
-            "provider": "local",
-            "model": f"m{index}",
-            "name": f"m{index}",
-            "marks": [],
-            "context_window": 0,
-            "max_tokens": 0,
-        }
-        for index in range(20)
-    ]
-    app = SlifeApp(
-        "http://test/mcp",
-        client_factory=lambda: client,
-        agent="jack",
-        model="local/m0",
-    )
-    async with app.run_test(size=SIZE) as pilot:
-        await pilot.pause()
-        await pilot.press("ctrl+s")
-        assert await settled(pilot, lambda: len(app.query(ModelPicker)) == 1)
-
-        for _ in range(15):
-            await pilot.press("down")
-        await pilot.pause()
-
-        strip = app.query_one(QuestionStrip)
-        assert strip.scroll_y > 0, "the capped list did not scroll"
-        assert "local/m15" in "\n".join(visible_lines(app))
-
-
-async def test_ctrl_s_over_an_approval_does_not_refuse_the_call() -> None:
-    """The other focus-stealer: the switch, opened while a call waits.
-
-    `action_switch_model` focuses the picker it mounts; if that blur denied the
-    call, it would send a refocus back to the prompt, which would blur *the
-    picker*, which would cancel the question ctrl+s had just opened.  So the one
-    key would refuse a call the model was parked on and then throw away its own
-    question; both are read as nothing here.
-    """
-    client = FakeAgentClient(asking())
-    client.models_answer = MODEL_ROWS
-    app = SlifeApp(
-        "http://test/mcp",
-        client_factory=lambda: client,
-        agent="jack",
-        model="local/big",
-    )
-    async with app.run_test(size=SIZE) as pilot:
-        await submit(pilot, "do it")
-        await pilot.pause()
-        assert app._approval is not None, "the row was drawn"
-
-        await pilot.press("ctrl+s")
-        assert await settled(pilot, lambda: len(app.query(ModelPicker)) == 1)
-
-        assert app._approval is not None, "and the call is still being asked about"
-        assert app._approval.pending is True
-
-        await pilot.press("escape")
-        await pilot.pause()
-        await pilot.pause()
-
-    assert client.answers == [], "ctrl+s refused a call nobody decided"
-    assert client.switches == [], "and nothing was switched either"
-
-
-async def test_a_refused_switch_moves_nothing_and_says_why() -> None:
-    """A refusal is a failure, and the one thing it must not do is move the bar.
-
-    The server writes nothing when it refuses, so a window that showed the new
-    model anyway would be the one place in the system claiming a switch that
-    did not happen.  **That a refusal arrives as a raised `ToolError`** is what
-    makes this the app's ordinary failure path rather than a sentence it has to
-    read a prefix out of.
-    """
-    client = FakeAgentClient(answering("ok"))
-    client.switch_error = ToolError("`local/nope` is not a model this config defines.")
-    client.models_answer = MODEL_ROWS
-    app = SlifeApp(
-        "http://test/mcp",
-        client_factory=lambda: client,
-        agent="jack",
-        model="local/big",
-    )
-    async with app.run_test(size=SIZE) as pilot:
-        await pilot.pause()
-        await pilot.press("ctrl+s")
-        assert await settled(pilot, lambda: len(app.query(ModelPicker)) == 1)
-        await pilot.press("down")
-        await pilot.press("enter")
-        await pilot.pause()
-        await pilot.pause()
-
-        assert "is not a model" in shown(app)
-        assert "local/big" in status(app), "the bar still names the model in use"
-
-
-async def test_ctrl_s_says_so_when_there_is_nothing_to_switch_to() -> None:
-    """An empty picker is a key that looks broken; the answer is a tool with a name."""
-    app = SlifeApp(
-        "http://test/mcp",
-        client_factory=lambda: FakeAgentClient(answering("ok")),
-        agent="jack",
-        model_label="deepseek/deepseek-flash",
-    )
-    async with app.run_test(size=SIZE) as pilot:
-        await pilot.pause()
-        await pilot.press("ctrl+s")
-        assert await settled(pilot, lambda: "no models are configured" in shown(app))
-
-        assert len(app.query(ModelPicker)) == 0
 
 
 async def test_ctrl_c_copies_the_selection_in_the_prompt() -> None:
@@ -5384,220 +4949,6 @@ async def test_a_refused_mesh_says_so_once_and_keeps_trying(
 
     assert text.count("not on the mesh") == 1
     assert "already in use" in text, "the reason, verbatim"
-
-
-# --- watching a subagent -----------------------------------------------------
-
-
-async def test_ctrl_o_offers_the_subagents_the_server_lists() -> None:
-    """The picker's rows are the agent server's directories, one call.
-
-    Not the mesh roster: `subagent_list` connects the network and wakes members
-    to answer, and a key that only asks what exists must not do either.
-    """
-    client = FakeAgentClient(answering("ok"))
-    client.subagents_answer = [{"name": "scout"}, {"name": "researcher"}]
-    app = SlifeApp("http://test/mcp", client_factory=lambda: client, agent="jack")
-
-    async with app.run_test(size=SIZE) as pilot:
-        await pilot.pause()
-        await pilot.press("ctrl+o")
-        assert await settled(pilot, lambda: len(app.query(ConversationPicker)) == 1)
-
-        listing = app.query_one(ConversationPicker).plain_text()
-        assert "scout" in listing and "researcher" in listing
-        assert "Watch a subagent or agent task" in listing
-        assert "subagent" in listing
-
-        # Escape closes the question silently: nothing happened to report.
-        await pilot.press("escape")
-        await pilot.pause()
-        await pilot.pause()
-        assert not app.query(ConversationPicker)
-        assert shown(app) == "", "a cancelled question left a line"
-
-
-async def test_ctrl_o_with_nothing_to_watch_names_the_tools_that_make_one() -> None:
-    """An empty list is said, not shown as a picker with no rows."""
-    client = FakeAgentClient(answering("ok"))
-    app = SlifeApp("http://test/mcp", client_factory=lambda: client, agent="jack")
-
-    async with app.run_test(size=SIZE) as pilot:
-        await pilot.pause()
-        await pilot.press("ctrl+o")
-        assert await settled(pilot, lambda: "nothing to watch yet" in shown(app))
-        assert not app.query(ConversationPicker)
-        assert "`subagent_create`" in shown(app)
-        assert "`agent_task_start`" in shown(app)
-
-
-async def test_choosing_a_subagent_watches_it_and_escape_returns_to_the_window() -> (
-    None
-):
-    """The screen is a read over the window, not a replacement for it.
-
-    The window's own conversation is still there underneath — it has drawn
-    nothing here because nothing was said — and closing the screen leaves it
-    exactly as it was.  The watch call, which is the screen's lifetime, is
-    cancelled with it.
-    """
-    client = FakeAgentClient(answering("ok"))
-    client.subagents_answer = [{"name": "scout"}]
-    watch = FakeWatchClient(
-        (
-            Snapshot([]),
-            RunStarted("what is 6*7?", "subagent:jack"),
-            TextDelta("It is 42."),
-            RunFinished(
-                text="It is 42.",
-                usage=Usage(),
-                last_usage=Usage(),
-                iterations=1,
-                stop_reason="stop",
-            ),
-        )
-    )
-    app = SlifeApp(
-        "http://test/mcp",
-        client_factory=lambda: client,
-        watch_client_factory=lambda name: watch,
-        agent="jack",
-    )
-
-    async with app.run_test(size=SIZE) as pilot:
-        await pilot.pause()
-        await pilot.press("ctrl+o")
-        assert await settled(pilot, lambda: len(app.query(ConversationPicker)) == 1)
-        await pilot.press("enter")
-        assert await settled(pilot, lambda: isinstance(app.screen, WatchScreen))
-        await asyncio.wait_for(watch.watching.wait(), timeout=30)
-        await pilot.pause()
-
-        text = app.screen.query_one(ChatView).plain_text()
-        assert "what is 6*7?" in text
-        assert "It is 42." in text
-
-        # `Ctrl+O` is the window's key, not the watch's: with the screen up it
-        # does nothing rather than mounting a picker underneath it.  The first
-        # press's picker was removed when it was decided, so the count is what
-        # says a second one was not mounted.
-        mounted = len(app.query(ConversationPicker))
-        await pilot.press("ctrl+o")
-        await pilot.pause()
-        assert len(app.screen_stack) == 2, "no second screen was pushed"
-        assert len(app.query(ConversationPicker)) == mounted, "no picker under it"
-
-        await pilot.press("escape")
-        assert await settled(pilot, lambda: len(app.screen_stack) == 1)
-        # The choice left no line in the window's transcript — the watch
-        # header was its record while it was up — and nothing the watched
-        # conversation said is in it.
-        assert shown(app) == ""
-        assert "what is 6*7?" not in shown(app)
-        assert "It is 42." not in shown(app)
-
-    assert watch.closed is True, "leaving the screen is the detach"
-
-
-async def test_ctrl_o_offers_running_tasks_beside_subagents() -> None:
-    """The picker is one question over two servers.
-
-    Tasks are read from the agent-task server and only the running ones are
-    offered: a stopped task has no events left to watch.  The list client is
-    the picker's own and is closed when the read is done.
-    """
-    client = FakeAgentClient(answering("ok"))
-    client.subagents_answer = [{"name": "scout"}]
-    tasks = FakeAgentTaskClient()
-    tasks.tasks_answer = [
-        {"name": "research", "status": "running"},
-        {"name": "done", "status": "finished"},
-    ]
-    app = SlifeApp(
-        "http://test/mcp",
-        client_factory=lambda: client,
-        task_client_factory=lambda: tasks,
-        agent="jack",
-    )
-
-    async with app.run_test(size=SIZE) as pilot:
-        await pilot.pause()
-        await pilot.press("ctrl+o")
-        assert await settled(pilot, lambda: len(app.query(ConversationPicker)) == 1)
-
-        listing = app.query_one(ConversationPicker).plain_text()
-        assert "subagent  scout" in listing
-        assert "task  research" in listing
-        assert "done" not in listing, "a stopped task has nothing left to watch"
-
-    assert tasks.closed is True, "the picker's list connection is its own lifetime"
-
-
-async def test_choosing_a_task_watches_its_brief_and_its_turn() -> None:
-    """A task's screen is its description, then the one run it performs.
-
-    `TaskBrief` is drawn as a block above the transcript rather than as a user
-    message: the description is what the task was given, and nobody in the
-    conversation said it.  The assistant's words wear the task's bubble, the
-    same `AsyncTask(name)>` the window uses for its answer.
-    """
-    client = FakeAgentClient(answering("ok"))
-    tasks = FakeAgentTaskClient()
-    tasks.tasks_answer = [{"name": "research", "status": "running"}]
-    watch = FakeWatchClient(
-        (
-            Snapshot([]),
-            TaskBrief(
-                "research",
-                "Find the retry policy.",
-                "running",
-            ),
-            TextDelta("The policy is in retry.py."),
-            RunFinished(
-                text="The policy is in retry.py.",
-                usage=Usage(),
-                last_usage=Usage(),
-                iterations=1,
-                stop_reason="stop",
-            ),
-            Closed("the task finished; its answer was delivered to the conversation"),
-        )
-    )
-    app = SlifeApp(
-        "http://test/mcp",
-        client_factory=lambda: client,
-        task_client_factory=lambda: tasks,
-        task_watch_client_factory=lambda name: watch,
-        agent="jack",
-    )
-
-    async with app.run_test(size=SIZE) as pilot:
-        await pilot.pause()
-        await pilot.press("ctrl+o")
-        assert await settled(pilot, lambda: len(app.query(ConversationPicker)) == 1)
-        await pilot.press("enter")
-        assert await settled(pilot, lambda: isinstance(app.screen, WatchScreen))
-        await asyncio.wait_for(watch.watching.wait(), timeout=30)
-        await pilot.pause()
-
-        header = str(app.screen.query_one("#watch-header", Static).content)
-        assert "watching task research" in header
-        brief = str(app.screen.query_one("#watch-brief", Static).content)
-        assert "task research — running" in brief
-        assert "Find the retry policy." in brief
-
-        text = app.screen.query_one(ChatView).plain_text()
-        assert "AsyncTask(research)>" in text
-        assert "The policy is in retry.py." in text
-        assert "the task finished" in text
-
-        await pilot.press("escape")
-        assert await settled(pilot, lambda: len(app.screen_stack) == 1)
-        # The choice wrote nothing: the watch header carried the name while
-        # the screen was up.
-        assert shown(app) == ""
-
-    assert watch.closed is True, "leaving the screen is the detach"
 
 
 async def test_a_late_cut_in_callback_does_not_swallow_the_folded_message() -> None:

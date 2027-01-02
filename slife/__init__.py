@@ -64,7 +64,7 @@ from __future__ import annotations
 #: daemon is.  Defined after the imports below, that read depends on nothing
 #: imported while this module's body ran ever reaching `protocol.py`; defined
 #: first, there is no order to get wrong.
-__version__ = "2027.1.1"
+__version__ = "2027.1.2"
 
 import argparse
 import json
@@ -576,8 +576,8 @@ def task_url(config: Config) -> str:
     **The config loader seeds every plugin's `servers:` row**, so a loaded
     config always has one; the empty answer is for a hand-built `Config` (a
     test, an embedding) and is what the app reads as "do not ask", the same way
-    `mesh_url`'s empty is "not on the mesh".  The window still offers its
-    subagents under `Ctrl+O` when there is no task server to ask.
+    `mesh_url`'s empty is "not on the mesh".  The dashboard's Agent tasks
+    section says the server is not configured when there is none to ask.
     """
     try:
         return config.server("agent-task").url
@@ -590,12 +590,50 @@ def servers_url(config: Config) -> str:
 
     **The hub's address, because the answer is the hub's.**  `servers` is the
     same tool the model has for "why is my tool missing"; the window reads it
-    for the status bar's fraction rather than keeping a second account of which
-    server is up.  A hand-built config answers `""`, which the app reads as "do
-    not ask" — `task_url`'s convention, not an error.
+    for the status bar's fraction and the dashboard's server/tool sections
+    rather than keeping a second account of which server is up.  A hand-built
+    config answers `""`, which the app reads as "do not ask" — `task_url`'s
+    convention, not an error.
     """
     try:
         return config.server("toolhub").url
+    except ConfigError:
+        return ""
+
+
+def schedule_url(config: Config) -> str:
+    """Where the window reads and acts on the schedule ledger, or `""` when absent.
+
+    The schedule server's own address (`servers.schedule`), for the dashboard's
+    Schedule section; `""` is `task_url`'s "do not ask" convention.
+    """
+    try:
+        return config.server("schedule").url
+    except ConfigError:
+        return ""
+
+
+def mcp_tools_url(config: Config) -> str:
+    """Where the window switches an MCP entry on or off, or `""` when absent.
+
+    The `mcp-tools` plugin's address — the family that owns the `mcp:` section
+    and serves `mcp_set_enabled`; the dashboard toggles through the same tool
+    the model calls.
+    """
+    try:
+        return config.server("mcp-tools").url
+    except ConfigError:
+        return ""
+
+
+def restapi_tools_url(config: Config) -> str:
+    """Where the window switches a REST entry on or off, or `""` when absent.
+
+    The `restapi-tools` plugin's address, for `rest_api_set_enabled`, mirroring
+    `mcp_tools_url` for the other connection family.
+    """
+    try:
+        return config.server("restapi-tools").url
     except ConfigError:
         return ""
 
@@ -1288,14 +1326,21 @@ def main(argv: list[str] | None = None) -> int:
                     # online, so the address has to reach the window rather
                     # than the plugin that was already started without it.
                     mesh_url=mesh_url(config),
-                    # The tasks the picker offers beside the subagents.  A
-                    # machine without the plugin gets `""`, and the key then
-                    # asks only the agent server.
+                    # The tasks the dashboard lists and watches.  A machine
+                    # without the plugin gets `""`, and its section then says
+                    # the server is not configured.
                     task_url=task_url(config),
-                    # Where the status bar reads the tool servers' states: the
-                    # hub's own `servers` answer, not a second account kept by
-                    # the window.
+                    # Where the status bar reads the tool servers' states and
+                    # the dashboard reads their rows and the catalogue: the
+                    # hub's own answers, not a second account kept by the window.
                     servers_url=servers_url(config),
+                    # The dashboard's remaining owners: the schedule ledger,
+                    # the two tool families' enable switches, and the mesh
+                    # roster (read from `mesh_url` above; a machine not on the
+                    # mesh gets a section that says so).
+                    schedule_url=schedule_url(config),
+                    mcp_tools_url=mcp_tools_url(config),
+                    restapi_tools_url=restapi_tools_url(config),
                     # The window's display mode, from `tui.display:`; `Ctrl+L`
                     # switches it and writes the choice back to this file.
                     display_mode=config.tui.display,

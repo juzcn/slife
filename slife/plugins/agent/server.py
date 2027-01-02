@@ -13,8 +13,10 @@ caller submits a user message under that key and gets
 that run's answer back.  The management surface a client uses is
 `send_message`, `transcript` (what a window that has just opened asks
 for), `reset` (clear the context, the way out of a conversation that outgrew
-its window), `subagents` (the list a conversation switcher offers), and `watch`
-(the live read of a conversation the caller is not running).  `_check_new_input` is
+its window), `subagents` (the list a conversation switcher offers), `watch`
+(the live read of a conversation the caller is not running), and
+`async_tasks`/`cancel_async_task` (the background tool calls this process
+holds for a dashboard).  `_check_new_input` is
 not part of that surface: it is the name a message arriving mid-run is
 delivered under, and it is declared here because the pair the harness writes
 into a conversation has to name a tool the request carries.

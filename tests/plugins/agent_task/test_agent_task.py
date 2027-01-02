@@ -618,10 +618,10 @@ async def test_the_model_has_its_four_tools_and_the_watch_beside_them(
 ) -> None:
     """The model's four, and the one management read beside them.
 
-    `watch` is the terminal's, not the model's: it is what `Ctrl+O` holds open,
-    and the gate (SDD §7.1) is what says so — a tool the model may call says
-    `for_the_model`, and an absent mark is the answer "no" rather than
-    "nobody has decided yet".
+    `watch` is the terminal's, not the model's: it is what a window's watch
+    screen holds open, and the gate (SDD §7.1) is what says so — a tool the
+    model may call says `for_the_model`, and an absent mark is the answer "no"
+    rather than "nobody has decided yet".
     """
     tools = await build(hub=hub, context=store).mcp.list_tools()
     assert sorted(t.name for t in tools if for_the_model(t.meta)) == [

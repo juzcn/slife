@@ -76,51 +76,39 @@ ChatView {
     width: 100%;
 }
 
-/* ── The model picker ───────────────────────────────────────────────────── */
+/* ── The dashboard panel ────────────────────────────────────────────────── */
 
-/* The question's clothes.  A live picker wears this in the question strip;
-   the drawn edge is how it reads as a question rather than as part of the
-   conversation. */
-.model-picker {
-    margin: 0 1 1 1;
-    padding: 0 1;
-    border: solid $slife-border;
-    background: $slife-panel;
+/* The `Ctrl+D` overview: a strip between the transcript and the plan, capped
+   at half the window so the conversation above and the prompt below stay
+   readable.  Its border carries the header and the dynamic key hint; the
+   content is the section bar and the active section, scrolling inside.  It
+   shares the slot above the plan with a surface panel — a question closes the
+   dashboard first. */
+DashboardPanel {
     height: auto;
-    width: 1fr;
-}
-
-/* Lit while it has the keys, which is while it is undecided: the picker hands
-   the focus back as it resolves, so the edge dimming is the same fact as the
-   keys belonging to the prompt again. */
-.model-picker:focus {
-    border: solid $slife-amber;
-}
-
-/* The subagent picker wears the model picker's clothes: both are questions,
-   and the drawn edge is what says so.  Same rules, a second class because the
-   two rows say different things and a later change to one should not silently
-   change the other. */
-.conversation-picker {
-    margin: 0 1 1 1;
-    padding: 0 1;
-    border: solid $slife-border;
-    background: $slife-panel;
-    height: auto;
-    width: 1fr;
-}
-
-.conversation-picker:focus {
-    border: solid $slife-amber;
-}
-
-/* In the fixed strip the picker wears the drawing rules above, with the
-   transcript's bottom gap removed: the strip is flush above the plan.  The
-   cap lives on the strip, not the picker — a capped `Static` does not count
-   its hidden rows in its virtual size, while the scroll container does. */
-#question-strip .model-picker,
-#question-strip .conversation-picker {
+    max-height: 50%;
     margin: 0 1;
+    padding: 0 1;
+    display: none;
+    background: $slife-panel;
+    border: round $slife-border;
+    border-title-color: $slife-text;
+    border-title-style: bold;
+    border-subtitle-color: $slife-dim;
+    scrollbar-size: 1 2;
+    scrollbar-color: $slife-border-dim;
+    scrollbar-background: $slife-panel;
+}
+
+/* Lit while it has the keys — the surface panel's rule: a dim edge after the
+   focus moved to the prompt means the keys are elsewhere, not "finished". */
+DashboardPanel:focus {
+    border: round $slife-amber;
+}
+
+#dashboard-content {
+    width: 100%;
+    height: auto;
 }
 
 /* ── The watch screen ───────────────────────────────────────────────────── */
@@ -157,12 +145,11 @@ WatchScreen {
 
 /* ── The approval row ───────────────────────────────────────────────────── */
 
-/* The second thing in the transcript that asks something, and it wears the
-   picker's clothes for the picker's reason: a drawn edge is how a question
-   reads as a question rather than as part of the conversation.  It is the more
-   consequential of the two — the loop is parked on the answer — so it is not
-   the row to leave looking like a message, which is what it did while the class
-   `add_approval` gives it was styled by nothing at all. */
+/* The thing in the transcript that asks something: a drawn edge is how a
+   question reads as a question rather than as part of the conversation.  It is
+   the more consequential row — the loop is parked on the answer — so it is not
+   the row to leave looking like a message, which is what it did while the
+   class `add_approval` gives it was styled by nothing at all. */
 .approval-prompt {
     margin: 0 1 1 1;
     padding: 0 1;
@@ -202,32 +189,13 @@ WatchScreen {
     color: $slife-border-dim;
 }
 
-/* ── The question strip ─────────────────────────────────────────────────── */
-
-/* A picker is a question, and a question is current state while it asks:
-   mounted in the transcript it scrolls away under the loop that is still
-   writing, and the keys keep reaching it while the list stops being readable.
-   So it waits here, between the transcript and the plan strip, and the plan
-   does not move for it.  Hidden while no question is open.
-
-   The strip is the scroller: a long list is capped here and scrolls inside the
-   question, with the cursor row kept in view (`keep_cursor_visible`). */
-QuestionStrip {
-    height: auto;
-    max-height: 12;
-    display: none;
-    scrollbar-size: 1 2;
-    scrollbar-color: $slife-border-dim;
-    scrollbar-background: $slife-bg;
-}
-
 /* ── The surface panel ──────────────────────────────────────────────────── */
 
-/* A blocking surface is a question with a body: it waits where the pickers
-   wait, in the fixed strip above the plan, so the conversation it asks about
-   stays readable and the prompt stays a keypress away.  Unlike a picker it can
-   hold a form, so it has a cap of its own — taller than that and the body
-   scrolls inside the panel instead of pushing the transcript off the screen.
+/* A blocking surface is a question with a body: it waits in the fixed strip
+   above the plan, so the conversation it asks about stays readable and the
+   prompt stays a keypress away.  It can hold a form, so it has a cap of its
+   own — taller than that and the body scrolls inside the panel instead of
+   pushing the transcript off the screen.
    The border carries the title and the keys hint, so no row is spent on
    chrome.  Hidden while no surface is open. */
 SurfacePanel {
@@ -246,9 +214,8 @@ SurfacePanel {
     scrollbar-background: $slife-panel;
 }
 
-/* Lit while it has the keys — the pickers' rule.  A dim edge after a keystroke
-   went to the prompt means "answer me, the keyboard is elsewhere", not
-   "finished". */
+/* Lit while it has the keys.  A dim edge after a keystroke went to the prompt
+   means "answer me, the keyboard is elsewhere", not "finished". */
 SurfacePanel:focus-within {
     border: round $slife-amber;
 }

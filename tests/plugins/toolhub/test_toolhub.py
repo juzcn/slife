@@ -662,6 +662,36 @@ async def test_tool_load_is_the_same_verdict_as_func_tool_load() -> None:
 
 
 @pytest.mark.asyncio
+async def test_tool_catalogue_and_tool_unload_are_the_dashboard_s_pair() -> None:
+    """The dashboard's browse and unload, sharing the model's two bodies.
+
+    `tool_catalogue` serves the same page `tool_list` does, and `tool_unload`
+    the same five-list verdict `func_tool_unload` does — two management reads
+    that run the model tools' implementations rather than a second listing.
+    """
+    async with Client(hub_for()) as hub:
+        served = await hub.call_tool(
+            "call_tool", {"name": "tool_list", "arguments": {"limit": 200}}
+        )
+        catalogue = await hub.call_tool("tool_catalogue", {"limit": 200})
+        loaded = await hub.call_tool("tool_load", {"name": "message_search"})
+        unloaded = await hub.call_tool("tool_unload", {"name": "message_search"})
+        again = await hub.call_tool("tool_unload", {"name": "message_search"})
+
+    assert served.data["ok"] is True
+    assert json.loads(served.data["text"]) == catalogue.data
+    assert loaded.data["loaded"] == ["message_search"]
+    assert unloaded.data == {
+        "unloaded": ["message_search"],
+        "refused": [],
+        "no_load_state": [],
+        "unknown": [],
+        "not_loaded": [],
+    }
+    assert again.data["not_loaded"] == ["message_search"]
+
+
+@pytest.mark.asyncio
 async def test_tool_load_refuses_a_document_family_like_the_model_s_load(
     isolated_runtime: Path,
 ) -> None:

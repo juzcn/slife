@@ -213,6 +213,13 @@ class FakeAgentClient:
         #: What `subagents` answers with — the directories the agent server
         #: would list.  Empty is the real answer for an agent that made none.
         self.subagents_answer: list[dict[str, Any]] = []
+        #: What `async_tasks` answers with — the background-call table the
+        #: agent server holds for this agent.
+        self.async_tasks_answer: list[dict[str, Any]] = []
+        #: What `cancel_async_task` was asked to cancel, in order.
+        self.async_cancels: list[str] = []
+        #: What `cancel_async_task` raises instead, when a test wants it to.
+        self.async_cancel_error: Exception | None = None
 
     async def connect(self) -> None:
         if self._connect_error is not None:
@@ -275,8 +282,8 @@ class FakeAgentClient:
     async def models(self) -> list[dict[str, Any]]:
         """The list the agent server would answer with, scripted by the test.
 
-        A test that changes it between two Ctrl+S presses is the config moving
-        under the window — the bug the key now asks for the list to avoid.
+        A test that changes it between two dashboard reads is the config moving
+        under the window — the bug the read-at-open now sees through.
         """
         if not self.connected:
             raise ConnectionError("not connected")
@@ -287,6 +294,26 @@ class FakeAgentClient:
         if not self.connected:
             raise ConnectionError("not connected")
         return [dict(one) for one in self.subagents_answer]
+
+    async def async_tasks(self) -> list[dict[str, Any]]:
+        """The background-call table the agent server would answer with."""
+        if not self.connected:
+            raise ConnectionError("not connected")
+        return [dict(one) for one in self.async_tasks_answer]
+
+    async def cancel_async_task(self, task_id: str) -> dict[str, Any]:
+        """Record one cancel and answer the way the server does."""
+        if not self.connected:
+            raise ConnectionError("not connected")
+        self.async_cancels.append(task_id)
+        if self.async_cancel_error is not None:
+            raise self.async_cancel_error
+        return {
+            "task_id": task_id,
+            "status": "cancelled",
+            "tool": "slow",
+            "call_id": "c1",
+        }
 
     async def run_message(
         self,
@@ -399,6 +426,8 @@ class FakeAgentTaskClient:
         #: What `tasks` answers with — the rows `agent_task_list` returns.
         #: Empty is the real answer for an agent running nothing.
         self.tasks_answer: list[dict[str, Any]] = []
+        #: What `cancel` was asked to cancel, in order.
+        self.cancels: list[str] = []
         self.reads = 0
 
     async def connect(self) -> None:
@@ -415,6 +444,19 @@ class FakeAgentTaskClient:
             raise ConnectionError("not connected")
         self.reads += 1
         return [dict(one) for one in self.tasks_answer]
+
+    async def cancel(self, name: str) -> dict[str, Any]:
+        """Record one cancel and answer the way the task server does."""
+        if not self.connected:
+            raise ConnectionError("not connected")
+        self.cancels.append(name)
+        return {
+            "task_id": "t",
+            "name": name,
+            "status": "cancelled",
+            "started_at": "",
+            "finished_at": "",
+        }
 
 
 class FakeWindowClient:

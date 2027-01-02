@@ -86,7 +86,7 @@ from typing import Any
 
 from slife.libs.agent.tools import ToolFailed
 from slife.libs.harness.markers import wrap
-from slife.libs.plugin.audience import ConversationKey
+from slife.libs.plugin.audience import ConversationKey, conversation_key
 
 logger = logging.getLogger(__name__)
 
@@ -522,6 +522,48 @@ def _answer(task: Task, task_id: str) -> dict[str, Any]:
     return answer
 
 
+def listing(agent: str) -> list[dict[str, Any]]:
+    """The background calls this home holds for one agent, running first.
+
+    **The dashboard's read, not the model's.**  `check_async` answers one id
+    inside one conversation; a person looking at the window needs the whole
+    table — the calls still running and the ones that ended a moment ago — so
+    this returns every task whose scope belongs to *agent* in this home,
+    whatever conversation scheduled it.  The home is the caller's, which is
+    what `ServeTheCallersHome` makes of `paths.home_key()` here.
+
+    **Process memory, and the answer says nothing durable.**  Nothing survives
+    a restart (the module docstring's rule), so an empty list is the honest
+    answer for a freshly started server rather than a claim that no work ever
+    ran.
+
+    Each row is `task_id`, `tool`, `call_id`, `status`, `subagent` (empty for
+    the agent's own conversation) and `delivered` — whether the result reached
+    the conversation that asked for it.  Running tasks come first and the order
+    within each half is the insertion order (`_tasks` is ordered), so listing
+    the same tasks twice reads the same way twice.  A task scheduled outside
+    any conversation has no scope to match and is not listed.
+    """
+    home = conversation_key(agent)[0]
+    rows: list[dict[str, Any]] = []
+    for task_id, task in _tasks.items():
+        scope = task.scope
+        if scope is None or scope[0] != home or scope[1] != agent:
+            continue
+        rows.append(
+            {
+                "task_id": task_id,
+                "tool": task.tool,
+                "call_id": task.call_id,
+                "status": task.status,
+                "subagent": scope[2],
+                "delivered": task.delivered,
+            }
+        )
+    rows.sort(key=lambda row: row["status"] != RUNNING)
+    return rows
+
+
 async def check_async(
     arguments: dict[str, Any], *, scope: ConversationKey | None = None
 ) -> dict[str, Any]:
@@ -626,6 +668,7 @@ __all__ = [
     "cancel_async",
     "channel_for",
     "check_async",
+    "listing",
     "marker",
     "schedule",
     "started",

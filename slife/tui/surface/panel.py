@@ -5,11 +5,11 @@ between the transcript and the plan strip, above the prompt.  A modal over the
 whole window would hide the conversation the question is about and the prompt
 it will continue from; the strip keeps both in view.
 
-The panel is the scroller, like `QuestionStrip`: a form taller than the cap
-scrolls inside it rather than pushing the transcript off the screen.  Its border
-carries the title and the keys hint, so the body is the surface and nothing
-else.  The screen knows nothing about A2UI — it asks the registry for a renderer
-by `kind` and hands it the submit callback that ends the question.
+The panel is the scroller: a form taller than the cap scrolls inside it rather
+than pushing the transcript off the screen.  Its border carries the title and
+the keys hint, so the body is the surface and nothing else.  The screen knows
+nothing about A2UI — it asks the registry for a renderer by `kind` and hands it
+the submit callback that ends the question.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import json
 from typing import Any
 
 from rich.text import Text as RichText
+from textual import events
 from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.message import Message as TextualMessage
@@ -70,6 +71,9 @@ class SurfacePanel(VerticalScroll):
         #: watch screen's transcript.  `Esc` and a submit both end in focus
         #: coming back here, which is where the person was.
         self._previous_focus: Widget | None = None
+        #: Bumped on every `show`: a focus check scheduled for one surface must
+        #: not cancel the surface that replaced it.
+        self._generation = 0
         self.display = False
 
     @property
@@ -81,10 +85,16 @@ class SurfacePanel(VerticalScroll):
 
     def show(self, title: str, renderer: SurfaceRenderer) -> None:
         """Mount *renderer*'s body and put the question on screen."""
+        self._generation += 1
         self._renderer = renderer
         self.border_title = RichText(title)
         self.border_subtitle = RichText(t("surface_hint"))
-        self._previous_focus = self.screen.focused
+        previous = self.screen.focused
+        # A widget that is already hidden (the dashboard panel a question just
+        # closed) is not a place focus can go back to; leave it to the fallback.
+        self._previous_focus = (
+            previous if previous is not None and previous.display else None
+        )
         self._body = renderer.render(self._submit)
         self.display = True
         self.mount(self._body)
@@ -111,6 +121,38 @@ class SurfacePanel(VerticalScroll):
     def action_cancel(self) -> None:
         """Leave without an answer — the panel's `Esc`."""
         self.post_message(self.Cancelled(self))
+
+    # --- leaving by using the prompt -----------------------------------------
+
+    def on_blur(self) -> None:
+        """The panel itself lost the keys; schedule the focus check."""
+        self._check_focus_later()
+
+    def on_descendant_blur(self, event: events.DescendantBlur) -> None:
+        """A control inside the form lost the keys — maybe to the prompt."""
+        self._check_focus_later()
+
+    def _check_focus_later(self) -> None:
+        generation = self._generation
+        self.call_after_refresh(self._cancel_if_focus_left, generation)
+
+    def _cancel_if_focus_left(self, generation: int) -> None:
+        """Abandon the surface like `Esc` when the keys moved outside it.
+
+        **Typing in the prompt means giving up on the interaction**, the same
+        answer `Esc` gives (`answer_surface` with `cancelled`).  Focus moving
+        between the form's own controls is not leaving: the check runs after
+        the refresh and looks at where the keys ended up.  A stale check from
+        an earlier surface (the generation moved on) and a check from a surface
+        already closed or answered are both ignored.
+        """
+        if generation != self._generation or not self.active:
+            return
+        focused = self.app.focused
+        if focused is None or (
+            focused is not self and self not in list(focused.ancestors)
+        ):
+            self.post_message(self.Cancelled(self))
 
     def _submit(self, action: dict[str, Any]) -> None:
         """The renderer's callback: one Button's resolved action."""
@@ -158,7 +200,7 @@ class SurfacePanel(VerticalScroll):
         # `parent` is the live answer: a removed widget has none.
         previous = self._previous_focus
         self._previous_focus = None
-        if previous is not None and previous.parent is not None:
+        if previous is not None and previous.parent is not None and previous.display:
             previous.focus()
             return
         prompt = self.screen.query_one_optional(HistoryInput)

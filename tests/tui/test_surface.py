@@ -23,7 +23,7 @@ from slife.libs.agent.events import SurfaceRequested
 from slife.tui.app import SlifeApp
 from slife.tui.surface.panel import FallbackRenderer, SurfacePanel
 from slife.tui.surface.registry import factory_for
-from slife.tui.widgets import HistoryInput, PlanView, QuestionStrip
+from slife.tui.widgets import HistoryInput, PlanView
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
@@ -1129,73 +1129,102 @@ async def test_the_surface_opens_with_the_keys_in_its_first_field() -> None:
         await pilot.pause()
 
 
-async def test_ctrl_s_and_ctrl_o_are_refused_while_a_surface_is_open() -> None:
+async def test_ctrl_d_abandons_the_surface_and_opens_the_dashboard() -> None:
+    """On an A2UI surface, Ctrl+D abandons the interaction and opens the
+    dashboard — the surface is cancelled exactly as Esc cancels it."""
     app, client = window()
-    client.models_answer = [
-        {
-            "ref": "local/big",
-            "provider": "local",
-            "model": "big",
-            "name": "Big",
-            "marks": [],
-            "context_window": 100_000,
-            "max_tokens": 0,
-        }
-    ]
     async with app.run_test(size=(100, 40)) as pilot:
         await pilot.pause()
         app._ask_surface(surface_event())
         await wait_for(
             pilot, lambda: app._surface is not None, "the panel never opened"
         )
-        # Both keys are refused synchronously, before any worker starts.
-        app.action_switch_model()
-        assert app._switching is False
-        app.action_watch()
-        assert app._choosing is False
+        await wait_for(
+            pilot, lambda: isinstance(app.focused, Input), "no field took the keys"
+        )
+
+        await pilot.press("ctrl+d")
+        await wait_for(pilot, lambda: app._surface is None, "the surface stayed")
+        await wait_for(pilot, lambda: app.dashboard.is_open, "no dashboard opened")
+        assert not app.query_one(SurfacePanel).display
+        assert len(app.screen_stack) == 1, "no screen was pushed"
+        await wait_for(
+            pilot, lambda: bool(client.surface_answers), "no cancellation arrived"
+        )
+        assert client.surface_answers[0] == ("req-1", None, True)
+
+
+async def test_typing_in_the_prompt_abandons_the_surface_like_escape() -> None:
+    """Engaging the prompt gives up the interaction: the surface cancels the
+    same way Esc resolves it, and the prompt takes the keys."""
+    app, client = window()
+    async with app.run_test(size=(100, 40)) as pilot:
         await pilot.pause()
-        assert not list(app.query("ModelPicker"))
-        assert not list(app.query("ConversationPicker"))
+        app._ask_surface(surface_event())
+        await wait_for(
+            pilot, lambda: isinstance(app.focused, Input), "no field took the keys"
+        )
+
+        app.query_one(HistoryInput).focus()
+        await wait_for(pilot, lambda: app._surface is None, "the surface stayed")
+        assert isinstance(app.focused, HistoryInput), "the prompt has the keys"
+        await wait_for(
+            pilot, lambda: bool(client.surface_answers), "no cancellation arrived"
+        )
+        assert client.surface_answers[0] == ("req-1", None, True)
+
+
+async def test_moving_focus_inside_the_surface_does_not_cancel_it() -> None:
+    """Tab between the form's own controls is not leaving the interaction."""
+    app, client = window()
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        app._ask_surface(surface_event())
+        await wait_for(
+            pilot, lambda: isinstance(app.focused, Input), "no field took the keys"
+        )
+        await pilot.press("tab")
+        await pilot.pause()
+        await pilot.pause()
+        assert app._surface is not None and app._surface.active
+        assert client.surface_answers == []
         app._dismiss_surface(answer=False)
         await pilot.pause()
 
 
-async def test_a_surface_opening_over_a_picker_takes_the_keys() -> None:
-    """A picker that was open when the surface arrived closes, and the surface
-    keeps the focus its first control was given."""
-    app, client = window()
-    client.models_answer = [
-        {
-            "ref": "local/big",
-            "provider": "local",
-            "model": "big",
-            "name": "Big",
-            "marks": [],
-            "context_window": 100_000,
-            "max_tokens": 0,
-        }
-    ]
+async def test_a_surface_opening_over_the_dashboard_takes_the_keys() -> None:
+    """A dashboard open when the surface arrives is popped, and the surface
+    keeps the focus its first control was given.
+
+    The dashboard has no surface panel and is not a screen a question can be
+    answered on; mounting the panel on the window underneath is what lets the
+    keys reach it.
+    """
+    app, _client = window()
     async with app.run_test(size=(100, 40)) as pilot:
         await pilot.pause()
-        app.action_switch_model()
-        await wait_for(pilot, lambda: bool(list(app.query("ModelPicker"))), "no picker")
-        strip = app.query_one(QuestionStrip)
-        assert strip.display
+        await pilot.press("ctrl+d")
+        await wait_for(
+            pilot,
+            lambda: app.dashboard.is_open,
+            "the dashboard never opened",
+        )
 
         app._ask_surface(surface_event())
         await wait_for(
             pilot, lambda: app._surface is not None, "the panel never opened"
         )
-        await wait_for(
-            pilot,
-            lambda: not strip.display and not list(app.query("ModelPicker")),
-            "the picker did not close",
-        )
+        assert not app.dashboard.is_open, "the dashboard stayed over the question"
         panel = app._surface
         assert panel is not None
-        focused = app.focused
-        assert focused is not None
-        assert panel in list(focused.ancestors), "the surface lost the keys"
+        # The panel's body mounts a frame after the panel shows, and its first
+        # field is what takes the keys; wait for that focus before asserting.
+        await wait_for(
+            pilot,
+            lambda: app.focused is not None
+            and panel in list(app.focused.ancestors),
+            "the surface lost the keys",
+        )
 
         app._dismiss_surface(answer=False)
         await wait_for(

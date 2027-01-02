@@ -51,6 +51,7 @@ from slife.libs.plugin.family import (
     switch_entry,
 )
 from slife.libs.plugin.protocol import serve_plugin
+from slife.libs.plugin.vocabulary import MCP_SET_ENABLED
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +97,7 @@ WORDS = FamilyWords(
     unit="tool",
     list_tool="mcp_list",
     set_tool="mcp_set",
-    enable_tool="mcp_set_enabled",
+    enable_tool=MCP_SET_ENABLED,
     remove_log="mcp_removed",
 )
 
@@ -278,7 +279,7 @@ def register_management(mcp: FastMCP, homes: Homes[Family]) -> None:
         """
         return await remove_entry(homes.current(), name, words=WORDS, logger=logger)
 
-    @mcp.tool(name="mcp_set_enabled", meta=FOR_THE_MODEL)
+    @mcp.tool(name=MCP_SET_ENABLED, meta=FOR_THE_MODEL)
     async def mcp_set_enabled(name: str, enabled: bool) -> dict[str, Any]:
         """Switch an MCP server on or off, keeping its entry in `mcp:`.
 

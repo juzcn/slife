@@ -51,6 +51,7 @@ from slife.libs.harness.async_tasks import (
     check_async,
     marker,
 )
+from slife.libs.plugin.audience import conversation_key
 
 pytestmark = pytest.mark.unit
 
@@ -955,6 +956,74 @@ def test_the_two_tools_keep_the_names_the_prompt_uses() -> None:
     assert CHECK_ASYNC == "check_async"
     assert async_tasks.CANCEL_ASYNC == "cancel_async"
     assert 'check_async(task_id="' in async_tasks.started("deadbeef", "c", "t")
+
+
+@pytest.mark.asyncio
+async def test_the_listing_is_one_agents_calls_running_first() -> None:
+    """The dashboard's read: every conversation of one agent, and nothing else.
+
+    A background call is scoped to `(home, agent, subagent)`.  The listing is
+    the whole agent's — its own conversation and its subagents' — running
+    calls first and insertion order otherwise.  Another agent's calls and a
+    call scheduled outside any conversation are not part of the answer.
+    """
+    async def done() -> str:
+        return ""
+
+    async def wait_forever() -> str:
+        await asyncio.sleep(60)
+        return ""
+
+    finished = asyncio.create_task(done())
+    await finished
+    alive = asyncio.create_task(wait_forever())
+    try:
+        async_tasks._tasks["a2"] = async_tasks.Task(  # noqa: SLF001 - the registry
+            handle=finished,
+            call_id="c2",
+            tool="fetch",
+            scope=conversation_key("jack", ""),
+            status=FINISHED,
+            delivered=True,
+        )
+        async_tasks._tasks["a1"] = async_tasks.Task(  # noqa: SLF001
+            handle=alive,
+            call_id="c1",
+            tool="render",
+            scope=conversation_key("jack", "scout"),
+        )
+        async_tasks._tasks["zz"] = async_tasks.Task(  # noqa: SLF001
+            handle=finished,
+            call_id="c3",
+            tool="other",
+            scope=conversation_key("jill", ""),
+        )
+        async_tasks._tasks["yy"] = async_tasks.Task(  # noqa: SLF001
+            handle=finished, call_id="c4", tool="loose"
+        )
+        rows = async_tasks.listing("jack")
+    finally:
+        alive.cancel()
+        await asyncio.gather(alive, return_exceptions=True)
+
+    assert rows == [
+        {
+            "task_id": "a1",
+            "tool": "render",
+            "call_id": "c1",
+            "status": RUNNING,
+            "subagent": "scout",
+            "delivered": False,
+        },
+        {
+            "task_id": "a2",
+            "tool": "fetch",
+            "call_id": "c2",
+            "status": FINISHED,
+            "subagent": "",
+            "delivered": True,
+        },
+    ]
 
 
 def test_a_timeout_written_as_text_is_refused_too() -> None:
