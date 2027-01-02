@@ -1194,9 +1194,7 @@ class MCPServersClient(_MCPClient):
             )
         ServerCounts.from_rows(rows)
         assert isinstance(rows, list)
-        return ServerStates(
-            catalogue=catalogue, servers=[dict(row) for row in rows]
-        )
+        return ServerStates(catalogue=catalogue, servers=[dict(row) for row in rows])
 
     async def counts(self) -> ServerCounts:
         """Read the hub's rows and reduce them.  See :class:`ServersClient`.
@@ -1508,9 +1506,7 @@ class MCPFamilyClient(_MCPClient):
         if not isinstance(payload.get("name"), str) or not isinstance(
             payload.get("enabled"), bool
         ):
-            raise _unreadable(
-                "answer the switch", payload, server=self._server_name
-            )
+            raise _unreadable("answer the switch", payload, server=self._server_name)
         return payload
 
 

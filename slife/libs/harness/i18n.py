@@ -512,8 +512,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "dashboard_empty_tools": {"en": "the catalogue is empty", "zh": "工具目录为空"},
     "dashboard_empty_subagents": {
         "en": (
-            "{agent} has no subagents yet — the model makes one with "
-            "`subagent_create`"
+            "{agent} has no subagents yet — the model makes one with `subagent_create`"
         ),
         "zh": "{agent} 还没有 subagent — 模型可用 `subagent_create` 创建",
     },
@@ -770,10 +769,7 @@ _STRINGS: dict[str, dict[str, str]] = {
             "Esc/Ctrl+C interrupt  Ctrl+N new  Ctrl+D dashboard  "
             "Ctrl+L mode  Ctrl+C quit"
         ),
-        "zh": (
-            "Esc/Ctrl+C 中断  Ctrl+N 新对话  Ctrl+D 面板  "
-            "Ctrl+L 模式  Ctrl+C 退出"
-        ),
+        "zh": ("Esc/Ctrl+C 中断  Ctrl+N 新对话  Ctrl+D 面板  Ctrl+L 模式  Ctrl+C 退出"),
     },
 }
 

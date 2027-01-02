@@ -670,9 +670,7 @@ class DashboardPanel(VerticalScroll):
     def _keep_cursor_visible(self) -> None:
         cursor = self._cursor()
         if 0 <= cursor < len(self._row_lines):
-            self.call_after_refresh(
-                keep_line_visible, self, self._row_lines[cursor]
-            )
+            self.call_after_refresh(keep_line_visible, self, self._row_lines[cursor])
 
     def _cursor(self) -> int:
         return self._cursors.get(self._section, -1)
@@ -764,10 +762,10 @@ class DashboardPanel(VerticalScroll):
 
     # --- the sections --------------------------------------------------------
 
-    def _overview_entries(
-        self, data: OverviewData
-    ) -> list[tuple[str, str, str, str]]:
-        mode_label = t("status_mode_live" if data.mode == "live" else "status_mode_classic")
+    def _overview_entries(self, data: OverviewData) -> list[tuple[str, str, str, str]]:
+        mode_label = t(
+            "status_mode_live" if data.mode == "live" else "status_mode_classic"
+        )
         context = context_usage(data.context_tokens, data.context_window)[0] or "—"
         tools = "—"
         if data.tools is not None and data.tools.total:
@@ -863,9 +861,7 @@ class DashboardPanel(VerticalScroll):
             )
             line.append(
                 choice.ref,
-                f"bold {PALETTE['text']}"
-                if selected or current
-                else PALETTE["text"],
+                f"bold {PALETTE['text']}" if selected or current else PALETTE["text"],
             )
             if choice.label and choice.label != choice.ref:
                 line.append(f"  {choice.label}", PALETTE["muted"])
@@ -910,7 +906,9 @@ class DashboardPanel(VerticalScroll):
             _note_line(body, t(f"dashboard_empty_{kind}"), style=PALETTE["dim"])
             return
         cursor = self._cursor_start(kind, default=0, count=len(servers))
-        name_width = min(max(len(str(one.get("name") or "")) for one in servers), 32) + 2
+        name_width = (
+            min(max(len(str(one.get("name") or "")) for one in servers), 32) + 2
+        )
         state_width = max(len(str(one.get("state") or "")) for one in servers) + 2
         for index, server in enumerate(servers):
             selected = index == cursor
@@ -944,7 +942,9 @@ class DashboardPanel(VerticalScroll):
                     data=server,
                     primary="toggle_server",
                     primary_label=t(
-                        "dashboard_act_disable" if enabled_now else "dashboard_act_enable"
+                        "dashboard_act_disable"
+                        if enabled_now
+                        else "dashboard_act_enable"
                     ),
                 )
             )
@@ -970,7 +970,9 @@ class DashboardPanel(VerticalScroll):
             style=PALETTE["dim"],
         )
         cursor = self._cursor_start("tools", default=0, count=len(data.tools))
-        name_width = min(max(len(str(one.get("name") or "")) for one in data.tools), 44) + 2
+        name_width = (
+            min(max(len(str(one.get("name") or "")) for one in data.tools), 44) + 2
+        )
         for index, tool in enumerate(data.tools):
             selected = index == cursor
             loaded = bool(tool.get("loaded"))
@@ -1319,9 +1321,7 @@ class DashboardPanel(VerticalScroll):
                 task_id=str(data.get("task_id") or ""),
             )
         if action == "schedule_run":
-            return t(
-                "dashboard_confirm_schedule_run", name=str(data.get("name") or "")
-            )
+            return t("dashboard_confirm_schedule_run", name=str(data.get("name") or ""))
         if action == "schedule_rerun":
             return t(
                 "dashboard_confirm_schedule_rerun",

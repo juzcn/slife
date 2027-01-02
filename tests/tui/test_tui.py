@@ -3395,7 +3395,9 @@ class FakeServersClient:
 
     async def catalogue(self) -> CataloguePage:
         self.calls.append("catalogue")
-        return CataloguePage(tools=[dict(row) for row in self.tools], total=len(self.tools))
+        return CataloguePage(
+            tools=[dict(row) for row in self.tools], total=len(self.tools)
+        )
 
     async def load_tool(self, name: str) -> dict[str, Any]:
         self.calls.append(f"load:{name}")

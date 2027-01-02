@@ -130,7 +130,9 @@ def test_as_tool_pairs_folds_everything_into_harness_pairs() -> None:
     assert AS_TOOL_PAIRS.opening_user_message(task=True) == render_user_prompt(
         task=True
     )
-    assert "continuous conversation" not in AS_TOOL_PAIRS.opening_user_message(task=True)
+    assert "continuous conversation" not in AS_TOOL_PAIRS.opening_user_message(
+        task=True
+    )
     assert AS_TOOL_PAIRS.input_tool() == CHECK_NEW_INPUT
 
     lead = '[RUN-PROMPT:{"now":"2027-01-01T00:00+08:00"}]'

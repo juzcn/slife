@@ -2613,9 +2613,7 @@ class AgentCore:
             FunctionTool.from_function(self.transcript, name=TRANSCRIPT),
             FunctionTool.from_function(self.reset, name=RESET),
             FunctionTool.from_function(self.async_tasks, name=ASYNC_TASKS),
-            FunctionTool.from_function(
-                self.cancel_async_task, name=CANCEL_ASYNC_TASK
-            ),
+            FunctionTool.from_function(self.cancel_async_task, name=CANCEL_ASYNC_TASK),
             FunctionTool.from_function(self.watch),
         ):
             mcp.add_tool(tool)

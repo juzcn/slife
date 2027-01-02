@@ -2285,9 +2285,7 @@ class SlifeApp(App[None]):
 
     async def schedule_run_now(self, name: str, due_at: str = "") -> dict[str, Any]:
         """Start a scheduled run now, or backfill one due at `due_at`."""
-        return await self._schedule_action(
-            lambda client: client.run_now(name, due_at)
-        )
+        return await self._schedule_action(lambda client: client.run_now(name, due_at))
 
     async def schedule_skip(self, name: str, due_at: str) -> dict[str, Any]:
         """Skip one open scheduled run."""

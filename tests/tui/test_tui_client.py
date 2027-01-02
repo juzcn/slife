@@ -1222,7 +1222,9 @@ async def test_the_async_task_table_is_read_for_the_window_s_agent(monkeypatch) 
 
 
 @pytest.mark.asyncio
-async def test_cancelling_an_async_task_names_the_agent_and_the_task(monkeypatch) -> None:
+async def test_cancelling_an_async_task_names_the_agent_and_the_task(
+    monkeypatch,
+) -> None:
     """A cancel names the agent and the id, and refuses an answer without a status."""
     transport = FakeTransport()
     install(monkeypatch, transport)
@@ -1269,7 +1271,13 @@ async def test_the_hub_states_keep_the_rows_and_the_catalogue_health(
         "catalogue": "",
         "servers": [
             {"name": "desk", "kind": "mcp", "state": "ready", "tools": 2, "loaded": 1},
-            {"name": "plug", "kind": "plugin", "state": "ready", "tools": 1, "loaded": 1},
+            {
+                "name": "plug",
+                "kind": "plugin",
+                "state": "ready",
+                "tools": 1,
+                "loaded": 1,
+            },
         ],
     }
     install(monkeypatch, transport)
@@ -1363,7 +1371,9 @@ async def test_a_family_switch_names_the_entry_and_its_new_state(monkeypatch) ->
     assert answer == {"name": "desk", "enabled": False, "state": "off"}
 
     transport.switch_data = {"name": "desk"}
-    with pytest.raises(ConnectionError, match="slife-mcp-tools did not answer the switch"):
+    with pytest.raises(
+        ConnectionError, match="slife-mcp-tools did not answer the switch"
+    ):
         await client.set_enabled("desk", True)
 
 
@@ -1388,7 +1398,9 @@ async def test_the_schedule_ledger_is_read_and_run_with_the_agents_identity(
     runs = await client.runs(limit=5)
     started = await client.run_now("daily")
     backfill = await client.run_now("daily", due_at="2027-01-02")
-    skipped = await client.skip("daily", "2027-01-02", note="skipped from the dashboard")
+    skipped = await client.skip(
+        "daily", "2027-01-02", note="skipped from the dashboard"
+    )
 
     assert tasks[0]["name"] == "daily" and runs[0]["status"] == "missed"
     assert sent(transport, "schedule_list") == [{"limit": 200}]

@@ -967,6 +967,7 @@ async def test_the_listing_is_one_agents_calls_running_first() -> None:
     calls first and insertion order otherwise.  Another agent's calls and a
     call scheduled outside any conversation are not part of the answer.
     """
+
     async def done() -> str:
         return ""
 

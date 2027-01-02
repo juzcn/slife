@@ -1221,8 +1221,7 @@ async def test_a_surface_opening_over_the_dashboard_takes_the_keys() -> None:
         # field is what takes the keys; wait for that focus before asserting.
         await wait_for(
             pilot,
-            lambda: app.focused is not None
-            and panel in list(app.focused.ancestors),
+            lambda: app.focused is not None and panel in list(app.focused.ancestors),
             "the surface lost the keys",
         )
 

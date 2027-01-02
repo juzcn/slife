@@ -120,8 +120,10 @@ async def open_a_watch(pilot, app, client: FakeAgentClient) -> None:
         await pilot.press("right")
     await wait_for(
         pilot,
-        lambda: app.dashboard.section == "subagents"
-        and "scout" in app.dashboard.plain_text(),
+        lambda: (
+            app.dashboard.section == "subagents"
+            and "scout" in app.dashboard.plain_text()
+        ),
         "the subagent never appeared",
     )
     await pilot.press("enter")

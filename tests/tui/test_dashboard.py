@@ -1097,9 +1097,7 @@ async def test_a_signature_arriving_over_the_dashboard_closes_it() -> None:
     async with app.run_test(size=SIZE) as pilot:
         await pilot.pause()
         await open_dashboard(pilot, app)
-        app._ask_signature(
-            Handover(7, json.dumps(signature.to_wire()), "", SIGN)
-        )
+        app._ask_signature(Handover(7, json.dumps(signature.to_wire()), "", SIGN))
         await wait_for(
             pilot,
             lambda: not app.dashboard.is_open,
@@ -1142,9 +1140,11 @@ async def test_a_pending_approval_comes_back_to_the_window_when_the_watch_closes
         app.screen.dismiss(None)
         await wait_for(
             pilot,
-            lambda: not isinstance(app.screen, WatchScreen)
-            and not app.dashboard.is_open
-            and bool(list(app.screen.query(ApprovalPrompt))),
+            lambda: (
+                not isinstance(app.screen, WatchScreen)
+                and not app.dashboard.is_open
+                and bool(list(app.screen.query(ApprovalPrompt)))
+            ),
             "the row was not re-homed on the window",
         )
         assert app._approval is not None and app._approval.pending
