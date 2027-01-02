@@ -324,6 +324,52 @@ async def test_a_hand_over_is_either_written_or_withdrawn_and_never_both() -> No
     assert session.abandon(handover.ticket) is False
 
 
+async def test_a_timed_out_signature_withdraws_a_hand_over_not_yet_taken() -> None:
+    """**A timed-out signature must not appear later.**
+
+    The `sign` caller already returned `reached: False` so the writer will
+    retry; a hand-over still queued at the timeout would otherwise be pushed to
+    the window afterwards, showing a stale row and queueing the retry behind
+    it.  If the push already claimed it, the row is on screen and cannot be
+    withdrawn — that is the ordinary asymmetry, reported by `False`.
+    """
+    session = control.WindowSession("jack")
+    handover, delivered, _answer = session.post_signature("request one")
+
+    assert session.abandon_signature(handover.ticket) is True
+    assert session.claim(handover.ticket) is None, "the withdrawn push could claim it"
+    assert session.signatures == {}
+
+    handover, delivered, _answer = session.post_signature("request two")
+    assert session.claim(handover.ticket) is delivered
+    assert session.abandon_signature(handover.ticket) is False
+    assert session.signatures == {}, "the answer future must not leak"
+
+
+async def test_a_signature_the_window_never_receives_fails_at_once() -> None:
+    """A broken push fails the parked `sign` instead of the approval deadline."""
+
+    class BrokenContext:
+        async def report_progress(self, progress: float, total: None, message: str):
+            raise RuntimeError("stream broken")
+
+    session = control.WindowSession("jack")
+    _handover, delivered, answer = session.post_signature("request")
+    push = asyncio.create_task(control._push(BrokenContext(), session))
+    try:
+        results = await asyncio.wait_for(
+            asyncio.gather(delivered, answer, return_exceptions=True),
+            timeout=1,  # timeouts: a wait for a failure that should be immediate
+        )
+        assert all(isinstance(result, ToolError) for result in results)
+        assert "stream broken" in str(results[1])
+        assert session.signatures == {}
+    finally:
+        push.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await push
+
+
 async def test_a_window_that_goes_away_answers_every_caller_still_waiting() -> None:
     """Nobody is left parked on a window that has stopped holding the call.
 

@@ -61,6 +61,19 @@ def build_server(
     def current() -> Config:
         return (source or (lambda: config))()
 
+    def catalog_of(cfg: Config) -> Any:
+        """The configured catalog, or a model-facing sentence why it is unusable.
+
+        Both tools read the same setting; one catch keeps `ui_catalog` from
+        leaking a raw `A2uiError` while `ui_surface` says the same thing in a
+        sentence the model can act on.
+        """
+        try:
+            return load_catalog(cfg.a2ui.catalog)
+        except Exception as exc:  # noqa: BLE001 - the catalog is config, and the
+            # sentence is the model's to read; a traceback would not correct it.
+            raise ToolError(f"the A2UI catalog is unusable: {exc}") from exc
+
     @mcp.tool(name="ui_catalog", meta=FOR_THE_MODEL)
     async def ui_catalog() -> dict[str, Any]:
         """The terminal A2UI catalog: components, functions, instructions.
@@ -71,7 +84,7 @@ def build_server(
         Returns:
             `catalogId`, `components`, `functions`, and `instructions`.
         """
-        return catalog_summary(load_catalog(current().a2ui.catalog))
+        return catalog_summary(catalog_of(current()))
 
     @mcp.tool(name="ui_surface", meta=FOR_THE_MODEL)
     async def ui_surface(messages: list[dict[str, Any]], title: str = "") -> ToolResult:
@@ -94,11 +107,7 @@ def build_server(
             is being shown.
         """
         cfg = current()
-        try:
-            catalog = load_catalog(cfg.a2ui.catalog)
-        except Exception as exc:  # noqa: BLE001 - the catalog is config, and the
-            # sentence is the model's to read; a traceback would not correct it.
-            raise ToolError(f"the A2UI catalog is unusable: {exc}") from exc
+        catalog = catalog_of(cfg)
         envelope, errors = validate_surface(
             messages,
             catalog,

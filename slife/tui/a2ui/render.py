@@ -288,7 +288,7 @@ class A2uiRenderer:
         root = self.state.component("root")
         if root is None:
             return VerticalGroup(
-                Static(RichText("The surface has no root.")),
+                Static(RichText(t("surface_missing_root"))),
                 classes="a2ui-column",
             )
         return self._component("root", submit)
@@ -301,7 +301,7 @@ class A2uiRenderer:
     def _component(self, component_id: str, submit: Submit) -> Widget:
         component = self.state.component(component_id)
         if component is None:
-            return Static(RichText(f"(missing component {component_id!r})"))
+            return Static(RichText(t("surface_missing_component", id=component_id)))
         kind = component.type
         props = component.properties
 
@@ -314,7 +314,7 @@ class A2uiRenderer:
             body: Widget = (
                 self._component(child, submit)
                 if isinstance(child, str)
-                else Static(RichText("(empty card)"))
+                else Static(RichText(t("surface_empty_card")))
             )
             return VerticalGroup(body, classes="a2ui-card")
         if kind == "Divider":
@@ -332,7 +332,7 @@ class A2uiRenderer:
             return self._choice_picker(props)
         if kind == "Slider":
             return self._slider(props)
-        return Static(RichText(f"[{kind}] is not supported by the terminal."))
+        return Static(RichText(t("surface_unsupported_component", kind=kind)))
 
     # --- layout --------------------------------------------------------------
 
@@ -426,13 +426,13 @@ class A2uiRenderer:
         self, component_id: str, props: dict[str, Any], submit: Submit
     ) -> Button:
         child = props.get("child")
-        label = ""
-        if isinstance(child, str):
-            child_model = self.state.component(child)
-            if child_model is not None:
-                value = child_model.properties.get("text")
-                resolved = self.state.resolve(value)
-                label = str(resolved) if resolved is not None else ""
+        child_model = self.state.component(child) if isinstance(child, str) else None
+        label_value = (
+            child_model.properties.get("text") if child_model is not None else None
+        )
+
+        def label_text(resolved: Any) -> str:
+            return "" if resolved is None else str(resolved)
 
         def pressed(_: Button.Pressed) -> None:
             action = self.state.dispatch(component_id)
@@ -441,22 +441,26 @@ class A2uiRenderer:
 
         variant = props.get("variant") or "default"
         classes = "a2ui-button"
-        if variant == "borderless":
+        borderless = variant == "borderless"
+        if borderless:
             # The catalog's borderless variant is a link, and a link is amber
             # text; the other two are buttons and wear the terminal's brackets,
             # because a one-row control with only a dark background reads as
             # plain text.
             classes += " a2ui-borderless"
-            shown = label or t("surface_submit")
-        else:
-            shown = f"[ {label or t('surface_submit')} ]"
+
+        def shown(label: str) -> str:
+            fallback = label or t("surface_submit")
+            return fallback if borderless else f"[ {fallback} ]"
+
+        initial = label_text(self.state.resolve(label_value))
         button = _CallbackButton(
             pressed,
             # **A literal `Content`, not a string.**  Textual's Button parses a
             # str label as markup, so our brackets vanished (`[ Save ]` reads as
             # a style tag) and a model's own `[bold]` would style the button.
             # `Content(text)` is the literal form.
-            label=Content(shown),
+            label=Content(shown(initial)),
             variant="primary" if variant == "primary" else "default",
             compact=True,
             classes=classes,
@@ -465,6 +469,14 @@ class A2uiRenderer:
         # (`line-pad: 1`); a one-row grid has no row to give.  Compact mode
         # removes the border, and this restores the property's own default.
         button.styles.line_pad = 0
+
+        # **A label bound to the data model follows it**, like every other
+        # control's bound value: resolving the child's text once would leave a
+        # "Save" become a "Done" in the model still reading Save on screen.
+        def apply_label(resolved: Any) -> None:
+            button.label = Content(shown(label_text(resolved)))
+
+        self.state.bind(label_value, apply_label)
         return button
 
     def _field_row(self, caption: Any, control: Widget) -> Widget:
@@ -808,4 +820,14 @@ class A2uiRenderer:
         # `bind` subscribes but does not deliver the initial value to `apply`.
         if initial is not None:
             apply(initial)
+        else:
+            # A bound path that does not exist in the data model yet would
+            # resolve the action's context to `None` while the bar shows its
+            # minimum.  Seed the model with the value the bar shows, so an
+            # untouched slider submits what it displays.
+            echo[0] = True
+            try:
+                self.state.write(value, slider.value)
+            finally:
+                echo[0] = False
         return self._field_row(caption, slider)

@@ -85,20 +85,20 @@ class SurfaceState:
         except Exception:  # noqa: BLE001 - one bad binding is not the surface
             return None
 
-    def bind(self, value: Any, apply) -> Any:
-        """Apply a binding's current value and keep it updated; return the initial.
+    def bind(self, value: Any, apply) -> None:
+        """Keep *apply* updated for a path binding; the caller applies the initial.
 
         Only a path binding subscribes.  A literal property is already applied
-        by the caller, and a failed subscription is one widget's problem.
+        by the caller (and by the initial draw), and a failed subscription is
+        one widget's problem.
         """
         if not isinstance(value, dict) or "@path" not in value:
-            return None
+            return
         try:
             subscription = self.context.subscribe_dynamic_value(value, apply)
         except Exception:  # noqa: BLE001 - the initial resolve already answered
-            return None
+            return
         self._subscriptions.append(subscription)
-        return subscription.value
 
     def write(self, value: Any, new_value: Any) -> None:
         """Write an input's new value to the path it is bound to.
@@ -148,6 +148,9 @@ class SurfaceState:
                 pass
         self._subscriptions.clear()
         try:
-            self.surface.dispose()
+            # The processor owns every surface it created and any pending RPC
+            # calls; disposing it releases the action subscription and the
+            # surface's models together.
+            self._processor.dispose()
         except Exception:  # noqa: BLE001 - disposal is best-effort
             pass

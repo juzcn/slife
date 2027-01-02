@@ -7,6 +7,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project versions releases by date (`YYYY.M.D`; earlier entries used
 [Semantic Versioning](https://semver.org/)).
 
+## [Unreleased]
+
+### Changed
+
+- Dashboard sections draw as their own reads land, so one slow or unreachable
+  server no longer leaves every section on `loading…` until its timeout; a
+  late/stale load or action worker is dropped by generation.
+- Closing the dashboard during an action in flight now closes it consistently
+  (`Esc`, `Ctrl+D` or focus leaving cancel the local wait; the server-side
+  call may still apply).
+- The A2UI surface panel builds its body before changing screen state, and a
+  renderer failure falls back to a localized text error rather than crashing
+  the message pump.
+
+### Fixed
+
+- A2UI: a Button label bound to the data model follows updates; a Slider bound
+  to a missing path submits the minimum it displays; `ui_catalog` reports an
+  unusable catalog in a model-facing sentence; renderer placeholder strings are
+  localized.
+- Dashboard: a Models list re-selects its active model when a refresh offers
+  it again; overview/server/tool columns align by terminal cell width in
+  Chinese; duplicate task/async status marks share one formatter.
+- TUI: `Ctrl+D` on a watch screen refuses before abandoning an active surface
+  (no longer cancels the form while opening nothing); a pending signature no
+  longer steals `y`/`n` typed into a focused surface field; question-related
+  notes and errors land on the active transcript; orphan tool results render a
+  localized line instead of only logging.
+- Restore: tool results pair with the nearest preceding matching call in row
+  order (a reused call id across runs no longer steals an earlier result); a
+  malformed `message_id` no longer aborts restore; `_check_new_input`'s
+  "nothing waiting" poll is not drawn as a user message; the restored count
+  counts only rows actually drawn.
+- TUI inbox plugin: a timed-out or cancelled signature withdraws an unclaimed
+  hand-over, and a failed push fails the parked signature immediately.
+- Dashboard/TUI cleanup: short-lived client connect/close boilerplate moved to
+  `_one_shot`, dead `_dismiss_surface` parameter and `_hide_dashboard` return
+  removed, stale picker references and docstrings updated.
+
 ## [2027.1.2] - 2027-01-02
 
 ### Added

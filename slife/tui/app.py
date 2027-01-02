@@ -62,7 +62,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from fastmcp.exceptions import ToolError
 from textual.app import App, ComposeResult
@@ -341,6 +341,33 @@ def _windows_driver_class() -> type[Driver] | None:
             self.flush()
 
     return _QuietWindowsDriver
+
+
+class _Connectable(Protocol):
+    """What `_one_shot` needs from a client: open, call, close."""
+
+    async def connect(self) -> None: ...
+
+    async def close(self) -> None: ...
+
+
+async def _one_shot[ClientT: _Connectable, ResultT](
+    factory: Callable[[], ClientT],
+    action: Callable[[ClientT], Awaitable[ResultT]],
+) -> ResultT:
+    """Connect one short-lived client, run *action*, and close it either way.
+
+    The dashboard's management reads and actions own no connection: each opens
+    a client of its own for one call and closes it, and the `finally` is the
+    part that must not be copied — a call that failed must still close the
+    connection it built.
+    """
+    client = factory()
+    try:
+        await client.connect()
+        return await action(client)
+    finally:
+        await client.close()
 
 
 class SlifeApp(App[None]):
@@ -1312,7 +1339,7 @@ class SlifeApp(App[None]):
                     self._run_over = True
                     if self._approval is not None and self._approval.pending:
                         self._approval.action_deny()
-                    self._dismiss_surface(answer=False)
+                    self._dismiss_surface()
                     await self._flush_events()
                     self._finish_entry(ticket)
                     self._transcript.add_error(str(exc))
@@ -1608,7 +1635,7 @@ class SlifeApp(App[None]):
             # A surface whose run ended is settled the same way: the panel is
             # closed without a new answer, because the run it would answer has
             # already moved on (or is gone).
-            self._dismiss_surface(answer=False)
+            self._dismiss_surface()
             # Two numbers, two questions.  `last_usage` is how large the
             # conversation had become by the end — the only thing a context
             # percentage can be a percentage of.  `usage` is the run's bill
@@ -1661,7 +1688,7 @@ class SlifeApp(App[None]):
         # is still answered rather than left hanging.
         if self._approval is not None:
             self._approval.action_deny()
-        self._dismiss_surface(answer=False)
+        self._dismiss_surface()
         run = self._run
         if run is None or run.done():
             if not self._order:
@@ -1743,7 +1770,7 @@ class SlifeApp(App[None]):
             self._approval.action_deny()
         self._approval = None
         self._approval_question = None
-        self._dismiss_surface(answer=False)
+        self._dismiss_surface()
         # The drain and every call it is awaiting: the running run and every
         # message queued behind it.  Cancelled before the reset reaches the
         # server, so the server's lock is what the reset waits for.
@@ -1859,6 +1886,11 @@ class SlifeApp(App[None]):
         the bindings stay the transcript's.
         """
         if action in ("approve_request", "deny_request"):
+            # A surface's field keeps its own letters while it has the keys: a
+            # peer's signature waiting in the transcript must not swallow the
+            # `y` or `n` somebody is typing into the form.
+            if self._surface_has_focus():
+                return False
             return bool(
                 (self._approval is not None and self._approval.pending)
                 or (self._signature is not None and self._signature.pending)
@@ -2030,24 +2062,27 @@ class SlifeApp(App[None]):
         Opening is refused while an approval or signature row is pending (a
         run parked on a yes/no, which the question owns) and while a watch
         screen is in front (the panel would show on the hidden window).
+
+        **A refusal comes before the abandon.**  A key that cannot open the
+        panel must not cancel the surface it was pressed on: on a watch screen
+        `Ctrl+D` does nothing, leaving the question on that screen in place.
         """
         panel = self.dashboard
         if panel.is_open:
             panel.close()
             self.query_one(HistoryInput).focus()
             return
-        if self._surface is not None and self._surface.active:
-            # Abandon the A2UI interaction (the same resolution `Esc` gives)
-            # and let the panel take the slot it frees.
-            self._finish_surface(None)
         if (
             self._resetting
             or (self._approval is not None and self._approval.pending)
             or (self._signature is not None and self._signature.pending)
+            or self.screen is not self.screen_stack[0]
         ):
             return
-        if self.screen is not self.screen_stack[0]:
-            return
+        if self._surface is not None and self._surface.active:
+            # Abandon the A2UI interaction (the same resolution `Esc` gives)
+            # and let the panel take the slot it frees.
+            self._finish_surface(None)
         panel.open()
 
     @property
@@ -2055,18 +2090,17 @@ class SlifeApp(App[None]):
         """The window's dashboard panel, open or hidden."""
         return self.query_one(DashboardPanel)
 
-    def _hide_dashboard(self) -> bool:
-        """Close an open dashboard so a question is in front; True when one was open."""
+    def _hide_dashboard(self) -> None:
+        """Close an open dashboard so a question is in front."""
         panel = self.query_one_optional(DashboardPanel)
         if panel is None or not panel.is_open:
-            return False
+            return
         panel.close()
         # The question takes the keys next (an approval row or the surface's
         # first control); focus goes to the prompt so a surface's "previous
         # focus" is the prompt it returns to when it closes.
         if self.screen is self.screen_stack[0]:
             self.query_one(HistoryInput).focus()
-        return True
 
     def _refresh_dashboard(self) -> None:
         """Let an open dashboard re-read after something outside it changed."""
@@ -2108,28 +2142,24 @@ class SlifeApp(App[None]):
         """Read the hub's server rows and catalogue health, on a client of its own."""
         if self._servers_factory is None:
             return HubData(error=t("dashboard_hub_unconfigured"))
-        client = self._servers_factory()
         try:
-            await client.connect()
-            states = await client.states(fresh=fresh)
+            states = await _one_shot(
+                self._servers_factory, lambda client: client.states(fresh=fresh)
+            )
         except Exception as exc:  # noqa: BLE001
             return HubData(error=t("dashboard_servers_failed", err=exc))
-        finally:
-            await client.close()
         return HubData(catalogue=states.catalogue, servers=states.servers)
 
     async def read_catalogue(self) -> CatalogueData:
         """Read the whole tool catalogue, on a client of its own."""
         if self._servers_factory is None:
             return CatalogueData(error=t("dashboard_hub_unconfigured"))
-        client = self._servers_factory()
         try:
-            await client.connect()
-            page = await client.catalogue()
+            page = await _one_shot(
+                self._servers_factory, lambda client: client.catalogue()
+            )
         except Exception as exc:  # noqa: BLE001
             return CatalogueData(error=t("dashboard_catalogue_failed", err=exc))
-        finally:
-            await client.close()
         return CatalogueData(tools=page.tools, total=page.total)
 
     async def read_subagents(self) -> ListData:
@@ -2146,14 +2176,12 @@ class SlifeApp(App[None]):
         """Read this agent's agent tasks, on the task server's short-lived client."""
         if self._task_client_factory is None:
             return ListData(configured=False)
-        client = self._task_client_factory()
         try:
-            await client.connect()
-            rows = await client.tasks()
+            rows = await _one_shot(
+                self._task_client_factory, lambda client: client.tasks()
+            )
         except Exception as exc:  # noqa: BLE001
             return ListData(error=t("tasks_failed", err=exc))
-        finally:
-            await client.close()
         return ListData(rows=rows)
 
     async def read_async_tasks(self) -> ListData:
@@ -2170,42 +2198,46 @@ class SlifeApp(App[None]):
         """Read the scheduled tasks and the most recent runs, on one client."""
         if self._schedule_factory is None:
             return ScheduleData(configured=False)
-        client = self._schedule_factory()
-        tasks: list[dict[str, Any]] = []
-        runs: list[dict[str, Any]] = []
-        tasks_error = runs_error = ""
-        try:
+
+        async def read(client: ScheduleClient) -> ScheduleData:
+            tasks: list[dict[str, Any]] = []
+            runs: list[dict[str, Any]] = []
+            tasks_error = runs_error = ""
             try:
                 await client.connect()
                 tasks = await client.tasks()
             except Exception as exc:  # noqa: BLE001
                 tasks_error = t("dashboard_schedule_failed", err=exc)
             try:
+                # The first call can have dropped a dead link; reconnect so
+                # the runs read is not lost with it.
                 await client.connect()
                 runs = await client.runs(limit=10)
             except Exception as exc:  # noqa: BLE001
                 runs_error = t("dashboard_schedule_runs_failed", err=exc)
-        finally:
-            await client.close()
-        return ScheduleData(
-            tasks=tasks,
-            runs=runs,
-            tasks_error=tasks_error,
-            runs_error=runs_error,
-        )
+            return ScheduleData(
+                tasks=tasks,
+                runs=runs,
+                tasks_error=tasks_error,
+                runs_error=runs_error,
+            )
+
+        try:
+            return await _one_shot(self._schedule_factory, read)
+        except Exception as exc:  # noqa: BLE001 - the connection itself failed
+            return ScheduleData(
+                tasks_error=t("dashboard_schedule_failed", err=exc),
+                runs_error=t("dashboard_schedule_runs_failed", err=exc),
+            )
 
     async def read_peers(self) -> PeersData:
         """Read the A2A mesh roster, on a client that never joins the mesh."""
         if self._peer_factory is None:
             return PeersData(configured=False)
-        client = self._peer_factory()
         try:
-            await client.connect()
-            roster = await client.roster()
+            roster = await _one_shot(self._peer_factory, lambda client: client.roster())
         except Exception as exc:  # noqa: BLE001
             return PeersData(error=t("dashboard_peers_failed", err=exc))
-        finally:
-            await client.close()
         return PeersData(roster=roster)
 
     async def switch_model(self, choice: ModelChoice) -> str:
@@ -2246,36 +2278,28 @@ class SlifeApp(App[None]):
         )
         if factory is None:
             raise ConnectionError(t("dashboard_family_unconfigured", kind=kind))
-        client = factory()
-        try:
-            await client.connect()
-            return await client.set_enabled(name, enabled)
-        finally:
-            await client.close()
+        return await _one_shot(
+            factory, lambda client: client.set_enabled(name, enabled)
+        )
 
     async def set_tool_loaded(self, name: str, loaded: bool) -> dict[str, Any]:
         """Load or unload one tool in the hub's catalogue."""
         if self._servers_factory is None:
             raise ConnectionError(t("dashboard_hub_unconfigured"))
-        client = self._servers_factory()
-        try:
-            await client.connect()
-            if loaded:
-                return await client.load_tool(name)
-            return await client.unload_tool(name)
-        finally:
-            await client.close()
+        action = (
+            (lambda client: client.load_tool(name))
+            if loaded
+            else (lambda client: client.unload_tool(name))
+        )
+        return await _one_shot(self._servers_factory, action)
 
     async def cancel_task(self, name: str) -> dict[str, Any]:
         """Cancel one of the agent's tasks through the agent-task server."""
         if self._task_client_factory is None:
             raise ConnectionError(t("dashboard_tasks_unconfigured"))
-        client = self._task_client_factory()
-        try:
-            await client.connect()
-            return await client.cancel(name)
-        finally:
-            await client.close()
+        return await _one_shot(
+            self._task_client_factory, lambda client: client.cancel(name)
+        )
 
     async def cancel_async_task(self, task_id: str) -> dict[str, Any]:
         """Cancel one background call through the agent server."""
@@ -2298,12 +2322,7 @@ class SlifeApp(App[None]):
     ) -> dict[str, Any]:
         if self._schedule_factory is None:
             raise ConnectionError(t("dashboard_schedule_unconfigured"))
-        client = self._schedule_factory()
-        try:
-            await client.connect()
-            return await action(client)
-        finally:
-            await client.close()
+        return await _one_shot(self._schedule_factory, action)
 
     def open_watch(self, kind: str, name: str) -> None:
         """Push the existing read-only watch screen for a subagent or task.
@@ -2439,7 +2458,7 @@ class SlifeApp(App[None]):
             await self._require_connected()
             answer = await self._client.answer_approval(request_id, approved)
         except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
-            self._transcript.add_error(
+            self._active_transcript().add_error(
                 t("approval_undelivered", err=exc), ends_run=False
             )
             return
@@ -2448,7 +2467,7 @@ class SlifeApp(App[None]):
         # call.  Said rather than dropped, because a prompt that silently did
         # nothing looks exactly like one that failed.
         if answer:
-            self._transcript.add_note(answer)
+            self._active_transcript().add_note(answer)
 
     # --- signatures ----------------------------------------------------------
 
@@ -2463,7 +2482,7 @@ class SlifeApp(App[None]):
         try:
             request = SignatureRequest.from_wire(json.loads(handover.text))
         except (ValueError, json.JSONDecodeError) as exc:
-            self._transcript.add_note(f"A signature request was unreadable: {exc}")
+            self._active_transcript().add_note(t("signature_unreadable", err=exc))
             self.run_worker(
                 self._answer_sign(handover.ticket, False, "unreadable request"),
                 group="signature",
@@ -2475,7 +2494,7 @@ class SlifeApp(App[None]):
             # replace the row whose future is still the one the first requester
             # is parked on.
             self._signature_queue.append(handover)
-            self._transcript.add_note(t("signature_queued"))
+            self._active_transcript().add_note(t("signature_queued"))
             return
         future: asyncio.Future[bool] = asyncio.Future()
         self._signature_question = (handover.ticket, request, future)
@@ -2541,12 +2560,12 @@ class SlifeApp(App[None]):
             try:
                 answer = await self._window.answer_sign(ticket, approved)
             except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
-                self._transcript.add_error(
+                self._active_transcript().add_error(
                     t("approval_undelivered", err=exc), ends_run=False
                 )
                 return
             if answer:
-                self._transcript.add_note(answer)
+                self._active_transcript().add_note(answer)
         finally:
             # The row is gone whether the answer was delivered or not; a
             # queued request must not wait for a transport failure.
@@ -2563,7 +2582,7 @@ class SlifeApp(App[None]):
         try:
             await self._window.answer_sign(ticket, approved, reason)
         except Exception as exc:  # noqa: BLE001 - reported where the row was
-            self._transcript.add_error(
+            self._active_transcript().add_error(
                 t("approval_undelivered", err=exc), ends_run=False
             )
 
@@ -2595,21 +2614,12 @@ class SlifeApp(App[None]):
         try:
             envelope = SurfaceEnvelope.from_wire(event.surface)
         except ValueError as exc:
-            self._transcript.add_note(f"A surface from the model was unreadable: {exc}")
+            self._active_transcript().add_note(t("surface_unreadable", err=exc))
             self._surface_request_id = event.request_id
             self._finish_surface(None)
             return
         factory = factory_for(envelope.kind)
-        try:
-            renderer = (
-                factory(envelope.payload)
-                if factory is not None
-                else FallbackRenderer(envelope.kind, envelope.payload)
-            )
-        except Exception as exc:  # noqa: BLE001 - a renderer's failure is text
-            renderer = FallbackRenderer(
-                envelope.kind, {"error": str(exc), **envelope.payload}
-            )
+        title = envelope.title or t("surface_untitled", kind=envelope.kind)
         panel = self.screen.query_one(SurfacePanel)
         if self._surface is not None:
             # **One question at a time.**  A second blocking surface while the
@@ -2621,11 +2631,25 @@ class SlifeApp(App[None]):
             # on, so the old call is answered as cancelled and its form is
             # closed and disposed.
             self._finish_surface(None)
+        try:
+            renderer = (
+                factory(envelope.payload)
+                if factory is not None
+                else FallbackRenderer(envelope.kind, envelope.payload)
+            )
+        except Exception as exc:  # noqa: BLE001 - a renderer's failure is text
+            renderer = FallbackRenderer(envelope.kind, envelope.payload, error=str(exc))
+        try:
+            panel.show(title, renderer)
+        except Exception as exc:  # noqa: BLE001 - a renderer's failure is text
+            with contextlib.suppress(Exception):
+                renderer.dispose()
+            panel.show(
+                title,
+                FallbackRenderer(envelope.kind, envelope.payload, error=str(exc)),
+            )
         self._surface_request_id = event.request_id
         self._surface = panel
-        panel.show(
-            envelope.title or t("surface_untitled", kind=envelope.kind), renderer
-        )
 
     def on_surface_panel_submitted(self, message: SurfacePanel.Submitted) -> None:
         """A Button on the surface resolved an action: that is the answer."""
@@ -2665,30 +2689,28 @@ class SlifeApp(App[None]):
                 request_id, action, cancelled=action is None
             )
         except Exception as exc:  # noqa: BLE001 - a key that raises takes the whole app down
-            self._transcript.add_error(
-                f"surface answer was not delivered: {exc}", ends_run=False
+            self._active_transcript().add_error(
+                t("surface_answer_undelivered", err=exc), ends_run=False
             )
             return
         # A sentence means nobody was waiting: the run ended while the panel
         # was up.  Said rather than dropped, for `_finish_approval`'s reason.
         if answer:
-            self._transcript.add_note(answer)
+            self._active_transcript().add_note(answer)
 
-    def _dismiss_surface(self, *, answer: bool) -> None:
-        """Close an open surface panel.
+    def _dismiss_surface(self) -> None:
+        """Close an open surface panel without answering it.
 
-        `answer=False` is a run that ended, failed, or was cancelled: it owns
-        no waiting surface any more, so the panel is closed without calling
-        `answer_surface` — a race that would only write a note about a call
-        nobody is waiting on.  The panel's own close still disposes its
-        renderer.
+        The run that asked is over — finished, failed, cancelled or reset —
+        so it owns no waiting surface any more: the panel is closed without
+        calling `answer_surface`, a race that would only write a note about a
+        call nobody is waiting on.  The panel's own close disposes its
+        renderer, and the request token goes with the panel.
         """
         panel, self._surface = self._surface, None
-        if panel is None:
-            return
-        if not answer:
-            self._surface_request_id = None
-        panel.close()
+        self._surface_request_id = None
+        if panel is not None:
+            panel.close()
 
     def _apply_model(self, choice: ModelChoice) -> None:
         """Move the bar onto the model the switch just put the conversation on.

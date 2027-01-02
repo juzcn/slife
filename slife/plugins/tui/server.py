@@ -173,6 +173,18 @@ class WindowSession:
         future.set_result(SignatureVerdict(approved, reason))
         return True
 
+    def abandon_signature(self, ticket: int) -> bool:
+        """Give up on a signature whose answer never came in time.
+
+        The answer future is dropped, and the hand-over goes with it if the
+        window has not taken it yet: a row whose `sign` caller already returned
+        `reached: False` must not appear later and queue behind the writer's
+        retry.  True means this call withdrew the hand-over before the push
+        claimed it; False means the row is already on its way to the window.
+        """
+        self.signatures.pop(ticket, None)
+        return self.abandon(ticket)
+
     def claim(self, ticket: int) -> asyncio.Future[None] | None:
         """Take a hand-over's caller, or None when that caller has given up.
 
@@ -297,7 +309,15 @@ async def _push(ctx: Context, session: WindowSession) -> None:
                     _T.timeouts.transport.window,
                 )
             except Exception as exc:  # noqa: BLE001 - the caller is told, not this loop
-                session.settle(waiter, f"the window did not take the message: {exc}")
+                failure = f"the window did not take the message: {exc}"
+                session.settle(waiter, failure)
+                # A signature's caller waits on both its delivery and its
+                # answer; a row the window never received has no answer coming,
+                # so failing the delivery fails the signature now rather than
+                # leaving `sign` to wait out its whole approval deadline.
+                signature = session.signatures.pop(handover.ticket, None)
+                if signature is not None and not signature.done():
+                    signature.set_exception(ToolError(failure))
             else:
                 session.settle(waiter)
             in_flight = None
@@ -511,7 +531,7 @@ def build_server(_config: Config | None = None) -> FastMCP:
                 timeout=_T.timeouts.deliver.approval,
             )
         except TimeoutError:
-            session.signatures.pop(handover.ticket, None)
+            session.abandon_signature(handover.ticket)
             # **A person who did not answer is not a person who said no.**
             # `reached` is what tells the writer to keep the request for the
             # next attended join; without it a slow reader's silence would
@@ -521,6 +541,11 @@ def build_server(_config: Config | None = None) -> FastMCP:
                 "reason": "the person did not answer the signature in time",
                 "reached": False,
             }
+        except asyncio.CancelledError:
+            # The caller went away before the row was answered: drop what is
+            # still waiting, and withdraw it if the window has not taken it.
+            session.abandon_signature(handover.ticket)
+            raise
         verdict = results[1]
         if isinstance(verdict, SignatureVerdict):
             return {"approved": verdict.approved, "reason": verdict.reason}
@@ -547,7 +572,8 @@ def build_server(_config: Config | None = None) -> FastMCP:
         The same race semantics as every other answer here: nothing waiting is
         `answered: false`, not an error.
         """
-        session = windows.showing(agent.strip())
+        agent = agent.strip()
+        session = windows.showing(agent)
         if session is None:
             return {
                 "answered": False,

@@ -450,8 +450,9 @@ too, and so does clicking into the prompt — engaging the prompt abandons the
 interaction. The border's bottom line names the actions available on the row
 under the cursor.
 Actions that start work, stop work or close a run ask first (`y` confirms, `n`
-cancels); reversible switches run directly. A section whose server does not
-answer shows its own error line, so one failing source never blanks the panel.
+cancels); reversible switches run directly. Each section draws as soon as its
+own read lands, and a section whose server does not answer shows its own error
+line, so one slow or failing source never holds the panel blank.
 
 | Section | Shows | `Enter` | `x` |
 |---|---|---|---|
@@ -478,7 +479,8 @@ blocking surface — always wins: one arriving while the dashboard is open
 closes the dashboard first. On a blocking surface, `Ctrl+D` abandons the
 interaction (the same cancellation as `Esc`) and opens the dashboard; it does
 nothing while an approval or signature row is pending or while another screen
-(a watch view) is in front.
+(a watch view) is in front — a refused open does not abandon a surface on that
+screen either.
 
 ### Watching a subagent or agent task
 

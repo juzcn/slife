@@ -1155,6 +1155,180 @@ async def test_a_pending_approval_comes_back_to_the_window_when_the_watch_closes
     assert client.answers == [("req-1", False)]
 
 
+async def test_a_slow_source_does_not_hold_the_other_sections_hostage() -> None:
+    """**Sections draw as their own reads land.**  One hanging server must not
+    leave every other section on `loading…` until its timeout."""
+
+    class SlowSchedule(FakeScheduleClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self.gate = asyncio.Event()
+
+        async def tasks(self) -> list[dict[str, Any]]:
+            await self.gate.wait()
+            return await super().tasks()
+
+    client = FakeAgentClient(lambda prompt, on_event: "ok")
+    client.models_answer = MODEL_ROWS
+    schedule = SlowSchedule()
+    app, _unused = dashboard_app(client=client, schedule=schedule)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        await open_dashboard(pilot, app)
+        await goto(pilot, app, "models")
+        await wait_text(pilot, app, "local/small")
+
+        schedule.gate.set()
+        await wait_for(
+            pilot,
+            lambda: not app.dashboard._loading,
+            "the sections never finished loading",
+        )
+
+
+async def test_a_refresh_reacquires_the_active_model_cursor() -> None:
+    """A list that was missing its active model selects it again on refresh.
+
+    The cursor started at `-1` (nothing to pick); storing that `-1` forever
+    left the list without a cursor even after the model became available.
+    """
+    client = FakeAgentClient(lambda prompt, on_event: "ok")
+    client.models_answer = MODEL_ROWS
+    app, _unused = dashboard_app(client=client, model="local/gone")
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        await open_dashboard(pilot, app)
+        await goto(pilot, app, "models")
+        await wait_text(pilot, app, "not one of these")
+
+        client.models_answer = [
+            {
+                "ref": "local/gone",
+                "provider": "local",
+                "model": "gone",
+                "name": "Gone",
+                "marks": ["default"],
+                "context_window": 0,
+                "max_tokens": 0,
+            },
+            *MODEL_ROWS,
+        ]
+        await pilot.press("r")
+        await wait_for(
+            pilot,
+            lambda: "not one of these" not in text_of(app),
+            "the missing-model notice stayed after the refresh",
+        )
+        await pilot.press("enter")
+        await wait_for(
+            pilot,
+            lambda: client.switches == ["local/gone"],
+            "the cursor did not open on the now-present active model",
+        )
+
+
+async def test_escape_closes_the_dashboard_while_an_action_is_in_flight() -> None:
+    """Closing cancels the local wait instead of trapping the keys in the panel."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    client = FakeAgentClient(lambda prompt, on_event: "ok")
+    client.models_answer = MODEL_ROWS
+
+    async def slow_switch(ref: str) -> dict[str, Any]:
+        started.set()
+        await release.wait()
+        return {"default": ref, "previous": "local/big", "moved": 0}
+
+    client.switch_model = slow_switch  # type: ignore[method-assign]
+    app, _unused = dashboard_app(client=client)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        await open_dashboard(pilot, app)
+        await goto(pilot, app, "models")
+        await wait_text(pilot, app, "local/small")
+        await pilot.press("enter")
+        await asyncio.wait_for(started.wait(), timeout=30)
+        assert app.dashboard._busy
+
+        await pilot.press("escape")
+        await wait_for(
+            pilot,
+            lambda: not app.dashboard.is_open,
+            "Esc could not close the panel while an action ran",
+        )
+        assert app.is_running
+        assert app.dashboard._busy is False
+        release.set()
+        await pilot.pause()
+
+
+async def test_escape_cancels_a_waiting_confirmation_before_closing() -> None:
+    schedule = FakeScheduleClient()
+    schedule.tasks_answer = [
+        {
+            "name": "daily",
+            "cron": "0 9 * * *",
+            "next_run": "2027-01-03T09:00:00",
+            "enabled": True,
+            "description": "",
+        }
+    ]
+    app, _client = dashboard_app(schedule=schedule)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        await open_dashboard(pilot, app)
+        await goto(pilot, app, "schedule")
+        await wait_text(pilot, app, "daily")
+        await pilot.press("enter")
+        await wait_text(pilot, app, "Run daily now?")
+
+        await pilot.press("escape")
+        await wait_for(
+            pilot,
+            lambda: "Run daily now?" not in text_of(app),
+            "Esc did not cancel the confirmation",
+        )
+        assert app.dashboard.is_open
+        assert schedule.run_nows == []
+
+        await pilot.press("escape")
+        await wait_for(
+            pilot, lambda: not app.dashboard.is_open, "the second Esc did not close"
+        )
+
+
+async def test_overview_columns_line_up_in_chinese() -> None:
+    """**Cell width, not code-point count.**  CJK labels occupy two cells each;
+    `str.ljust` pads by code points and leaves every Chinese label short."""
+    from rich.cells import cell_len
+
+    from slife.libs.harness.i18n import set_language
+
+    set_language("zh")
+    try:
+        app, _client = dashboard_app()
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await open_dashboard(pilot, app)
+            await wait_text(pilot, app, "local/big")
+            text = text_of(app)
+    finally:
+        set_language("en")
+
+    def value_column(label: str) -> int:
+        line = next(ln for ln in text.splitlines() if ln[2:].startswith(label))
+        idx = 2 + len(label)
+        rest = line[idx:]
+        stripped = rest.lstrip(" ")
+        return cell_len(line[: idx + len(rest) - len(stripped)])
+
+    columns = [
+        value_column(label)
+        for label in ("模型", "显示模式", "agent", "连接", "上下文", "工具", "服务器")
+    ]
+    assert len(set(columns)) == 1, f"columns misaligned: {columns}"
+
+
 async def test_a_long_model_list_scrolls_to_keep_the_cursor_in_view() -> None:
     """The body is capped by the terminal, not by the list: the cursor stays visible."""
     client = FakeAgentClient(lambda prompt, on_event: "ok")

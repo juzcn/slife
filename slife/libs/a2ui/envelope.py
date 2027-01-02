@@ -1,9 +1,9 @@
 """The generic surface envelope the core carries and the TUI dispatches.
 
-The core (`libs/run`) knows a surface only as an opaque mapping plus a
-`blocking` flag; this module is the A2UI producer's spelling of that mapping,
-and the TUI renderer's reader.  A future surface kind uses the same envelope
-with its own `kind` and payload.
+The agent loop knows a surface only as an opaque mapping plus a `blocking`
+flag; this module is the A2UI producer's spelling of that mapping, and the TUI
+renderer's reader.  A future surface kind uses the same envelope with its own
+`kind` and payload.
 """
 
 from __future__ import annotations

@@ -29,8 +29,9 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Protocol, cast
+from typing import Any, Protocol
 
+from rich.cells import cell_len
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -217,6 +218,15 @@ def _append_line(body: Text, line: Text) -> int:
     return index
 
 
+def _pad(text: str, width: int) -> str:
+    """*text* padded to *width* terminal cells, not code points.
+
+    CJK characters occupy two cells; `str.ljust` would leave every Chinese
+    label short of the column English ones line up in.
+    """
+    return text + " " * max(0, width - cell_len(text))
+
+
 def _heading(body: Text, title: str) -> None:
     _append_line(body, Text(title, style=f"bold {PALETTE['text']}"))
 
@@ -244,18 +254,13 @@ def _state_mark(state: str) -> tuple[str, str]:
     return GLYPHS["todo"], PALETTE["dim"]
 
 
-def _task_mark(status: str) -> tuple[str, str]:
+def _job_mark(status: str) -> tuple[str, str]:
+    """Glyph and colour for an agent task's or an async call's status.
+
+    The two tables share one status vocabulary (`running`, `finished`,
+    `failed`, `cancelled`), so they share one formatter.
+    """
     if status == TASK_RUNNING:
-        return GLYPHS["running"], PALETTE["amber"]
-    if status == "finished":
-        return GLYPHS["check"], PALETTE["green"]
-    if status == "failed":
-        return GLYPHS["failed"], PALETTE["red"]
-    return GLYPHS["interrupted"], PALETTE["dim"]
-
-
-def _async_mark(status: str) -> tuple[str, str]:
-    if status == "running":
         return GLYPHS["running"], PALETTE["amber"]
     if status == "finished":
         return GLYPHS["check"], PALETTE["green"]
@@ -386,6 +391,11 @@ class DashboardPanel(VerticalScroll):
         self._busy = False
         self._load_worker: Worker[None] | None = None
         self._action_worker: Worker[None] | None = None
+        #: Bumped when a load or action starts and when the panel closes: a
+        #: worker that wakes after the fact must not overwrite a newer one's
+        #: state or flags.
+        self._load_generation = 0
+        self._action_generation = 0
         self.display = False
 
     # --- showing and hiding --------------------------------------------------
@@ -439,6 +449,8 @@ class DashboardPanel(VerticalScroll):
         self._open = False
         self._confirm = None
         self.display = False
+        self._load_generation += 1
+        self._action_generation += 1
         for worker in (self._load_worker, self._action_worker):
             if worker is not None:
                 worker.cancel()
@@ -491,52 +503,58 @@ class DashboardPanel(VerticalScroll):
             self._reload_pending = True
             return
         self._loading = True
+        self._load_generation += 1
+        generation = self._load_generation
         self._load_worker = self.run_worker(
-            self._load(), group="dashboard-load", exit_on_error=False
+            self._load(generation), group="dashboard-load", exit_on_error=False
         )
 
-    async def _load(self) -> None:
+    async def _load(self, generation: int) -> None:
+        """Read every section independently; each draws when its own read lands.
+
+        **One slow or unreachable server must not hold the others hostage.**
+        Awaiting all eight reads before drawing left every section on
+        `loading…` until the slowest connection timed out; each read now
+        assigns its own section and re-renders as soon as it answers.  A read
+        that finishes after the panel closed or a newer load started is
+        dropped by generation.
+        """
         fresh = self._hub_fresh
         self._hub_fresh = False
+        readers: list[tuple[str, Callable[[], Awaitable[Any]]]] = [
+            ("_models", self._source.read_models),
+            ("_hub", lambda: self._source.read_hub(fresh=fresh)),
+            ("_catalogue", self._source.read_catalogue),
+            ("_subagents", self._source.read_subagents),
+            ("_tasks", self._source.read_tasks),
+            ("_async", self._source.read_async_tasks),
+            ("_schedule", self._source.read_schedule),
+            ("_peers", self._source.read_peers),
+        ]
+
+        async def read(attr: str, load: Callable[[], Awaitable[Any]]) -> None:
+            try:
+                result = await load()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - a display failure is a line
+                if self._open and generation == self._load_generation:
+                    self._notice = (t("dashboard_load_failed", err=exc), True)
+                    self._draw()
+                return
+            if not self._open or generation != self._load_generation:
+                return
+            setattr(self, attr, result)
+            self._draw()
+
         try:
-            (
-                models,
-                hub,
-                catalogue,
-                subagents,
-                tasks,
-                async_,
-                schedule,
-                peers,
-            ) = await asyncio.gather(
-                self._source.read_models(),
-                self._source.read_hub(fresh=fresh),
-                self._source.read_catalogue(),
-                self._source.read_subagents(),
-                self._source.read_tasks(),
-                self._source.read_async_tasks(),
-                self._source.read_schedule(),
-                self._source.read_peers(),
-            )
-            self._models = cast(ModelsData, models)
-            self._hub = cast(HubData, hub)
-            self._catalogue = cast(CatalogueData, catalogue)
-            self._subagents = cast(ListData, subagents)
-            self._tasks = cast(ListData, tasks)
-            self._async = cast(ListData, async_)
-            self._schedule = cast(ScheduleData, schedule)
-            self._peers = cast(PeersData, peers)
-            if self._open:
-                self._draw()
+            await asyncio.gather(*(read(attr, load) for attr, load in readers))
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 - a display failure is a line, never a crash
-            if self._open:
-                self._notice = (t("dashboard_load_failed", err=exc), True)
-                self._draw()
         finally:
-            self._loading = False
-        if self._open and self._reload_pending:
+            if generation == self._load_generation:
+                self._loading = False
+        if self._open and generation == self._load_generation and self._reload_pending:
             self._reload_pending = False
             self._start_load()
 
@@ -552,9 +570,12 @@ class DashboardPanel(VerticalScroll):
         return self._busy or self._confirm is not None
 
     def action_close(self) -> None:
-        """Leave — or, with a confirmation waiting, cancel the confirmation."""
-        if self._busy:
-            return
+        """Leave — or, with a confirmation waiting, cancel the confirmation.
+
+        **An action in flight does not trap the panel.**  Closing cancels the
+        local wait and drops the notice; the call already sent may still apply
+        on its server, which the next read reflects.
+        """
         if self._confirm is not None:
             self._confirm = None
             self._draw()
@@ -689,11 +710,19 @@ class DashboardPanel(VerticalScroll):
         count: int,
         allow_none: bool = False,
     ) -> int:
-        """The cursor this section opens on, clamped to `count` rows."""
+        """The cursor this section opens on, clamped to `count` rows.
+
+        A stored `-1` only ever comes from a default that had no row to pick
+        (the Models section's active model missing from the list).  When a
+        later read offers that model again the default applies; otherwise the
+        missing model would leave the list without a cursor forever after.
+        """
         if count <= 0:
             self._cursors[section] = -1
             return -1
         value = self._cursors.get(section, default)
+        if value == -1 and 0 <= default < count:
+            value = default
         if value >= count:
             value = count - 1
         if value < 0 and not allow_none:
@@ -796,13 +825,13 @@ class DashboardPanel(VerticalScroll):
         data = self._source.overview()
         entries = self._overview_entries(data)
         cursor = self._cursor_start("overview", default=0, count=len(entries))
-        label_width = max((len(entry[1]) for entry in entries), default=0) + 2
+        label_width = max((cell_len(entry[1]) for entry in entries), default=0) + 2
         for index, (kind, label, value, action) in enumerate(entries):
             selected = index == cursor
             line = Text()
             line.append(_cursor_prefix(selected), PALETTE["amber"])
             line.append(
-                label.ljust(label_width),
+                _pad(label, label_width),
                 PALETTE["text"] if selected else PALETTE["muted"],
             )
             colour = PALETTE["text"]
@@ -907,9 +936,9 @@ class DashboardPanel(VerticalScroll):
             return
         cursor = self._cursor_start(kind, default=0, count=len(servers))
         name_width = (
-            min(max(len(str(one.get("name") or "")) for one in servers), 32) + 2
+            min(max(cell_len(str(one.get("name") or "")) for one in servers), 32) + 2
         )
-        state_width = max(len(str(one.get("state") or "")) for one in servers) + 2
+        state_width = max(cell_len(str(one.get("state") or "")) for one in servers) + 2
         for index, server in enumerate(servers):
             selected = index == cursor
             state = str(server.get("state") or "")
@@ -919,10 +948,10 @@ class DashboardPanel(VerticalScroll):
             line.append(_cursor_prefix(selected), PALETTE["amber"])
             line.append(f"{mark} ", colour)
             line.append(
-                name.ljust(name_width),
+                _pad(name, name_width),
                 f"bold {PALETTE['text']}" if selected else PALETTE["text"],
             )
-            line.append(state.ljust(state_width), colour)
+            line.append(_pad(state, state_width), colour)
             transport = str(server.get("transport") or "")
             if transport:
                 line.append(f"{transport}  ", PALETTE["dim"])
@@ -971,7 +1000,7 @@ class DashboardPanel(VerticalScroll):
         )
         cursor = self._cursor_start("tools", default=0, count=len(data.tools))
         name_width = (
-            min(max(len(str(one.get("name") or "")) for one in data.tools), 44) + 2
+            min(max(cell_len(str(one.get("name") or "")) for one in data.tools), 44) + 2
         )
         for index, tool in enumerate(data.tools):
             selected = index == cursor
@@ -984,7 +1013,7 @@ class DashboardPanel(VerticalScroll):
                 PALETTE["amber"] if loaded else PALETTE["dim"],
             )
             line.append(
-                name.ljust(name_width),
+                _pad(name, name_width),
                 f"bold {PALETTE['text']}" if selected else PALETTE["text"],
             )
             category = str(tool.get("category") or "")
@@ -1076,7 +1105,7 @@ class DashboardPanel(VerticalScroll):
         for index, one in enumerate(data.rows):
             selected = index == cursor
             status = str(one.get("status") or "")
-            mark, colour = _task_mark(status)
+            mark, colour = _job_mark(status)
             line = Text()
             line.append(_cursor_prefix(selected), PALETTE["amber"])
             line.append(f"{mark} ", colour)
@@ -1117,7 +1146,7 @@ class DashboardPanel(VerticalScroll):
         for index, one in enumerate(data.rows):
             selected = index == cursor
             status = str(one.get("status") or "")
-            mark, colour = _async_mark(status)
+            mark, colour = _job_mark(status)
             line = Text()
             line.append(_cursor_prefix(selected), PALETTE["amber"])
             line.append(f"{mark} ", colour)
@@ -1416,12 +1445,18 @@ class DashboardPanel(VerticalScroll):
         self._busy = True
         self._notice = None
         self._draw()
+        self._action_generation += 1
+        generation = self._action_generation
         self._action_worker = self.run_worker(
-            self._do_action(run), group="dashboard-action", exit_on_error=False
+            self._do_action(generation, run),
+            group="dashboard-action",
+            exit_on_error=False,
         )
 
     async def _do_action(
-        self, run: Callable[[], Awaitable[tuple[str, bool] | None]]
+        self,
+        generation: int,
+        run: Callable[[], Awaitable[tuple[str, bool] | None]],
     ) -> None:
         outcome: tuple[str, bool] | None = None
         try:
@@ -1431,8 +1466,9 @@ class DashboardPanel(VerticalScroll):
         except Exception as exc:  # noqa: BLE001 - a refusal is a notice, never a crash
             outcome = (str(exc), True)
         finally:
-            self._busy = False
-        if not self._open:
+            if generation == self._action_generation:
+                self._busy = False
+        if not self._open or generation != self._action_generation:
             return
         self._notice = outcome
         if outcome is None or not outcome[1]:

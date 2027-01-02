@@ -84,7 +84,14 @@ class SurfacePanel(VerticalScroll):
     # --- the question --------------------------------------------------------
 
     def show(self, title: str, renderer: SurfaceRenderer) -> None:
-        """Mount *renderer*'s body and put the question on screen."""
+        """Mount *renderer*'s body and put the question on screen.
+
+        **The body is built before anything on screen changes.**  A renderer
+        that raises — a widget construction error, a malformed component tree —
+        leaves the panel exactly as it was, so the caller can replace it with
+        its text fallback rather than leaving half a form registered as active.
+        """
+        body = renderer.render(self._submit)
         self._generation += 1
         self._renderer = renderer
         self.border_title = RichText(title)
@@ -95,9 +102,9 @@ class SurfacePanel(VerticalScroll):
         self._previous_focus = (
             previous if previous is not None and previous.display else None
         )
-        self._body = renderer.render(self._submit)
+        self._body = body
         self.display = True
-        self.mount(self._body)
+        self.mount(body)
         self.call_after_refresh(self._focus_first)
 
     def close(self) -> None:
@@ -197,9 +204,12 @@ class SurfacePanel(VerticalScroll):
         # is removed, so a picker that was focused when the surface opened and
         # closed on the blur still answers `True` here — and focusing it does
         # nothing, leaving the keys wherever the removal dropped them.
-        # `parent` is the live answer: a removed widget has none.
+        # `parent` is the live answer: a removed widget has none.  A panel
+        # taken down with its screen has no screen left to focus anything on.
         previous = self._previous_focus
         self._previous_focus = None
+        if self.parent is None:
+            return
         if previous is not None and previous.parent is not None and previous.display:
             previous.focus()
             return
@@ -219,18 +229,26 @@ class SurfacePanel(VerticalScroll):
 
 
 class FallbackRenderer:
-    """An unknown surface kind, drawn as its payload rather than dropped."""
+    """A surface drawn as text: an unknown kind, or a renderer that failed.
 
-    def __init__(self, kind: str, payload: dict[str, Any]) -> None:
+    The two reasons are different facts and say different sentences; a failed
+    A2UI render is not "this window has no renderer for a2ui surfaces".
+    """
+
+    def __init__(self, kind: str, payload: dict[str, Any], *, error: str = "") -> None:
         self._kind = kind
         self._payload = payload
+        self._error = error
 
     def render(self, submit) -> Widget:
         body = json.dumps(self._payload, ensure_ascii=False, indent=2)
+        headline = (
+            t("surface_render_failed", err=self._error)
+            if self._error
+            else t("surface_no_renderer", kind=self._kind)
+        )
         return Static(
-            RichText(
-                f"This window has no renderer for {self._kind!r} surfaces.\n\n{body}"
-            ),
+            RichText(f"{headline}\n\n{body}"),
             classes="a2ui-text",
         )
 

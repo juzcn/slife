@@ -3069,14 +3069,20 @@ keys so its own bindings run. On an active A2UI surface `Ctrl+D` abandons the
 interaction first — `answer_surface` cancelled, the same resolution `Esc`
 gives — and then opens the panel in the slot it freed; opening is refused
 while an approval or signature row is pending or while another screen is in
-front.
+front, and the refusal is decided before any abandon so a key that cannot open
+the panel does not cancel a surface on another screen. Closing the panel —
+`Esc`, `Ctrl+D` or focus leaving it — cancels the local wait for an action in
+flight; the call already sent may still apply on its server, which the next
+read reflects.
 
 **The panel and a blocking surface are mutually exclusive across time.** They
 share the slot above the plan: `_ask_surface` closes the dashboard first,
 `Ctrl+D` on a surface abandons the surface before opening the panel, and
 `_mount_approval`/`_mount_signature` close the panel too. Closing the panel
 drops any pending confirmation and cancels reads in flight; an action already
-sent may still apply on its server, which the next read reflects.
+sent may still apply on its server, which the next read reflects. The eight
+section reads start together and each draws when its own answer lands, so one
+slow server leaves only its own section loading.
 
 The panel depends on a narrow source protocol implemented by the window; the
 window owns the clients and actions, the panel owns display, navigation and

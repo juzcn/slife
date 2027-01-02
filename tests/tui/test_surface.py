@@ -9,21 +9,27 @@ guards that keep a second question from being opened over it.
 
 from __future__ import annotations
 
+import asyncio
+import json
 from typing import Any
 
 import pytest
-from fakes import FakeAgentClient
+from fakes import FakeAgentClient, FakeWatchClient, FakeWindowClient
 from textual.app import App
-from textual.widgets import Button, Input
+from textual.widgets import Button, Input, Static
 
 import slife.tui.a2ui  # noqa: F401 - registers the A2UI renderer
 from slife.libs.a2ui import terminal_catalog
 from slife.libs.a2ui.envelope import SurfaceEnvelope
 from slife.libs.agent.events import SurfaceRequested
+from slife.libs.agent.watch import Snapshot
+from slife.libs.harness.signature import SignatureRequest
+from slife.libs.plugin.vocabulary import SIGN, Handover
 from slife.tui.app import SlifeApp
 from slife.tui.surface.panel import FallbackRenderer, SurfacePanel
 from slife.tui.surface.registry import factory_for
-from slife.tui.widgets import HistoryInput, PlanView
+from slife.tui.watch import WatchScreen
+from slife.tui.widgets import HistoryInput, PlanView, content_text
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
@@ -297,7 +303,9 @@ def multi_default_wire() -> dict[str, Any]:
     }
 
 
-def slider_wire(*, steps: int | None = None, initial: float = 40) -> dict[str, Any]:
+def slider_wire(
+    *, steps: int | None = None, initial: float = 40, in_model: bool = True
+) -> dict[str, Any]:
     """One slider, min 0 max 100, starting at *initial*."""
     slider: dict[str, Any] = {
         "id": "n",
@@ -315,7 +323,7 @@ def slider_wire(*, steps: int | None = None, initial: float = 40) -> dict[str, A
             "createSurface": {
                 "surfaceId": "slider",
                 "catalogId": CATALOG,
-                "dataModel": {"n": initial},
+                "dataModel": {"n": initial} if in_model else {},
                 "components": [
                     {
                         "id": "root",
@@ -872,6 +880,8 @@ async def test_an_unknown_kind_falls_back_to_text() -> None:
         await pilot.pause()
         # The fallback still has a panel; Esc is the answer.
         assert app.query_one(SurfacePanel).active
+        body = app.query_one(SurfacePanel).query_one(Static)
+        assert "no renderer" in content_text(body.content)
         await pilot.press("escape")
         await wait_for(pilot, lambda: app.result != "never", "the panel never closed")
 
@@ -980,7 +990,7 @@ async def test_the_surface_is_docked_above_the_prompt() -> None:
         assert label.region.y == field.region.y, "the label is beside the field"
         assert app.query_one(Button).size.height == 1
         assert panel.size.height <= 7
-        app._dismiss_surface(answer=False)
+        app._dismiss_surface()
         await pilot.pause()
 
 
@@ -1086,6 +1096,93 @@ async def test_an_off_grid_initial_value_submits_the_snapped_value() -> None:
     assert type(answer) is int, "an untouched whole value stays an int"
 
 
+@pytest.mark.filterwarnings("ignore:Preflight DataBinding Warning")
+async def test_a_slider_bound_to_a_missing_path_submits_its_shown_minimum() -> None:
+    """**What the bar shows is what the action context resolves.**
+
+    A bound path absent from the data model resolves to `None`; seeding it with
+    the bar's minimum keeps an untouched slider from submitting `None` while
+    displaying its bound.
+    """
+    app, client = window()
+    wire = slider_wire(in_model=False)
+    wire["payload"]["messages"][0]["createSurface"]["components"][1]["min"] = 3
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        app._ask_surface(surface_event(wire))
+        await wait_for(
+            pilot, lambda: bool(list(app.query(".a2ui-slider"))), "no slider"
+        )
+        slider = app.query_one(".a2ui-slider")
+        assert slider.value == 3
+        await pilot.click(list(app.query(Button))[0])
+        await wait_for(
+            pilot, lambda: bool(client.surface_answers), "the answer never arrived"
+        )
+
+    answer = client.surface_answers[0][1]["context"]["n"]
+    assert answer == 3 and type(answer) is int
+
+
+async def test_a_button_label_follows_a_bound_text() -> None:
+    """A Button's child Text can bind a path; its label updates with the model."""
+    wire = {
+        "kind": "a2ui",
+        "version": "1.0",
+        "lifecycle": "blocking",
+        "title": "Label",
+        "payload": {
+            "catalogId": CATALOG,
+            "surfaceId": "label",
+            "messages": [
+                {
+                    "version": "1.0",
+                    "createSurface": {
+                        "surfaceId": "label",
+                        "catalogId": CATALOG,
+                        "dataModel": {"action": "Ada"},
+                        "components": [
+                            {
+                                "id": "root",
+                                "component": "Column",
+                                "children": ["field", "save"],
+                            },
+                            {
+                                "id": "field",
+                                "component": "TextField",
+                                "label": "Name",
+                                "value": {"@path": "/action"},
+                            },
+                            {
+                                "id": "save",
+                                "component": "Button",
+                                "child": "label",
+                                "action": {"event": {"name": "save"}},
+                            },
+                            {
+                                "id": "label",
+                                "component": "Text",
+                                "text": {"@path": "/action"},
+                            },
+                        ],
+                    },
+                }
+            ],
+        },
+    }
+    app = Host(wire)
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        button = app.query_one(Button)
+        assert str(button.label) == "[ Ada ]"
+        app.query_one(Input).value = "Bob"
+        for _ in range(20):
+            await pilot.pause(0.01)
+            if str(button.label) == "[ Bob ]":
+                break
+        assert str(button.label) == "[ Bob ]"
+
+
 async def test_a_tall_surface_scrolls_inside_the_panel() -> None:
     """The cap is a window: a long form does not push the conversation away."""
     app, _client = window()
@@ -1100,7 +1197,7 @@ async def test_a_tall_surface_scrolls_inside_the_panel() -> None:
         assert panel.size.height <= 15, "the strip is capped at half the window"
         assert panel.virtual_size.height > panel.size.height
         assert panel.max_scroll_y > 0
-        app._dismiss_surface(answer=False)
+        app._dismiss_surface()
         await pilot.pause()
 
 
@@ -1125,7 +1222,7 @@ async def test_the_surface_opens_with_the_keys_in_its_first_field() -> None:
         # The field's initial value is selected on focus, so the first key
         # replaces it — the point is that the key reached the surface's field.
         assert app.query_one(Input).value == "J"
-        app._dismiss_surface(answer=False)
+        app._dismiss_surface()
         await pilot.pause()
 
 
@@ -1188,7 +1285,7 @@ async def test_moving_focus_inside_the_surface_does_not_cancel_it() -> None:
         await pilot.pause()
         assert app._surface is not None and app._surface.active
         assert client.surface_answers == []
-        app._dismiss_surface(answer=False)
+        app._dismiss_surface()
         await pilot.pause()
 
 
@@ -1225,7 +1322,7 @@ async def test_a_surface_opening_over_the_dashboard_takes_the_keys() -> None:
             "the surface lost the keys",
         )
 
-        app._dismiss_surface(answer=False)
+        app._dismiss_surface()
         await wait_for(
             pilot,
             lambda: app.focused is app.query_one(HistoryInput),
@@ -1346,3 +1443,143 @@ async def test_a_second_surface_replaces_and_cancels_the_first() -> None:
         assert bodies and len(bodies) == 1, "the old form is gone, not stacked"
         assert client.surface_answers[0] == ("req-1", None, True)
         assert app._surface_request_id == "req-2"
+
+
+async def test_a_renderer_that_raises_falls_back_to_its_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A renderer's failure is text, not a crash out of the message pump."""
+
+    class Boom:
+        def __init__(self) -> None:
+            self.disposed = False
+
+        def render(self, submit: Any) -> Static:
+            raise RuntimeError("boom")
+
+        def dispose(self) -> None:
+            self.disposed = True
+
+    boom = Boom()
+    monkeypatch.setattr("slife.tui.app.factory_for", lambda kind: lambda payload: boom)
+    app, client = window()
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        app._ask_surface(surface_event())
+        await wait_for(
+            pilot, lambda: app._surface is not None, "the panel never opened"
+        )
+        body = app.query_one(SurfacePanel).query_one(Static)
+        shown = content_text(body.content)
+        assert "could not be rendered" in shown and "boom" in shown
+        assert boom.disposed is True, "the failed renderer was not disposed"
+
+        await pilot.press("escape")
+        await wait_for(
+            pilot, lambda: bool(client.surface_answers), "no cancellation arrived"
+        )
+    assert client.surface_answers[0] == ("req-1", None, True)
+
+
+async def test_ctrl_d_on_a_watch_screen_leaves_its_surface_in_place() -> None:
+    """**A failed open does not cancel the surface it was pressed on.**
+
+    Ctrl+D cannot open the dashboard on a watch screen; it must therefore do
+    nothing at all, rather than abandoning the form on that screen as a side
+    effect of the open it then refuses.
+    """
+    watch = FakeWatchClient((Snapshot([]),))
+    app, client = window()
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        app.push_screen(WatchScreen("scout", lambda: watch))
+        await asyncio.wait_for(watch.watching.wait(), timeout=30)
+        await pilot.pause()
+
+        app._ask_surface(surface_event())
+        await wait_for(
+            pilot, lambda: app._surface is not None, "the panel never opened"
+        )
+        await wait_for(
+            pilot, lambda: isinstance(app.focused, Input), "no field took the keys"
+        )
+
+        await pilot.press("ctrl+d")
+        await pilot.pause()
+        await pilot.pause()
+        assert isinstance(app.screen, WatchScreen)
+        assert not app.dashboard.is_open
+        assert app._surface is not None and app._surface.active
+        assert client.surface_answers == [], "Ctrl+D cancelled the surface"
+
+        await pilot.press("escape")
+        await wait_for(pilot, lambda: app._surface is None, "Esc did not cancel it")
+        await wait_for(
+            pilot, lambda: bool(client.surface_answers), "no cancellation arrived"
+        )
+        assert client.surface_answers[0] == ("req-1", None, True)
+        await pilot.press("escape")
+        await pilot.pause()
+
+
+async def test_a_pending_signature_does_not_swallow_letters_typed_into_a_surface() -> (
+    None
+):
+    """A surface field keeps its own letters while it has the keys.
+
+    A signature row can wait in the transcript behind an active surface; the
+    app-level `y`/`n` answer must not steal the letters a person is typing into
+    the form.
+    """
+    client = FakeAgentClient(lambda _prompt, _on_event: "ok")
+    window_client = FakeWindowClient()
+    app = SlifeApp(
+        "http://test/mcp",
+        client_factory=lambda: client,
+        window_factory=lambda: window_client,
+        control_url="http://test/mcp",
+        agent="jack",
+    )
+    request = SignatureRequest(
+        requester="jill",
+        post="coder.dev",
+        tool="send_message",
+        arguments={"to": "jack"},
+    )
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        await wait_for(
+            pilot, lambda: window_client.on_handover is not None, "no attach"
+        )
+        window_client.on_handover(Handover(7, json.dumps(request.to_wire()), "", SIGN))
+        await wait_for(
+            pilot,
+            lambda: app._signature is not None and app._signature.pending,
+            "the signature row never mounted",
+        )
+
+        app._ask_surface(surface_event())
+        await wait_for(
+            pilot,
+            lambda: app._surface is not None and isinstance(app.focused, Input),
+            "the surface never took the keys",
+        )
+        await pilot.press("y")
+        await pilot.pause()
+        assert app.query_one("SurfacePanel Input").value == "y", (
+            "the pending signature swallowed a letter typed into the form"
+        )
+        assert window_client.sign_answers == []
+
+        app._dismiss_surface()
+        await pilot.pause()
+        prompt = app._signature
+        assert prompt is not None and prompt.pending
+        prompt.focus()
+        await pilot.press("n")
+        await wait_for(
+            pilot,
+            lambda: bool(window_client.sign_answers),
+            "the signature answer never left",
+        )
+    assert window_client.sign_answers == [(7, False, "")]

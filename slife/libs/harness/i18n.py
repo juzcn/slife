@@ -343,6 +343,13 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "{n:,} characters in all",
         "zh": "共 {n:,} 字符",
     },
+    # A tool result whose call panel is not in the transcript (a duplicate
+    # call id, or a watcher that joined after the call started).  It still
+    # gets a line of its own instead of disappearing from the screen.
+    "tool_result_without_call": {
+        "en": "tool result with no call shown ({call_id}): {preview}",
+        "zh": "未显示调用的工具结果（{call_id}）：{preview}",
+    },
     # ── reasoning (`slife.tui.widgets.AssistantMessage`) ─────────────────
     # The label, and the count the collapsed form carries beside it.  Chinese
     # counts reasoning in characters too, so `字` rather than `字符`: the block
@@ -620,6 +627,45 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "Submit",
         "zh": "提交",
     },
+    # A surface's text fallback.  An unknown kind and a renderer that raised
+    # are two different facts, not one sentence with a payload attached.
+    "surface_no_renderer": {
+        "en": "This window has no renderer for {kind!r} surfaces.",
+        "zh": "本窗口没有 {kind!r} 类型界面的渲染器。",
+    },
+    "surface_render_failed": {
+        "en": "This surface could not be rendered: {err}",
+        "zh": "该界面无法渲染：{err}",
+    },
+    # A surface event from the model whose envelope this build cannot read.
+    "surface_unreadable": {
+        "en": "A surface from the model was unreadable: {err}",
+        "zh": "模型发来的界面无法读取：{err}",
+    },
+    # The answer call for a surface did not reach the waiting run.
+    "surface_answer_undelivered": {
+        "en": "surface answer was not delivered: {err}",
+        "zh": "界面答复未能送达：{err}",
+    },
+    # Renderer-time damage: a tree that passed validation still cannot be laid
+    # out (a missing component or root, an empty Card, an unknown component
+    # kind from a custom catalog).
+    "surface_missing_root": {
+        "en": "The surface has no root.",
+        "zh": "界面没有根组件。",
+    },
+    "surface_missing_component": {
+        "en": "(missing component {id!r})",
+        "zh": "（缺少组件 {id!r}）",
+    },
+    "surface_empty_card": {
+        "en": "(empty card)",
+        "zh": "（空卡片）",
+    },
+    "surface_unsupported_component": {
+        "en": "[{kind}] is not supported by the terminal.",
+        "zh": "终端不支持 [{kind}]。",
+    },
     # ── the agents and tools the dashboard lists (`slife.tui.app`) ──────
     "subagents_failed": {
         "en": "the subagents could not be listed: {err}",
@@ -698,6 +744,10 @@ _STRINGS: dict[str, dict[str, str]] = {
     "signature_queued": {
         "en": "another signature is waiting; answer this one first",
         "zh": "还有一项签名在等待；请先回答当前这一项",
+    },
+    "signature_unreadable": {
+        "en": "A signature request was unreadable: {err}",
+        "zh": "无法读取一项签名请求：{err}",
     },
     # ── what a model *is* (the Models section's note, and the status bar) ──
     "model_context": {

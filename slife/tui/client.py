@@ -372,13 +372,13 @@ class WatchClient(Protocol):
 
 
 class AgentTaskClient(Protocol):
-    """The picker's view of the agent-task server.
+    """The dashboard's view of the agent-task server.
 
     A second connection rather than methods on :class:`AgentClient`, because
     the tasks are another plugin's state: the agent server lists conversations
-    and the agent-task server lists the runs it is running, and a picker that
-    asked one of them about the other would be reading a table that does not
-    hold it.  It is separate from :class:`WatchClient` too: the list is one
+    and the agent-task server lists the runs it is running, and a dashboard
+    that asked one of them about the other would be reading a table that does
+    not hold it.  It is separate from :class:`WatchClient` too: the list is one
     call, and the watch screen opens its own client for the stream.
     """
 
@@ -1032,11 +1032,11 @@ class MCPAgentClient(_MCPClient):
 class MCPAgentTaskClient(_MCPClient):
     """The agent-task server's list and one task's watch, over MCP.
 
-    **Two lifetimes in one class.**  The picker makes one with no `name`, calls
-    :meth:`tasks`, and closes it; the watch screen makes one with a name and
-    holds :meth:`watch` open for the screen's life.  Keeping the list here means
-    the tasks are read from the server that holds them, not from the agent
-    server's subagent directories — the two are different questions with
+    **Two lifetimes in one class.**  The dashboard makes one with no `name`,
+    calls :meth:`tasks`, and closes it; the watch screen makes one with a name
+    and holds :meth:`watch` open for the screen's life.  Keeping the list here
+    means the tasks are read from the server that holds them, not from the
+    agent server's subagent directories — the two are different questions with
     different answers.
 
     The transport rule is `_call`'s: a failure that is not the server answering
@@ -1055,7 +1055,7 @@ class MCPAgentTaskClient(_MCPClient):
     ) -> None:
         self._url = url
         self._agent = agent
-        #: Which task this client watches; empty for the picker's list-only
+        #: Which task this client watches; empty for the list-only dashboard
         #: client.  The task's name is its handle in the registry.
         self._name = name
         self._timeout = _T.timeouts.work.management if timeout is None else timeout

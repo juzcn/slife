@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from fastmcp import Client
 
 from slife.libs.a2ui import TERMINAL_CATALOG_ID, load_catalog, validate_surface
-from slife.libs.host.config import default_config
+from slife.libs.host.config import A2uiSettings, default_config
 from slife.plugins.a2ui.server import build_server
 
 pytestmark = pytest.mark.unit
@@ -59,6 +61,18 @@ async def test_the_catalog_probe_names_the_terminal_contract() -> None:
     assert result.data["catalogId"] == TERMINAL_CATALOG_ID
     assert "TextField" in result.data["components"]
     assert "Image" not in result.data["components"]
+
+
+@pytest.mark.asyncio
+async def test_the_catalog_probe_refuses_an_unusable_catalog_in_a_sentence() -> None:
+    config = replace(
+        default_config(), a2ui=A2uiSettings(catalog="no-such-catalog.json")
+    )
+    async with Client(build_server(config)) as client:
+        result = await client.call_tool("ui_catalog", {}, raise_on_error=False)
+
+    assert result.is_error is True
+    assert "catalog is unusable" in result.content[0].text
 
 
 @pytest.mark.asyncio

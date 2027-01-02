@@ -55,7 +55,7 @@ from slife.libs.agent.watch import Snapshot
 from slife.libs.host import configfile
 from slife.libs.host.config import load
 from slife.libs.live_context.kinds.message_granularity.tools import CONTEXT_TRIM
-from slife.libs.plugin.vocabulary import NOTE, Handover
+from slife.libs.plugin.vocabulary import NOTE, NOTHING_WAITING, Handover
 from slife.libs.store.db import message_kind
 from slife.tui.app import RunEventMessage, SlifeApp
 from slife.tui.client import CataloguePage, MCPAgentClient, RunReply, ServerStates
@@ -2327,6 +2327,139 @@ async def test_the_restored_history_says_how_much_came_back() -> None:
         assert "[restored 5 messages]" in shown(app)
 
 
+async def test_an_empty_assistant_row_is_not_counted_as_restored() -> None:
+    """The count says what was drawn; a row with nothing to draw is not."""
+    app = window(
+        answering_with(
+            stored(
+                Message(role="user", content="hi"),
+                Message(role="assistant", content=""),
+                plain=True,
+            )
+        )
+    )
+    async with app.run_test(size=SIZE) as pilot:
+        await restored(pilot, app)
+        text = shown(app)
+
+    assert "[restored 1 message]" in text
+    assert "You> hi" in text
+
+
+async def test_a_reused_call_id_keeps_each_runs_own_result() -> None:
+    """A call id is unique only within one run; restore pairs by row order.
+
+    A global `call_id -> result` map let the second run's result overwrite the
+    first's, so both restored panels showed the later result.
+    """
+    first = stored(
+        Message(role="user", content="one"),
+        Message(
+            role="assistant",
+            content=None,
+            tool_calls=[ToolCall(id="c1", name="calc", arguments={"e": "1"})],
+        ),
+        Message(role="tool", content="first result", tool_call_id="c1"),
+        Message(role="assistant", content="done one"),
+        message_id=1,
+        plain=True,
+    )
+    second = stored(
+        Message(role="user", content="two"),
+        Message(
+            role="assistant",
+            content=None,
+            tool_calls=[ToolCall(id="c1", name="calc", arguments={"e": "2"})],
+        ),
+        Message(role="tool", content="second result", tool_call_id="c1"),
+        Message(role="assistant", content="done two"),
+        message_id=20,
+        plain=True,
+    )
+    app = window(answering_with(first, second))
+    async with app.run_test(size=SIZE) as pilot:
+        await restored(pilot, app)
+        panels = list(app.query(ToolCallWidget))
+        for panel in panels:
+            panel.action_toggle_detail()
+        await pilot.pause()
+        texts = [panel.plain_text() for panel in panels]
+
+    assert len(texts) == 2
+    assert "first result" in texts[0], "the first run's result was stolen"
+    assert "second result" not in texts[0]
+    assert "second result" in texts[1]
+
+
+async def test_a_damaged_message_id_on_a_tool_row_does_not_kill_restore() -> None:
+    """A stored row's unreadable `message_id` costs its id, not the history."""
+    rows = stored(
+        Message(role="user", content="hi"),
+        Message(role="assistant", content="hello"),
+        plain=True,
+    )
+    rows.append(
+        {
+            "message_id": "not-a-number",
+            "message": {
+                "role": "tool",
+                "content": "an orphaned result",
+                "tool_call_id": "missing",
+            },
+            "kind": "result",
+            "unreadable": False,
+            "created_at": "",
+            "channel": "",
+            "context_tokens": 0,
+        }
+    )
+    app = window(answering_with(rows))
+    async with app.run_test(size=SIZE) as pilot:
+        await restored(pilot, app)
+        text = shown(app)
+
+    assert "You> hi" in text and "jack> hello" in text
+    assert "an orphaned result" in text
+
+
+async def test_a_restored_nothing_waiting_poll_is_not_a_user_message() -> None:
+    """`_check_new_input`'s empty answer is machinery, not somebody's words."""
+    # One harness pair whose result is the harness's own "nothing waiting".
+    call = harness_call(CHECK_NEW_INPUT)
+    rows = [
+        {
+            "message_id": 1,
+            "message": Message(
+                role="assistant", content=None, tool_calls=[call]
+            ).to_record(),
+            "kind": "tool_call",
+            "unreadable": False,
+            "created_at": "",
+            "channel": "",
+            "context_tokens": 0,
+        },
+        {
+            "message_id": 2,
+            "message": Message(
+                role="tool", content=NOTHING_WAITING, tool_call_id=call.id
+            ).to_record(),
+            "kind": "input",
+            "unreadable": False,
+            "created_at": "",
+            "channel": "",
+            "context_tokens": 0,
+        },
+    ]
+    app = window(answering_with(rows))
+    async with app.run_test(size=SIZE) as pilot:
+        await restored(pilot, app)
+        text = shown(app)
+
+    assert NOTHING_WAITING not in text
+    assert "You>" not in text
+    assert "[restored 0 messages]" in text
+
+
 async def test_a_restored_conversation_shows_how_full_the_window_is() -> None:
     """**The bar must know the restored history too.**
 
@@ -2745,13 +2878,20 @@ async def test_a_tool_result_without_a_panel_is_reported(
     """**A miss is said, not dropped.**  A live pair always has its start (the
     tap replays from the beginning); a replayed transcript with a duplicate
     call id is the reachable miss.  The result still belongs to the
-    conversation, so the line is what makes the absent panel findable.
+    conversation, so it is drawn as its own line and the log keeps the id.
     """
-    view = ChatView()
-    with caplog.at_level(logging.WARNING, logger="slife.tui.widgets"):
-        view.add_tool_end("missing", True, "the result", 10, 0)
+    app = make_app(answering("ok"))
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        view = app.query_one(ChatView)
+        with caplog.at_level(logging.WARNING, logger="slife.tui.widgets"):
+            view.add_tool_end("missing", True, "the result", 10, 0)
+        await pilot.pause()
+        text = view.plain_text()
 
     assert "call_id=missing" in caplog.text
+    assert "the result" in text, "the orphan result vanished from the transcript"
+    assert "missing" in text
 
 
 async def test_a_restored_model_called_harness_tool_is_a_panel() -> None:

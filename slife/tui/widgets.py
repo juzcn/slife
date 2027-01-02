@@ -883,9 +883,9 @@ class ChatView(VerticalScroll):
     def add_approval(self, prompt: ApprovalPrompt) -> ApprovalPrompt:
         """Mount an approval row inline, at the tail.
 
-        **Nothing is closed for it**, for the picker's reason exactly: a call can
-        be put to the person in the middle of an answer that is still arriving,
-        and ending the block would drop the rest of that answer.
+        **Nothing is closed for it**: a call can be put to the person in the
+        middle of an answer that is still arriving, and ending the block would
+        drop the rest of that answer.
         """
         return self._add(prompt, "approval-prompt")
 
@@ -1100,9 +1100,19 @@ class ChatView(VerticalScroll):
             # always has its start (the tap replays from the beginning), so this
             # is a replayed transcript with a duplicate call id or a process
             # that joined after the start.  There is no panel to complete; the
-            # result still belongs in the conversation, and the line is what
-            # makes the missing panel findable.
+            # result still belongs in the conversation, so it gets a line of its
+            # own rather than vanishing from the screen, and the log keeps the
+            # call id for whoever looks up why no panel is there.
             logger.warning("tool result without a panel: call_id=%s", call_id)
+            line = t(
+                "tool_result_without_call",
+                call_id=call_id,
+                preview=result_preview or GLYPHS["ellipsis"],
+            )
+            if ok:
+                self.add_note(line, mids=mids)
+            else:
+                self.add_error(line, ends_run=False, mids=mids)
             return
         # `ok` is the positive phrasing and `set_complete` wants the negative
         # one.  Naming both ends after the same thing is how these get swapped;
@@ -1716,9 +1726,9 @@ class HistoryInput(TextArea):
 
 @dataclass(frozen=True)
 class ModelChoice:
-    """One model the picker offers: what to ask for, and what it is.
+    """One model the dashboard's Models section offers: what to ask for, and what it is.
 
-    A value built from the config by whoever opens the picker, rather than a
+    A value built from the config by whoever reads the list, rather than a
     `ModelSettings` handed over or a config read from in here.  A widget that
     can reach the config file is a widget that can disagree with the server
     about what the models are; this carries only what the row draws and what
@@ -1730,7 +1740,7 @@ class ModelChoice:
     #: The config's `name:` where it wrote one, and empty where it did not: a
     #: row shows a name only for a model somebody took the trouble to name.
     label: str = ""
-    #: The model's declared window, which the picker's own line shows.
+    #: The model's declared window, which the row's note shows.
     context_window: int = 0
     #: The space a prompt has (`window - max_tokens`), which is what the status
     #: bar's percentage is measured against: a provider counts the requested
@@ -1819,11 +1829,11 @@ class ApprovalPrompt(_Question[bool]):
     be called with, and the keys that answer.  A row in the transcript rather
     than a modal, so the question and the answer sit together in the history.
 
-    **The bindings are `priority`, and the `TextArea` below is why** — the
-    picker's reason, one keystroke further: without them `y` and `n` would be
-    typed into the prompt and `Esc` would cancel the whole *run* instead of
-    refusing one call, so the key a person presses here would sometimes be the
-    one that throws their run away.  They are the *app's* too
+    **The bindings are `priority`, and the `TextArea` below is why**: without
+    them `y` and `n` would be typed into the prompt and `Esc` would cancel the
+    whole *run* instead of refusing one call, so the key a person presses here
+    would sometimes be the one that throws their run away.  They are the
+    *app's* too
     (`slife.tui.app`), because every printable key moves the focus to the
     prompt: a row-scoped binding is out of the chain after that, and the answer
     would be inert exactly when the person had begun to type.
@@ -1942,7 +1952,7 @@ def model_meta(choice: ModelChoice) -> str:
     Two of the three words are the status bar's (`StatusBar.update_status`
     reads the same keys), which is the point: a model that reasons is the same
     fact in both places, and one word for it cannot drift into two.  The
-    dashboard's Models section reads the same formatter as the old picker did.
+    dashboard's Models section reads the same formatter.
     """
     parts = []
     if choice.context_window:

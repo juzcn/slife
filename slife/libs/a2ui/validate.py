@@ -19,7 +19,7 @@ from a2ui.core.processing.message_processor import (
 )
 from a2ui.core.validation import STRICT_VALIDATION
 
-from .envelope import SurfaceEnvelope
+from .envelope import MAX_TITLE, SurfaceEnvelope
 
 #: The default bound, before `a2ui.max_bytes` overrides it.  The surface rides
 #: a progress notification, whose own hops set no size ceiling; ASCII encoding
@@ -228,6 +228,6 @@ def validate_surface(
             "surfaceId": surface_id,
             "messages": messages,
         },
-        title=(title or "").strip()[:120],
+        title=(title or "").strip()[:MAX_TITLE],
     )
     return envelope, []

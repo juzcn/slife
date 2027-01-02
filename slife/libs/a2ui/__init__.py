@@ -1,6 +1,6 @@
 """A2UI for slife: a terminal catalog, a surface envelope, and validation.
 
-The A2UI-specific half of the surface feature.  The core (`libs/run`) carries a
+The A2UI-specific half of the surface feature.  The agent loop carries a
 surface as an opaque mapping and never imports this package; the plugin
 (`plugins/a2ui`) and the TUI renderer (`tui/a2ui`) are its two readers.
 """
