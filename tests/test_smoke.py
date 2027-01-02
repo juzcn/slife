@@ -60,7 +60,7 @@ def a_home(path: Path) -> None:
 
 
 def test_version_is_exposed() -> None:
-    assert slife.__version__ == "2027.1.1"
+    assert slife.__version__ == "2027.1.2"
 
 
 def test_package_import_does_not_pull_in_textual() -> None:
@@ -212,7 +212,7 @@ def test_version_prints_the_version(capsys) -> None:
     with pytest.raises(SystemExit) as exit_info:
         main(["--version"])
     assert exit_info.value.code == 0
-    assert "slife 2027.1.1" in capsys.readouterr().out
+    assert "slife 2027.1.2" in capsys.readouterr().out
 
 
 #: A config the loader accepts whose `default:` names a provider that is not

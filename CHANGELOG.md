@@ -7,6 +7,55 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project versions releases by date (`YYYY.M.D`; earlier entries used
 [Semantic Versioning](https://semver.org/)).
 
+## [2027.1.2] - 2027-01-02
+
+### Added
+
+- **The `Ctrl+D` dashboard**: a panel above the plan that gathers every
+  configuration and inspection view into one place, each section read through
+  to the server that owns it. Overview (agent, model, display mode, connection,
+  context, tool and server counts); Models (switch via `model_switch`); MCP and
+  REST servers (state, transport, tool counts, description, error; `Enter`
+  switches the entry off/on through `mcp_set_enabled` / `rest_api_set_enabled`);
+  Tools (the whole catalogue with loaded markers; `Enter` loads/unloads via
+  `tool_load` / `tool_unload`); Subagents and Agent tasks (watch views; `x`
+  cancels a running task); Async (background tool calls; `Enter` cancels a
+  running call); Schedule (tasks and recent runs; run now, re-run a missed or
+  failed run, skip a run); Peers (the A2A mesh roster, read-only). Actions that
+  start work, stop work or close a run ask inline (`y`/`n`); a failing server
+  is one red line in its own section.
+- Agent-server management reads `async_tasks(agent)` and
+  `cancel_async_task(agent, task_id)` (over `slife.libs.harness.async_tasks.listing`
+  and `cancel_async`), and toolhub management calls `tool_catalogue` and
+  `tool_unload` — the same bodies as `tool_list` and `func_tool_unload`.
+  Cross-process names (`ASYNC_TASKS`, `CANCEL_ASYNC_TASK`, `SCHEDULE_LIST`,
+  `SCHEDULE_RUNS`, `SCHEDULE_RUN_NOW`, `SCHEDULE_RUN_SKIP`, `MCP_SET_ENABLED`,
+  `REST_API_SET_ENABLED`, `TOOL_LOAD`, `TOOL_UNLOAD`, `TOOL_CATALOGUE`) moved
+  to `slife.libs.plugin.vocabulary`.
+- TUI clients for the dashboard's owners: `MCPServersClient.states` /
+  `catalogue` / `load_tool` / `unload_tool`, `MCPAgentClient.async_tasks` /
+  `cancel_async_task`, `MCPAgentTaskClient.cancel`, `MCPFamilyClient`,
+  `MCPScheduleClient`, `MCPPeerClient`. `slife` passes `schedule_url`,
+  `mcp_tools_url` and `restapi_tools_url` into the window.
+
+### Changed
+
+- The status bar's key hint is the short set: `Esc`/`Ctrl+C` interrupt, `Ctrl+N`
+  new, `Ctrl+D` dashboard, `Ctrl+L` mode, `Ctrl+C` quit.
+- Interactive panels above the plan are mutually exclusive and yield to
+  questions: a blocking surface, approval or signature arriving over the
+  dashboard closes it; on an A2UI surface `Ctrl+D` abandons the interaction
+  (the same cancellation as `Esc`) and opens the dashboard; clicking into the
+  prompt or typing there abandons both — the surface cancels, the dashboard
+  closes.
+
+### Removed
+
+- The `Ctrl+S` model picker and `Ctrl+O` watch picker, with `ModelPicker`,
+  `ConversationPicker`, `_Picker`, `WatchChoice`, `QuestionStrip` and their
+  CSS, strings and tests. Model switching moved to the dashboard's Models
+  section; watching moved to its Subagents and Agent tasks sections.
+
 ## [2027.1.1] - 2027-01-01
 
 ### Added
@@ -363,7 +412,8 @@ and this project versions releases by date (`YYYY.M.D`; earlier entries used
 - CI: ruff formatting and timeout checks pass; e2e row counts and slow Windows
   approval waits were corrected.
 
-[Unreleased]: https://github.com/juzcn/slife/compare/v2027.1.1...HEAD
+[Unreleased]: https://github.com/juzcn/slife/compare/v2027.1.2...HEAD
+[2027.1.2]: https://github.com/juzcn/slife/releases/tag/v2027.1.2
 [2027.1.1]: https://github.com/juzcn/slife/releases/tag/v2027.1.1
 [0.11.0]: https://github.com/juzcn/slife/releases/tag/v0.11.0
 [0.10.2]: https://github.com/juzcn/slife/releases/tag/v0.10.2
