@@ -31,6 +31,7 @@ from slife.tui.widgets import (
     HistoryInput,
     PlanView,
     StatusBar,
+    content_text,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
@@ -456,6 +457,51 @@ async def test_left_and_right_walk_every_section() -> None:
             await pilot.press("left")
             await pilot.pause()
             assert app.dashboard.section == expected
+
+
+async def test_sections_do_not_repeat_their_tab_name_as_a_heading() -> None:
+    """The docked tab bar already names the section; a section's body opens
+    with its rows instead of a heading that repeats the active tab."""
+    client = FakeAgentClient(lambda prompt, on_event: "ok")
+    client.models_answer = MODEL_ROWS
+    hub = FakeHubClient()
+    hub.server_rows = [
+        {
+            "name": "desk",
+            "kind": "mcp",
+            "transport": "stdio",
+            "state": "ready",
+            "tools": 1,
+            "loaded": 0,
+            "description": "",
+        }
+    ]
+    hub.catalogue_rows = [
+        {
+            "name": "calc",
+            "category": "mcp",
+            "source": "desk",
+            "status": "enabled",
+            "loaded": True,
+            "description": "",
+        }
+    ]
+    app, _unused = dashboard_app(client=client, hub=hub)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        await open_dashboard(pilot, app)
+        static = app.dashboard.query_one("#dashboard-content", Static)
+        for section, needle, heading in (
+            ("models", "local/big", "Models"),
+            ("mcp", "desk", "MCP servers"),
+            ("tools", "calc", "Tools"),
+        ):
+            await goto(pilot, app, section)
+            await wait_text(pilot, app, needle)
+            body = content_text(static.content)
+            assert heading not in body, (
+                f"{section} repeated its tab name as a heading: {body!r}"
+            )
 
 
 async def test_overview_toggles_the_display_mode_and_ctrl_l_moves_it_back() -> None:

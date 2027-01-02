@@ -385,7 +385,8 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "the dashboard could not be read: {err}",
         "zh": "面板读取失败：{err}",
     },
-    # Section names: short tabs, and the heading each section opens with.
+    # Section names: the dashboard's tabs.  A section's body does not repeat
+    # its tab name as a heading.
     "dashboard_tab_overview": {"en": "Overview", "zh": "总览"},
     "dashboard_tab_models": {"en": "Models", "zh": "模型"},
     "dashboard_tab_mcp": {"en": "MCP", "zh": "MCP"},
@@ -396,15 +397,6 @@ _STRINGS: dict[str, dict[str, str]] = {
     "dashboard_tab_async": {"en": "Async", "zh": "异步"},
     "dashboard_tab_schedule": {"en": "Schedule", "zh": "定时"},
     "dashboard_tab_peers": {"en": "Peers", "zh": "Peer agent"},
-    "dashboard_title_models": {"en": "Models", "zh": "模型"},
-    "dashboard_title_mcp": {"en": "MCP servers", "zh": "MCP 服务器"},
-    "dashboard_title_rest": {"en": "REST servers", "zh": "REST 服务器"},
-    "dashboard_title_tools": {"en": "Tools", "zh": "工具"},
-    "dashboard_title_subagents": {"en": "Subagents", "zh": "Subagents"},
-    "dashboard_title_tasks": {"en": "Agent tasks", "zh": "Agent 任务"},
-    "dashboard_title_async": {"en": "Async tools", "zh": "异步工具"},
-    "dashboard_title_schedule": {"en": "Schedule", "zh": "定时任务"},
-    "dashboard_title_peers": {"en": "Peer agents", "zh": "Peer agent"},
     # The footer's key hints (the action beside Enter/x is the row's own).
     "dashboard_key_sections": {"en": "←/→ sections", "zh": "←/→ 分区"},
     "dashboard_key_rows": {"en": "↑/↓ rows", "zh": "↑/↓ 行"},

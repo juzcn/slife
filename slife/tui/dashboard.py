@@ -235,10 +235,6 @@ def _pad(text: str, width: int) -> str:
     return text + " " * max(0, width - cell_len(text))
 
 
-def _heading(body: Text, title: str) -> None:
-    _append_line(body, Text(title, style=f"bold {PALETTE['text']}"))
-
-
 def _subheading(body: Text, title: str) -> None:
     _append_line(body, Text(title, style=f"bold {PALETTE['muted']}"))
 
@@ -1028,7 +1024,6 @@ class DashboardPanel(VerticalScroll):
 
     def _draw_models(self, body: Text, rows: list[_Row], lines: list[int]) -> None:
         data = self._models
-        _heading(body, t("dashboard_title_models"))
         if data is None:
             _note_line(body, t("dashboard_loading"), style=PALETTE["dim"])
             return
@@ -1091,7 +1086,6 @@ class DashboardPanel(VerticalScroll):
         self, body: Text, rows: list[_Row], lines: list[int], kind: str
     ) -> None:
         data = self._hub
-        _heading(body, t(f"dashboard_title_{kind}"))
         if data is None:
             _note_line(body, t("dashboard_loading"), style=PALETTE["dim"])
             return
@@ -1157,7 +1151,6 @@ class DashboardPanel(VerticalScroll):
 
     def _draw_tools(self, body: Text, rows: list[_Row], lines: list[int]) -> None:
         data = self._catalogue
-        _heading(body, t("dashboard_title_tools"))
         if data is None:
             _note_line(body, t("dashboard_loading"), style=PALETTE["dim"])
             return
@@ -1223,7 +1216,6 @@ class DashboardPanel(VerticalScroll):
 
     def _draw_subagents(self, body: Text, rows: list[_Row], lines: list[int]) -> None:
         data = self._subagents
-        _heading(body, t("dashboard_title_subagents"))
         if data is None:
             _note_line(body, t("dashboard_loading"), style=PALETTE["dim"])
             return
@@ -1268,7 +1260,6 @@ class DashboardPanel(VerticalScroll):
 
     def _draw_tasks(self, body: Text, rows: list[_Row], lines: list[int]) -> None:
         data = self._tasks
-        _heading(body, t("dashboard_title_tasks"))
         if data is None:
             _note_line(body, t("dashboard_loading"), style=PALETTE["dim"])
             return
@@ -1313,7 +1304,6 @@ class DashboardPanel(VerticalScroll):
 
     def _draw_async(self, body: Text, rows: list[_Row], lines: list[int]) -> None:
         data = self._async
-        _heading(body, t("dashboard_title_async"))
         if data is None:
             _note_line(body, t("dashboard_loading"), style=PALETTE["dim"])
             return
@@ -1354,7 +1344,6 @@ class DashboardPanel(VerticalScroll):
 
     def _draw_schedule(self, body: Text, rows: list[_Row], lines: list[int]) -> None:
         data = self._schedule
-        _heading(body, t("dashboard_title_schedule"))
         if data is None:
             _note_line(body, t("dashboard_loading"), style=PALETTE["dim"])
             return
@@ -1443,7 +1432,6 @@ class DashboardPanel(VerticalScroll):
 
     def _draw_peers(self, body: Text, rows: list[_Row], lines: list[int]) -> None:
         data = self._peers
-        _heading(body, t("dashboard_title_peers"))
         if data is None:
             _note_line(body, t("dashboard_loading"), style=PALETTE["dim"])
             return
