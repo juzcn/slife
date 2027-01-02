@@ -1015,7 +1015,8 @@ async def test_schedule_section_lists_tasks_runs_and_runs_or_skips_with_confirm(
         assert "0 9 * * *" in text and "next 2027-01-03T09:00:00" in text
         assert "Morning digest" in text
         assert "off" in text and "missed" in text and "ran" in text
-        assert "Tasks" in text and "Recent runs" in text
+        assert "Tasks" not in text, "the schedule tab already means scheduled tasks"
+        assert "Recent runs" in text
 
         # A task row: Enter asks before starting a run (which spends a model call).
         await pilot.press("enter")

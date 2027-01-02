@@ -577,7 +577,6 @@ _STRINGS: dict[str, dict[str, str]] = {
         "en": "the peer roster could not be read: {err}",
         "zh": "无法读取 peer 名单：{err}",
     },
-    "dashboard_schedule_tasks_heading": {"en": "Tasks", "zh": "任务"},
     "dashboard_schedule_runs_heading": {"en": "Recent runs", "zh": "最近运行"},
     "dashboard_schedule_next": {"en": "next {when}", "zh": "下次 {when}"},
     "dashboard_schedule_off": {"en": "off", "zh": "已关闭"},

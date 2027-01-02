@@ -1353,7 +1353,6 @@ class DashboardPanel(VerticalScroll):
         count = len(data.tasks) + len(data.runs)
         cursor = self._cursor_start("schedule", default=0, count=count)
         index = 0
-        _subheading(body, t("dashboard_schedule_tasks_heading"))
         if data.tasks_error:
             _note_line(body, data.tasks_error, style=PALETTE["red"])
         elif not data.tasks:
