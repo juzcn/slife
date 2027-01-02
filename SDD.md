@@ -2090,7 +2090,11 @@ about the catalogue rather than a wrong one about the source.
 A family no longer serves a listing of one server's tools (`mcp_list_tools`,
 `rest_api_list_tools` are gone): those are catalogue rows, and this one pager
 answers for every source. A search with no input names `tool_list` in its
-refusal, since it is the tool that caller wanted.
+refusal, since it is the tool that caller wanted. The declarations are
+refreshed on the first page of a browse only (`offset` 0): a paged walk —
+`tool_catalogue` walking a large catalogue, or a model paging
+`tool_list` — reads the same declaration set on its later pages instead of
+paying the plugins' settle wait once per page.
 
 ### 7.6 Result contract
 

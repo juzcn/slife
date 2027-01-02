@@ -2151,6 +2151,41 @@ async def test_tool_list_pages_by_offset_and_says_what_it_left_behind() -> None:
 
 
 @pytest.mark.asyncio
+async def test_tool_catalogue_refreshes_declarations_only_on_the_first_page() -> None:
+    """A paged browse must not pay the plugins' settle wait on every page.
+
+    A catalogue refresh waits on every connecting plugin (`ready.list_settle`),
+    and a large catalogue is many pages: refreshing per page is what made the
+    dashboard's Tools read look stuck while a server was still connecting.
+    Page 0 brings the declarations current; later pages read the same
+    catalogue.
+    """
+    asks = 0
+    answer = one_source(name="cli:thing")
+    answer["sources"][0]["rows"] = [
+        {"name": f"cli:item-{index}", "description": "d", "status": "enabled"}
+        for index in range(3)
+    ]
+    server = FastMCP(plugin("cli-server").name)
+
+    @server.tool(name=LIST_SOURCES)
+    def list_sources() -> dict[str, Any]:
+        nonlocal asks
+        asks += 1
+        return answer
+
+    async with Client(
+        hub_for(connected={"cli-server": lambda settings: server})
+    ) as hub:
+        first = await hub.call_tool("tool_catalogue", {"limit": 1, "offset": 0})
+        after_first = asks
+        second = await hub.call_tool("tool_catalogue", {"limit": 1, "offset": 1})
+
+    assert asks == after_first, "a later page refreshed the declarations again"
+    assert first.data["tools"][0]["name"] != second.data["tools"][0]["name"]
+
+
+@pytest.mark.asyncio
 async def test_a_broken_job_is_not_advertised_even_when_loaded() -> None:
     """**A job's own error verdict is part of the gate.**
 

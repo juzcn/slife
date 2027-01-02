@@ -2068,12 +2068,21 @@ def local_tools(
         # them: a skill dropped into `<data>/skills/` and an `mcp:` entry added
         # a moment ago are both found by looking, and a browse that could not
         # see either would be reporting a catalogue one edit behind.
-        await refresh_declared()
+        #
+        # **Only the first page refreshes.**  A refresh waits on every
+        # connecting plugin (`ready.list_settle`), and a large catalogue is
+        # many pages; paying that wait per page is what made the dashboard's
+        # Tools read look stuck while a server was still connecting.  Page 0
+        # already brought the declarations current; the later pages read the
+        # same catalogue.
+        offset = _whole(arguments, "offset")
+        if offset <= 0:
+            await refresh_declared()
         found = await catalogue.page(
             category=category,
             source_id=storable(str(arguments.get("source") or "")).strip(),
             limit=_whole(arguments, "limit"),
-            offset=_whole(arguments, "offset"),
+            offset=offset,
         )
         return _page_answer(
             found, stale_sources() if stale_sources else None, live_sources()

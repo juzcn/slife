@@ -41,6 +41,11 @@ and this project versions releases by date (`YYYY.M.D`; earlier entries used
 
 ### Fixed
 
+- Toolhub: a paged catalogue browse refreshes declarations only on its first
+  page, so walking a large catalogue (`tool_catalogue`, `tool_list` with
+  `offset`) no longer pays every connecting plugin's settle wait on each page;
+  the dashboard's Tools section stops sitting on `loading…` for tens of
+  seconds while a server is still connecting.
 - Dashboard: wrapped tool/MCP rows keep the cursor in view — scrolling targets
   the row's wrapped visual span, so the arrow keys no longer stop at the fold;
   paging counts only the body below the docked tab bar.
