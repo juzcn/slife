@@ -580,10 +580,7 @@ _STRINGS: dict[str, dict[str, str]] = {
     "dashboard_schedule_runs_heading": {"en": "Recent runs", "zh": "最近运行"},
     "dashboard_schedule_next": {"en": "next {when}", "zh": "下次 {when}"},
     "dashboard_schedule_off": {"en": "off", "zh": "已关闭"},
-    "dashboard_peers_you": {
-        "en": "you  {agent}  {status}",
-        "zh": "我  {agent}  {status}",
-    },
+    "dashboard_peers_self": {"en": "(you)", "zh": "(我)"},
     "dashboard_peers_assumed": {"en": "assumed", "zh": "推定"},
     # The Models section on a model this list does not offer.  Said, so the
     # missing cursor is not read as a broken section and `Enter` doing nothing

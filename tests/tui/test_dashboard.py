@@ -1099,7 +1099,8 @@ async def test_peers_section_shows_the_roster_and_is_read_only() -> None:
         await goto(pilot, app, "peers")
         await wait_text(pilot, app, "jill")
         text = text_of(app)
-        assert "you  jack  online" in text
+        assert "jack(you)  online" in text
+        assert "you  jack" not in text, "the own row is in the list, not a line above"
         assert "jill" in text and "coder.dev" in text and "Writes code" in text
         assert "old" in text and "offline" in text and "assumed" in text
         assert "Enter" not in text and "x " not in text, "peers have no actions"
@@ -1125,6 +1126,17 @@ async def test_peers_section_when_unconfigured_or_failing() -> None:
         await open_dashboard(pilot, app)
         await goto(pilot, app, "peers")
         await wait_text(pilot, app, "the peer roster could not be read: broker down")
+
+
+async def test_peers_section_when_alone_lists_itself_and_says_no_peers() -> None:
+    """Without cards a roster still names its reader; the own row is the list."""
+    app, _client = dashboard_app(peer=FakePeerClient())
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        await open_dashboard(pilot, app)
+        await goto(pilot, app, "peers")
+        await wait_text(pilot, app, "no peers on the mesh")
+        assert "jack(you)  online" in text_of(app)
 
 
 # --- questions and the dashboard ---------------------------------------------
@@ -1749,8 +1761,9 @@ async def test_every_section_numbers_its_rows() -> None:
 
         await goto(pilot, app, "peers")
         await wait_text(pilot, app, "jill")
-        assert numbers() == ["1", "2"]
-        assert row("jill").startswith("  1. ") and row("old").startswith("  2. ")
+        assert numbers() == ["1", "2", "3"]
+        assert row("jack").startswith("  1. ") and "jack(you)" in row("jack")
+        assert row("jill").startswith("  2. ") and row("old").startswith("  3. ")
 
 
 async def test_tools_mark_loaded_with_star_list_loaded_first_and_follow_toggled() -> (

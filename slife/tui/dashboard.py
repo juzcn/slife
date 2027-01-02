@@ -1441,30 +1441,31 @@ class DashboardPanel(VerticalScroll):
             _note_line(body, data.error, style=PALETTE["red"])
             return
         roster = data.roster or {}
-        own_name = str(roster.get("agent_name") or "")
-        own_status = str(roster.get("status") or "")
-        _note_line(
-            body,
-            t("dashboard_peers_you", agent=own_name, status=own_status),
-            style=f"bold {PALETTE['text']}",
-        )
         error = str(roster.get("error") or "")
         if error:
             _note_line(body, error, style=PALETTE["red"])
         agents = roster.get("agents")
         cards = agents if isinstance(agents, list) else []
-        peers = [one for one in cards[1:] if isinstance(one, dict)]
-        if not peers:
-            _note_line(body, t("dashboard_empty_peers"), style=PALETTE["dim"])
-            return
-        for peer_index, peer in enumerate(peers):
+        members = [one for one in cards if isinstance(one, dict)]
+        if not members:
+            # The server returns your own card first; a roster that sends no
+            # cards still names its reader at the top level.
+            members = [
+                {
+                    "agent_name": str(roster.get("agent_name") or ""),
+                    "status": str(roster.get("status") or ""),
+                }
+            ]
+        for peer_index, peer in enumerate(members):
             status = str(peer.get("status") or "")
             mark, colour = _peer_mark(status)
             line = Text()
             line.append("  ")
-            _append_ordinal(line, peer_index + 1, len(peers), selected=False)
+            _append_ordinal(line, peer_index + 1, len(members), selected=False)
             line.append(f"{mark} ", colour)
             line.append(str(peer.get("agent_name") or ""), PALETTE["text"])
+            if peer_index == 0:
+                line.append(t("dashboard_peers_self"), PALETTE["dim"])
             line.append(f"  {status}", colour)
             post = str(peer.get("post") or "")
             if post:
@@ -1475,6 +1476,8 @@ class DashboardPanel(VerticalScroll):
             if description:
                 line.append(f"  {description}", PALETTE["muted"])
             _append_line(body, line)
+        if len(members) == 1:
+            _note_line(body, t("dashboard_empty_peers"), style=PALETTE["dim"])
 
     # --- actions -------------------------------------------------------------
 
