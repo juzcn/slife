@@ -3182,11 +3182,12 @@ async def test_the_waiting_ask_re_asks_a_dial_that_failed_while_it_waited(
     """
     # The real bound is five seconds.  It is compressed here so the test does
     # not spend them, but the third dial still has to finish inside this
-    # window — and a full suite running `-n auto` can spend a second on the
-    # catalogue write alone.  Two seconds is the compression that stays one
-    # without turning scheduling jitter into a failure; the slow dial below is
-    # still 1.5× it, so it still outlasts the wait it must.
-    monkeypatch.setattr(_T.timeouts.ready, "list_settle", 2.0)
+    # window — and a full suite running `-n auto` on a Windows runner can spend
+    # more than two seconds on the catalogue write alone, which failed this
+    # test twice on windows-latest shard 0.  Four seconds is the compression
+    # that keeps the window while staying short; the slow dial below is still
+    # 1.5× it, so it still outlasts the wait it must.
+    monkeypatch.setattr(_T.timeouts.ready, "list_settle", 4.0)
     attempts = 0
 
     class SlowFailure(FakeClient):
