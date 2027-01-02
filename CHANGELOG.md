@@ -41,6 +41,12 @@ and this project versions releases by date (`YYYY.M.D`; earlier entries used
 
 ### Fixed
 
+- LLM backends: the provider SDK clients are built with an explicit timeout
+  from the registry (`transport.llm_connect`, 30 s) instead of the SDKs'
+  five-second connect default, so a cold TLS handshake through a slow link no
+  longer fails a call with `APITimeoutError ... timed out after 5s`; a
+  timeout's reported cause is the transport phase (`ConnectTimeout`/
+  `ReadTimeout`) rather than anyio's internal `CancelledError`.
 - Toolhub: a paged catalogue browse refreshes declarations only on its first
   page, so walking a large catalogue (`tool_catalogue`, `tool_list` with
   `offset`) no longer pays every connecting plugin's settle wait on each page;

@@ -264,6 +264,18 @@ class Transport:
     #: Fetching one URL into the cabinet (`file_save`), connect to last byte.
     #: The time half of the fetch's bound; `MAX_FETCH_BYTES` is the byte half.
     file_fetch: float = 30.0
+    #: Establishing a connection to a model provider: the TCP connect and the
+    #: TLS handshake, each given this budget.  **30 s, not the SDKs' 5 s**:
+    #: both provider SDKs hard-code `connect=5.0`, and a cold connection whose
+    #: TLS handshake stalled through a local proxy/TUN past five seconds failed
+    #: the call outright (`APITimeoutError ... timed out after 5s` names the
+    #: SDK's connect phase).  A live answer is bounded by `work.stall`, not by
+    #: this.
+    llm_connect: float = 30.0
+    #: One model request's read budget: the SDKs' ten minutes, named here so
+    #: the client construction carries no literal.  A streaming answer's
+    #: silence is cut earlier, by `work.stall`.
+    llm_read: float = 600.0
 
 
 @dataclass

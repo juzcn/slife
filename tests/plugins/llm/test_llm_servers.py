@@ -2121,6 +2121,51 @@ async def test_a_connect_timeout_names_what_never_left_the_machine(caplog) -> No
 
 
 @pytest.mark.asyncio
+async def test_a_timeout_reports_the_transport_phase_not_anyios_cancellation(
+    caplog,
+) -> None:
+    """A real timeout chain ends in the timeout library's cancel-scope error.
+
+    anyio's `fail_after` raises `TimeoutError` and leaves the `CancelledError`
+    that interrupted the await in its ``__context__``; reporting that leaf as
+    the cause hid the transport phase (`ConnectTimeout`/`ReadTimeout`) behind
+    "Cancelled via cancel scope ...; reason: deadline exceeded".
+    """
+    import httpx2
+    from anthropic import APITimeoutError
+    from fastmcp.exceptions import ToolError
+
+    timed_out = TimeoutError()
+    timed_out.__context__ = asyncio.CancelledError(
+        "Cancelled via cancel scope 1; reason: deadline exceeded"
+    )
+    cause = httpx2.ConnectTimeout("")
+    cause.__cause__ = timed_out
+    error = APITimeoutError(
+        request=_post_request(), message="Request to example timed out after 5s"
+    )
+    error.__cause__ = cause
+    server = build_llm_server(name="t", streamer=failing(error))
+
+    with caplog.at_level(logging.WARNING, logger="slife.plugins.llm.server_common"):
+        with pytest.raises(ToolError) as raised:
+            await call_stream_chat(
+                server,
+                messages=[{"role": "user", "content": "hi"}],
+                tools=[],
+                model="m",
+            )
+
+    text = str(raised.value)
+    assert "APITimeoutError: Request to example timed out after 5s" in text
+    assert "cause: ConnectTimeout" in text
+    assert "CancelledError" not in text
+    assert any(
+        "cause=ConnectTimeout" in record.getMessage() for record in caplog.records
+    )
+
+
+@pytest.mark.asyncio
 async def test_a_4xx_answer_is_named_as_the_provider_refusing_the_request() -> None:
     """**A refusal is the provider answering no to the request as sent.**
 
@@ -3715,6 +3760,31 @@ def test_the_sdk_clients_never_retry_a_call_behind_the_callers_back() -> None:
     )
     assert openai_client.max_retries == 0
     assert anthropic_client.max_retries == 0
+
+
+def test_the_sdk_clients_take_their_timeouts_from_the_registry() -> None:
+    """The SDKs' five-second connect default is not the connect budget here.
+
+    Both SDKs hard-code `DEFAULT_TIMEOUT = Timeout(timeout=600, connect=5.0)`;
+    with `max_retries=0` a cold TLS handshake past five seconds failed the call
+    outright.  The factory states the registry's connect budget on the client,
+    for every chat backend at once.
+    """
+    import slife.helpers.timeouts as _T
+
+    provider = ProviderSettings(
+        api="openai-completions",
+        base_url="https://example.test/v1",
+        api_key_ref="k",
+    )
+    openai_client = sdk_client_factory("openai", "AsyncOpenAI")(provider, "sk-test")
+    anthropic_client = sdk_client_factory("anthropic", "AsyncAnthropic")(
+        provider, "sk-test"
+    )
+    assert openai_client.timeout.connect == _T.timeouts.transport.llm_connect
+    assert anthropic_client.timeout.connect == _T.timeouts.transport.llm_connect
+    assert openai_client.timeout.read == _T.timeouts.transport.llm_read
+    assert anthropic_client.timeout.read == _T.timeouts.transport.llm_read
 
 
 # --- the `main` every model server shares ------------------------------------

@@ -22,6 +22,7 @@ receives complete `ToolCall` objects and needs no accumulator of its own.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import importlib
 import logging
@@ -41,6 +42,7 @@ from typing import Any
 import httpx2
 from fastmcp import Context, FastMCP
 
+import slife.helpers.timeouts as _T
 from slife.helpers.text import encodable
 from slife.libs.agent.messages import (
     Message,
@@ -926,11 +928,29 @@ def sdk_client_factory(
     makes a failed call fail the run, and the caller retries deliberately
     (SDD §2.7); the embeddings server states the same policy for the one
     client it builds itself.
+
+    **The timeouts are the registry's, not the SDKs'.**  Both SDKs hard-code
+    `DEFAULT_TIMEOUT = Timeout(timeout=600, connect=5.0)`, and their timeout
+    message quotes the phase's number.  With `max_retries=0` a cold TLS
+    handshake that took more than five seconds failed the call outright
+    (`APITimeoutError ... timed out after 5s`); `transport.llm_connect` gives
+    the TCP connect and the TLS handshake each thirty.  `transport.llm_read`
+    keeps the SDKs' ten minutes — a silent stream is cut earlier by
+    `work.stall` — and is stated because the anthropic SDK stops applying its
+    own stream-idle read budget once a client timeout is given.
     """
 
     def make_client(provider: ProviderSettings, key: str) -> Any:
         client_class = getattr(importlib.import_module(module), attribute)
-        return client_class(api_key=key, base_url=provider.base_url, max_retries=0)
+        return client_class(
+            api_key=key,
+            base_url=provider.base_url,
+            max_retries=0,
+            timeout=httpx2.Timeout(
+                _T.timeouts.transport.llm_read,
+                connect=_T.timeouts.transport.llm_connect,
+            ),
+        )
 
     return make_client
 
@@ -1040,6 +1060,20 @@ def _failure_chain(exc: BaseException) -> list[BaseException]:
     return chain
 
 
+def _is_timeout_mechanism(exc: BaseException) -> bool:
+    """Whether `exc` is a timeout library's own bookkeeping, not the failure.
+
+    anyio implements a timeout as a cancel scope with a deadline: `fail_after`
+    raises a bare `TimeoutError` and leaves the `CancelledError` it used to
+    interrupt the await as that error's ``__context__``.  Walking past the
+    timeout therefore lands on the cancellation ("Cancelled via cancel scope
+    ...; reason: deadline exceeded"), which names none of the phase a person
+    needs — the transport exception just above it is `ConnectTimeout` or
+    `ReadTimeout`.
+    """
+    return isinstance(exc, (TimeoutError, asyncio.CancelledError))
+
+
 def failure_cause(exc: BaseException) -> tuple[str, str]:
     """The deepest cause's name and text, or `("", "")` when there is none.
 
@@ -1048,12 +1082,15 @@ def failure_cause(exc: BaseException) -> tuple[str, str]:
     Server disconnected without sending a response.` says what `Connection
     error.` cannot.  The deepest node is the transport's: an SDK wrapper may sit
     above `httpx2`, which may sit above `httpcore2`, and the last of them is the
-    one that knows whether a packet was sent.
+    one that knows whether a packet was sent.  A timeout's innermost nodes are
+    the timeout library's own cancellation (`_is_timeout_mechanism`) and are
+    skipped; a chain of nothing but those keeps its leaf.
     """
     chain = _failure_chain(exc)[1:]
     if not chain:
         return "", ""
-    leaf = chain[-1]
+    meaningful = [one for one in chain if not _is_timeout_mechanism(one)]
+    leaf = meaningful[-1] if meaningful else chain[-1]
     name = type(leaf).__name__
     message = str(leaf)
     return name, f"{name}: {message}" if message else name

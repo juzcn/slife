@@ -1773,6 +1773,12 @@ Rules:
   wait for one chunk, never on the call; a model that streams for an hour is
   fine. The watchdog is armed by iterating chunks, so every caller must read the
   stream and not only await its result.
+- **The model client's timeouts are the registry's, not the SDKs'.** Both
+  provider SDKs default to a five-second connect timeout; with `max_retries=0`
+  a cold TLS handshake slower than that failed the call. The SDK clients are
+  built with `transport.llm_connect` (30 s, covering the TCP connect and the TLS
+  handshake) and `transport.llm_read`; a silent stream is still cut first by
+  `work.stall`.
 - **A provider that does not stream the answer has still answered.** Each adapter
   back-fills what the terminal event carries.
 - **A part a request cannot carry is named, not dropped.** A system run whose
