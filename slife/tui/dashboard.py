@@ -3,17 +3,25 @@
 `Ctrl+D` shows this panel between the transcript and the plan strip, the way a
 surface panel waits there: capped at half the window and scrollable inside, so
 the conversation above it and the prompt below it stay readable.  `Esc` (or
-`Ctrl+D` again) closes it, and every section is a read-through to the server
-that owns the fact — nothing here is a second copy of the tool catalogue, the
-schedule ledger or the mesh roster.
+`Ctrl+D` again) while the panel has the keys closes it; moving focus elsewhere
+— clicking into the prompt or transcript, or `Tab` — leaves it open as a view
+and returns the keys to the prompt, and clicking the panel gives it the keys
+back.  Every section is a read-through to the server that owns the fact —
+nothing here is a second copy of the tool catalogue, the schedule ledger or
+the mesh roster.
 
 **Sections are columns of one page, not tabs with state.**  The panel draws
 Rich `Text` in a `VerticalScroll` (the same vocabulary as the transcript, the
 watch screen and the status bar), so descriptions and errors wrap and the
-palette stays the one palette.  The border carries the header and the dynamic
-key hint; `←/→` move between sections, `↑/↓` move the row cursor (or scroll a
-read-only section), `Enter` runs the selected row's primary action, `x` its
-secondary action when one exists, and `r` re-reads every section.
+palette stays the one palette.  The tab bar is docked above the scrolling
+body so it stays visible and clickable on long lists.  The border carries the
+header and the dynamic key hint; `←/→` or a click on a section's tab moves
+between sections, `↑/↓` move the row cursor (or scroll a read-only section),
+a click on a row moves the cursor to it, `Enter` runs the selected row's
+primary action, `x` its secondary action when one exists, and `r` re-reads
+every section.  Every listed row carries its 1-based number, right-aligned
+within its list (the schedule numbers its tasks and recent runs separately,
+and the read-only peers are numbered too).
 
 **Reads are independent and never fatal.**  One unreachable server is one red
 line in its section; the other sections still draw.  A read is repeated on `r`
@@ -33,6 +41,7 @@ from typing import Any, Protocol
 
 from rich.cells import cell_len
 from rich.text import Text
+from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import VerticalScroll
@@ -48,7 +57,6 @@ from slife.tui.widgets import (
     HistoryInput,
     ModelChoice,
     content_text,
-    keep_line_visible,
     model_meta,
 )
 
@@ -243,6 +251,43 @@ def _cursor_prefix(selected: bool) -> str:
     return f"{GLYPHS['cursor']} " if selected else "  "
 
 
+def _append_ordinal(line: Text, number: int, count: int, *, selected: bool) -> None:
+    """Append the row's 1-based number, right-aligned across the section's rows."""
+    width = len(str(max(1, count)))
+    line.append(
+        f"{number:>{width}}. ",
+        PALETTE["amber"] if selected else PALETTE["dim"],
+    )
+
+
+#: How many cells a row's description preview may take before the ellipsis.
+_DESCRIPTION_CELLS = 60
+
+
+def _preview(text: str, width: int = _DESCRIPTION_CELLS) -> str:
+    """A one-line preview of *text*, whitespace collapsed and clipped to *width*.
+
+    MCP/REST descriptions and tool catalogue descriptions can be several
+    paragraphs long; a row is a list item, not a document.  Collapsing all
+    whitespace (newlines included) keeps the description on the row's own
+    line, and a clipped preview ends in an ellipsis.
+    """
+    collapsed = " ".join(text.split())
+    if cell_len(collapsed) <= width:
+        return collapsed
+    ellipsis = GLYPHS["ellipsis"]
+    budget = max(0, width - cell_len(ellipsis))
+    kept: list[str] = []
+    used = 0
+    for char in collapsed:
+        char_width = cell_len(char)
+        if used + char_width > budget:
+            break
+        kept.append(char)
+        used += char_width
+    return "".join(kept).rstrip() + ellipsis
+
+
 def _state_mark(state: str) -> tuple[str, str]:
     """Glyph and colour for one hub server state."""
     if state == "ready":
@@ -312,6 +357,11 @@ def _load_notice(name: str, verdict: dict[str, Any]) -> tuple[str, bool]:
     return notice, False
 
 
+def _tools_loaded_first(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Loaded tools first, then unloaded; each group keeps the server's order."""
+    return sorted(tools, key=lambda one: not bool(one.get("loaded")))
+
+
 def _unload_notice(name: str, verdict: dict[str, Any]) -> tuple[str, bool]:
     """The notice for `tool_unload`'s five-list verdict."""
     if name in (verdict.get("unloaded") or []):
@@ -333,9 +383,11 @@ class DashboardPanel(VerticalScroll):
     **A panel, not a pushed screen.**  It lives in the window's own screen
     between the surface strip and the plan strip, hidden until `Ctrl+D` shows
     it; the transcript above stays readable and the prompt below stays one key
-    away.  It is focusable, so its own bindings receive the keys while it has
-    focus; `Tab`/a click can move focus back to the prompt and the panel stays
-    open as a view.
+    away.  The tab bar is a docked first row, so it stays visible and
+    clickable while the section body scrolls under it.  The panel is
+    focusable, so its own bindings receive the keys while it has focus;
+    moving focus elsewhere (a click on the prompt or transcript, or `Tab`)
+    leaves it open as a view, and clicking the panel gives it the keys back.
     """
 
     can_focus = True
@@ -379,6 +431,13 @@ class DashboardPanel(VerticalScroll):
         #: The selectable rows of the section on screen, built by the render.
         self._rows: list[_Row] = []
         self._row_lines: list[int] = []
+        #: The section body as drawn, for mapping rows to their wrapped lines.
+        self._text: Text | None = None
+        #: `(start_cell, end_cell, section)` of each tab in the docked bar.
+        self._tab_spans: list[tuple[int, int, str]] = []
+        #: The tool a load/unload just touched; the next catalogue draw puts
+        #: the cursor on it after the loaded-first reorder.
+        self._tool_focus = ""
         #: `(text, is_error)` of the last action's result, shown in the section.
         self._notice: tuple[str, bool] | None = None
         #: `(prompt, action)` while a confirmation is waiting for `y`/`n`.
@@ -401,6 +460,7 @@ class DashboardPanel(VerticalScroll):
     # --- showing and hiding --------------------------------------------------
 
     def compose(self) -> ComposeResult:
+        yield Static(Text(""), id="dashboard-tabs")
         yield Static(Text(""), id="dashboard-content")
 
     def on_unmount(self) -> None:
@@ -426,6 +486,7 @@ class DashboardPanel(VerticalScroll):
         self._cursors.clear()
         self._notice = None
         self._confirm = None
+        self._tool_focus = ""
         self._hub_fresh = False
         self._models = None
         self._hub = None
@@ -448,6 +509,7 @@ class DashboardPanel(VerticalScroll):
             return
         self._open = False
         self._confirm = None
+        self._tool_focus = ""
         self.display = False
         self._load_generation += 1
         self._action_generation += 1
@@ -460,28 +522,43 @@ class DashboardPanel(VerticalScroll):
         self._busy = False
         self._reload_pending = False
 
-    def on_click(self) -> None:
-        """A click anywhere on the panel gives it the keys back."""
-        if self._open:
-            self.focus()
+    def on_click(self, event: events.Click) -> None:
+        """A click gives the panel the keys; a tab or a row click selects it.
 
-    def on_blur(self) -> None:
-        """Leaving the panel for the prompt (or anywhere else) closes it.
-
-        **Engaging the prompt abandons the interaction**, the surface panel's
-        Esc rule (§10.2.1): a person who clicked into the input box wants to
-        type, so the dashboard gives way — as if Esc had been pressed on it,
-        dropping a waiting confirmation too.  A watch screen pushed over the
-        window does not blur this widget (the window is suspended, not
-        blurred), so the panel is still open underneath when the watch closes.
+        The docked `#dashboard-tabs` row switches sections, using the cell
+        spans recorded when it was drawn.  A click inside `#dashboard-content`
+        moves the cursor to the row under the pointer, mapped through the
+        body's wrapped visual lines.  Clicks on the border, the scrollbar or
+        empty lines only take the keys.
         """
-        if self._open:
-            self.close()
+        if not self._open:
+            return
+        self.focus()
+        if self._blocked():
+            return
+        tabs = self.query_one("#dashboard-tabs", Static)
+        if tabs.region.contains(event.screen_x, event.screen_y):
+            x = event.screen_x - tabs.region.x
+            for start, end, section in self._tab_spans:
+                if start <= x < end:
+                    if section != self._section:
+                        self._set_section(section)
+                    return
+            return
+        static = self.query_one("#dashboard-content", Static)
+        if static.region.contains(event.screen_x, event.screen_y):
+            self._select_row_at(event.screen_y - static.region.y)
 
     def plain_text(self) -> str:
         """Everything the panel is showing, for tests."""
+        tabs = content_text(self.query_one("#dashboard-tabs", Static).content)
         content = content_text(self.query_one("#dashboard-content", Static).content)
-        parts = [str(self.border_title or ""), content, str(self.border_subtitle or "")]
+        parts = [
+            str(self.border_title or ""),
+            tabs,
+            content,
+            str(self.border_subtitle or ""),
+        ]
         return "\n".join(part for part in parts if part)
 
     def reload(self) -> None:
@@ -545,6 +622,8 @@ class DashboardPanel(VerticalScroll):
             if not self._open or generation != self._load_generation:
                 return
             setattr(self, attr, result)
+            if attr == "_catalogue" and isinstance(result, CatalogueData):
+                self._follow_tool(result)
             self._draw()
 
         try:
@@ -683,7 +762,8 @@ class DashboardPanel(VerticalScroll):
     # --- scrolling -----------------------------------------------------------
 
     def _page_height(self) -> int:
-        return max(1, self.size.height)
+        """How many body lines fit below the docked tab bar."""
+        return max(1, self.content_size.height - 1)
 
     def _scroll_by(self, lines: int) -> None:
         self.scroll_to(y=max(0, int(self.scroll_y) + lines), animate=False)
@@ -691,7 +771,92 @@ class DashboardPanel(VerticalScroll):
     def _keep_cursor_visible(self) -> None:
         cursor = self._cursor()
         if 0 <= cursor < len(self._row_lines):
-            self.call_after_refresh(keep_line_visible, self, self._row_lines[cursor])
+            self.call_after_refresh(self._scroll_row_into_view, self._row_lines[cursor])
+
+    def _wrapped_heights(self, lines: list[str], width: int) -> list[int]:
+        """How many visual lines each logical line occupies at *width*.
+
+        The Static wraps its Rich `Text` with `Text.wrap` at the content
+        width (`RichVisual.get_height`), so the same call gives the row's
+        real position: a long tool description or server description wraps
+        to two or more lines, and the scroll target is its visual span, not
+        its logical line index.
+        """
+        console = self.app.console
+        return [
+            max(1, len(Text(line).wrap(console, width, tab_size=8))) for line in lines
+        ]
+
+    def _line_spans(self, width: int) -> tuple[list[int], list[int]] | None:
+        """Visual start and height of every logical line of the body."""
+        combined = self._text
+        if combined is None:
+            return None
+        heights = self._wrapped_heights(combined.plain.split("\n"), width)
+        starts: list[int] = []
+        offset = 0
+        for height in heights:
+            starts.append(offset)
+            offset += height
+        return starts, heights
+
+    def _body_width(self) -> int:
+        return self.query_one("#dashboard-content", Static).content_size.width
+
+    def _scroll_row_into_view(self, logical: int) -> None:
+        """Scroll the body so the row's whole wrapped span is visible."""
+        width = self._body_width()
+        if width <= 0:
+            if self.is_mounted:
+                self.call_after_refresh(self._scroll_row_into_view, logical)
+            return
+        spans = self._line_spans(width)
+        if spans is None:
+            return
+        starts, heights = spans
+        if not 0 <= logical < len(starts):
+            return
+        visible = self._page_height()
+        top = int(self.scroll_y)
+        start = starts[logical]
+        end = start + heights[logical]
+        if start < top:
+            self.scroll_to(y=start, animate=False)
+        elif end > top + visible:
+            self.scroll_to(y=end - visible, animate=False)
+
+    def _follow_tool(self, data: CatalogueData) -> None:
+        """Put the cursor on the tool a load/unload just moved.
+
+        The catalogue is re-sorted with loaded tools first, so the toggled
+        row can change index; following it by name keeps the cursor on it.
+        """
+        name = self._tool_focus
+        self._tool_focus = ""
+        if not name or data.error:
+            return
+        names = [str(one.get("name") or "") for one in _tools_loaded_first(data.tools)]
+        if name in names:
+            self._cursors["tools"] = names.index(name)
+
+    def _select_row_at(self, visual_y: int) -> None:
+        """Move the cursor to the row drawn at body visual line *visual_y*."""
+        width = self._body_width()
+        if width <= 0 or not self._rows:
+            return
+        spans = self._line_spans(width)
+        if spans is None:
+            return
+        starts, heights = spans
+        for index, logical in enumerate(self._row_lines):
+            if not 0 <= logical < len(starts):
+                continue
+            start = starts[logical]
+            if start <= visual_y < start + heights[logical]:
+                if self._cursor() != index:
+                    self._cursors[self._section] = index
+                    self._draw()
+                return
 
     def _cursor(self) -> int:
         return self._cursors.get(self._section, -1)
@@ -750,28 +915,35 @@ class DashboardPanel(VerticalScroll):
                 style=f"bold {PALETTE['red']}" if is_error else PALETTE["green"],
             )
         self._rows = rows
-        # +1: the section bar is the first content line.
-        self._row_lines = [line + 1 for line in lines]
-        combined = self._tabs()
-        if body.plain:
-            combined.append("\n")
-            combined.append_text(body)
+        self._row_lines = list(lines)
+        self._text = body
         self.border_title = t("dashboard_header", agent=self._agent)
         self.border_subtitle = self._footer_text()
-        self.query_one("#dashboard-content", Static).update(combined)
+        self.query_one("#dashboard-tabs", Static).update(self._tabs())
+        self.query_one("#dashboard-content", Static).update(body)
         self._keep_cursor_visible()
 
     def _tabs(self) -> Text:
         bar = Text()
+        spans: list[tuple[int, int, str]] = []
+        x = 0
         for index, section in enumerate(SECTIONS):
             if index:
                 bar.append("  ")
+                x += 2
             active = section == self._section
-            bar.append(f"{GLYPHS['cursor']} " if active else "  ", PALETTE["amber"])
+            start = x
+            marker = f"{GLYPHS['cursor']} " if active else "  "
+            bar.append(marker, PALETTE["amber"])
+            x += cell_len(marker)
+            label = t(f"dashboard_tab_{section}")
             bar.append(
-                t(f"dashboard_tab_{section}"),
+                label,
                 f"bold {PALETTE['text']}" if active else PALETTE["muted"],
             )
+            x += cell_len(label)
+            spans.append((start, x, section))
+        self._tab_spans = spans
         return bar
 
     def _footer_text(self) -> str:
@@ -830,6 +1002,7 @@ class DashboardPanel(VerticalScroll):
             selected = index == cursor
             line = Text()
             line.append(_cursor_prefix(selected), PALETTE["amber"])
+            _append_ordinal(line, index + 1, len(entries), selected=selected)
             line.append(
                 _pad(label, label_width),
                 PALETTE["text"] if selected else PALETTE["muted"],
@@ -884,6 +1057,7 @@ class DashboardPanel(VerticalScroll):
             current = index == active_index
             line = Text()
             line.append(_cursor_prefix(selected), PALETTE["amber"])
+            _append_ordinal(line, index + 1, len(choices), selected=selected)
             line.append(
                 f"{GLYPHS['current']} " if current else "  ",
                 PALETTE["amber"] if current else PALETTE["dim"],
@@ -946,6 +1120,7 @@ class DashboardPanel(VerticalScroll):
             name = str(server.get("name") or "")
             line = Text()
             line.append(_cursor_prefix(selected), PALETTE["amber"])
+            _append_ordinal(line, index + 1, len(servers), selected=selected)
             line.append(f"{mark} ", colour)
             line.append(
                 _pad(name, name_width),
@@ -959,7 +1134,7 @@ class DashboardPanel(VerticalScroll):
                 f"tools {server.get('tools', '?')}  loaded {server.get('loaded', '?')}",
                 PALETTE["dim"],
             )
-            description = str(server.get("description") or "")
+            description = _preview(str(server.get("description") or ""))
             if description:
                 line.append(f"  {description}", PALETTE["muted"])
             error = str(server.get("error") or "")
@@ -998,19 +1173,23 @@ class DashboardPanel(VerticalScroll):
             t("status_tools_loaded", loaded=loaded_count, total=data.total),
             style=PALETTE["dim"],
         )
-        cursor = self._cursor_start("tools", default=0, count=len(data.tools))
+        # Loaded tools come first, then unloaded; each group keeps the
+        # server's order (the sort is stable).
+        tools = _tools_loaded_first(data.tools)
+        cursor = self._cursor_start("tools", default=0, count=len(tools))
         name_width = (
-            min(max(cell_len(str(one.get("name") or "")) for one in data.tools), 44) + 2
+            min(max(cell_len(str(one.get("name") or "")) for one in tools), 44) + 2
         )
-        for index, tool in enumerate(data.tools):
+        for index, tool in enumerate(tools):
             selected = index == cursor
             loaded = bool(tool.get("loaded"))
             name = str(tool.get("name") or "")
             line = Text()
             line.append(_cursor_prefix(selected), PALETTE["amber"])
+            _append_ordinal(line, index + 1, len(tools), selected=selected)
             line.append(
-                f"{GLYPHS['current']} " if loaded else "  ",
-                PALETTE["amber"] if loaded else PALETTE["dim"],
+                "* " if loaded else "  ",
+                PALETTE["green"] if loaded else PALETTE["dim"],
             )
             line.append(
                 _pad(name, name_width),
@@ -1027,7 +1206,7 @@ class DashboardPanel(VerticalScroll):
                     f"{status}  ",
                     PALETTE["red"] if status == "error" else PALETTE["dim"],
                 )
-            description = str(tool.get("description") or "")
+            description = _preview(str(tool.get("description") or ""))
             if description:
                 line.append(description, PALETTE["muted"])
             lines.append(_append_line(body, line))
@@ -1063,6 +1242,7 @@ class DashboardPanel(VerticalScroll):
             selected = index == cursor
             line = Text()
             line.append(_cursor_prefix(selected), PALETTE["amber"])
+            _append_ordinal(line, index + 1, len(data.rows), selected=selected)
             line.append(
                 str(one.get("name") or ""),
                 f"bold {PALETTE['text']}" if selected else PALETTE["text"],
@@ -1108,13 +1288,14 @@ class DashboardPanel(VerticalScroll):
             mark, colour = _job_mark(status)
             line = Text()
             line.append(_cursor_prefix(selected), PALETTE["amber"])
+            _append_ordinal(line, index + 1, len(data.rows), selected=selected)
             line.append(f"{mark} ", colour)
             line.append(
                 str(one.get("name") or ""),
                 f"bold {PALETTE['text']}" if selected else PALETTE["text"],
             )
             line.append(f"  {status}", colour)
-            description = str(one.get("description") or "")
+            description = _preview(str(one.get("description") or ""))
             if description:
                 line.append(f"  {description}", PALETTE["muted"])
             cancellable = status == TASK_RUNNING
@@ -1149,6 +1330,7 @@ class DashboardPanel(VerticalScroll):
             mark, colour = _job_mark(status)
             line = Text()
             line.append(_cursor_prefix(selected), PALETTE["amber"])
+            _append_ordinal(line, index + 1, len(data.rows), selected=selected)
             line.append(f"{mark} ", colour)
             line.append(
                 str(one.get("tool") or ""),
@@ -1187,11 +1369,12 @@ class DashboardPanel(VerticalScroll):
             _note_line(body, data.tasks_error, style=PALETTE["red"])
         elif not data.tasks:
             _note_line(body, t("dashboard_empty_schedule_tasks"), style=PALETTE["dim"])
-        for task in data.tasks:
+        for task_index, task in enumerate(data.tasks):
             selected = index == cursor
             index += 1
             line = Text()
             line.append(_cursor_prefix(selected), PALETTE["amber"])
+            _append_ordinal(line, task_index + 1, len(data.tasks), selected=selected)
             line.append(
                 str(task.get("name") or ""),
                 f"bold {PALETTE['text']}" if selected else PALETTE["text"],
@@ -1207,7 +1390,7 @@ class DashboardPanel(VerticalScroll):
                 line.append(f"  {t('dashboard_schedule_next', when=next_run)}", colour)
             if not task.get("enabled", True):
                 line.append(f"  {t('dashboard_schedule_off')}", PALETTE["dim"])
-            description = str(task.get("description") or "")
+            description = _preview(str(task.get("description") or ""))
             if description:
                 line.append(f"  {description}", PALETTE["muted"])
             lines.append(_append_line(body, line))
@@ -1224,13 +1407,14 @@ class DashboardPanel(VerticalScroll):
             _note_line(body, data.runs_error, style=PALETTE["red"])
         elif not data.runs:
             _note_line(body, t("dashboard_empty_schedule_runs"), style=PALETTE["dim"])
-        for run in data.runs:
+        for run_index, run in enumerate(data.runs):
             selected = index == cursor
             index += 1
             status = str(run.get("status") or "")
             mark, colour = _run_mark(status)
             line = Text()
             line.append(_cursor_prefix(selected), PALETTE["amber"])
+            _append_ordinal(line, run_index + 1, len(data.runs), selected=selected)
             line.append(f"{mark} ", colour)
             line.append(
                 str(run.get("name") or ""),
@@ -1286,11 +1470,12 @@ class DashboardPanel(VerticalScroll):
         if not peers:
             _note_line(body, t("dashboard_empty_peers"), style=PALETTE["dim"])
             return
-        for peer in peers:
+        for peer_index, peer in enumerate(peers):
             status = str(peer.get("status") or "")
             mark, colour = _peer_mark(status)
             line = Text()
             line.append("  ")
+            _append_ordinal(line, peer_index + 1, len(peers), selected=False)
             line.append(f"{mark} ", colour)
             line.append(str(peer.get("agent_name") or ""), PALETTE["text"])
             line.append(f"  {status}", colour)
@@ -1299,7 +1484,7 @@ class DashboardPanel(VerticalScroll):
                 line.append(f"  {GLYPHS['post']} {post}", PALETTE["amber"])
             if peer.get("presence") == "assumed":
                 line.append(f"  {t('dashboard_peers_assumed')}", PALETTE["dim"])
-            description = str(peer.get("description") or "")
+            description = _preview(str(peer.get("description") or ""))
             if description:
                 line.append(f"  {description}", PALETTE["muted"])
             _append_line(body, line)
@@ -1390,6 +1575,7 @@ class DashboardPanel(VerticalScroll):
         if action == "toggle_tool":
             tool = row.data
             name = str(tool.get("name") or "")
+            self._tool_focus = name
             if bool(tool.get("loaded")):
                 return _unload_notice(name, await source.set_tool_loaded(name, False))
             return _load_notice(name, await source.set_tool_loaded(name, True))
@@ -1471,6 +1657,8 @@ class DashboardPanel(VerticalScroll):
         if not self._open or generation != self._action_generation:
             return
         self._notice = outcome
+        if outcome is None or outcome[1]:
+            self._tool_focus = ""
         if outcome is None or not outcome[1]:
             self._start_load()
         else:

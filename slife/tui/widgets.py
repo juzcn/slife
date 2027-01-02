@@ -1751,31 +1751,6 @@ class ModelChoice:
     vision: bool = False
 
 
-def keep_line_visible(widget: Widget, line: int) -> None:
-    """Scroll *widget* so content line *line* is inside its visible window.
-
-    **The question strip is capped, so the cursor can leave the window.**  The
-    cap is what keeps a long list from pushing the transcript off the screen;
-    this is what keeps every row reachable through it — a cursor moved below
-    the fold is a choice nobody can read.  *line* is the row's index in the
-    rendered body, which the caller builds and so knows.
-
-    Called after the body changes and once after mount.  The first call can
-    arrive before the first layout has given the widget a height; it asks
-    again once that has happened, and only while the widget is still mounted.
-    """
-    visible = widget.content_size.height
-    if visible <= 0:
-        if widget.is_mounted:
-            widget.call_after_refresh(keep_line_visible, widget, line)
-        return
-    top = int(widget.scroll_y)
-    if line < top:
-        widget.scroll_to(y=line, animate=False)
-    elif line >= top + visible:
-        widget.scroll_to(y=line - visible + 1, animate=False)
-
-
 class _Question[AnswerT](Static):
     """A row that asks one question and resolves one future once.
 

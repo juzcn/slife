@@ -11,6 +11,24 @@ and this project versions releases by date (`YYYY.M.D`; earlier entries used
 
 ### Changed
 
+- Dashboard: the tab bar is docked above the scrolling body, so it stays
+  visible and clickable on long lists; clicking a tab switches sections and
+  clicking a row moves the cursor to it.
+- Dashboard: the panel is a view, not a modal — focus moving to the prompt or
+  transcript (click or `Tab`) leaves it open with the keys on the prompt, and
+  clicking the panel gives it the keys back; `Ctrl+D` or `Esc` on the panel
+  still closes it.
+- Dashboard: every listed row in every section carries a 1-based ordinal
+  (aligned across the section's rows); the schedule numbers tasks and recent
+  runs separately.
+- Dashboard Tools: a `*` marks loaded rows (unloaded rows carry no mark);
+  loaded tools are listed first, then unloaded (each group in the server's
+  order), and the cursor follows the tool a load/unload moved after the
+  re-read.
+- Dashboard: long row descriptions (MCP/REST servers, tools, tasks, scheduled
+  tasks, peers) collapse to a one-line preview — newlines become spaces and
+  more than 60 cells is clipped with `…` — so a multi-paragraph description
+  no longer stretches its row.
 - Dashboard sections draw as their own reads land, so one slow or unreachable
   server no longer leaves every section on `loading…` until its timeout; a
   late/stale load or action worker is dropped by generation.
@@ -23,6 +41,9 @@ and this project versions releases by date (`YYYY.M.D`; earlier entries used
 
 ### Fixed
 
+- Dashboard: wrapped tool/MCP rows keep the cursor in view — scrolling targets
+  the row's wrapped visual span, so the arrow keys no longer stop at the fold;
+  paging counts only the body below the docked tab bar.
 - A2UI: a Button label bound to the data model follows updates; a Slider bound
   to a missing path submits the minimum it displays; `ui_catalog` reports an
   unusable catalog in a model-facing sentence; renderer placeholder strings are

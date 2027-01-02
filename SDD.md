@@ -3047,18 +3047,39 @@ to an agent with no window is refused by name (`NO_WINDOW`).
 `Ctrl+D` shows `DashboardPanel`, a focusable `VerticalScroll` mounted in the
 window's own screen between the surface strip and the plan strip — hidden
 until shown, capped at 50% of the window, scrolling inside, like the surface
-strip. The transcript stays readable above it and the prompt stays mounted
-below it; the panel is a view, not a pushed screen, so no screen stack is
-involved and a watch screen can still be pushed over it. `Ctrl+D` toggles it
-and `Esc` (while the panel has the keys) closes it and returns focus to the
-prompt; focus moving out of the panel (on_blur — clicking into the prompt or
-the transcript) closes it too: engaging the prompt abandons the interaction.
-Every section is a read-through to the server that owns the fact. `←`/`→` walk the
-sections (`overview`, `models`, `mcp`, `rest`, `tools`, `subagents`, `tasks`,
-`async`, `schedule`, `peers`); `↑`/`↓` move the row cursor (or scroll a
-read-only section); `Enter` runs the row's primary action and `x` its
-secondary action when one exists; `r` re-reads every section; `Esc` closes
-(cancelling a waiting confirmation first). Actions that start work, stop work
+strip. Its tab bar is a docked first `Static` (`#dashboard-tabs`) above the
+scrolling body (`#dashboard-content`), so it stays visible and clickable while
+a long section scrolls under it. The transcript stays readable above it and
+the prompt stays mounted below it; the panel is a view, not a pushed screen,
+so no screen stack is involved and a watch screen can still be pushed over it.
+`Ctrl+D` toggles it and `Esc` (while the panel has the keys) closes it and
+returns focus to the prompt. The panel is a view, not a modal: focus moving
+out of it (clicking the prompt or the transcript, or `Tab` from the panel)
+does not close it — the keys follow the new focus and the panel stays open,
+and clicking the panel gives it the keys back. Every section is a read-through
+to the server that owns the
+fact. `←`/`→` walk the sections (`overview`, `models`, `mcp`, `rest`, `tools`,
+`subagents`, `tasks`, `async`, `schedule`, `peers`); `↑`/`↓` move the row
+cursor (or scroll a read-only section); `Enter` runs the row's primary action
+and `x` its secondary action when one exists; `r` re-reads every section;
+`Esc` closes (cancelling a waiting confirmation first). Clicking a tab
+switches to that section (the cell span of each tab is recorded when the bar
+is drawn) and clicking a row moves the cursor to it; clicks on the border, the
+scrollbar or empty lines only take the keys. Every listed row carries a
+1-based ordinal, right-aligned within its list; the schedule numbers its tasks
+and recent runs as two separate lists, and the read-only peers are numbered
+too. The Tools section marks loaded rows with `*` (unloaded rows carry no
+mark) and lists loaded tools before unloaded ones, each group in the
+server's order; when the catalogue re-read after a load/unload re-sorts the
+rows, the cursor follows the toggled tool by name. Row descriptions (MCP/REST
+servers, tools, agent tasks, scheduled tasks and peers) are one-line previews:
+whitespace and newlines collapse to single spaces, and a description longer
+than 60 cells is clipped with an ellipsis. Rows are located by their
+wrapped
+visual lines — `Text.wrap` at the body's content width, the same call
+`RichVisual.get_height` uses — so a long description that wraps keeps the
+cursor's scroll target on the row the reader sees, and `PageUp`/`PageDown`
+count only the body lines below the docked tab bar. Actions that start work, stop work
 or close a run ask first (`y`/`n`); reversible switches — the model, a
 server's `enabled`, a tool's load state — run directly. One section's failing
 server is one red line in that section; the others still draw. `Ctrl+D` is
@@ -3071,9 +3092,8 @@ gives — and then opens the panel in the slot it freed; opening is refused
 while an approval or signature row is pending or while another screen is in
 front, and the refusal is decided before any abandon so a key that cannot open
 the panel does not cancel a surface on another screen. Closing the panel —
-`Esc`, `Ctrl+D` or focus leaving it — cancels the local wait for an action in
-flight; the call already sent may still apply on its server, which the next
-read reflects.
+`Esc` or `Ctrl+D` — cancels the local wait for an action in flight; the call
+already sent may still apply on its server, which the next read reflects.
 
 **The panel and a blocking surface are mutually exclusive across time.** They
 share the slot above the plan: `_ask_surface` closes the dashboard first,

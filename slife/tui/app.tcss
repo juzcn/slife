@@ -106,6 +106,15 @@ DashboardPanel:focus {
     border: round $slife-amber;
 }
 
+/* The tab bar is docked above the scrolling body: it stays visible and
+   clickable while a long section scrolls under it. */
+#dashboard-tabs {
+    dock: top;
+    height: 1;
+    width: 100%;
+    background: $slife-panel;
+}
+
 #dashboard-content {
     width: 100%;
     height: auto;

@@ -441,18 +441,26 @@ conversation's own directory; an empty write removes it.
 capped at half the window and scrollable inside, so the conversation stays
 readable above it and the prompt stays one key away below. It gathers every
 configuration and inspection view into one panel, each section read from the
-server that owns it. `←`/`→` move between sections, `↑`/`↓` move the row cursor
-(or scroll a read-only section), `PageUp`/`PageDown` scroll, `Home`/`End` jump
+server that owns it. The tab bar stays docked above the scrolling body, so a
+long list scrolls under it. `←`/`→` or a click on a tab move between sections;
+`↑`/`↓` move the row cursor (or scroll a read-only section), and a click on a
+row moves the cursor to it (every row carries its number within the section;
+the schedule numbers its tasks and recent runs separately); `PageUp`/`PageDown` scroll, `Home`/`End` jump
 to the first or last row, `Enter` runs the selected row's primary action, `x`
 its secondary action when one exists, `r` re-reads every section, and `Esc`
 closes (cancelling a waiting confirmation first). `Ctrl+D` again closes it
-too, and so does clicking into the prompt — engaging the prompt abandons the
-interaction. The border's bottom line names the actions available on the row
-under the cursor.
+too. The panel is a view, not a modal: clicking into the prompt or transcript
+(or pressing `Tab` from the panel) moves the keys there and leaves the panel
+open, and clicking the panel gives it the keys back. The border's bottom line
+names the actions available on the row under the cursor.
 Actions that start work, stop work or close a run ask first (`y` confirms, `n`
 cancels); reversible switches run directly. Each section draws as soon as its
 own read lands, and a section whose server does not answer shows its own error
-line, so one slow or failing source never holds the panel blank.
+line, so one slow or failing source never holds the panel blank. Row
+descriptions are one-line previews: whitespace and newlines collapse to single
+spaces and a description longer than 60 cells is clipped with `…`, so a
+multi-paragraph MCP/REST or tool description never stretches a row into a
+document.
 
 | Section | Shows | `Enter` | `x` |
 |---|---|---|---|
@@ -460,7 +468,7 @@ line, so one slow or failing source never holds the panel blank.
 | Models | every model under `providers:`, the active one marked | switch to the selected model (`model_switch`; the conversation keeps its history and moves on its next run, a run in progress finishes on the model it started with) | |
 | MCP | each MCP server from `mcp:` with state, transport, tool counts, description and error | switch it off / on (`mcp_set_enabled`) | |
 | REST | each REST API from `rest-api:` the same way | switch it off / on (`rest_api_set_enabled`) | |
-| Tools | every catalogue row with its loaded marker, category, source, status and description | load / unload the tool (`tool_load` / `tool_unload`) | |
+| Tools | every catalogue row with its load state (`*` marks loaded; unloaded rows carry no mark), category, source, status and description; loaded tools first, then unloaded (each group in the server's order) | load / unload the tool (`tool_load` / `tool_unload`); the cursor follows the toggled tool after the list re-sorts | |
 | Subagents | this agent's subagents (name, role, model; a damaged record shows its error) | open the read-only watch view | |
 | Agent tasks | every task the agent-task server still holds, running first | open the read-only watch view | cancel a running task (`agent_task_cancel`) |
 | Async | the background tool calls the agent server holds, running first | cancel a running call (`cancel_async_task`) | |

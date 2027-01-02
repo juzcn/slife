@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from fakes import FakeAgentClient, FakeAgentTaskClient, FakeWatchClient
 from fastmcp.exceptions import ToolError
+from textual.widgets import Static
 
 from slife.clients.toolclient import ServerCounts
 from slife.libs.agent.watch import Snapshot
@@ -340,9 +341,10 @@ async def test_ctrl_d_toggles_the_dashboard_panel() -> None:
         assert len(app.screen_stack) == 1
 
 
-async def test_clicking_into_the_prompt_closes_the_dashboard() -> None:
-    """Engaging the prompt abandons the panel: focus outside closes it, and
-    typing lands in the prompt."""
+async def test_clicking_into_the_prompt_leaves_the_dashboard_open_as_a_view() -> None:
+    """The dashboard is a view, not a modal: focus moving to the prompt gives
+    it the keys while the panel stays visible, typing reaches the prompt and
+    not the panel, and clicking the panel gives it the keys back."""
     app, _client = dashboard_app()
     async with app.run_test(size=SIZE) as pilot:
         await pilot.pause()
@@ -351,13 +353,32 @@ async def test_clicking_into_the_prompt_closes_the_dashboard() -> None:
 
         prompt = app.query_one(HistoryInput)
         await pilot.click(HistoryInput)
-        await wait_for(
-            pilot, lambda: not app.dashboard.is_open, "the panel stayed open"
-        )
-        assert isinstance(app.focused, HistoryInput), "the prompt has the keys"
-        await pilot.press("h", "i")
         await pilot.pause()
-        assert prompt.text == "hi", "typing did not reach the prompt"
+        assert app.dashboard.is_open, "the panel closed when focus left it"
+        assert app.dashboard.display
+        assert isinstance(app.focused, HistoryInput), "the prompt has the keys"
+        await pilot.press("h", "i", "x")
+        await pilot.pause()
+        assert prompt.text == "hix", "typing did not reach the prompt"
+        assert app.dashboard.section == "overview", "a key reached the panel"
+        assert app.dashboard.is_open
+
+        # Tab from the panel moves the keys away without closing it either.
+        await pilot.click(app.dashboard)
+        await pilot.pause()
+        assert isinstance(app.focused, DashboardPanel)
+        await pilot.press("tab")
+        await pilot.pause()
+        assert app.dashboard.is_open, "Tab closed the panel"
+        assert isinstance(app.focused, HistoryInput)
+
+        # Clicking the panel gives it the keys back; Esc then closes it.
+        await pilot.click(app.dashboard)
+        await pilot.pause()
+        assert isinstance(app.focused, DashboardPanel)
+        await pilot.press("escape")
+        await wait_for(pilot, lambda: not app.dashboard.is_open, "Esc did not close it")
+        assert isinstance(app.focused, HistoryInput), "the prompt has the keys back"
 
 
 async def test_the_dashboard_is_a_panel_above_the_plan_not_a_full_screen() -> None:
@@ -1316,8 +1337,9 @@ async def test_overview_columns_line_up_in_chinese() -> None:
         set_language("en")
 
     def value_column(label: str) -> int:
-        line = next(ln for ln in text.splitlines() if ln[2:].startswith(label))
-        idx = 2 + len(label)
+        # Cursor marker (2 cells) then the row's ordinal ("1. ", 3 cells).
+        line = next(ln for ln in text.splitlines() if ln[5:].startswith(label))
+        idx = 5 + len(label)
         rest = line[idx:]
         stripped = rest.lstrip(" ")
         return cell_len(line[: idx + len(rest) - len(stripped)])
@@ -1362,3 +1384,497 @@ async def test_a_long_model_list_scrolls_to_keep_the_cursor_in_view() -> None:
         await pilot.pause()
         await pilot.pause()
         assert body.scroll_y <= 2, "Home jumped back to the first row"
+
+
+async def _assert_cursor_row_fully_visible(app: SlifeApp) -> None:
+    """The cursor row's whole wrapped span is inside the visible body."""
+    panel = app.dashboard
+    static = panel.query_one("#dashboard-content", Static)
+    starts, heights = panel._line_spans(static.content_size.width)
+    logical = panel._row_lines[panel._cursor()]
+    top = int(panel.scroll_y)
+    visible = panel._page_height()
+    assert starts[logical] >= top, (
+        f"cursor row starts at visual line {starts[logical]}, above scroll {top}"
+    )
+    assert starts[logical] + heights[logical] <= top + visible, (
+        f"cursor row ({starts[logical]}+{heights[logical]}) extends below "
+        f"scroll {top} + {visible}"
+    )
+
+
+async def test_wrapped_tool_and_mcp_rows_scroll_with_the_cursor() -> None:
+    """Clipped description previews still wrap at a narrow width; the scroll
+    follows the row's visual span, not its logical line count, and paging
+    leaves the docked tab bar out of the page height."""
+    long_description = "A description long enough to wrap inside the dashboard " * 3
+    hub = FakeHubClient()
+    hub.catalogue_rows = [
+        {
+            "name": f"tool_{index:02d}",
+            "category": "mcp",
+            "source": "desk",
+            "status": "enabled",
+            "loaded": False,
+            "description": long_description,
+        }
+        for index in range(24)
+    ]
+    hub.server_rows = [
+        {
+            "name": f"server_{index:02d}",
+            "kind": "mcp",
+            "transport": "stdio",
+            "state": "ready",
+            "tools": 1,
+            "loaded": 0,
+            "description": long_description,
+        }
+        for index in range(10)
+    ]
+    app, _client = dashboard_app(hub=hub)
+    async with app.run_test(size=(70, 20)) as pilot:
+        await pilot.pause()
+        await open_dashboard(pilot, app)
+        for section, last in (("mcp", "server_09"), ("tools", "tool_23")):
+            await goto(pilot, app, section)
+            await wait_text(pilot, app, last)
+            panel = app.dashboard
+            static = panel.query_one("#dashboard-content", Static)
+            starts, heights = panel._line_spans(static.content_size.width)
+            assert heights[panel._row_lines[0]] >= 2, "the fixture did not wrap"
+            assert panel._page_height() == panel.content_size.height - 1
+
+            await pilot.press("pagedown")
+            await pilot.pause()
+            await pilot.pause()
+            assert int(panel.scroll_y) == panel._page_height()
+
+            for _ in range(8):
+                await pilot.press("down")
+                await pilot.pause()
+                await pilot.pause()
+                await _assert_cursor_row_fully_visible(app)
+            assert panel.scroll_y > 0
+            for _ in range(8):
+                await pilot.press("up")
+                await pilot.pause()
+                await pilot.pause()
+                await _assert_cursor_row_fully_visible(app)
+
+
+async def test_clicking_tabs_and_rows_drives_the_dashboard() -> None:
+    """The tab bar is docked and clickable even while the body scrolls, and a
+    click on a row (or its wrapped continuation line) moves the cursor to it."""
+    long_description = "A description long enough to wrap inside the dashboard " * 3
+    hub = FakeHubClient()
+    hub.server_rows = [
+        {
+            "name": f"server_{index:02d}",
+            "kind": "mcp",
+            "transport": "stdio",
+            "state": "ready",
+            "tools": 1,
+            "loaded": 0,
+            "description": long_description,
+        }
+        for index in range(4)
+    ]
+    hub.catalogue_rows = [
+        {
+            "name": f"tool_{index:02d}",
+            "category": "mcp",
+            "source": "desk",
+            "status": "enabled",
+            "loaded": False,
+            "description": "Short description",
+        }
+        for index in range(20)
+    ]
+    app, _client = dashboard_app(hub=hub)
+    async with app.run_test(size=(100, 20)) as pilot:
+        await pilot.pause()
+        await open_dashboard(pilot, app)
+        await wait_text(pilot, app, "local/big")
+        panel = app.dashboard
+        tabs = panel.query_one("#dashboard-tabs", Static)
+        static = panel.query_one("#dashboard-content", Static)
+        spans = {section: (start, end) for start, end, section in panel._tab_spans}
+
+        start, end = spans["tools"]
+        assert await pilot.click(tabs, offset=((start + end) // 2, 0))
+        await pilot.pause()
+        assert panel.section == "tools"
+        await wait_text(pilot, app, "tool_19")
+
+        for _ in range(6):
+            await pilot.press("down")
+        await pilot.pause()
+        await pilot.pause()
+        assert panel.scroll_y > 0
+        assert tabs.region.y == panel.region.y + 1, "the tab bar scrolled away"
+
+        # A tab stays clickable while the body is scrolled under it.
+        start, end = spans["mcp"]
+        assert await pilot.click(tabs, offset=((start + end) // 2, 0))
+        await pilot.pause()
+        assert panel.section == "mcp"
+        await wait_text(pilot, app, "server_03")
+
+        # Clicking the second visual line of a wrapped row selects that row,
+        # and the footer names the clicked row's action.
+        starts, heights = panel._line_spans(static.content_size.width)
+        second = panel._row_lines[1]
+        assert heights[second] >= 2, "the server row did not wrap"
+        assert starts[second] + 1 < panel._page_height()
+        assert await pilot.click(static, offset=(4, starts[second] + 1))
+        await pilot.pause()
+        assert panel._cursor() == 1
+        assert "Enter disable" in text_of(app)
+
+        # Clicking the border only takes the keys; it changes nothing.
+        await pilot.click(panel, offset=(2, 0))
+        await pilot.pause()
+        assert panel.section == "mcp" and panel._cursor() == 1
+
+
+async def test_every_section_numbers_its_rows() -> None:
+    """Every displayed list numbers its rows from 1; the schedule numbers its
+    tasks and recent runs as two separate lists, and peers are numbered too."""
+    client = FakeAgentClient(lambda prompt, on_event: "ok")
+    client.models_answer = [dict(row) for row in MODEL_ROWS]
+    client.subagents_answer = [
+        {"name": "scout", "role": "subagent", "model": ""},
+        {"name": "researcher", "role": "subagent", "model": ""},
+    ]
+    client.async_tasks_answer = [
+        {
+            "task_id": "a1",
+            "tool": "slow",
+            "call_id": "c1",
+            "status": "running",
+            "subagent": "",
+            "delivered": False,
+        },
+        {
+            "task_id": "a2",
+            "tool": "fast",
+            "call_id": "c2",
+            "status": "finished",
+            "subagent": "",
+            "delivered": True,
+        },
+    ]
+    hub = FakeHubClient()
+    hub.server_rows = [
+        {
+            "name": "desk",
+            "kind": "mcp",
+            "transport": "stdio",
+            "state": "ready",
+            "tools": 2,
+            "loaded": 1,
+            "description": "",
+        },
+        {
+            "name": "sleepy",
+            "kind": "mcp",
+            "transport": "http",
+            "state": "off",
+            "tools": 0,
+            "loaded": 0,
+            "description": "",
+        },
+        {
+            "name": "registry",
+            "kind": "rest",
+            "transport": "http",
+            "state": "ready",
+            "tools": 1,
+            "loaded": 0,
+            "description": "",
+        },
+    ]
+    hub.catalogue_rows = [
+        {"name": "calc", "category": "mcp", "source": "desk", "loaded": True},
+        {"name": "search", "category": "mcp", "source": "desk", "loaded": False},
+    ]
+    tasks = FakeAgentTaskClient()
+    tasks.tasks_answer = [
+        {"name": "research", "status": "running", "description": ""},
+        {"name": "done", "status": "finished", "description": ""},
+    ]
+    schedule = FakeScheduleClient()
+    schedule.tasks_answer = [
+        {"name": "daily", "cron": "0 9 * * *", "next_run": "", "enabled": True},
+        {"name": "off", "cron": "0 0 * * *", "next_run": "", "enabled": False},
+    ]
+    schedule.runs_answer = [
+        {"name": "daily", "due_at": "t1", "status": "missed", "error": "", "note": ""},
+        {"name": "daily", "due_at": "t2", "status": "ran", "error": "", "note": ""},
+    ]
+    peer = FakePeerClient()
+    peer.roster_answer = {
+        "agent_name": "jack",
+        "status": "online",
+        "agents": [
+            {"agent_name": "jack", "status": "online"},
+            {"agent_name": "jill", "status": "online"},
+            {"agent_name": "old", "status": "offline"},
+        ],
+        "error": "",
+    }
+    app, _unused = dashboard_app(
+        client=client, hub=hub, tasks=tasks, schedule=schedule, peer=peer
+    )
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        await open_dashboard(pilot, app)
+        await wait_text(pilot, app, "local/big")
+
+        def numbered_lines() -> list[str]:
+            found: list[str] = []
+            for line in text_of(app).splitlines():
+                if line[:2] not in ("▸ ", "  "):
+                    continue
+                number, dot, _rest = line[2:].lstrip().partition(".")
+                if dot and number.isdigit():
+                    found.append(line)
+            return found
+
+        def numbers() -> list[str]:
+            return [line[2:].lstrip().split(".", 1)[0] for line in numbered_lines()]
+
+        def row(name: str) -> str:
+            for line in numbered_lines():
+                if name in line:
+                    return line
+            raise AssertionError(f"no numbered row shows {name!r}")
+
+        # Overview: all seven rows carry their position.
+        assert numbers() == ["1", "2", "3", "4", "5", "6", "7"]
+        assert row("local/big").startswith("▸ 1. model")
+        assert row("classic mode").startswith("  2. display mode")
+
+        await goto(pilot, app, "models")
+        await wait_text(pilot, app, "local/small")
+        assert numbers() == ["1", "2"]
+        assert row("local/big").startswith("▸ 1. ") and "★" in row("local/big")
+        assert row("local/small").startswith("  2. ")
+
+        await goto(pilot, app, "mcp")
+        await wait_text(pilot, app, "desk")
+        assert numbers() == ["1", "2"]
+        assert row("desk").startswith("▸ 1. ") and row("sleepy").startswith("  2. ")
+
+        await goto(pilot, app, "rest")
+        await wait_text(pilot, app, "registry")
+        assert numbers() == ["1"]
+        assert row("registry").startswith("▸ 1. ")
+
+        await goto(pilot, app, "tools")
+        await wait_text(pilot, app, "search")
+        assert numbers() == ["1", "2"]
+        assert row("calc").startswith("▸ 1. ") and row("search").startswith("  2. ")
+
+        await goto(pilot, app, "subagents")
+        await wait_text(pilot, app, "researcher")
+        assert numbers() == ["1", "2"]
+        assert row("scout").startswith("▸ 1. ") and row("researcher").startswith(
+            "  2. "
+        )
+
+        await goto(pilot, app, "tasks")
+        await wait_text(pilot, app, "research")
+        assert numbers() == ["1", "2"]
+        assert row("research").startswith("▸ 1. ") and row("done").startswith("  2. ")
+
+        await goto(pilot, app, "async")
+        await wait_text(pilot, app, "slow")
+        assert numbers() == ["1", "2"]
+        assert row("slow").startswith("▸ 1. ") and row("fast").startswith("  2. ")
+
+        await goto(pilot, app, "schedule")
+        await wait_text(pilot, app, "daily")
+        assert numbers() == ["1", "2", "1", "2"]
+        assert row("off").startswith("  2. ")
+        assert row("missed").startswith("  1. ") and row("ran").startswith("  2. ")
+
+        await goto(pilot, app, "peers")
+        await wait_text(pilot, app, "jill")
+        assert numbers() == ["1", "2"]
+        assert row("jill").startswith("  1. ") and row("old").startswith("  2. ")
+
+
+async def test_tools_mark_loaded_with_star_list_loaded_first_and_follow_toggled() -> (
+    None
+):
+    """A `*` marks loaded tools (unloaded rows carry no mark), loaded tools
+    come first while each group keeps the server's order, and after a
+    load/unload the cursor follows the tool that moved."""
+
+    class MutatingHub(FakeHubClient):
+        async def unload_tool(self, name: str) -> dict[str, Any]:
+            for row in self.catalogue_rows:
+                if row["name"] == name:
+                    row["loaded"] = False
+            return {
+                "unloaded": [name],
+                "refused": [],
+                "no_load_state": [],
+                "unknown": [],
+                "not_loaded": [],
+            }
+
+        async def load_tool(self, name: str) -> dict[str, Any]:
+            for row in self.catalogue_rows:
+                if row["name"] == name:
+                    row["loaded"] = True
+            return {"loaded": [name], "refused": [], "unloaded": []}
+
+    hub = MutatingHub()
+    hub.catalogue_rows = [
+        {
+            "name": name,
+            "category": "mcp",
+            "source": "desk",
+            "status": "enabled",
+            "loaded": loaded,
+            "description": "",
+        }
+        for name, loaded in (
+            ("alpha", False),
+            ("beta", True),
+            ("gamma", False),
+            ("delta", True),
+        )
+    ]
+    app, _client = dashboard_app(hub=hub)
+    async with app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        await open_dashboard(pilot, app)
+        await goto(pilot, app, "tools")
+        await wait_text(pilot, app, "gamma")
+
+        def tool_rows() -> list[str]:
+            return [
+                line
+                for line in text_of(app).splitlines()
+                if line[:2] in ("▸ ", "  ")
+                and line[2:].lstrip().partition(".")[2]
+                and line[2:].lstrip().partition(".")[0].isdigit()
+            ]
+
+        lines = tool_rows()
+        expected = [
+            ("▸ 1. * ", "beta"),
+            ("  2. * ", "delta"),
+            ("  3.   ", "alpha"),
+            ("  4.   ", "gamma"),
+        ]
+        assert len(lines) == len(expected), lines
+        for line, (prefix, name) in zip(lines, expected, strict=True):
+            assert line.startswith(prefix), line
+            assert name in line, line
+
+        # Unload the selected tool (beta): it moves into the unloaded group
+        # and the cursor follows it there rather than staying on row 1.
+        await pilot.press("enter")
+        await wait_for(
+            pilot,
+            lambda: hub.calls.count(("catalogue", None)) >= 2,
+            "the catalogue was not re-read",
+        )
+        await wait_text(pilot, app, "unloaded beta")
+        lines = tool_rows()
+        expected_after = [
+            ("  1. * ", "delta"),
+            ("  2.   ", "alpha"),
+            ("▸ 3.   ", "beta"),
+            ("  4.   ", "gamma"),
+        ]
+        assert len(lines) == len(expected_after), lines
+        for line, (prefix, name) in zip(lines, expected_after, strict=True):
+            assert line.startswith(prefix), line
+            assert name in line, line
+        assert app.dashboard._cursor() == 2
+
+
+async def test_long_descriptions_are_clipped_one_line_previews() -> None:
+    """MCP/REST and catalogue descriptions can be many paragraphs long: the
+    row shows a single-line preview with whitespace collapsed and an ellipsis
+    when clipped, so a row never grows into a document."""
+    first = "Fast summary of what this does."
+    tail = "TAIL-MARKER-SHOULD-NOT-SHOW"
+    long_description = (
+        f"{first}\nSecond line\n\n" + "more explanation text " * 20 + tail
+    )
+    hub = FakeHubClient()
+    hub.server_rows = [
+        {
+            "name": "desk",
+            "kind": "mcp",
+            "transport": "stdio",
+            "state": "ready",
+            "tools": 1,
+            "loaded": 0,
+            "description": long_description,
+        },
+        {
+            "name": "registry",
+            "kind": "rest",
+            "transport": "http",
+            "state": "ready",
+            "tools": 1,
+            "loaded": 0,
+            "description": long_description,
+        },
+    ]
+    hub.catalogue_rows = [
+        {
+            "name": "calc",
+            "category": "mcp",
+            "source": "desk",
+            "status": "enabled",
+            "loaded": True,
+            "description": long_description,
+        },
+        {
+            "name": "search",
+            "category": "mcp",
+            "source": "desk",
+            "status": "enabled",
+            "loaded": False,
+            "description": long_description,
+        },
+    ]
+    app, _client = dashboard_app(hub=hub)
+    async with app.run_test(size=(110, 34)) as pilot:
+        await pilot.pause()
+        await open_dashboard(pilot, app)
+        panel = app.dashboard
+        static = panel.query_one("#dashboard-content", Static)
+
+        for section, names in (
+            ("mcp", ("desk",)),
+            ("rest", ("registry",)),
+            ("tools", ("calc", "search")),
+        ):
+            await goto(pilot, app, section)
+            await wait_text(pilot, app, names[0])
+            text = text_of(app)
+            assert tail not in text, f"{section} drew the whole description"
+            starts, heights = panel._line_spans(static.content_size.width)
+            for name in names:
+                line = next(ln for ln in text.splitlines() if name in ln)
+                assert first in line, line
+                assert "Second line" in line, "newlines were not collapsed"
+                assert line.rstrip().endswith("…"), line
+                logical = next(
+                    ln
+                    for ln in panel._row_lines
+                    if name in panel._text.plain.split("\n")[ln]  # type: ignore[union-attr]
+                )
+                assert heights[logical] <= 2, (
+                    f"{name} wrapped to {heights[logical]} visual lines"
+                )
