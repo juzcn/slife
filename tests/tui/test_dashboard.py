@@ -1762,7 +1762,7 @@ async def test_every_section_numbers_its_rows() -> None:
         await goto(pilot, app, "peers")
         await wait_text(pilot, app, "jill")
         assert numbers() == ["1", "2", "3"]
-        assert row("jack").startswith("  1. ") and "jack(you)" in row("jack")
+        assert row("jack").startswith("▸ 1. ") and "jack(you)" in row("jack")
         assert row("jill").startswith("  2. ") and row("old").startswith("  3. ")
 
 

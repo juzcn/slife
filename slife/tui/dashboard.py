@@ -1456,14 +1456,19 @@ class DashboardPanel(VerticalScroll):
                     "status": str(roster.get("status") or ""),
                 }
             ]
+        cursor = self._cursor_start("peers", default=0, count=len(members))
         for peer_index, peer in enumerate(members):
+            selected = peer_index == cursor
             status = str(peer.get("status") or "")
             mark, colour = _peer_mark(status)
             line = Text()
-            line.append("  ")
-            _append_ordinal(line, peer_index + 1, len(members), selected=False)
+            line.append(_cursor_prefix(selected), PALETTE["amber"])
+            _append_ordinal(line, peer_index + 1, len(members), selected=selected)
             line.append(f"{mark} ", colour)
-            line.append(str(peer.get("agent_name") or ""), PALETTE["text"])
+            line.append(
+                str(peer.get("agent_name") or ""),
+                f"bold {PALETTE['text']}" if selected else PALETTE["text"],
+            )
             if peer_index == 0:
                 line.append(t("dashboard_peers_self"), PALETTE["dim"])
             line.append(f"  {status}", colour)
@@ -1475,7 +1480,8 @@ class DashboardPanel(VerticalScroll):
             description = _preview(str(peer.get("description") or ""))
             if description:
                 line.append(f"  {description}", PALETTE["muted"])
-            _append_line(body, line)
+            lines.append(_append_line(body, line))
+            rows.append(_Row(kind="peer", data=peer))
         if len(members) == 1:
             _note_line(body, t("dashboard_empty_peers"), style=PALETTE["dim"])
 
